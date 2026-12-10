@@ -618,11 +618,20 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
   });
 
-  createEffect(() => {
-    void opts.boardId();
-    void opts.repoPath();
-    state.clearComposerTransient();
-  });
+  // Only a real board or repo change may drop the composer: a rewind refills it from the rolled
+  // back turn, and a thread reload must never wipe what the user then owns. The first run carries
+  // no previous scope and only seeds it; `defer` would skip that seeding in Solid's `on`.
+  createEffect(
+    on(
+      () => [opts.boardId(), opts.repoPath()] as const,
+      ([boardId, repoPath], previous) => {
+        if (previous === undefined || (previous[0] === boardId && previous[1] === repoPath)) {
+          return;
+        }
+        state.clearComposerTransient();
+      },
+    ),
+  );
 
   createEffect(() => {
     opts.onEventsSnapshot()?.(opts.sessionId(), state.events(), state.sending());
@@ -636,44 +645,50 @@ export function useChatStream(opts: UseChatStreamOptions) {
     opts.onModelsSnapshot?.()?.(state.models());
   });
 
-  createEffect(() => {
-    const id = opts.sessionId();
-    guard.reset();
-    historyLoadEpoch += 1;
-    loadingHistoryForSessionId = null;
-    pendingLoadLiveBuffer = [];
-    state.setLiveUsage(null);
-    live.discardPendingDeltas();
-    state.deleteChatGate.disarm();
-    state.setRenaming(false);
-    state.setRenameDraft('');
-    state.setPendingQuestions([]);
-    state.setPendingPermissions([]);
-    state.promptReplyMachine.send({ type: 'SYNC_SESSION', sessionId: id });
-    if (id !== state.flags.justCreatedSessionId) {
-      state.autoTitleMachine.send({ type: 'STOP' });
-    }
-    state.clearComposerTransient();
-    if (id === null) {
-      state.flags.userTouchedAgent = false;
-      state.flags.userTouchedAccess = false;
-      state.setAgent(opts.initialAgent() ?? state.defaultAgent());
-      state.setAccessMode(state.defaultAccessMode());
-      state.setEvents([]);
-      state.setLoadError(null);
-      return;
-    }
-    if (id === state.flags.justCreatedSessionId) {
-      state.flags.justCreatedSessionId = null;
-      return;
-    }
-    void loadHistory(id);
-    void api.canvasGetACPSession(id).then((res) => {
-      if (res.isOk() && res.value.id === opts.sessionId()) {
-        applySessionMetadataToState(state, res.value);
-      }
-    });
-  });
+  // Tracked on the session id alone and read untracked inside: the clear below belongs to a session
+  // switch, and no incidental read elsewhere in the body may replay it for the same session.
+  createEffect(
+    on(
+      () => opts.sessionId(),
+      (id) => {
+        guard.reset();
+        historyLoadEpoch += 1;
+        loadingHistoryForSessionId = null;
+        pendingLoadLiveBuffer = [];
+        state.setLiveUsage(null);
+        live.discardPendingDeltas();
+        state.deleteChatGate.disarm();
+        state.setRenaming(false);
+        state.setRenameDraft('');
+        state.setPendingQuestions([]);
+        state.setPendingPermissions([]);
+        state.promptReplyMachine.send({ type: 'SYNC_SESSION', sessionId: id });
+        if (id !== state.flags.justCreatedSessionId) {
+          state.autoTitleMachine.send({ type: 'STOP' });
+        }
+        state.clearComposerTransient();
+        if (id === null) {
+          state.flags.userTouchedAgent = false;
+          state.flags.userTouchedAccess = false;
+          state.setAgent(opts.initialAgent() ?? state.defaultAgent());
+          state.setAccessMode(state.defaultAccessMode());
+          state.setEvents([]);
+          state.setLoadError(null);
+          return;
+        }
+        if (id === state.flags.justCreatedSessionId) {
+          state.flags.justCreatedSessionId = null;
+          return;
+        }
+        void loadHistory(id);
+        void api.canvasGetACPSession(id).then((res) => {
+          if (res.isOk() && res.value.id === opts.sessionId()) {
+            applySessionMetadataToState(state, res.value);
+          }
+        });
+      },
+    ),
+  );
 
   return {
     sendMessage,

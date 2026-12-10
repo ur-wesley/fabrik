@@ -52,7 +52,6 @@ export interface ParsedModelEntry {
 }
 
 export const MAX_MODEL_RECENTS = 5;
-export const MODEL_PICKER_COLLAPSED_COUNT = 4;
 export const MODEL_PICKER_MAX_SHORTCUTS = 9;
 
 const StringArraySchema = z.array(z.string());
@@ -336,9 +335,29 @@ function familyEntry(family: string, members: readonly ModelPickerOption[]): Par
   };
 }
 
+/** True when two members of one family share a level, so one of them could not be selected. */
+function hasDuplicateLevels(members: readonly ModelPickerOption[]): boolean {
+  const seen = new Set<string>();
+  for (const member of members) {
+    const level = (member.reasoning ?? '').trim() || 'default';
+    if (seen.has(level)) {
+      return true;
+    }
+    seen.add(level);
+  }
+  return false;
+}
+
+/** Row key identity: cmdk lowercases and trims values, so duplicates must collapse here. */
+function modelKey(value: string): string {
+  return value.trim().toLowerCase();
+}
+
 /**
  * Builds the picker rows. With `collapseFamilies`, variant models sharing a family become one row
- * (labelled by familyLabel); otherwise every model is its own row. Row order follows first appearance.
+ * (labelled by familyLabel); otherwise every model is its own row. Row order follows first
+ * appearance. Repeated model ids collapse to their first appearance, blank ids are dropped, and a
+ * family whose members share a level stays expanded: every distinct model must stay selectable.
  */
 export function buildPickerRows(
   options: readonly ModelPickerOption[],
@@ -349,7 +368,13 @@ export function buildPickerRows(
     | { readonly single: ModelPickerOption };
   const groups: Group[] = [];
   const byFamily = new Map<string, ModelPickerOption[]>();
+  const seenValues = new Set<string>();
   for (const opt of options) {
+    const key = modelKey(opt.value);
+    if (key === '' || seenValues.has(key)) {
+      continue;
+    }
+    seenValues.add(key);
     const family = (opt.family ?? '').trim();
     const isVariant = normalizeReasoningMode(opt.reasoningMode) === 'variant';
     if (opts.collapseFamilies && isVariant && family !== '') {
@@ -365,9 +390,21 @@ export function buildPickerRows(
     }
     groups.push({ single: opt });
   }
-  return groups.map((group) =>
-    'single' in group ? parseModelEntry(group.single) : familyEntry(group.family, group.members),
-  );
+  const rows: ParsedModelEntry[] = [];
+  for (const group of groups) {
+    if ('single' in group) {
+      rows.push(parseModelEntry(group.single));
+      continue;
+    }
+    if (hasDuplicateLevels(group.members)) {
+      for (const member of group.members) {
+        rows.push(parseModelEntry(member));
+      }
+      continue;
+    }
+    rows.push(familyEntry(group.family, group.members));
+  }
+  return rows;
 }
 
 /** The row showing `modelId`: its own row, or the family row whose member it is. */
@@ -450,6 +487,27 @@ export function clampThinkingLevelForModel(
   return isThinkingLevelValidForRow(row, level) ? level : 'auto';
 }
 
+/**
+ * Best fuzzy score across a variant row's collapsed members: their model ids, their level tokens
+ * and the human level labels. Without this a search for a hidden member id (`gpt-5.3-codex-xhigh`)
+ * or a level (`xhigh`) would return nothing even though the family row contains it.
+ */
+function scoreVariantMembers(
+  query: string,
+  members: readonly ReasoningVariantMember[],
+): number | null {
+  let best: number | null = null;
+  for (const member of members) {
+    for (const haystack of [member.id, member.level, reasoningLevelLabel(member.level)]) {
+      const score = scoreFuzzy(query, haystack);
+      if (score !== null && (best === null || score > best)) {
+        best = score;
+      }
+    }
+  }
+  return best;
+}
+
 export function filterParsedModels(
   list: readonly ParsedModelEntry[],
   rawQuery: string,
@@ -466,7 +524,8 @@ export function filterParsedModels(
     const s3 = scoreFuzzy(q, item.value);
     const s4 = scoreFuzzy(q, item.vendor);
     const s5 = vendorTitle !== '' ? scoreFuzzy(q, vendorTitle) : null;
-    if (s1 === null && s2 === null && s3 === null && s4 === null && s5 === null) {
+    const s6 = item.members.length > 0 ? scoreVariantMembers(q, item.members) : null;
+    if (s1 === null && s2 === null && s3 === null && s4 === null && s5 === null && s6 === null) {
       continue;
     }
     const best = Math.max(
@@ -475,6 +534,7 @@ export function filterParsedModels(
       s3 ?? Number.NEGATIVE_INFINITY,
       s4 !== null ? s4 - 40 : Number.NEGATIVE_INFINITY,
       s5 !== null ? s5 - 20 : Number.NEGATIVE_INFINITY,
+      s6 !== null ? s6 - 30 : Number.NEGATIVE_INFINITY,
     );
     scored.push({ score: best, item });
   }
@@ -519,22 +579,4 @@ export function orderModelsForPicker(opts: {
     out.push(item);
   }
   return out;
-}
-
-export function splitCollapsedModels(
-  ordered: readonly ParsedModelEntry[],
-  opts: {
-    readonly expanded: boolean;
-    readonly query: string;
-    readonly collapsedCount?: number;
-  },
-): { readonly visible: readonly ParsedModelEntry[]; readonly hiddenCount: number } {
-  if (opts.query.trim() !== '') {
-    return { visible: ordered, hiddenCount: 0 };
-  }
-  const limit = opts.collapsedCount ?? MODEL_PICKER_COLLAPSED_COUNT;
-  if (opts.expanded || ordered.length <= limit) {
-    return { visible: ordered, hiddenCount: 0 };
-  }
-  return { visible: ordered.slice(0, limit), hiddenCount: ordered.length - limit };
 }

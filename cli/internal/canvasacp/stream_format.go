@@ -244,25 +244,15 @@ func buildToolTitle(tool, stateTitle, metaTitle string, input map[string]json.Ra
 	prompt := getJSONString(input, "prompt", "task", "goal", "objective")
 
 	if isSubagentTool(tool) {
-		if model := getJSONString(input, "model", "modelID", "model_id"); strings.TrimSpace(model) != "" {
-			if provider := getJSONString(input, "provider", "providerID", "provider_id"); strings.TrimSpace(provider) != "" {
-				return truncateRunes(fmt.Sprintf("%s %s:%s", capitalizeTool(tool), provider, model), 120)
-			}
-			return truncateRunes(fmt.Sprintf("%s %s", capitalizeTool(tool), model), 120)
-		}
-		if first := firstNonEmpty(desc, prompt, command); first != "" {
-			return truncateRunes(first, 80)
-		}
-		if path != "" {
-			return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(path, 120))
-		}
-		if pattern != "" {
-			return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(pattern, 80))
-		}
-		if strings.TrimSpace(stateTitle) != "" {
-			return strings.TrimSpace(stateTitle)
-		}
-		return tool
+		return subagentToolTitle(tool, toolTitleHints{
+			input:      input,
+			desc:       desc,
+			prompt:     prompt,
+			command:    command,
+			path:       path,
+			pattern:    pattern,
+			stateTitle: stateTitle,
+		})
 	}
 	if path != "" {
 		return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(path, 120))
@@ -283,6 +273,40 @@ func buildToolTitle(tool, stateTitle, metaTitle string, input map[string]json.Ra
 		return truncateRunes(prompt, 80)
 	}
 	if s := strings.TrimSpace(stateTitle); s != "" {
+		return s
+	}
+	return tool
+}
+
+// toolTitleHints carries the precomputed title inputs of buildToolTitle.
+type toolTitleHints struct {
+	input      map[string]json.RawMessage
+	desc       string
+	prompt     string
+	command    string
+	path       string
+	pattern    string
+	stateTitle string
+}
+
+// subagentToolTitle renders the title of a task/subagent tool call.
+func subagentToolTitle(tool string, h toolTitleHints) string {
+	if model := getJSONString(h.input, "model", "modelID", "model_id"); strings.TrimSpace(model) != "" {
+		if provider := getJSONString(h.input, "provider", "providerID", "provider_id"); strings.TrimSpace(provider) != "" {
+			return truncateRunes(fmt.Sprintf("%s %s:%s", capitalizeTool(tool), provider, model), 120)
+		}
+		return truncateRunes(fmt.Sprintf("%s %s", capitalizeTool(tool), model), 120)
+	}
+	if first := firstNonEmpty(h.desc, h.prompt, h.command); first != "" {
+		return truncateRunes(first, 80)
+	}
+	if h.path != "" {
+		return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(h.path, 120))
+	}
+	if h.pattern != "" {
+		return fmt.Sprintf("%s %s", capitalizeTool(tool), truncateRunes(h.pattern, 80))
+	}
+	if s := strings.TrimSpace(h.stateTitle); s != "" {
 		return s
 	}
 	return tool

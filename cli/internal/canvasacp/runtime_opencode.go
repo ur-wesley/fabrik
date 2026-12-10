@@ -262,7 +262,9 @@ func openCodeSubagentAgentSpecs() []openCodeAgentSpec {
 	}
 }
 
-func openCodeCanvasAgentMaps(boardID string, provider Provider, profile RuntimeProfile) (map[string]any, map[string]any, error) {
+func openCodeCanvasAgentMaps(
+	boardID string, provider Provider, profile RuntimeProfile,
+) (map[string]any, map[string]any, error) {
 	specs := openCodeCanvasAgentSpecs(boardID, provider, profile)
 	fullAgents := make(map[string]any, len(specs)+len(agentdef.BuildSubagents)+2)
 	overrideAgents := make(map[string]any, len(CanvasPrimaryAgents)+4)

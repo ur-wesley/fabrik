@@ -12,7 +12,6 @@ import { Spinner } from '../../components/ui/spinner';
 import { cn } from '../../lib/utils';
 import { TruncateTip } from '../../components/ui/action-tooltip';
 import { IconButton } from '../../components/ui/icon-button';
-import { RowButton } from '../../components/ui/row-button';
 import {
   pickerShortcutBinding,
   reasoningLevelLabel,
@@ -24,14 +23,13 @@ export interface ModelPickerListProps {
   readonly query: string;
   readonly loading?: boolean;
   readonly railTab?: ModelPickerRailTab;
+  /** Provider whose models are listed; named in the empty state so the rail switch is obvious. */
+  readonly provider: string;
   /** Row key of the row holding the current model (drawn as selected). */
   readonly currentKey: string;
   /** Row key cmdk currently highlights; arrow keys step this row's level. */
   readonly highlightedKey: string;
   readonly visibleItems: readonly ParsedModelEntry[];
-  readonly showExpandToggle: boolean;
-  readonly expanded: boolean;
-  readonly onToggleExpanded: () => void;
   readonly isFavorite: (rowKey: string) => boolean;
   readonly onSelectRow: (row: ParsedModelEntry) => void;
   readonly onToggleFavorite: (rowKey: string, event: MouseEvent) => void;
@@ -53,7 +51,7 @@ const HOTKEY_HINT_CLASS = 'text-2xs font-mono leading-none text-muted/70';
 export function ModelPickerList(props: ModelPickerListProps): JSX.Element {
   return (
     <>
-      <CommandList class="max-h-none min-h-0 flex-1 p-0">
+      <CommandList class="max-h-none min-h-0 flex-1 overflow-y-auto p-0">
         <Show
           when={props.visibleItems.length > 0}
           fallback={
@@ -66,7 +64,12 @@ export function ModelPickerList(props: ModelPickerListProps): JSX.Element {
                     <Show
                       when={props.railTab === 'favorites'}
                       fallback={
-                        <EmptyState variant="compact" title="No enabled models for this provider" />
+                        <EmptyState
+                          variant="compact"
+                          icon="i-mdi-tune-variant"
+                          title={`No enabled models for ${props.provider}`}
+                          hint="Enable them in Settings › Providers."
+                        />
                       }
                     >
                       <EmptyState variant="compact" title="No favorite models for this provider" />
@@ -209,18 +212,20 @@ export function ModelPickerList(props: ModelPickerListProps): JSX.Element {
           </CommandGroup>
         </Show>
       </CommandList>
-      <Show when={props.showExpandToggle}>
-        <RowButton
-          type="button"
-          class="cursor-pointer rounded-none border-t border-line px-3 py-2 text-left text-code text-muted transition-colors hover:bg-transparent hover:text-fg"
-          onClick={() => props.onToggleExpanded()}
-        >
-          {props.expanded ? 'Show less' : 'Show more'}
-        </RowButton>
-      </Show>
-      <p class="border-t border-line px-3 py-1.5 text-code text-muted">
-        {props.showReasoning ? '↑↓ model · ←→ reasoning · ↵ select' : '↑↓ model · ↵ select'}
-      </p>
+      <div class="flex items-center gap-1.5 border-t border-line px-3 py-1.5 text-code text-muted">
+        <Kbd combo="ArrowUp" />
+        <Kbd combo="ArrowDown" />
+        <span>model</span>
+        <Show when={props.showReasoning}>
+          <span aria-hidden="true">·</span>
+          <Kbd combo="ArrowLeft" />
+          <Kbd combo="ArrowRight" />
+          <span>reasoning</span>
+        </Show>
+        <span aria-hidden="true">·</span>
+        <Kbd combo="Enter" />
+        <span>select</span>
+      </div>
     </>
   );
 }

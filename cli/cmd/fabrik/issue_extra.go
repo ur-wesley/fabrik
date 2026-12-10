@@ -67,7 +67,10 @@ func newIssueCommentCmd() *cobra.Command {
 				return err
 			}
 			defer closeQuiet(st)
-			c, err := st.AddComment(cmd.Context(), id, issuestore.CommentInput{Body: body, IsNote: isNote, AuthorType: authorType, AuthorID: authorID, AuthorName: authorName})
+			c, err := st.AddComment(cmd.Context(), id, issuestore.CommentInput{
+				Body: body, IsNote: isNote, AuthorType: authorType,
+				AuthorID: authorID, AuthorName: authorName,
+			})
 			if err != nil {
 				return issueStoreErr(id, err)
 			}

@@ -341,6 +341,23 @@ describe('ProjectPicker', () => {
     expect(inputByLabel('Filter projects')?.value).toBe('C:/Arbeit/');
   });
 
+  test('the footer hint bar draws key icons instead of raw key names', async () => {
+    const mounted = mountPicker();
+    activeUnmount = mounted.unmount;
+    await flush();
+
+    const dialog = dialogEl();
+    const icons = Array.from(
+      dialog?.querySelectorAll(
+        '.i-mdi-arrow-up, .i-mdi-arrow-down, .i-mdi-arrow-left, .i-mdi-arrow-right, .i-mdi-keyboard-return',
+      ) ?? [],
+    );
+    expect(icons.length).toBeGreaterThanOrEqual(5);
+    expect(icons.every((icon) => icon.getAttribute('aria-hidden') === 'true')).toBe(true);
+    expect(dialog?.textContent).not.toContain('ArrowUp');
+    expect(dialog?.textContent).not.toContain('→');
+  });
+
   test('the Recent sidebar item switches to open tabs and recent projects', async () => {
     const mounted = mountPicker({
       state: {

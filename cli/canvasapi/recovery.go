@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"context"
+	"log"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
@@ -46,7 +47,7 @@ func ReconcileRuntimeOnStartup() (StartupRecoverySummary, error) {
 	failedIDs := map[string]bool{}
 	for i := range running {
 		job := running[i]
-		if _, err := canvasstore.UpdateQueueJob(ctx, job.ID, canvasstore.QueueJobUpdate{
+		if _, err = canvasstore.UpdateQueueJob(ctx, job.ID, canvasstore.QueueJobUpdate{
 			Status:    canvasstore.QueueStatusFailed,
 			ErrorText: interruptedRestartReason,
 		}); err != nil {
@@ -76,7 +77,9 @@ func ReconcileRuntimeOnStartup() (StartupRecoverySummary, error) {
 
 	// Sweep every session that still holds queued rows so nothing auto-fires
 	// into a freshly opened window (spec R1.5).
-	_, _ = PauseQueuedSessionsOnStartup()
+	if _, serr := PauseQueuedSessionsOnStartup(); serr != nil {
+		log.Printf("canvasapi: pause queued sessions on startup: %v", serr)
+	}
 	return out, nil
 }
 

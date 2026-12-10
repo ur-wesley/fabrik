@@ -54,9 +54,20 @@ func initSessionRepo(t *testing.T, title string) string {
 	return repo
 }
 
-// normPath makes repo paths comparable across git's separator and drive casing.
+// normPath canonicalizes a repo path so the value a handler resolves compares
+// equal to the temp dir the test created: EvalSymlinks resolves /var to
+// /private/var on macOS and 8.3 short names (RUNNER~1) to their long form on
+// Windows, then separators and drive casing are normalized.
 func normPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	}
 	return strings.ToLower(filepath.ToSlash(filepath.Clean(p)))
+}
+
+// samePath reports whether want and got name the same location on this OS.
+func samePath(want, got string) bool {
+	return normPath(want) == normPath(got)
 }
 
 // callSessionTool calls one tool on cs and returns its JSON result body.
@@ -208,7 +219,7 @@ func TestTwoServersResolveTheirOwnRepo(t *testing.T) {
 	} {
 		var proj currentProjectOut
 		require.NoError(t, json.Unmarshal([]byte(callSessionTool(t, tc.cs, "mem_current_project", nil)), &proj))
-		assert.Equal(t, normPath(tc.repo), normPath(proj.Project), tc.name)
+		assert.True(t, samePath(tc.repo, proj.Project), "%s: got %q, want %q", tc.name, proj.Project, tc.repo)
 
 		body := callSessionTool(t, tc.cs, "issue_ready", nil)
 		assert.Contains(t, body, tc.title, tc.name)
@@ -216,7 +227,7 @@ func TestTwoServersResolveTheirOwnRepo(t *testing.T) {
 
 		var status export.RepoSyncStatus
 		require.NoError(t, json.Unmarshal([]byte(callSessionTool(t, tc.cs, "sync_status", nil)), &status))
-		assert.Equal(t, normPath(tc.repo), normPath(status.RepoRoot), tc.name)
+		assert.True(t, samePath(tc.repo, status.RepoRoot), "%s: got %q, want %q", tc.name, status.RepoRoot, tc.repo)
 	}
 }
 
@@ -262,7 +273,7 @@ func TestConcurrentSessionsResolveTheirOwnRepo(t *testing.T) {
 					errCh <- fmt.Errorf("round %d: unmarshal: %w", i, err)
 					return
 				}
-				if normPath(proj.Project) != normPath(repo) {
+				if !samePath(repo, proj.Project) {
 					errCh <- fmt.Errorf("round %d: got project %q, want %q", i, proj.Project, repo)
 				}
 			}(i, pair.srv, pair.repo)
@@ -377,13 +388,18 @@ func TestWrapToolInjectsEnvSessionConfig(t *testing.T) {
 	clearSessionEnv(t)
 	t.Setenv("FABRIK_DATA_DIR", t.TempDir())
 
+	// wrapTool snapshots the env-derived config at registration time, and that
+	// config pins the process working directory as the session cwd. Owning the
+	// cwd with a temp repo keeps the assertion independent of the checkout the
+	// test runs in: store.RepoRoot only resolves a project for a git top level
+	// that holds .fabrik/issues.db, which a CI checkout does not have.
+	repo := initSessionRepo(t, "wrapped env ready issue")
+	t.Chdir(repo)
+
 	h := wrapTool("mem_current_project", handleMemCurrentProject)
 	res, out, err := h(context.Background(), nil, struct{}{})
 	require.NoError(t, err)
 	assert.False(t, res != nil && res.IsError)
-	// The env-derived config pins the working directory at registration time.
-	wd, werr := os.Getwd()
-	require.NoError(t, werr)
 	assert.Equal(t, "cwd", out.Source)
-	assert.True(t, strings.HasPrefix(normPath(wd), normPath(out.Project)), out.Project)
+	assert.True(t, samePath(repo, out.Project), "got project %q, want %q", out.Project, repo)
 }

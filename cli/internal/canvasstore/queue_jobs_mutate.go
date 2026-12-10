@@ -8,44 +8,44 @@ import (
 	"strings"
 )
 
-type resolvedQueueUpdate struct {
-	subagentModels   map[string]string
-	failPolicy       string
-	isolation        string
-	provider         string
-	model            string
-	status           string
-	diffText         string
-	depPrimary       string
-	agent            string
-	title            string
-	logText          string
-	lane             string
-	kind             string
-	errText          string
-	worktreePath     string
-	blockedBy        string
-	finished         sql.NullString
-	allowedSubagents []string
-	started          sql.NullString
-	depIDs           []string
-	wave             int
-	tokensIn         int
-	tokensOut        int
-	pos              int
-	agentProfileID   string
-	squadID          string
-	triggerKind      string
-	triggerRefID     string
-	workflowStep     string
-	sessionID        string
+type resolvedQueueUpdate struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
+	subagentModels    map[string]string
+	failPolicy        string
+	isolation         string
+	provider          string
+	model             string
+	status            string
+	diffText          string
+	depPrimary        string
+	agent             string
+	title             string
+	logText           string
+	lane              string
+	kind              string
+	errText           string
+	worktreePath      string
+	blockedBy         string
+	finished          sql.NullString
+	allowedSubagents  []string
+	started           sql.NullString
+	depIDs            []string
+	wave              int
+	tokensIn          int
+	tokensOut         int
+	pos               int
+	agentProfileID    string
+	squadID           string
+	triggerKind       string
+	triggerRefID      string
+	workflowStep      string
+	sessionID         string
 	providerSessionID string
-	failureCode      string
-	attempt          int
-	maxAttempts      int
-	cacheRead        int
-	cacheWrite       int
-	costUSD          float64
+	failureCode       string
+	attempt           int
+	maxAttempts       int
+	cacheRead         int
+	cacheWrite        int
+	costUSD           float64
 }
 
 func validateQueueUpdateAllowed(cur QueueJob, in QueueJobUpdate) (string, bool, error) {
@@ -354,6 +354,7 @@ func UpdateQueueJob(ctx context.Context, id string, in QueueJobUpdate) (QueueJob
 		return QueueJob{}, err
 	}
 	// Best-effort outbox record inside the same transaction (never fails the update).
+	//nolint:errcheck // the caller already wrote; the change log is best-effort.
 	_ = mustAppendChangeTx(ctx, tx, updated.BoardID, "queue_job", id, "update")
 	if err := tx.Commit(); err != nil {
 		return QueueJob{}, err
@@ -404,6 +405,7 @@ func ClaimQueueJobForRun(ctx context.Context, id, worktreePath string) (QueueJob
 	if err != nil {
 		return QueueJob{}, false, err
 	}
+	//nolint:errcheck // the caller already wrote; the change log is best-effort.
 	_ = mustAppendChangeTx(ctx, tx, job.BoardID, "queue_job", id, "start")
 	if err := tx.Commit(); err != nil {
 		return QueueJob{}, false, err
@@ -502,6 +504,7 @@ func CancelQueueJobIfActive(ctx context.Context, id, reason string) (QueueJob, b
 		return QueueJob{}, false, err
 	}
 	if n == 1 {
+		//nolint:errcheck // the caller already wrote; the change log is best-effort.
 		_ = mustAppendChangeTx(ctx, tx, job.BoardID, "queue_job", id, "cancel")
 	}
 	if err := tx.Commit(); err != nil {

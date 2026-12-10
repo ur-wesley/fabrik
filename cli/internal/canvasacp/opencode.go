@@ -317,72 +317,97 @@ func (a *OpenCodeAdapter) openCodeEmitter(
 }
 
 func mergeSessionHandleOverrides(stored, override SessionHandle) SessionHandle {
-	if s := strings.TrimSpace(override.ThinkingLevel); s != "" {
-		stored.ThinkingLevel = override.ThinkingLevel
-	}
-	if s := strings.TrimSpace(override.Agent); s != "" {
-		stored.Agent = override.Agent
-	}
-	if s := strings.TrimSpace(override.ParentProvider); s != "" {
-		stored.ParentProvider = override.ParentProvider
-	}
-	if s := strings.TrimSpace(override.ParentAgent); s != "" {
-		stored.ParentAgent = override.ParentAgent
-	}
-	if s := strings.TrimSpace(override.HostToken); s != "" {
-		stored.HostToken = override.HostToken
-	}
-	if s := strings.TrimSpace(override.HostSessionID); s != "" {
-		stored.HostSessionID = override.HostSessionID
-	}
-	if s := strings.TrimSpace(override.HostTurnID); s != "" {
-		stored.HostTurnID = override.HostTurnID
-	}
-	if s := strings.TrimSpace(override.HostBoardID); s != "" {
-		stored.HostBoardID = override.HostBoardID
-	}
+	mergeHandleScalars(&stored, override)
+	mergeHandleFastModel(&stored, override)
+	mergeHandleSubagentModels(&stored, override)
+	mergeHandleCollections(&stored, override)
+	return stored
+}
+
+// mergeHandleScalars copies the scalar overrides the caller actually set.
+func mergeHandleScalars(stored *SessionHandle, override SessionHandle) {
+	mergeScalar(&stored.ThinkingLevel, override.ThinkingLevel)
+	mergeScalar(&stored.Agent, override.Agent)
+	mergeScalar(&stored.ParentProvider, override.ParentProvider)
+	mergeScalar(&stored.ParentAgent, override.ParentAgent)
+	mergeScalar(&stored.HostToken, override.HostToken)
+	mergeScalar(&stored.HostSessionID, override.HostSessionID)
+	mergeScalar(&stored.HostTurnID, override.HostTurnID)
+	mergeScalar(&stored.HostBoardID, override.HostBoardID)
+	mergeScalar(&stored.AccessMode, override.AccessMode)
+	mergeScalar(&stored.RepoPath, override.RepoPath)
+	mergeScalar(&stored.ProviderSessionID, override.ProviderSessionID)
+	mergeScalar(&stored.ScopeContext, override.ScopeContext)
 	if override.SubagentDepth > 0 {
 		stored.SubagentDepth = override.SubagentDepth
 	}
-	if s := strings.TrimSpace(override.AccessMode); s != "" {
-		stored.AccessMode = override.AccessMode
+	if override.MaxRetries > 0 {
+		stored.MaxRetries = override.MaxRetries
 	}
-	if s := strings.TrimSpace(override.RepoPath); s != "" {
-		stored.RepoPath = override.RepoPath
+	// Headless is sticky: a Build Queue session never becomes interactive.
+	if override.Headless {
+		stored.Headless = true
 	}
-	if s := strings.TrimSpace(override.ProviderSessionID); s != "" {
-		stored.ProviderSessionID = override.ProviderSessionID
+}
+
+// mergeScalar overwrites dst when src carries a non-blank value.
+func mergeScalar(dst *string, src string) {
+	if strings.TrimSpace(src) != "" {
+		*dst = src
 	}
-	if override.HasAllowedSubagents || override.AllowedSubagents != nil {
-		stored.AllowedSubagents = append([]string(nil), override.AllowedSubagents...)
-		stored.HasAllowedSubagents = true
-	}
+}
+
+// mergeHandleFastModel applies the fast-model override and its explicit flag.
+func mergeHandleFastModel(stored *SessionHandle, override SessionHandle) {
 	if override.HasFastModel {
 		// Explicit flag wins: an empty override clears the stored fast model.
 		stored.FastModel = strings.TrimSpace(override.FastModel)
-	} else if s := strings.TrimSpace(override.FastModel); s != "" {
-		stored.FastModel = s
+		return
 	}
+	mergeScalar(&stored.FastModel, override.FastModel)
+}
+
+// mergeHandleSubagentModels replaces or extends the per-subagent model map.
+func mergeHandleSubagentModels(stored *SessionHandle, override SessionHandle) {
 	if override.HasSubagentModels {
 		// Replace wholesale so keys deleted by the override do not linger.
-		if len(override.SubagentModels) == 0 {
-			stored.SubagentModels = nil
-		} else {
-			stored.SubagentModels = make(map[string]string, len(override.SubagentModels))
-			for k, v := range override.SubagentModels {
-				stored.SubagentModels[k] = v
-			}
-		}
-	} else if len(override.SubagentModels) > 0 {
-		if stored.SubagentModels == nil {
-			stored.SubagentModels = make(map[string]string, len(override.SubagentModels))
-		}
-		for k, v := range override.SubagentModels {
-			stored.SubagentModels[k] = v
-		}
+		stored.SubagentModels = copyStringMap(override.SubagentModels)
+		return
 	}
-	if override.MaxRetries > 0 {
-		stored.MaxRetries = override.MaxRetries
+	if len(override.SubagentModels) == 0 {
+		return
+	}
+	stored.SubagentModels = mergeStringMapInto(stored.SubagentModels, override.SubagentModels)
+}
+
+// copyStringMap returns an independent copy of m, or nil when m is empty.
+func copyStringMap(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(m))
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+// mergeStringMapInto copies src into dst, allocating dst when nil.
+func mergeStringMapInto(dst, src map[string]string) map[string]string {
+	if dst == nil {
+		dst = make(map[string]string, len(src))
+	}
+	for k, v := range src {
+		dst[k] = v
+	}
+	return dst
+}
+
+// mergeHandleCollections applies the slice and map overrides.
+func mergeHandleCollections(stored *SessionHandle, override SessionHandle) {
+	if override.HasAllowedSubagents || override.AllowedSubagents != nil {
+		stored.AllowedSubagents = append([]string(nil), override.AllowedSubagents...)
+		stored.HasAllowedSubagents = true
 	}
 	if override.EnabledSkills != nil {
 		stored.EnabledSkills = append([]string(nil), override.EnabledSkills...)
@@ -391,24 +416,23 @@ func mergeSessionHandleOverrides(stored, override SessionHandle) SessionHandle {
 		stored.DisabledSkills = append([]string(nil), override.DisabledSkills...)
 	}
 	if len(override.SkillBodies) > 0 {
-		stored.SkillBodies = make(map[string]string, len(override.SkillBodies))
-		for k, v := range override.SkillBodies {
-			stored.SkillBodies[k] = v
-		}
+		stored.SkillBodies = copyStringMap(override.SkillBodies)
 	}
 	if override.MCPOverrides != nil {
-		stored.MCPOverrides = make(map[string]bool, len(override.MCPOverrides))
-		for k, v := range override.MCPOverrides {
-			stored.MCPOverrides[k] = v
-		}
+		stored.MCPOverrides = copyBoolMap(override.MCPOverrides)
 	}
 	if override.MCPServers != nil {
 		stored.MCPServers = append([]RuntimeMCPServer(nil), override.MCPServers...)
 	}
-	if strings.TrimSpace(override.ScopeContext) != "" {
-		stored.ScopeContext = override.ScopeContext
+}
+
+// copyBoolMap returns an independent copy of m.
+func copyBoolMap(m map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = v
 	}
-	return stored
+	return out
 }
 
 func (a *OpenCodeAdapter) clearActive(id string, turn *activeTurn) {

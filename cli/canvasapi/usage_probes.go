@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -338,17 +337,51 @@ func probeCursorUsage(ctx context.Context, runner exec.Runner, bin string, u *Pr
 	probeCursorUsageWithEnv(ctx, runner, bin, nil, nil, u, includeQuota)
 }
 
-func probeCursorUsageWithEnv(ctx context.Context, runner exec.Runner, bin string, env []string, extraArgs []string, u *ProviderUsage, includeQuota bool) {
+func probeCursorUsageWithEnv(
+	ctx context.Context,
+	runner exec.Runner,
+	bin string,
+	env, extraArgs []string,
+	u *ProviderUsage,
+	includeQuota bool,
+) {
 	if _, err := runner.LookPath(bin); err != nil {
 		u.Installed = false
 		return
 	}
 	u.Installed = true
 
-	var wg sync.WaitGroup
-	var statusRaw, aboutRaw string
-	var statusErr, aboutErr error
+	statusRaw, statusErr, aboutRaw, aboutErr := runCursorProbes(ctx, runner, bin)
+	applyCursorStatusReport(u, statusRaw, statusErr)
+	applyCursorAboutReport(u, aboutRaw, aboutErr)
 
+	effectiveEnv := env
+	if _, isOS := runner.(exec.OSRunner); isOS {
+		effectiveEnv = exec.MergeEnv(os.Environ(), env)
+	}
+	method, label, hasEnvAuth := cursorEnvAuthOverride(effectiveEnv, extraArgs)
+	if u.Authenticated && strings.TrimSpace(u.AccountLabel) == "" {
+		applyCursorEnvAuth(u, runner, method, label, hasEnvAuth)
+	}
+	if !u.Authenticated && hasEnvAuth {
+		u.Authenticated = true
+		u.AuthProviders = []string{method}
+		u.AccountLabel = label
+		u.Error = ""
+	}
+	if includeQuota {
+		probeCursorPlanUsage(ctx, u)
+	}
+}
+
+// runCursorProbes runs the status and about probes concurrently, each bounded by
+// usageProbeTimeout.
+func runCursorProbes(
+	ctx context.Context,
+	runner exec.Runner,
+	bin string,
+) (statusRaw string, statusErr error, aboutRaw string, aboutErr error) {
+	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
@@ -363,77 +396,92 @@ func probeCursorUsageWithEnv(ctx context.Context, runner exec.Runner, bin string
 		aboutRaw, aboutErr = runner.Run(c, bin, "about", "--format", "json")
 	}()
 	wg.Wait()
+	return statusRaw, statusErr, aboutRaw, aboutErr
+}
 
-	if statusErr == nil {
-		if st, err := parseCursorStatusJSON(statusRaw); err == nil {
-			u.Authenticated = st.IsAuthenticated || strings.EqualFold(st.Status, "authenticated")
-			if strings.TrimSpace(st.UserInfo.Email) != "" {
-				u.AccountLabel = strings.TrimSpace(st.UserInfo.Email)
-			}
-			u.FirstName = strings.TrimSpace(st.UserInfo.FirstName)
+// applyCursorStatusReport folds the `status --format json` probe into u.
+func applyCursorStatusReport(u *ProviderUsage, raw string, runErr error) {
+	if runErr != nil {
+		u.Error = runErr.Error()
+		return
+	}
+	st, err := parseCursorStatusJSON(raw)
+	if err != nil {
+		return
+	}
+	u.Authenticated = st.IsAuthenticated || strings.EqualFold(st.Status, "authenticated")
+	if strings.TrimSpace(st.UserInfo.Email) != "" {
+		u.AccountLabel = strings.TrimSpace(st.UserInfo.Email)
+	}
+	u.FirstName = strings.TrimSpace(st.UserInfo.FirstName)
+}
+
+// applyCursorAboutReport folds the `about --format json` probe into u. A status
+// error already recorded wins, so the first failure stays visible.
+func applyCursorAboutReport(u *ProviderUsage, raw string, runErr error) {
+	if runErr != nil {
+		if u.Error == "" {
+			u.Error = runErr.Error()
 		}
-	} else {
-		u.Error = statusErr.Error()
+		return
 	}
-	if aboutErr == nil {
-		if ab, err := parseCursorAboutJSON(aboutRaw); err == nil {
-			u.PlanTier = strings.TrimSpace(ab.SubscriptionTier)
-			u.ActiveModel = strings.TrimSpace(ab.Model)
-			if u.AccountLabel == "" && strings.TrimSpace(ab.UserEmail) != "" {
-				u.AccountLabel = strings.TrimSpace(ab.UserEmail)
-			}
-		}
-	} else if u.Error == "" {
-		u.Error = aboutErr.Error()
+	ab, err := parseCursorAboutJSON(raw)
+	if err != nil {
+		return
 	}
-	effectiveEnv := env
-	if _, isOS := runner.(exec.OSRunner); isOS {
-		effectiveEnv = exec.MergeEnv(os.Environ(), env)
+	u.PlanTier = strings.TrimSpace(ab.SubscriptionTier)
+	u.ActiveModel = strings.TrimSpace(ab.Model)
+	if u.AccountLabel == "" && strings.TrimSpace(ab.UserEmail) != "" {
+		u.AccountLabel = strings.TrimSpace(ab.UserEmail)
 	}
-	method, label, hasEnvAuth := cursorEnvAuthOverride(effectiveEnv, extraArgs)
-	if u.Authenticated && strings.TrimSpace(u.AccountLabel) == "" {
-		if hasEnvAuth {
-			u.AuthProviders = []string{method}
-			u.AccountLabel = label
-			u.Error = ""
-		} else {
-			allowToken := false
-			if _, isOS := runner.(exec.OSRunner); isOS {
-				allowToken = true
-			} else if strings.TrimSpace(os.Getenv("FABRIK_CURSOR_AUTH_FILE")) != "" || cursorTokenStatusReader != nil {
-				allowToken = true
-			}
-			if allowToken {
-				var tokStatus cursorTokenStatus
-				if cursorTokenStatusReader != nil {
-					tokStatus = cursorTokenStatusReader()
-				} else {
-					tokStatus = readCursorTokenStatus()
-				}
-				if tokStatus.HasLocalTokens && tokStatus.AccessExpired && (tokStatus.RefreshExpired || strings.TrimSpace(tokStatus.RefreshToken) == "") {
-					u.Authenticated = false
-					u.Error = "Session expired — click Start login (or run cursor-agent login) to re-authenticate, or configure CURSOR_API_KEY / GROK_BUILD_API_KEY."
-				}
-			}
-		}
-	}
-	if !u.Authenticated && hasEnvAuth {
-		u.Authenticated = true
+}
+
+// applyCursorEnvAuth labels an authenticated-but-anonymous probe. An env or flag
+// override supplies the account; otherwise an expired local token means the user
+// has to log in again.
+func applyCursorEnvAuth(u *ProviderUsage, runner exec.Runner, method, label string, hasEnvAuth bool) {
+	if hasEnvAuth {
 		u.AuthProviders = []string{method}
 		u.AccountLabel = label
 		u.Error = ""
+		return
 	}
-	if includeQuota {
-		probeCursorPlanUsage(ctx, u)
+	if !cursorTokenProbeAllowed(runner) {
+		return
 	}
+	tokStatus := readCursorTokenStatusForProbe()
+	if tokStatus.HasLocalTokens && tokStatus.AccessExpired &&
+		(tokStatus.RefreshExpired || strings.TrimSpace(tokStatus.RefreshToken) == "") {
+		u.Authenticated = false
+		u.Error = "Session expired — click Start login (or run cursor-agent login) to re-authenticate, " +
+			"or configure CURSOR_API_KEY / GROK_BUILD_API_KEY."
+	}
+}
+
+// cursorTokenProbeAllowed reports whether the local token file may be read: the
+// real OS runner, an explicit auth-file override, or a test seam.
+func cursorTokenProbeAllowed(runner exec.Runner) bool {
+	if _, isOS := runner.(exec.OSRunner); isOS {
+		return true
+	}
+	return strings.TrimSpace(os.Getenv("FABRIK_CURSOR_AUTH_FILE")) != "" || cursorTokenStatusReader != nil
+}
+
+// readCursorTokenStatusForProbe reads the local token status through the test
+// seam when one is installed.
+func readCursorTokenStatusForProbe() cursorTokenStatus {
+	if cursorTokenStatusReader != nil {
+		return cursorTokenStatusReader()
+	}
+	return readCursorTokenStatus()
 }
 
 // antigravityProbeResult carries the outcome of one Antigravity probe so the
 // quota prober can reuse the `agy usage --json` output instead of spawning the
 // CLI a second time.
 type antigravityProbeResult struct {
-	windows []QuotaWindow
 	cliErr  error
+	windows []QuotaWindow
 	ranCLI  bool
 }
 
@@ -533,22 +581,6 @@ func probeAntigravityUsageWithQuota(
 	return res
 }
 
-func hasAntigravityLocalState() bool {
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return false
-	}
-	for _, p := range []string{
-		filepath.Join(home, ".gemini", "antigravity", "user_settings.pb"),
-		filepath.Join(home, ".gemini", "antigravity-cli", "installation_id"),
-	} {
-		if info, err := os.Stat(p); err == nil && !info.IsDir() && info.Size() > 0 {
-			return true
-		}
-	}
-	return false
-}
-
 type claudeAuthStatusPayload struct {
 	AuthMethod       string `json:"authMethod"`
 	APIProvider      string `json:"apiProvider"`
@@ -570,7 +602,7 @@ func probeClaudeUsage(ctx context.Context, runner exec.Runner, bin string, u *Pr
 	if applyClaudeAuthStatus(u, raw, err) {
 		return
 	}
-	if applyClaudeOAuthFallback(u, runner) {
+	if applyClaudeOAuthFallback(ctx, u, runner) {
 		return
 	}
 	if err != nil && !u.Authenticated {
@@ -605,11 +637,11 @@ func applyClaudeAuthStatus(u *ProviderUsage, raw string, runErr error) bool {
 }
 
 // applyClaudeOAuthFallback folds OAuth token-file auth into u when the CLI probe failed.
-func applyClaudeOAuthFallback(u *ProviderUsage, runner exec.Runner) bool {
+func applyClaudeOAuthFallback(ctx context.Context, u *ProviderUsage, runner exec.Runner) bool {
 	if _, ok := runner.(exec.OSRunner); !ok {
 		return false
 	}
-	info := readClaudeOAuthInfoForSources(nil, true, false)
+	info := readClaudeOAuthInfoForSources(ctx, nil, true, false)
 	if info.AccessToken == "" {
 		return false
 	}

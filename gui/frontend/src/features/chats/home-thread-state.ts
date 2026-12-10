@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js';
+import { createMemo, createSignal } from 'solid-js';
 import { pickProjectBoardForNewThread } from './chats-loader';
 import type { ChatThreadItem } from './chats-types';
 
@@ -36,13 +36,20 @@ export function createHomeThreadState(deps: HomeThreadStateDeps): HomeThreadStat
 
   const isHomeBoard = (id: string | null): boolean => id !== null && homeBoardIds().includes(id);
 
-  const isHomeSelected = (): boolean =>
-    deps.selectedThread()?.isHome === true ||
-    (deps.selectedSessionId() === null && isHomeBoard(deps.selectedBoardId()));
+  // Memoized on purpose: a thread reload replaces the selected thread object with an equal copy,
+  // and a plain function would then notify every downstream effect of a change that is not one —
+  // the pane's board and repo props feed an effect that clears the composer.
+  const isHomeSelected = createMemo(
+    (): boolean =>
+      deps.selectedThread()?.isHome === true ||
+      (deps.selectedSessionId() === null && isHomeBoard(deps.selectedBoardId())),
+  );
 
-  const centerBoardId = (): string | null =>
-    deps.selectedThread()?.boardId ??
-    (isHomeBoard(deps.selectedBoardId()) ? deps.selectedBoardId() : deps.effectiveBoardId());
+  const centerBoardId = createMemo(
+    (): string | null =>
+      deps.selectedThread()?.boardId ??
+      (isHomeBoard(deps.selectedBoardId()) ? deps.selectedBoardId() : deps.effectiveBoardId()),
+  );
 
   const newThreadBoardId = (): string | null =>
     pickProjectBoardForNewThread(

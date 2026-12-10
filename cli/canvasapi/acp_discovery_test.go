@@ -79,6 +79,105 @@ func TestACPInstancesBackwardsCompatible(t *testing.T) {
 	assert.Contains(t, loaded.ACP.Providers, "opencode", "Instances never displace Providers")
 }
 
+// TestProviderForResolvesAgentInstances: providerFor accepts agent instance ids
+// (bare, "acp:"/"exec:" prefixed) and builds the driver-matching adapter.
+func TestProviderForResolvesAgentInstances(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	t.Setenv("FABRIK_CANVAS_FAKE", "0")
+	canvasstore.ResetSharedPoolForTest()
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	stubAgentLookPath(t, "vibe")
+
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.ACP.Instances = map[string]canvasstore.ProviderInstanceConfig{
+		"vibe": {
+			ID: "vibe", Driver: "exec", Output: "jsonl", PromptMode: "file",
+			Command: []string{"vibe", "--output", "streaming", "{prompt}"}, Enabled: true,
+		},
+		"myapp": {
+			ID: "myapp", Driver: "acp", Command: []string{"myapp", "--acp"}, Enabled: true,
+		},
+		"off": {
+			ID: "off", Driver: "acp", Command: []string{"off"}, Enabled: false,
+		},
+	}
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	prov, err := providerFor(t.Context(), "vibe", "")
+	require.NoError(t, err)
+	_, ok := prov.(*canvasacp.ExecAdapter)
+	require.True(t, ok, "exec instance resolves to *ExecAdapter, got %T", prov)
+
+	prov, err = providerFor(t.Context(), "ACP:myapp", "")
+	require.NoError(t, err)
+	_, ok = prov.(*canvasacp.StdioACPAdapter)
+	require.True(t, ok, "acp instance resolves to *StdioACPAdapter, got %T", prov)
+
+	_, err = providerFor(t.Context(), "off", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "disabled")
+
+	_, err = providerFor(t.Context(), "vibee", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "vibe", "unknown provider suggests the closest instance")
+}
+
+// TestProviderForFakeAgentInstance: FABRIK_CANVAS_FAKE=1 keeps working for
+// instance ids, reporting the instance id as the provider name.
+func TestProviderForFakeAgentInstance(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	t.Setenv("FABRIK_CANVAS_FAKE", "1")
+	canvasstore.ResetSharedPoolForTest()
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.ACP.Instances = map[string]canvasstore.ProviderInstanceConfig{
+		"myapp": {
+			ID: "myapp", Driver: "exec", Command: []string{"myapp"},
+			Models: []string{"m1"}, Enabled: true,
+		},
+	}
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	prov, err := providerFor(t.Context(), "myapp", "m2")
+	require.NoError(t, err)
+	assert.Equal(t, canvasacp.Provider("myapp"), prov.Name())
+	models, err := prov.ListModels(t.Context())
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+	assert.Equal(t, "m1", models[0].ID)
+	assert.Equal(t, "m2", models[1].ID)
+}
+
+// TestListModelsAcceptsAgentInstances: the models API resolves instance ids
+// instead of rejecting them as unknown fixed providers.
+func TestListModelsAcceptsAgentInstances(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	t.Setenv("FABRIK_CANVAS_FAKE", "0")
+	canvasstore.ResetSharedPoolForTest()
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.ACP.Instances = map[string]canvasstore.ProviderInstanceConfig{
+		"myapp": {
+			ID: "myapp", Driver: "exec", Command: []string{"myapp"},
+			Models: []string{"m1", "m2"}, Enabled: true,
+		},
+	}
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	models, err := ListModels(t.Context(), "myapp")
+	require.NoError(t, err)
+	require.Len(t, models, 2)
+	assert.Equal(t, "m1", models[0].ID)
+}
+
 // TestACPAdapterOptionsResolvesNonPathCandidate: adapter options must resolve a
 // fallback-installed binary (e.g. %LOCALAPPDATA%\agy\bin\agy.exe) even when it
 // is missing from PATH, so listing and chat spawn the real binary.

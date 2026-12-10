@@ -25,10 +25,12 @@ func ListFailedJobsForAlerts(ctx context.Context, repoPath, since string) ([]Que
 	var query string
 	var args []any
 	if repoPath != "" {
-		query = `SELECT ` + queueJobSelectCols + ` FROM canvas_queue_jobs WHERE status = 'failed' AND repo_path = ? ORDER BY created_at DESC LIMIT 100`
+		query = `SELECT ` + queueJobSelectCols +
+			` FROM canvas_queue_jobs WHERE status = 'failed' AND repo_path = ? ORDER BY created_at DESC LIMIT 100`
 		args = []any{repoPath}
 	} else {
-		query = `SELECT ` + queueJobSelectCols + ` FROM canvas_queue_jobs WHERE status = 'failed' ORDER BY created_at DESC LIMIT 100`
+		query = `SELECT ` + queueJobSelectCols +
+			` FROM canvas_queue_jobs WHERE status = 'failed' ORDER BY created_at DESC LIMIT 100`
 	}
 	rws, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -65,11 +67,13 @@ func ListRecentEscalations(ctx context.Context, repoPath, since string) ([]Squad
 	var query string
 	var args []any
 	if repoPath != "" {
-		query = `SELECT id, squad_id, issue_id, repo_path, run_id, verdict, reason, from_member_id, to_member_id, round, created_at
+		query = `SELECT id, squad_id, issue_id, repo_path, run_id, verdict, reason,
+			from_member_id, to_member_id, round, created_at
 			FROM canvas_squad_activity WHERE verdict = 'escalated' AND repo_path = ? ORDER BY created_at DESC LIMIT 100`
 		args = []any{repoPath}
 	} else {
-		query = `SELECT id, squad_id, issue_id, repo_path, run_id, verdict, reason, from_member_id, to_member_id, round, created_at
+		query = `SELECT id, squad_id, issue_id, repo_path, run_id, verdict, reason,
+			from_member_id, to_member_id, round, created_at
 			FROM canvas_squad_activity WHERE verdict = 'escalated' ORDER BY created_at DESC LIMIT 100`
 	}
 	rws, err := db.QueryContext(ctx, query, args...)
@@ -83,7 +87,8 @@ func ListRecentEscalations(ctx context.Context, repoPath, since string) ([]Squad
 	var out []SquadActivity
 	for rws.Next() {
 		var a SquadActivity
-		if serr := rws.Scan(&a.ID, &a.SquadID, &a.IssueID, &a.RepoPath, &a.RunID, &a.Verdict, &a.Reason, &a.FromMemberID, &a.ToMemberID, &a.Round, &a.CreatedAt); serr != nil {
+		if serr := rws.Scan(&a.ID, &a.SquadID, &a.IssueID, &a.RepoPath, &a.RunID, &a.Verdict, &a.Reason,
+			&a.FromMemberID, &a.ToMemberID, &a.Round, &a.CreatedAt); serr != nil {
 			return nil, serr
 		}
 		if since != "" && strings.TrimSpace(a.CreatedAt) < since {

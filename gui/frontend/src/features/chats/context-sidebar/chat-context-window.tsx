@@ -1,6 +1,6 @@
 import { Show, createMemo, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { FastTip, TruncateTip } from '../../../components/ui/action-tooltip';
+import { TruncateTip } from '../../../components/ui/action-tooltip';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { IconButton } from '../../../components/ui/icon-button';
@@ -108,7 +108,7 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
 
   return (
     <section aria-label="Session context window" class="flex flex-col gap-1.5">
-      <SectionLabel as="h4">Session &amp; Context</SectionLabel>
+      <SectionLabel as="h3">Session &amp; Context</SectionLabel>
       <div class="rounded-card border border-card-line bg-card px-2.5 py-2">
         <Show
           when={local.session}
@@ -156,17 +156,12 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
                   <Badge variant="neutral">{sess().access_mode}</Badge>
                 </Show>
                 <Show when={sess().provider_session_id !== ''}>
-                  <FastTip label={`Copy session ID: ${sess().provider_session_id}`}>
-                    <IconButton
-                      label={`Copy session ID ${sess().provider_session_id}`}
-                      aria-label="Copy provider session ID"
-                      onClick={() => copyProviderSessionId(sess().provider_session_id)}
-                      class="inline-flex h-5 cursor-pointer items-center gap-1 rounded-pill bg-panel px-1.5 text-code text-muted hover:text-fg"
-                    >
-                      <span class="i-mdi-content-copy size-3" aria-hidden="true" />
-                      <span>ID</span>
-                    </IconButton>
-                  </FastTip>
+                  <IconButton
+                    icon="i-mdi-content-copy"
+                    label={`Copy session ID: ${sess().provider_session_id}`}
+                    size="sm"
+                    onClick={() => copyProviderSessionId(sess().provider_session_id)}
+                  />
                 </Show>
               </div>
 
@@ -270,7 +265,7 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
                     size="sm"
                     disabled={local.compacting === true}
                     onClick={() => local.onCompact?.()}
-                    class="h-7 w-full"
+                    class="w-full"
                   >
                     <span class="i-mdi-compress size-4" aria-hidden="true" />
                     <span>{local.compacting === true ? 'Compacting…' : 'Compact context'}</span>

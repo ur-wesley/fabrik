@@ -15,7 +15,7 @@ const quotaSnapshotThrottle = 5 * time.Minute
 const quotaSnapshotTimeLayout = "2006-01-02T15:04:05.000Z07:00"
 
 // QuotaSnapshot is one persisted observation of a quota window.
-type QuotaSnapshot struct {
+type QuotaSnapshot struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	ID            int64  `json:"id"`
 	ProviderID    string `json:"provider_id"`
 	WindowLabel   string `json:"window_label"`
@@ -74,7 +74,8 @@ func RecordQuotaSnapshots(ctx context.Context, snaps []QuotaSnapshot) error {
 	return commitWriteTx(tx, cleanup)
 }
 
-func shouldSkipQuotaSnapshot(ctx context.Context, tx *sql.Tx, providerID, windowLabel string, percentLeft int, resetsAt string, now time.Time) (bool, error) {
+func shouldSkipQuotaSnapshot(ctx context.Context, tx *sql.Tx, providerID, windowLabel string,
+	percentLeft int, resetsAt string, now time.Time) (bool, error) {
 	var (
 		lastPercent  int
 		lastResets   sql.NullString
@@ -94,7 +95,8 @@ func shouldSkipQuotaSnapshot(ctx context.Context, tx *sql.Tx, providerID, window
 	}
 	capturedAt, err := time.Parse(quotaSnapshotTimeLayout, lastCaptured)
 	if err != nil {
-		return false, nil
+		// An unreadable timestamp cannot prove a recent capture, so nothing is throttled.
+		return false, nil //nolint:nilerr // no usable throttle window is not a failure.
 	}
 	if now.Sub(capturedAt) >= quotaSnapshotThrottle {
 		return false, nil
@@ -132,7 +134,8 @@ func ListQuotaSnapshots(ctx context.Context, providerID string, since time.Time)
 	out := []QuotaSnapshot{}
 	for rows.Next() {
 		var s QuotaSnapshot
-		if err := rows.Scan(&s.ID, &s.ProviderID, &s.WindowLabel, &s.PercentLeft, &s.ResetsAt, &s.WindowSeconds, &s.CapturedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.ProviderID, &s.WindowLabel, &s.PercentLeft, &s.ResetsAt,
+			&s.WindowSeconds, &s.CapturedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -200,7 +203,8 @@ func LatestQuotaSnapshots(ctx context.Context, providerID string) ([]QuotaSnapsh
 	out := []QuotaSnapshot{}
 	for rows.Next() {
 		var s QuotaSnapshot
-		if err := rows.Scan(&s.ID, &s.ProviderID, &s.WindowLabel, &s.PercentLeft, &s.ResetsAt, &s.WindowSeconds, &s.CapturedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.ProviderID, &s.WindowLabel, &s.PercentLeft, &s.ResetsAt,
+			&s.WindowSeconds, &s.CapturedAt); err != nil {
 			return nil, err
 		}
 		if seen[s.WindowLabel] {

@@ -264,7 +264,8 @@ export function createACPModelSelection(options?: {
         return;
       }
       if (listed === null) {
-        setModelsByProvider((prev) => ({ ...prev, [target]: [] }));
+        // Keep whatever this provider showed before. A transient read failure must not blank the
+        // picker; an empty list re-fetches on the next provider switch or config change.
         return;
       }
       const mapped = toModelPickerOptions(listed);

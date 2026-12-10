@@ -19,6 +19,11 @@ func CreateNotification(in CanvasNotificationInput) (CanvasNotification, error) 
 	return canvasstore.CreateNotification(background(), in)
 }
 
+// CountUnreadNotifications returns the number of unread persisted notifications.
+func CountUnreadNotifications() (int, error) {
+	return canvasstore.CountUnreadNotifications(background())
+}
+
 // MarkNotificationRead marks one notification as read.
 func MarkNotificationRead(id string) error {
 	return canvasstore.MarkNotificationRead(background(), id)

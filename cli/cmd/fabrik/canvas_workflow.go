@@ -248,7 +248,10 @@ func selectCanvasACPProvider(prov canvasacp.Provider) canvasacp.ACPProvider {
 		return canvasacp.NewAntigravityAdapter(nil)
 	case canvasacp.ProviderClaude:
 		return canvasacp.NewClaudeAdapter(nil)
-	case canvasacp.ProviderOpenCode:
+	case canvasacp.ProviderOpenCode, canvasacp.ProviderACP:
+		// The generic ACP provider has no dedicated adapter here: both it and an
+		// unknown provider keep the OpenCode adapter this switch always fell back
+		// to via default.
 		return canvasacp.NewOpenCodeAdapter(nil)
 	default:
 		return canvasacp.NewOpenCodeAdapter(nil)

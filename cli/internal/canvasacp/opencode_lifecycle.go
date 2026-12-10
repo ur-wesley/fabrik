@@ -248,7 +248,9 @@ func (a *OpenCodeAdapter) ReplyPermission(
 	if err != nil {
 		return err
 	}
-	if err := srv.replyPermission(ctx, psid, strings.TrimSpace(requestID), strings.TrimSpace(decision), message); err != nil {
+	if err := srv.replyPermission(
+		ctx, psid, strings.TrimSpace(requestID), strings.TrimSpace(decision), message,
+	); err != nil {
 		return err
 	}
 	a.resetIdleTurn(handle)

@@ -18,9 +18,10 @@ func TestDrainChatEventsStampsTSAndOmitsSessionFromActivity(t *testing.T) {
 	close(ch)
 
 	var emitted []PatchEvent
-	events, activity, _, err := drainChatEvents(context.Background(), "sid-session", ch, startEv, func(ev PatchEvent, _ int) {
-		emitted = append(emitted, ev)
-	})
+	events, activity, _, err := drainChatEvents(context.Background(), "sid-session", ch, startEv,
+		func(ev PatchEvent, _ int) {
+			emitted = append(emitted, ev)
+		})
 	require.NoError(t, err)
 
 	// Session markers are emitted live with a stamped time.
@@ -91,7 +92,8 @@ func TestApplySilentTurnErrorFlagsToolOnlyTurn(t *testing.T) {
 	require.Len(t, activity, len(toolOnly)+1, "the synthetic error joins the persisted activity feed")
 	require.Len(t, recorded, 1, "the synthetic error is emitted live")
 
-	replyTurn := append(append([]PatchEvent{}, toolOnly...), PatchEvent{Kind: canvasacp.EventKindText, Reply: "here you go"})
+	replyTurn := append(append([]PatchEvent{}, toolOnly...),
+		PatchEvent{Kind: canvasacp.EventKindText, Reply: "here you go"})
 	events, _, err, silentFailed = applySilentTurnError(
 		replyTurn, replyTurn, nil, context.Background(), emit,
 	)

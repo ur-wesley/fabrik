@@ -10,7 +10,9 @@ import (
 
 func TestTodosClaudeTodoWrite(t *testing.T) {
 	var m map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal([]byte(`{"todos":[{"content":"a","status":"pending","activeForm":"doing a"},{"content":"b","status":"in_progress"},{"content":"c","status":"completed"}]}`), &m))
+	raw := `{"todos":[{"content":"a","status":"pending","activeForm":"doing a"},` +
+		`{"content":"b","status":"in_progress"},{"content":"c","status":"completed"}]}`
+	require.NoError(t, json.Unmarshal([]byte(raw), &m))
 	todos, ok := extractTodosFromTool("TodoWrite", m)
 	require.True(t, ok)
 	require.Len(t, todos, 3)
@@ -30,7 +32,8 @@ func TestTodosCancelledMapping(t *testing.T) {
 
 func TestTodosOpenCodeTodoWrite(t *testing.T) {
 	var m map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal([]byte(`{"todos":[{"content":"a","status":"pending","priority":"high","id":"1"}]}`), &m))
+	raw := `{"todos":[{"content":"a","status":"pending","priority":"high","id":"1"}]}`
+	require.NoError(t, json.Unmarshal([]byte(raw), &m))
 	todos, ok := extractTodosFromTool("todowrite", m)
 	require.True(t, ok)
 	require.Len(t, todos, 1)
@@ -59,7 +62,9 @@ func TestTodosCursorUpdateTodos(t *testing.T) {
 
 func TestTodosAntigravityUpdateSteps(t *testing.T) {
 	var m map[string]json.RawMessage
-	require.NoError(t, json.Unmarshal([]byte(`{"steps":[{"title":"step1","status":"pending"},{"title":"step2","status":"done"}]}`), &m))
+	raw := `{"steps":[{"title":"step1","status":"pending"},` +
+		`{"title":"step2","status":"done"}]}`
+	require.NoError(t, json.Unmarshal([]byte(raw), &m))
 	todos, ok := extractTodosFromTool("update_steps", m)
 	require.True(t, ok)
 	require.Len(t, todos, 2)
@@ -77,7 +82,9 @@ func TestFocusAntigravityUpdateFocus(t *testing.T) {
 
 func TestClaudeParentToolUseID(t *testing.T) {
 	var dec LineDecoder
-	line := `{"type":"assistant","parent_tool_use_id":"parent-1","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"ls"}}]}}`
+	line := `{"type":"assistant","parent_tool_use_id":"parent-1",` +
+		`"message":{"content":[{"type":"tool_use","id":"t1","name":"Bash",` +
+		`"input":{"command":"ls"}}]}}`
 	evs := dec.Push(line + "\n")
 	require.Len(t, evs, 1)
 	assert.Equal(t, EventKindToolStart, evs[0].Kind)
@@ -101,7 +108,9 @@ func TestClaudeTaskProgressFocus(t *testing.T) {
 
 func TestClaudePermissionEditCommand(t *testing.T) {
 	var dec LineDecoder
-	line := `{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"a.txt","old_string":"x","new_string":"y"}}}`
+	line := `{"type":"control_request","request_id":"r1",` +
+		`"request":{"subtype":"can_use_tool","tool_name":"Edit",` +
+		`"input":{"file_path":"a.txt","old_string":"x","new_string":"y"}}}`
 	evs, ctrl := dec.decodeClaudeLine(line, "sess")
 	require.NotNil(t, ctrl)
 	require.Len(t, evs, 1)
@@ -109,7 +118,9 @@ func TestClaudePermissionEditCommand(t *testing.T) {
 	require.NotNil(t, evs[0].Permission.Edit)
 	assert.Equal(t, "a.txt", evs[0].Permission.Edit.Path)
 
-	line2 := `{"type":"control_request","request_id":"r2","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"ls -la"}}}`
+	line2 := `{"type":"control_request","request_id":"r2",` +
+		`"request":{"subtype":"can_use_tool","tool_name":"Bash",` +
+		`"input":{"command":"ls -la"}}}`
 	evs2, _ := dec.decodeClaudeLine(line2, "sess")
 	require.Len(t, evs2, 1)
 	assert.Equal(t, "ls -la", evs2[0].Permission.Command)
@@ -117,7 +128,9 @@ func TestClaudePermissionEditCommand(t *testing.T) {
 
 func TestClaudeContentBlockStartToolUse(t *testing.T) {
 	var dec LineDecoder
-	line := `{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","id":"tu-1","name":"Bash","input":{"command":"echo hi"}}}}`
+	line := `{"type":"stream_event","event":{"type":"content_block_start",` +
+		`"content_block":{"type":"tool_use","id":"tu-1","name":"Bash",` +
+		`"input":{"command":"echo hi"}}}}`
 	evs := dec.Push(line + "\n")
 	require.Len(t, evs, 1)
 	assert.Equal(t, EventKindToolStart, evs[0].Kind)
@@ -144,8 +157,12 @@ func TestOpenCodeChildSessionParentTaskAndTextIsolation(t *testing.T) {
 
 	// Child tool called tags ParentTaskID.
 	state.toolNames["ctool-1"] = "read"
-	ctx2 := sseEventContext{state: state, emit: emit, sessionID: "parent-1", eventSession: "child-1", thinkingEnabled: true}
-	require.NoError(t, handleSSEToolCalled(json.RawMessage(`{"id":"ctool-1","input":{"path":"a.txt"}}`), ctx2))
+	ctx2 := sseEventContext{
+		state: state, emit: emit, sessionID: "parent-1", eventSession: "child-1", thinkingEnabled: true,
+	}
+	require.NoError(t, handleSSEToolCalled(
+		json.RawMessage(`{"id":"ctool-1","input":{"path":"a.txt"}}`), ctx2,
+	))
 	require.Len(t, emitted, 1)
 	assert.Equal(t, "tool-9", emitted[0].ParentTaskID)
 }

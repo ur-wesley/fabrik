@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -438,5 +440,189 @@ func TestNotifyOSWithoutRuntimeAndClickEmit(t *testing.T) {
 		ev.TerminalSessionID != "term-7" ||
 		ev.DedupeKey != "queue:job-7:done" {
 		t.Fatalf("unexpected click event: %#v", emittedData)
+	}
+}
+
+// fakeDockBadge records badge calls so Notifier badge sync is testable without a Wails runtime.
+type fakeDockBadge struct {
+	mu      sync.Mutex
+	labels  []string
+	removes int
+}
+
+func (f *fakeDockBadge) SetBadge(label string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.labels = append(f.labels, label)
+	return nil
+}
+
+func (f *fakeDockBadge) RemoveBadge() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.removes++
+	return nil
+}
+
+func (f *fakeDockBadge) state() (labels []string, removes int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.labels...), f.removes
+}
+
+// fakeDelivered counts delivered-notification clears.
+type fakeDelivered struct {
+	mu      sync.Mutex
+	cleared int
+}
+
+func (f *fakeDelivered) RemoveAllDeliveredNotifications() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cleared++
+	return nil
+}
+
+func (f *fakeDelivered) clears() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cleared
+}
+
+func TestNotifierSyncBadgeCountSetsCappedLabel(t *testing.T) {
+	dockSvc := &fakeDockBadge{}
+	delivered := &fakeDelivered{}
+	n := NewNotifier(nil)
+	n.AttachBadgeServices(dockSvc, delivered)
+
+	cases := map[int]string{1: "1", 7: "7", 42: "42", 99: "99", 100: "99+", 1234: "99+"}
+	for unread, want := range cases {
+		n.SyncBadgeCount(unread)
+		labels, removes := dockSvc.state()
+		if got := labels[len(labels)-1]; got != want {
+			t.Fatalf("SyncBadgeCount(%d) badge label = %q, want %q", unread, got, want)
+		}
+		if removes != 0 {
+			t.Fatalf("SyncBadgeCount(%d) removed the badge %d times, want 0", unread, removes)
+		}
+	}
+	if delivered.clears() != 0 {
+		t.Fatalf("positive unread must not clear delivered notifications, cleared %d times", delivered.clears())
+	}
+}
+
+func TestNotifierSyncBadgeCountZeroClearsBadgeAndDelivered(t *testing.T) {
+	dockSvc := &fakeDockBadge{}
+	delivered := &fakeDelivered{}
+	n := NewNotifier(nil)
+	n.AttachBadgeServices(dockSvc, delivered)
+
+	n.SyncBadgeCount(3)
+	n.SyncBadgeCount(0)
+
+	labels, removes := dockSvc.state()
+	if len(labels) != 1 || labels[0] != "3" {
+		t.Fatalf("unexpected badge labels: %v", labels)
+	}
+	if removes != 1 {
+		t.Fatalf("RemoveBadge calls = %d, want 1", removes)
+	}
+	if delivered.clears() != 1 {
+		t.Fatalf("delivered clears = %d, want 1", delivered.clears())
+	}
+
+	n.SyncBadgeCount(-5)
+	if _, removes = dockSvc.state(); removes != 2 {
+		t.Fatalf("negative unread must still clear the badge, RemoveBadge calls = %d", removes)
+	}
+	if delivered.clears() != 2 {
+		t.Fatalf("negative unread must still clear delivered notifications, clears = %d", delivered.clears())
+	}
+}
+
+func TestNotifierClearBadgeAndDeliveredIsUnconditional(t *testing.T) {
+	dockSvc := &fakeDockBadge{}
+	delivered := &fakeDelivered{}
+	n := NewNotifier(nil)
+	n.AttachBadgeServices(dockSvc, delivered)
+
+	// A stale OS badge/delivered banner can exist even when the local slice has no unread rows,
+	// so the clear path must not consult a count first.
+	n.ClearBadgeAndDelivered()
+	n.ClearBadgeAndDelivered()
+
+	if _, removes := dockSvc.state(); removes != 2 {
+		t.Fatalf("RemoveBadge calls = %d, want 2", removes)
+	}
+	if delivered.clears() != 2 {
+		t.Fatalf("delivered clears = %d, want 2", delivered.clears())
+	}
+}
+
+func TestNotifierBadgeNilSafeWithoutRuntime(t *testing.T) {
+	// Never attached: no dock, no delivered cleaner, no Wails runtime.
+	n := NewNotifier(nil)
+	n.SyncBadgeCount(4)
+	n.SyncBadgeCount(0)
+	n.ClearBadgeAndDelivered()
+
+	// Explicitly nil services must behave the same.
+	n.AttachBadgeServices(nil, nil)
+	n.SyncBadgeCount(4)
+	n.SyncBadgeCount(0)
+	n.ClearBadgeAndDelivered()
+
+	// nil svc with a zero-value Notifier must not panic either.
+	var zero Notifier
+	zero.ClearBadgeAndDelivered()
+}
+
+// blockingDockBadge holds SetBadge open until released, exposing lock inversions.
+type blockingDockBadge struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingDockBadge) SetBadge(string) error {
+	close(b.entered)
+	<-b.release
+	return nil
+}
+
+func (b *blockingDockBadge) RemoveBadge() error { return nil }
+
+func TestNotifierBadgeSyncDoesNotHoldNotifierLock(t *testing.T) {
+	// macOS marshals badge calls onto the main queue; holding n.mu across them would deadlock
+	// any goroutine that needs the lock (status checks, OS notification sends).
+	blocking := &blockingDockBadge{entered: make(chan struct{}), release: make(chan struct{})}
+	n := NewNotifier(nil)
+	n.AttachBadgeServices(blocking, &fakeDelivered{})
+
+	synced := make(chan struct{})
+	go func() {
+		n.SyncBadgeCount(2)
+		close(synced)
+	}()
+
+	select {
+	case <-blocking.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SyncBadgeCount never reached the dock service")
+	}
+
+	status := make(chan OSNotificationStatus, 1)
+	go func() { status <- n.Status() }()
+	select {
+	case <-status:
+	case <-time.After(2 * time.Second):
+		close(blocking.release)
+		t.Fatal("Status blocked while SyncBadgeCount was calling the dock service: notifier lock held")
+	}
+
+	close(blocking.release)
+	select {
+	case <-synced:
+	case <-time.After(2 * time.Second):
+		t.Fatal("SyncBadgeCount did not return")
 	}
 }

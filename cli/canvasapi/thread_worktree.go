@@ -3,6 +3,7 @@ package canvasapi
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,18 +24,21 @@ type ThreadWorktreeInfo struct {
 
 // ThreadWorktreeStatus describes live worktree state.
 type ThreadWorktreeStatus struct {
-	Branch      string `json:"branch"`
-	BaseBranch  string `json:"base_branch"`
-	Path        string `json:"path"`
-	AheadCount  int    `json:"ahead_count"`
-	BehindCount int    `json:"behind_count"`
-	ChangedFiles int   `json:"changed_files"`
-	Dirty       bool   `json:"dirty"`
+	Branch       string `json:"branch"`
+	BaseBranch   string `json:"base_branch"`
+	Path         string `json:"path"`
+	AheadCount   int    `json:"ahead_count"`
+	BehindCount  int    `json:"behind_count"`
+	ChangedFiles int    `json:"changed_files"`
+	Dirty        bool   `json:"dirty"`
 }
 
 // worktreeReleaseHooks run before a worktree directory is removed so Wave 4
 // GUI code can plug TerminalService tab teardown without a circular import.
+//
+//nolint:gochecknoglobals // worktree release serialization is intentionally process-wide and mutex-guarded.
 var worktreeReleaseMu sync.Mutex
+
 //nolint:gochecknoglobals // hook registry is intentionally process-wide.
 var worktreeReleaseHooks []func(worktreePath string)
 
@@ -54,10 +58,7 @@ func runWorktreeReleaseHooks(path string) {
 	hooks := append([]func(string){}, worktreeReleaseHooks...)
 	worktreeReleaseMu.Unlock()
 	for _, fn := range hooks {
-		func() {
-			defer func() { _ = recover() }()
-			fn(path)
-		}()
+		runWorktreeReleaseHook(fn, path)
 	}
 }
 
@@ -71,8 +72,7 @@ func gitRun(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-func boardRepoPath(boardID string) (string, error) {
-	ctx := background()
+func boardRepoPath(ctx context.Context, boardID string) (string, error) {
 	boardID = strings.TrimSpace(boardID)
 	if boardID == "" {
 		return "", fmt.Errorf("fabrik: board id is required")
@@ -143,15 +143,18 @@ func CreateThreadWorktree(ctx context.Context, boardID, sessionID, branchSlug st
 	if boardID == "" || sessionID == "" {
 		return nil, fmt.Errorf("fabrik: board id and session id are required")
 	}
-	repo, err := boardRepoPath(boardID)
+	repo, err := boardRepoPath(ctx, boardID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := os.Stat(filepath.Join(repo, ".git")); err != nil {
-		return nil, fmt.Errorf("fabrik: not a git repository (initialize git and make an initial commit to enable worktrees & checkpoints): %s", repo)
+	if _, err = os.Stat(filepath.Join(repo, ".git")); err != nil {
+		return nil, fmt.Errorf(
+			"fabrik: not a git repository (initialize git and make an initial commit to enable worktrees & "+
+				"checkpoints): %s", repo)
 	}
-	if out, err := gitRun(ctx, repo, "rev-parse", "--verify", "HEAD"); err != nil || strings.TrimSpace(out) == "" {
-		return nil, fmt.Errorf("fabrik: HEAD-less git repo: initialize git and make an initial commit to enable worktrees & checkpoints")
+	if out, herr := gitRun(ctx, repo, "rev-parse", "--verify", "HEAD"); herr != nil || strings.TrimSpace(out) == "" {
+		return nil, fmt.Errorf(
+			"fabrik: HEAD-less git repo: initialize git and make an initial commit to enable worktrees & checkpoints")
 	}
 	sess, err := canvasstore.GetACPSession(ctx, sessionID)
 	if err != nil {
@@ -180,12 +183,13 @@ func CreateThreadWorktree(ctx context.Context, boardID, sessionID, branchSlug st
 	if out, err := gitRun(ctx, repo, "worktree", "add", "-b", branch, wtPath); err != nil {
 		return nil, fmt.Errorf("fabrik: git worktree add failed: %s: %w", truncateFirstLine(out, 200), err)
 	}
-	updated, err := canvasstore.SetACPSessionWorktree(ctx, sessionID, wtPath, branch, baseBranch)
-	if err != nil {
-		_, _ = gitRun(ctx, repo, "worktree", "remove", "--force", wtPath)
+	if _, err := canvasstore.SetACPSessionWorktree(ctx, sessionID, wtPath, branch, baseBranch); err != nil {
+		_, kerr := gitRun(ctx, repo, "worktree", "remove", "--force", wtPath)
+		if kerr != nil {
+			log.Printf("canvasapi: roll back worktree %s after a failed session write: %v", wtPath, kerr)
+		}
 		return nil, err
 	}
-	_ = updated
 	return &ThreadWorktreeInfo{Path: wtPath, Branch: branch, BaseBranch: baseBranch}, nil
 }
 
@@ -212,30 +216,8 @@ func GetThreadWorktreeStatus(ctx context.Context, boardID, sessionID string) (*T
 		return nil, fmt.Errorf("fabrik: worktree path %s is not a git worktree", wtPath)
 	}
 	base := strings.TrimSpace(sess.BaseBranch)
-	ahead, behind := 0, 0
-	if base != "" && base != "HEAD" && branch != "" {
-		if out, err := gitRun(ctx, wtPath, "rev-list", "--left-right", "--count", base+"..."+branch); err == nil {
-			parts := strings.Fields(strings.TrimSpace(out))
-			if len(parts) == 2 {
-				// rev-list A...B prints "<behind> <ahead>" (left=A, right=B).
-				if n, nerr := strconv.Atoi(parts[0]); nerr == nil {
-					behind = n
-				}
-				if n, nerr := strconv.Atoi(parts[1]); nerr == nil {
-					ahead = n
-				}
-			}
-		}
-	}
-	dirty := false
-	changed := 0
-	if out, err := gitRun(ctx, wtPath, "status", "--porcelain"); err == nil {
-		out = strings.TrimSpace(out)
-		if out != "" {
-			dirty = true
-			changed = len(strings.Split(out, "\n"))
-		}
-	}
+	ahead, behind := worktreeDivergence(ctx, wtPath, base, branch)
+	dirty, changed := worktreeDirtyState(ctx, wtPath)
 	return &ThreadWorktreeStatus{
 		Branch: branch, BaseBranch: base, Path: wtPath,
 		AheadCount: ahead, BehindCount: behind, ChangedFiles: changed, Dirty: dirty,
@@ -258,7 +240,7 @@ func RemoveThreadWorktree(ctx context.Context, boardID, sessionID string, force 
 	if wtPath == "" {
 		return fmt.Errorf("fabrik: session %s has no worktree", sessionID)
 	}
-	repo, repoErr := boardRepoPath(boardID)
+	repo, repoErr := boardRepoPath(ctx, boardID)
 	if repoErr != nil {
 		repo = ""
 	}
@@ -271,7 +253,9 @@ func RemoveThreadWorktree(ctx context.Context, boardID, sessionID string, force 
 		}
 	}
 	runWorktreeReleaseHooks(wtPath)
-	_ = interruptTurn(sessionID)
+	if terrr := interruptTurn(ctx, sessionID); terrr != nil {
+		log.Printf("canvasapi: interrupt session %s before worktree removal: %v", sessionID, terrr)
+	}
 	defaultACPRegistry.releaseWorkDir(wtPath)
 	args := []string{"worktree", "remove", wtPath}
 	if force {
@@ -284,17 +268,96 @@ func RemoveThreadWorktree(ctx context.Context, boardID, sessionID string, force 
 	if out, err := gitRun(ctx, scopeDir, args...); err != nil {
 		// If the worktree dir is already gone, treat as success after prune.
 		if _, statErr := os.Stat(wtPath); statErr != nil {
-			_, _ = gitRun(ctx, scopeDir, "worktree", "prune")
-			_, _ = canvasstore.SetACPSessionWorktree(ctx, sessionID, "", "", "")
+			pruneWorktreeRecords(ctx, scopeDir)
+			clearSessionWorktree(ctx, sessionID)
+			//nolint:nilerr // the directory is already gone, so the worktree is removed.
 			return nil
 		}
-		return fmt.Errorf("fabrik: git worktree remove failed (close editors/terminals locking %s first): %s: %w", wtPath, truncateFirstLine(out, 200), err)
+		return fmt.Errorf("fabrik: git worktree remove failed (close editors/terminals locking %s first): %s: %w",
+			wtPath, truncateFirstLine(out, 200), err)
 	}
-	if pruneScope := scopeDir; strings.TrimSpace(pruneScope) != "" {
-		_, _ = gitRun(ctx, pruneScope, "worktree", "prune")
-	}
-	_, _ = canvasstore.SetACPSessionWorktree(ctx, sessionID, "", "", "")
+	pruneWorktreeRecords(ctx, scopeDir)
+	clearSessionWorktree(ctx, sessionID)
 	return nil
+}
+
+// worktreeDivergence returns how many commits the worktree branch is ahead of and
+// behind its base branch. An unusable base branch yields zeroes.
+func worktreeDivergence(ctx context.Context, wtPath, base, branch string) (ahead, behind int) {
+	if base == "" || base == "HEAD" || branch == "" {
+		return 0, 0
+	}
+	out, err := gitRun(ctx, wtPath, "rev-list", "--left-right", "--count", base+"..."+branch)
+	if err != nil {
+		return 0, 0
+	}
+	parts := strings.Fields(strings.TrimSpace(out))
+	if len(parts) != 2 {
+		return 0, 0
+	}
+	// rev-list A...B prints "<behind> <ahead>" (left=A, right=B).
+	if n, nerr := strconv.Atoi(parts[0]); nerr == nil {
+		behind = n
+	}
+	if n, nerr := strconv.Atoi(parts[1]); nerr == nil {
+		ahead = n
+	}
+	return ahead, behind
+}
+
+// worktreeDirtyState reports whether the worktree has uncommitted changes and how
+// many paths changed.
+func worktreeDirtyState(ctx context.Context, wtPath string) (dirty bool, changed int) {
+	out, err := gitRun(ctx, wtPath, "status", "--porcelain")
+	if err != nil {
+		return false, 0
+	}
+	out = strings.TrimSpace(out)
+	if out == "" {
+		return false, 0
+	}
+	return true, len(strings.Split(out, "\n"))
+}
+
+// runWorktreeReleaseHook runs one release hook, logging a panic instead of
+// unwinding the worktree removal that triggered it.
+func runWorktreeReleaseHook(fn func(string), path string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("canvasapi: worktree release hook panicked for %s: %v", path, r)
+		}
+	}()
+	fn(path)
+}
+
+// gitProbe runs a read-only git query whose failure only degrades a cosmetic
+// field, so the error is logged and the empty output returned.
+func gitProbe(ctx context.Context, dir string, args ...string) string {
+	out, err := gitRun(ctx, dir, args...)
+	if err != nil {
+		log.Printf("canvasapi: git %s in %s: %v", strings.Join(args, " "), dir, err)
+	}
+	return out
+}
+
+// pruneWorktreeRecords drops stale worktree records for dir. It is best-effort:
+// the worktree directory is already gone, so a failed prune only leaves records.
+func pruneWorktreeRecords(ctx context.Context, dir string) {
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	if _, err := gitRun(ctx, dir, "worktree", "prune"); err != nil {
+		log.Printf("canvasapi: prune worktree records in %s: %v", dir, err)
+	}
+}
+
+// clearSessionWorktree forgets the session's worktree binding. It is best-effort:
+// the worktree directory is already gone, so a failed write only leaves a stale
+// path on the session row.
+func clearSessionWorktree(ctx context.Context, sessionID string) {
+	if _, err := canvasstore.SetACPSessionWorktree(ctx, sessionID, "", "", ""); err != nil {
+		log.Printf("canvasapi: clear worktree binding of session %s: %v", sessionID, err)
+	}
 }
 
 func findWorktreeBlocker(ctx context.Context, excludeSessionID, wtPath string) string {

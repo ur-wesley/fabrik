@@ -18,7 +18,7 @@ const (
 )
 
 // DelegatedTask is a tracked async child thread spawned from a parent session.
-type DelegatedTask struct {
+type DelegatedTask struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	ID                  string `json:"id"`
 	ParentSessionID     string `json:"parent_session_id"`
 	ParentTurnID        string `json:"parent_turn_id,omitempty"`
@@ -105,7 +105,7 @@ func CreateDelegatedTask(ctx context.Context, in DelegatedTaskInput) (DelegatedT
 	if err != nil {
 		return DelegatedTask{}, err
 	}
-	provider, err := NormalizeACPProvider(in.Provider)
+	provider, err := NormalizeACPProviderID(ctx, in.Provider)
 	if err != nil {
 		return DelegatedTask{}, err
 	}
@@ -116,7 +116,7 @@ func CreateDelegatedTask(ctx context.Context, in DelegatedTaskInput) (DelegatedT
 	isolation := strings.TrimSpace(in.Isolation)
 	if isolation == "" {
 		isolation = QueueIsolationShared
-	} else if _, err := NormalizeQueueIsolation(isolation); err != nil {
+	} else if _, err2 := NormalizeQueueIsolation(isolation); err2 != nil {
 		return DelegatedTask{}, err
 	}
 	db, err := ensureDB(ctx)
@@ -235,7 +235,8 @@ func ListRunningDelegatedTasks(ctx context.Context) ([]DelegatedTask, error) {
 }
 
 // UpdateDelegatedTask patches status/summary/error/delivered_generation.
-func UpdateDelegatedTask(ctx context.Context, id, status, summary, errorText string, deliveredGeneration int) (DelegatedTask, error) {
+func UpdateDelegatedTask(ctx context.Context, id, status, summary, errorText string,
+	deliveredGeneration int) (DelegatedTask, error) {
 	id, err := requireID(id, "delegated task")
 	if err != nil {
 		return DelegatedTask{}, err

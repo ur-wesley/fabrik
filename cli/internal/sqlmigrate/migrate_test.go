@@ -803,7 +803,10 @@ func TestApplySQLiteCanvasMigration029(t *testing.T) {
 	mustColumn("canvas_changes", "seq")
 	mustColumn("canvas_delegated_tasks", "parent_session_id")
 
-	for _, idxName := range []string{"idx_canvas_changes_board_seq", "idx_canvas_delegated_parent", "idx_canvas_chat_queue_dedupe"} {
+	for _, idxName := range []string{
+		"idx_canvas_changes_board_seq", "idx_canvas_delegated_parent",
+		"idx_canvas_chat_queue_dedupe",
+	} {
 		var n int
 		if scanErr := db.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`,

@@ -9,6 +9,7 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/services/dock"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -52,7 +53,14 @@ func run() error {
 	bootEngine(dir, dirErr, appHost.acquireEngine, appHost.startEngine, appHost.Share.autoStart)
 
 	notifier := notifications.New()
-	services := append(appHost.Services(), application.NewService(notifier))
+	// The dock service owns the OS dock/taskbar badge; registering it lets the notifier mirror
+	// unread notifications onto the app icon and clear them when everything is marked read.
+	dockSvc := dock.New()
+	services := append(
+		appHost.Services(),
+		application.NewService(notifier),
+		application.NewService(dockSvc),
+	)
 
 	webviewDataDir, dataDirErr := canvasapi.WebView2DataDir()
 	if dataDirErr != nil {
@@ -85,7 +93,7 @@ func run() error {
 	win := app.Window.NewWithOptions(mainWindowOptions())
 	applyPlatformWindowIcon(win, appIcon)
 	installPlatformDropTarget(win)
-	appHost.BindRuntime(app, win, notifier, appIcon)
+	appHost.BindRuntime(app, win, notifier, dockSvc, appIcon)
 	setupTray(app, win, appHost.Share, appIcon)
 	appHost.registerDeepLinks(app, os.Args[1:])
 

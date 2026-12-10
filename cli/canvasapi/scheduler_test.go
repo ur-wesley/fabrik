@@ -291,6 +291,9 @@ func TestSchedulerEnqueueAndPrepareHandleOrchestration(t *testing.T) {
 		handle.SubagentModels["builder"] != "sonnet-builder" {
 		t.Fatalf("unexpected SessionHandle orchestration fields: %+v", handle)
 	}
+	if !handle.Headless {
+		t.Fatalf("queue job handle must be headless: %+v", handle)
+	}
 }
 
 func TestSchedulerDiscussHandleAllowsCanvasAccess(t *testing.T) {

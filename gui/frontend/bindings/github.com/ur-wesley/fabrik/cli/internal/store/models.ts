@@ -32,10 +32,10 @@ export interface LeadConfig {
 export interface ProjectConfig {
     "project": ProjectSettings;
     "wiki": WikiConfig;
-    "sync": SyncConfig;
-    "session": SessionConfig;
     "lead": LeadConfig;
+    "sync": SyncConfig;
     "workflow": ColumnWorkflowConfig;
+    "session": SessionConfig;
 }
 
 /**

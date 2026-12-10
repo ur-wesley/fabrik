@@ -150,7 +150,7 @@ func SteerChat(sessionID, queueID string) (bool, error) {
 	if !GetActiveChatTurn(sid).Active {
 		return true, nil
 	}
-	if err := interruptTurn(sid); err != nil {
+	if err := interruptTurn(ctx, sid); err != nil {
 		return false, err
 	}
 	return false, nil

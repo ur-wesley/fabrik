@@ -27,9 +27,9 @@ var canonicalStatusValues = map[string]bool{
 // contractTurn is one realistic provider turn (init, tool call, text) decoded into PatchEvents.
 type contractTurn struct {
 	name        string
-	wantSession bool   // the provider emits a session-start marker at the top of the turn
-	knownGap    string // non-empty marks a provider that violates the contract today
+	knownGap    string
 	events      []PatchEvent
+	wantSession bool
 }
 
 func decodeClaudeContractTurn() []PatchEvent {
@@ -150,7 +150,8 @@ func assertEventContract(t *testing.T, turn contractTurn) {
 		assert.True(t, legacyStatusValues[raw], "event %d (kind %q): unmapped legacy status %q", i, ev.Kind, ev.Status)
 
 		norm := NormalizeStatus(ev.Kind, ev.Status)
-		assert.True(t, canonicalStatusValues[norm], "event %d (kind %q): normalized status %q not canonical", i, ev.Kind, norm)
+		assert.True(t, canonicalStatusValues[norm],
+			"event %d (kind %q): normalized status %q not canonical", i, ev.Kind, norm)
 
 		if ev.Kind == EventKindSession {
 			assert.Equal(t, StatusInfo, norm, "event %d: session markers must normalize to info", i)

@@ -10,15 +10,13 @@ import (
 // wire shapes handled by the Claude decoder, so it decides provider-specific
 // labels (e.g. the session-start title).
 type LineDecoder struct {
-	claudeTools           map[string]claudeTrackedTool
-	Provider              Provider
-	buf                   strings.Builder
-	cursorPartialBuf      strings.Builder
-	cursorPartialThinkBuf strings.Builder
-	// antigravityOpenSteps maps an index-less step key to its task id until the
-	// step terminates; antigravityThinking holds thinking rows still open.
 	antigravityOpenSteps   map[string]string
 	antigravityThinking    map[string]bool
+	claudeTools            map[string]claudeTrackedTool
+	Provider               Provider
+	cursorPartialBuf       strings.Builder
+	cursorPartialThinkBuf  strings.Builder
+	buf                    strings.Builder
 	antigravityNextTask    int
 	sawAntigravityText     bool
 	sawAntigravityUsage    bool

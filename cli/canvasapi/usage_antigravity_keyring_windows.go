@@ -4,6 +4,7 @@ package canvasapi
 
 import (
 	"context"
+	"errors"
 	"syscall"
 	"unsafe"
 
@@ -12,18 +13,18 @@ import (
 
 //nolint:govet // field order mirrors the Windows CREDENTIALW ABI; reordering misreads keyring memory.
 type winCredentialW struct {
-	Flags              uint32
-	Type               uint32
 	TargetName         *uint16
 	Comment            *uint16
-	LastWritten        windows.Filetime
-	CredentialBlobSize uint32
 	CredentialBlob     *byte
-	Persist            uint32
-	AttributeCount     uint32
-	Attributes         uintptr
 	TargetAlias        *uint16
 	UserName           *uint16
+	Attributes         uintptr
+	LastWritten        windows.Filetime
+	Flags              uint32
+	Type               uint32
+	CredentialBlobSize uint32
+	Persist            uint32
+	AttributeCount     uint32
 }
 
 //nolint:gochecknoglobals // lazy-loaded Windows API handles, intentionally package-level.
@@ -77,7 +78,8 @@ func deleteSystemAntigravityKeyring(_ context.Context) error {
 	)
 	if r1 == 0 {
 		const errNotFound = syscall.Errno(1168) // ERROR_NOT_FOUND
-		if errno, ok := lastErr.(syscall.Errno); ok && errno == errNotFound {
+		var errno syscall.Errno
+		if errors.As(lastErr, &errno) && errno == errNotFound {
 			return nil
 		}
 		if lastErr != nil {

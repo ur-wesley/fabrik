@@ -11,6 +11,28 @@ import (
 // HandleJobFailure classifies errText, persists failure_code, and either
 // enqueues a smart retry or escalates terminal squad failures. Returns the
 // retry job when one was enqueued.
+// reopenLinkedIssue parks a failed run's linked active issue back to open.
+func reopenLinkedIssue(ctx context.Context, job canvasstore.QueueJob, code string) {
+	iid := derefStr(job.IssueID)
+	if iid == "" || strings.TrimSpace(job.RepoPath) == "" {
+		return
+	}
+	st, serr := openIssueStoreFor(job.RepoPath, ctx)
+	if serr != nil {
+		return
+	}
+	defer closeQuiet(st)
+	cur, gerr := st.Get(ctx, iid)
+	if gerr != nil {
+		return
+	}
+	if !strings.EqualFold(strings.TrimSpace(cur.Status), "active") {
+		return
+	}
+	//nolint:errcheck // best-effort issue transition.
+	_, _ = st.Transition(ctx, iid, "open", "system", "run failed: "+code, true)
+}
+
 func HandleJobFailure(ctx context.Context, job canvasstore.QueueJob, errText string) (canvasstore.QueueJob, bool) {
 	code, _, autoRetry, maxAttempts, backoffMs := ClassifyRunFailure(errText)
 	if strings.TrimSpace(code) == "" {
@@ -58,30 +80,18 @@ func HandleJobFailure(ctx context.Context, job canvasstore.QueueJob, errText str
 			Attempt: attempt + 1, MaxAttempts: maxAtt, RetryOfJobID: updated.ID,
 		})
 		if rerr == nil {
+			//nolint:errcheck // best-effort bookkeeping update.
 			_, _ = canvasstore.UpdateQueueJob(ctx, updated.ID, canvasstore.QueueJobUpdate{FailureCode: code})
 			return retry, true
 		}
 	}
 	// Terminal: escalate squad runs and park linked active issues back to open.
 	if strings.TrimSpace(updated.SquadID) != "" {
+		//nolint:errcheck // best-effort escalation.
 		_, _ = EscalateSquadRunFailure(ctx, updated.SquadID, strings.TrimSpace(updated.RepoPath),
 			derefStr(updated.IssueID), strings.TrimSpace(updated.AgentProfileID),
 			strings.TrimSpace(updated.RunID), errText)
 	}
-	if iid := derefStr(updated.IssueID); iid != "" && strings.TrimSpace(updated.RepoPath) != "" {
-		st, serr := openIssueStoreFor(updated.RepoPath, ctx)
-		if serr == nil {
-			func() {
-				defer closeQuiet(st)
-				cur, gerr := st.Get(ctx, iid)
-				if gerr != nil {
-					return
-				}
-				if strings.EqualFold(strings.TrimSpace(cur.Status), "active") {
-					_, _ = st.Transition(ctx, iid, "open", "system", "run failed: "+code, true)
-				}
-			}()
-		}
-	}
+	reopenLinkedIssue(ctx, updated, code)
 	return canvasstore.QueueJob{}, false
 }

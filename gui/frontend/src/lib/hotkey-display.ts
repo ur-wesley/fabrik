@@ -36,8 +36,10 @@ const CAP_MODIFIER_GLYPHS: Readonly<Record<string, string>> = {
 /**
  * Key-cap tokens for a binding, one inner array per key group. A chord is one group
  * (`Mod+Shift+P` -> `[Ctrl, Shift, P]`); a sequence is two groups (`g c` -> `[g], [c]`).
- * On macOS modifiers become glyphs; arrows always become glyphs. Unparseable text is
- * returned as a single raw cap.
+ * On macOS modifiers become glyphs; arrows always become glyphs. Standalone navigation
+ * keys (`ArrowUp`, `Up`, `Enter`, …) are not valid chords but still resolve to their
+ * glyph so hints show a key symbol instead of the raw key name. Other unparseable text
+ * is returned as a single raw cap.
  */
 export function hotkeyCapGroups(
   binding: string,
@@ -49,7 +51,7 @@ export function hotkeyCapGroups(
   }
   const parsed = parseHotkey(trimmed);
   if (parsed === null) {
-    return [[trimmed]];
+    return [[STANDALONE_CAP_TOKENS[trimmed.toLowerCase()] ?? trimmed]];
   }
   if (parsed.kind === 'sequence') {
     return [[parsed.first], [parsed.second]];
@@ -71,4 +73,28 @@ const ARROW_CAP_GLYPHS: Readonly<Record<string, string>> = {
   Right: '→',
   Up: '↑',
   Down: '↓',
+};
+
+/**
+ * Glyphs for unmodified keys `parseHotkey` rejects on purpose (global hotkey recording
+ * must not steal arrows, Enter, Backspace or Tab), plus their short and glyph aliases.
+ */
+const STANDALONE_CAP_TOKENS: Readonly<Record<string, string>> = {
+  arrowup: '↑',
+  up: '↑',
+  '↑': '↑',
+  arrowdown: '↓',
+  down: '↓',
+  '↓': '↓',
+  arrowleft: '←',
+  left: '←',
+  '←': '←',
+  arrowright: '→',
+  right: '→',
+  '→': '→',
+  enter: '↵',
+  return: '↵',
+  '↵': '↵',
+  backspace: 'Backspace',
+  tab: 'Tab',
 };

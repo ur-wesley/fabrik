@@ -24,11 +24,10 @@ import (
 // package's own importers) into this test binary.
 type fakeDaemon struct {
 	server   *httptest.Server
-	info     mcpdaemon.DaemonInfo
 	infoPath string
-
-	mu       sync.Mutex
 	sessions []mcpsession.SessionConfig
+	info     mcpdaemon.DaemonInfo
+	mu       sync.Mutex
 }
 
 // startFakeDaemon publishes a discovery record for a fresh fake daemon and

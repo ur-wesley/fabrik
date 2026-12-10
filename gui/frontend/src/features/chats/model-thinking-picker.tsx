@@ -16,6 +16,10 @@ export interface ModelThinkingPickerProps {
   readonly thinkingOptions: readonly SelectFieldOption[];
   readonly disabled?: boolean;
   readonly streaming?: boolean;
+  /**
+   * Kept for callers that report an empty catalog. An empty list never disables the trigger:
+   * the user must still be able to open the picker, read the status and switch providers.
+   */
   readonly noModels?: boolean;
 }
 
@@ -33,12 +37,7 @@ export function ModelThinkingPicker(props: ModelThinkingPickerProps): JSX.Elemen
       thinkingLevel={props.thinkingLevel}
       onThinkingChange={props.onThinkingChange}
       thinkingOptions={props.thinkingOptions}
-      disabled={
-        props.disabled === true ||
-        (props.noModels === true &&
-          props.modelsLoading !== true &&
-          (props.providerLocked || props.providerOptions.length <= 1))
-      }
+      disabled={props.disabled === true}
       streaming={props.streaming}
       bare
     />

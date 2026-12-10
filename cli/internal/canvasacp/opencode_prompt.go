@@ -138,25 +138,10 @@ func (a *OpenCodeAdapter) sendViaServer(ctx context.Context, req openCodeServerS
 			return err
 		}
 	} else {
-		a.mu.Lock()
-		prevState, hasState := a.sessionState[req.handle.ID]
-		a.mu.Unlock()
-		agentChanged = !hasState || prevState.lastAgent != resolvedAgent
-		lastAgent := prevState.lastAgent
-		if agentChanged {
-			if uerr := srv.updateAgent(ctx, psid, resolvedAgent); uerr != nil {
-				// Do not cache the agent on a failed switch: the next turn must retry.
-				return uerr
-			}
-			lastAgent = resolvedAgent
+		agentChanged, err = a.ensureOpenCodeSessionState(ctx, srv, req, resolvedAgent, modelKey, psid, modelRef)
+		if err != nil {
+			return err
 		}
-		if modelRef != nil && (!hasState || prevState.lastModelKey != modelKey) {
-			//nolint:errcheck,gosec // best effort: a dead server fails the prompt send below, which carries the error.
-			srv.updateModel(ctx, psid, modelRef)
-		}
-		a.mu.Lock()
-		a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: lastAgent, lastModelKey: modelKey}
-		a.mu.Unlock()
 		promptText = buildResumePrompt(req.handle, req.userMsg, agentChanged)
 	}
 	var parts []map[string]any
@@ -171,6 +156,34 @@ func (a *OpenCodeAdapter) sendViaServer(ctx context.Context, req openCodeServerS
 		thinkingEnabled: req.thinkingEnabled,
 		emit:            req.emit,
 	})
+}
+
+// ensureOpenCodeSessionState syncs agent and model state for a resumed session
+// and reports whether the agent changed for this turn.
+func (a *OpenCodeAdapter) ensureOpenCodeSessionState(
+	ctx context.Context, srv *openCodeServerClient, req openCodeServerSendRequest,
+	resolvedAgent, modelKey, psid string, modelRef *openCodeModelRef,
+) (bool, error) {
+	a.mu.Lock()
+	prevState, hasState := a.sessionState[req.handle.ID]
+	a.mu.Unlock()
+	agentChanged := !hasState || prevState.lastAgent != resolvedAgent
+	lastAgent := prevState.lastAgent
+	if agentChanged {
+		if uerr := srv.updateAgent(ctx, psid, resolvedAgent); uerr != nil {
+			// Do not cache the agent on a failed switch: the next turn must retry.
+			return false, uerr
+		}
+		lastAgent = resolvedAgent
+	}
+	if modelRef != nil && (!hasState || prevState.lastModelKey != modelKey) {
+		//nolint:errcheck,gosec // best effort: a dead server fails the prompt send below.
+		srv.updateModel(ctx, psid, modelRef)
+	}
+	a.mu.Lock()
+	a.sessionState[req.handle.ID] = openCodeSessionState{lastAgent: lastAgent, lastModelKey: modelKey}
+	a.mu.Unlock()
+	return agentChanged, nil
 }
 
 // buildResumePrompt re-sends the scoped canvas context on resumed turns: the provider
@@ -188,7 +201,7 @@ func buildResumePrompt(h SessionHandle, userMsg string, agentChanged ...bool) st
 		sb.WriteString(sc)
 	}
 	appendSessionToolsDirective(&sb, h)
-	appendCrossProviderSubagentNote(&sb, h)
+	appendSubagentContract(&sb, h)
 	if sb.Len() == 0 {
 		return userMsg
 	}
@@ -202,7 +215,8 @@ func buildResumePrompt(h SessionHandle, userMsg string, agentChanged ...bool) st
 func agentTurnDirective(agent string) string {
 	switch strings.ToLower(strings.TrimSpace(agent)) {
 	case "", "general", "agent":
-		return "Be the full-capability general partner: handle chat, board cards, planning, code edits, commands, and subagent delegation directly per Access Mode."
+		return "Be the full-capability general partner: handle chat, board cards, planning, " +
+			"code edits, commands, and subagent delegation directly per Access Mode."
 	case "canvas":
 		return "Be the Canvas orchestrator: shape the board and delegate board work; never edit code."
 	case "discuss":
@@ -312,8 +326,7 @@ func buildOpenCodePrompt(h SessionHandle, userMsg string) string {
 		sb.WriteString("\n\nFollow your Canvas Queue Verify instructions: run test/lint/build gates and " +
 			"report evidence without editing files.")
 	}
-	appendBuildOrchestrationPrompt(&sb, h)
-	appendCrossProviderSubagentNote(&sb, h)
+	appendSubagentContract(&sb, h)
 	return sb.String()
 }
 
@@ -385,8 +398,7 @@ func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
 		}
 	}
 	sb.WriteString("\n\n## Active Build Orchestration\n")
-	sb.WriteString("- Execution Mode: Headless Build Queue (pre-approved execution packet; " +
-		"do not block waiting for interactive APPROVE).\n")
+	appendExecutionMode(sb, h)
 	fmt.Fprintf(sb, "- Active Orchestrator: %s\n", ag)
 	if len(native) == 0 {
 		sb.WriteString("- Enabled Subagents: none (do not delegate natively; work directly or report blocked if read-only)\n")
@@ -454,17 +466,11 @@ func appendSessionToolsDirective(sb *strings.Builder, h SessionHandle) {
 			strings.Join(h.DisabledSkills, ", "))
 	}
 	if len(disabledMCPs) > 0 {
-		fabrikDisabled := false
-		for _, n := range disabledMCPs {
-			if strings.EqualFold(n, "fabrik") {
-				fabrikDisabled = true
-				break
-			}
-		}
-		if fabrikDisabled {
-			fmt.Fprintf(sb, "\n- Disabled MCP servers for this session (do not invoke): %s", strings.Join(disabledMCPs, ", "))
-		} else {
-			fmt.Fprintf(sb, "\n- Disabled third-party MCP servers for this session (do not invoke; built-in fabrik MCP remains enabled): %s", strings.Join(disabledMCPs, ", "))
+		fmt.Fprintf(sb, "\n- Disabled MCP servers for this session (do not invoke): %s.",
+			strings.Join(disabledMCPs, ", "))
+		if !fabrikMCPDisabled(h) {
+			sb.WriteString(" The built-in Fabrik MCP stays enabled, including subagent_run " +
+				"for cross-provider subagents.")
 		}
 	}
 }

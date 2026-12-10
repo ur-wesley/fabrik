@@ -61,7 +61,8 @@ func TestQuotaGuardBlocksOnlyBelowMinimum(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			g, _ := fakeQuotaGuard(now, tt.minPct, []canvasstore.QuotaSnapshot{snapFor(now, tt.percentLeft, future, time.Minute)})
+			g, _ := fakeQuotaGuard(now, tt.minPct, []canvasstore.QuotaSnapshot{snapFor(now, tt.percentLeft,
+				future, time.Minute)})
 			blocks, err := g.blocksFor(context.Background(), job)
 			require.NoError(t, err)
 			assert.Equal(t, tt.wantBlocked, len(blocks) > 0)
@@ -80,9 +81,12 @@ func TestQuotaGuardFailsOpenOnMissingOrStaleData(t *testing.T) {
 	}{
 		{name: "no snapshot", snaps: nil},
 		{name: "snapshot older than 30 minutes", snaps: []canvasstore.QuotaSnapshot{snapFor(now, 1, future, 31*time.Minute)}},
-		{name: "unparsable captured_at", snaps: []canvasstore.QuotaSnapshot{{ProviderID: "anthropic", WindowLabel: "5h", PercentLeft: 1, WindowSeconds: 18000, CapturedAt: "yesterday"}}},
+		{name: "unparsable captured_at", snaps: []canvasstore.QuotaSnapshot{{ProviderID: "anthropic",
+			WindowLabel: "5h", PercentLeft: 1, WindowSeconds: 18000, CapturedAt: "yesterday"}}},
 		{name: "unparsable resets_at", snaps: []canvasstore.QuotaSnapshot{snapFor(now, 1, "soon", time.Minute)}},
-		{name: "window length unknown", snaps: []canvasstore.QuotaSnapshot{{ProviderID: "anthropic", WindowLabel: "credits", PercentLeft: 1, WindowSeconds: 0, CapturedAt: now.UTC().Format("2006-01-02T15:04:05.000Z07:00")}}},
+		{name: "window length unknown", snaps: []canvasstore.QuotaSnapshot{{ProviderID: "anthropic",
+			WindowLabel: "credits", PercentLeft: 1, WindowSeconds: 0,
+			CapturedAt: now.UTC().Format("2006-01-02T15:04:05.000Z07:00")}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

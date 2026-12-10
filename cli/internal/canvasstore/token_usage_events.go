@@ -18,7 +18,7 @@ const (
 
 // TokenUsageEvent is one completed chat turn or queue job. All token and cost
 // fields are per-event deltas. TokensIn includes CacheRead and CacheWrite.
-type TokenUsageEvent struct {
+type TokenUsageEvent struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	Provider   string
 	Model      string
 	Source     string
@@ -200,14 +200,14 @@ func QueryUsageInsights(ctx context.Context, since time.Time) (UsageInsights, er
 	defer closeQuiet(dailyRows)
 	for dailyRows.Next() {
 		var p UsageDailyPoint
-		if err := dailyRows.Scan(&p.Day, &p.Provider, &p.TokensIn, &p.TokensOut,
-			&p.CacheRead, &p.CacheWrite, &p.CostUSD); err != nil {
-			return out, err
+		if err4 := dailyRows.Scan(&p.Day, &p.Provider, &p.TokensIn, &p.TokensOut,
+			&p.CacheRead, &p.CacheWrite, &p.CostUSD); err4 != nil {
+			return out, err4
 		}
 		out.Daily = append(out.Daily, p)
 	}
-	if err := dailyRows.Err(); err != nil {
-		return out, err
+	if err4 := dailyRows.Err(); err4 != nil {
+		return out, err4
 	}
 
 	modelRows, err := db.QueryContext(ctx, `
@@ -223,14 +223,14 @@ func QueryUsageInsights(ctx context.Context, since time.Time) (UsageInsights, er
 	defer closeQuiet(modelRows)
 	for modelRows.Next() {
 		var m UsageModelStat
-		if err := modelRows.Scan(&m.Provider, &m.Model, &m.TokensIn, &m.TokensOut,
-			&m.CacheRead, &m.CacheWrite, &m.CostUSD, &m.Events); err != nil {
-			return out, err
+		if err3 := modelRows.Scan(&m.Provider, &m.Model, &m.TokensIn, &m.TokensOut,
+			&m.CacheRead, &m.CacheWrite, &m.CostUSD, &m.Events); err3 != nil {
+			return out, err3
 		}
 		out.Models = append(out.Models, m)
 	}
-	if err := modelRows.Err(); err != nil {
-		return out, err
+	if err2 := modelRows.Err(); err2 != nil {
+		return out, err2
 	}
 
 	sourceRows, err := db.QueryContext(ctx, `

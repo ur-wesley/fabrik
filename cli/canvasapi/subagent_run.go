@@ -34,20 +34,25 @@ const maxSubagentDepth = 2
 
 // SubagentRunInput is one delegated subagent task from a host agent.
 type SubagentRunInput struct {
-	Agent       string `json:"agent"`
-	Prompt      string `json:"prompt"`
-	Description string `json:"description,omitempty"`
-	Provider    string `json:"provider,omitempty"`
-	Model       string `json:"model,omitempty"`
-	RepoPath    string `json:"repo_path,omitempty"`
-	BoardID     string `json:"board_id,omitempty"`
 	// Env optionally overrides the FABRIK_* subagent policy for this one run,
 	// so concurrent sessions in one process stay isolated.
 	Env *SubagentEnvOverride `json:"env,omitempty"`
 	// OnEvent, when set, receives the child run's progress events (startup
 	// activity, tool start/end, thinking, step activities, errors) so a host
 	// can stream nested subagent steps into the parent turn while it runs.
-	OnEvent func(canvasacp.PatchEvent) `json:"-"`
+	OnEvent     func(canvasacp.PatchEvent) `json:"-"`
+	Agent       string                     `json:"agent"`
+	Prompt      string                     `json:"prompt"`
+	Description string                     `json:"description,omitempty"`
+	Provider    string                     `json:"provider,omitempty"`
+	Model       string                     `json:"model,omitempty"`
+	// Target addresses the run as "<instance-or-provider>[:<model>]", for
+	// example "vibe", "vibe:devstral-2" or
+	// "opencode:opencode-go/deepseek-v4-flash". When set it wins over Provider
+	// and Model.
+	Target   string `json:"target,omitempty"`
+	RepoPath string `json:"repo_path,omitempty"`
+	BoardID  string `json:"board_id,omitempty"`
 }
 
 // subagentRunSeq numbers subagent runs in this process so each run's forwarded
@@ -61,15 +66,15 @@ var subagentRunSeq atomic.Uint64
 // specified here"; callers holding a complete session config also set the Has*
 // flags so an empty value still overrides the environment.
 type SubagentEnvOverride struct {
-	SubagentDepth       int
-	HasSubagentDepth    bool
-	AllowedSubagents    []string
-	HasAllowedSubagents bool
-	AccessMode          string
 	SubagentModels      map[string]string
+	AccessMode          string
 	ParentProvider      string
 	ParentAgent         string
 	FastModel           string
+	AllowedSubagents    []string
+	SubagentDepth       int
+	HasSubagentDepth    bool
+	HasAllowedSubagents bool
 }
 
 // subagentEnvKey is the unexported context key holding a SubagentEnvOverride.
@@ -102,16 +107,20 @@ func subagentEnv(ctx context.Context, in *SubagentEnvOverride) (SubagentEnvOverr
 
 // SubagentRunOut is the execution outcome of one delegated subagent task.
 type SubagentRunOut struct {
-	Agent      string `json:"agent"`
-	Provider   string `json:"provider"`
-	Model      string `json:"model"`
-	Status     string `json:"status"`
-	Output     string `json:"output,omitempty"`
-	DiffStat   string `json:"diff_stat,omitempty"`
-	Error      string `json:"error,omitempty"`
-	TokensIn   int    `json:"tokens_in,omitempty"`
-	TokensOut  int    `json:"tokens_out,omitempty"`
-	DurationMS int64  `json:"duration_ms"`
+	Agent    string `json:"agent"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Status   string `json:"status"`
+	Output   string `json:"output,omitempty"`
+	DiffStat string `json:"diff_stat,omitempty"`
+	Error    string `json:"error,omitempty"`
+	// ErrorCode is the typed failure code (not_found, unhealthy,
+	// denied_by_role, denied_by_access, depth_limit) when the run was rejected.
+	ErrorCode   string   `json:"error_code,omitempty"`
+	Suggestions []string `json:"suggestions,omitempty"`
+	TokensIn    int      `json:"tokens_in,omitempty"`
+	TokensOut   int      `json:"tokens_out,omitempty"`
+	DurationMS  int64    `json:"duration_ms"`
 }
 
 // subagentRepoLocks serializes write-capable subagent runs per workspace so
@@ -374,37 +383,61 @@ func resolveSubagentProviderModelFor(
 	}
 
 	if provider == "" || model == "" {
-		cfg := subagentConfig(ctx)
-		override := ""
-		if envModels := subagentModelsFor(env, hasEnv); envModels != nil {
-			override = strings.TrimSpace(envModels[strings.ToLower(strings.TrimSpace(agent))])
-		}
-		if override == "" {
-			override = strings.TrimSpace(cfg.Build.SubagentModels[strings.ToLower(strings.TrimSpace(agent))])
-		}
-		fastModel := subagentFastModelFor(env, hasEnv)
-		if fastModel == "" {
-			fastModel = strings.TrimSpace(cfg.Build.FastSubagentModel)
-		}
-		defModel := ""
-		if def, err := agentdef.Load(strings.ToLower(strings.TrimSpace(agent))); err == nil {
-			defModel = def.Model
-		}
-		target, _ := agentdef.ResolveSubagentTarget(defModel, override, fastModel, parentProvider)
-		if provider == "" && target.Provider != "" {
-			provider = target.Provider
-		}
-		// Never copy a model belonging to a different provider when the caller explicitly chose `provider`.
-		explicitNorm := strings.ToLower(strings.TrimSpace(provider))
-		if model == "" && target.Model != "" &&
-			(target.Provider == "" || explicitNorm == "" || target.Provider == explicitNorm) {
-			model = target.Model
-		}
+		provider, model = applySubagentTargetPolicy(ctx, subagentTargetQuery{
+			agent: agent, env: env, hasEnv: hasEnv, parentProvider: parentProvider,
+		}, provider, model)
 	}
 	if provider == "" && parentProvider != "" {
 		provider = parentProvider
 	}
 	return resolveQueueProviderAndModel(ctx, provider, model)
+}
+
+// subagentTargetQuery carries the inputs of the subagent target policy lookup.
+type subagentTargetQuery struct {
+	agent          string
+	parentProvider string
+	env            SubagentEnvOverride
+	hasEnv         bool
+}
+
+// applySubagentTargetPolicy fills the provider and model from the configured
+// subagent target policy: an env override wins over the canvas config, then the
+// agent definition, then the fast-model fallback.
+func applySubagentTargetPolicy(
+	ctx context.Context,
+	q subagentTargetQuery,
+	provider, model string,
+) (string, string) {
+	cfg := subagentConfig(ctx)
+	name := strings.ToLower(strings.TrimSpace(q.agent))
+	override := ""
+	if envModels := subagentModelsFor(q.env, q.hasEnv); envModels != nil {
+		override = strings.TrimSpace(envModels[name])
+	}
+	if override == "" {
+		override = strings.TrimSpace(cfg.Build.SubagentModels[name])
+	}
+	fastModel := subagentFastModelFor(q.env, q.hasEnv)
+	if fastModel == "" {
+		fastModel = strings.TrimSpace(cfg.Build.FastSubagentModel)
+	}
+	defModel := ""
+	if def, err := agentdef.Load(name); err == nil {
+		defModel = def.Model
+	}
+	target, _ := agentdef.ResolveSubagentTarget(defModel, override, fastModel, q.parentProvider)
+	if provider == "" && target.Provider != "" {
+		provider = target.Provider
+	}
+	// Never copy a model belonging to a different provider when the caller
+	// explicitly chose `provider`.
+	explicitNorm := strings.ToLower(strings.TrimSpace(provider))
+	if model == "" && target.Model != "" &&
+		(target.Provider == "" || explicitNorm == "" || target.Provider == explicitNorm) {
+		model = target.Model
+	}
+	return provider, model
 }
 
 // resolveSubagentRepoPath resolves the execution workspace for a subagent run.
@@ -414,13 +447,7 @@ func resolveSubagentRepoPath(ctx context.Context, in SubagentRunInput) string {
 		repo = strings.TrimSpace(os.Getenv("FABRIK_REPO_PATH"))
 	}
 	if repo == "" {
-		if boardID := strings.TrimSpace(in.BoardID); boardID != "" {
-			if board, err := canvasstore.GetBoard(ctx, boardID); err == nil {
-				if proj, perr := canvasstore.GetProject(ctx, board.ProjectID); perr == nil && proj.RepoPath != nil {
-					repo = strings.TrimSpace(*proj.RepoPath)
-				}
-			}
-		}
+		repo = subagentBoardRepoPath(ctx, strings.TrimSpace(in.BoardID))
 	}
 	if repo == "" {
 		if dir, err := homeapi.ScratchDir(); err == nil {
@@ -428,6 +455,23 @@ func resolveSubagentRepoPath(ctx context.Context, in SubagentRunInput) string {
 		}
 	}
 	return repo
+}
+
+// subagentBoardRepoPath is the linked repo of a board's project, or "" when the
+// board has none.
+func subagentBoardRepoPath(ctx context.Context, boardID string) string {
+	if boardID == "" {
+		return ""
+	}
+	board, err := canvasstore.GetBoard(ctx, boardID)
+	if err != nil {
+		return ""
+	}
+	proj, perr := canvasstore.GetProject(ctx, board.ProjectID)
+	if perr != nil || proj.RepoPath == nil {
+		return ""
+	}
+	return strings.TrimSpace(*proj.RepoPath)
 }
 
 // subagentSessionBoard scopes a subagent session to the board (or an agent tag).
@@ -486,6 +530,16 @@ func subagentFailure(out SubagentRunOut, msg string) (SubagentRunOut, error) {
 	out.Status = "failed"
 	out.Error = msg
 	return out, errors.New(msg)
+}
+
+// subagentFailureTyped builds a failed outcome plus a typed error, so the caller
+// receives the machine code and the suggestions instead of a plain message.
+func subagentFailureTyped(out SubagentRunOut, serr *SubagentError) (SubagentRunOut, error) {
+	out.Status = "failed"
+	out.Error = serr.Message
+	out.ErrorCode = serr.Code
+	out.Suggestions = append([]string(nil), serr.Suggestions...)
+	return out, serr
 }
 
 // subagentChildEventForwarder normalizes one child run's stream events into
@@ -555,41 +609,35 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 	if !isRecognizedSubagent(agent) {
 		return subagentFailure(out, fmt.Sprintf("fabrik: unknown subagent %q", out.Agent))
 	}
-
 	env, hasEnv := subagentEnv(ctx, in.Env)
 	depth := subagentDepthFor(env, hasEnv)
-	if depth >= maxSubagentDepth {
-		return subagentFailure(out, "fabrik: subagent recursion depth limit reached")
+	if serr := checkSubagentPolicy(agent, depth, env, hasEnv); serr != nil {
+		return subagentFailureTyped(out, serr)
 	}
-
-	if allowed, enforced := subagentAllowlistFor(env, hasEnv); enforced && agentdef.IsBuildSubagent(agent) {
-		if !subagentAllowlisted(agent, strings.Join(allowed, ",")) {
-			return subagentFailure(out, fmt.Sprintf(
-				"fabrik: subagent %q is not allowed by FABRIK_ALLOWED_SUBAGENTS", agent))
-		}
-	}
-
 	accessMode, accessErr := subagentHandleAccessModeFor(agent, subagentAccessModeFor(env, hasEnv))
 	if accessErr != nil {
-		return subagentFailure(out, accessErr.Error())
+		return subagentFailureTyped(out, &SubagentError{
+			Code: SubagentErrorDeniedByAccess, Message: accessErr.Error(),
+		})
 	}
 
-	provider, model := resolveSubagentProviderModelFor(ctx, env, hasEnv, agent, in.Provider, in.Model)
+	provider, model, serr := resolveSubagentRunTarget(ctx, env, hasEnv, agent, in)
+	if serr != nil {
+		return subagentFailureTyped(out, serr)
+	}
 	out.Provider, out.Model = provider, model
 	repoPath := resolveSubagentRepoPath(ctx, in)
 	runID := strconv.FormatUint(subagentRunSeq.Add(1), 10)
-	onChild := subagentChildEventForwarder(runID, agent, in.OnEvent)
 
 	if subagentNeedsRepoLock(agent) {
 		release := acquireSubagentRepoLock(repoPath)
 		defer release()
 	}
 
-	prov, perr := providerFor(ctx, provider, model)
-	if perr != nil {
-		return subagentFailure(out, perr.Error())
-	}
-	handle, herr := prov.StartSession(ctx, subagentSessionBoard(in.BoardID, agent), model, nil)
+	handle, prov, herr := startSubagentSession(ctx, subagentSessionStart{
+		agent: agent, provider: provider, model: model, boardID: in.BoardID,
+		repoPath: repoPath, accessMode: accessMode, depth: depth,
+	})
 	if herr != nil {
 		return subagentFailure(out, herr.Error())
 	}
@@ -598,34 +646,15 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 		prov.Cancel(handle)
 	}()
 
-	handle.Agent = agent
-	handle.RepoPath = repoPath
-	handle.AccessMode = accessMode
-	handle.HasAllowedSubagents = true
-	handle.AllowedSubagents = []string{}
-	handle.ParentProvider = provider
-	handle.ParentAgent = agent
-	handle.SubagentDepth = depth + 1
-
-	// The startup activity tells the parent turn which provider/model actually
-	// runs the child, before the first provider event arrives.
-	if in.OnEvent != nil {
-		in.OnEvent(canvasacp.PatchEvent{
-			Kind:   canvasacp.EventKindActivity,
-			Agent:  agent,
-			TaskID: "sub:" + runID + ":start",
-			Title:  fmt.Sprintf("%s · %s", provider, model),
-			Status: "running",
-			TS:     time.Now().UnixMilli(),
-		})
-	}
+	emitSubagentStart(in.OnEvent, agent, runID, provider, model)
 	ch, sendErr := prov.Send(ctx, handle, withSubagentRolePrompt(agent, in.Prompt))
 	if sendErr != nil {
 		return subagentFailure(out, sendErr.Error())
 	}
 	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
-	reply, tokensIn, tokensOut, streamErr := streamSubagentReplyWithEvents(ctx, interactive, handle, ch, onChild)
+	onChild := subagentChildEventForwarder(runID, agent, in.OnEvent)
+	reply, tokensIn, tokensOut, streamErr := streamSubagentChildReply(ctx, interactive, handle, ch, onChild)
 	out.Output = reply
 	out.TokensIn, out.TokensOut = tokensIn, tokensOut
 	if subagentNeedsRepoLock(agent) {
@@ -636,4 +665,119 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 	}
 	out.Status = "done"
 	return out, nil
+}
+
+// checkSubagentPolicy enforces the recursion depth limit and the
+// FABRIK_ALLOWED_SUBAGENTS allowlist for build subagents.
+func checkSubagentPolicy(agent string, depth int, env SubagentEnvOverride, hasEnv bool) *SubagentError {
+	if depth >= maxSubagentDepth {
+		return &SubagentError{
+			Code:    SubagentErrorDepthLimit,
+			Message: "fabrik: subagent recursion depth limit reached",
+		}
+	}
+	allowed, enforced := subagentAllowlistFor(env, hasEnv)
+	if !enforced || !agentdef.IsBuildSubagent(agent) {
+		return nil
+	}
+	if subagentAllowlisted(agent, strings.Join(allowed, ",")) {
+		return nil
+	}
+	return &SubagentError{
+		Code:    SubagentErrorDeniedByRole,
+		Message: fmt.Sprintf("fabrik: subagent %q is not allowed by FABRIK_ALLOWED_SUBAGENTS", agent),
+	}
+}
+
+// resolveSubagentRunTarget resolves the provider and model of one run. An
+// explicit Target wins over Provider/Model; an explicitly chosen provider or
+// model is validated against the target's health and known model list before a
+// session starts and is never replaced by a different one.
+func resolveSubagentRunTarget(
+	ctx context.Context,
+	env SubagentEnvOverride,
+	hasEnv bool,
+	agent string,
+	in SubagentRunInput,
+) (string, string, *SubagentError) {
+	if target := strings.TrimSpace(in.Target); target != "" {
+		return resolveSubagentTargetTarget(ctx, target)
+	}
+	provider, model := resolveSubagentProviderModelFor(ctx, env, hasEnv, agent, in.Provider, in.Model)
+	explicitProvider := strings.TrimSpace(in.Provider) != ""
+	explicitModel := strings.TrimSpace(in.Model) != ""
+	if !explicitProvider && !explicitModel {
+		return provider, model, nil
+	}
+	cfg := subagentConfig(ctx)
+	spec, ok := subagentSpecForProvider(cfg, provider)
+	if !ok {
+		specs := subagentTargetSpecs(cfg)
+		return "", "", subagentTargetNotFound(subagentTargetRegistry(specs), provider)
+	}
+	if explicitProvider {
+		if serr := subagentTargetUsable(spec); serr != nil {
+			return "", "", serr
+		}
+	}
+	if explicitModel {
+		if serr := validateSubagentModel(ctx, cfg, spec, model); serr != nil {
+			return "", "", serr
+		}
+	}
+	return provider, model, nil
+}
+
+// subagentSessionStart carries the resolved inputs of one child session start.
+type subagentSessionStart struct {
+	agent      string
+	provider   string
+	model      string
+	boardID    string
+	repoPath   string
+	accessMode string
+	depth      int
+}
+
+// startSubagentSession starts the child provider session and stamps the policy
+// the child run inherits.
+func startSubagentSession(
+	ctx context.Context,
+	in subagentSessionStart,
+) (canvasacp.SessionHandle, canvasacp.ACPProvider, error) {
+	prov, perr := providerFor(ctx, in.provider, in.model)
+	if perr != nil {
+		return canvasacp.SessionHandle{}, nil, perr
+	}
+	handle, herr := prov.StartSession(ctx, subagentSessionBoard(in.boardID, in.agent), in.model, nil)
+	if herr != nil {
+		return canvasacp.SessionHandle{}, nil, herr
+	}
+	handle.Agent = in.agent
+	handle.RepoPath = in.repoPath
+	handle.AccessMode = in.accessMode
+	handle.HasAllowedSubagents = true
+	handle.AllowedSubagents = []string{}
+	handle.ParentProvider = in.provider
+	handle.ParentAgent = in.agent
+	handle.SubagentDepth = in.depth + 1
+	// Every driver gets the built-in Fabrik MCP server, scoped to the child.
+	handle.MCPServers = subagentChildFabrikMCPServers(ctx, in)
+	return handle, prov, nil
+}
+
+// emitSubagentStart tells the parent turn which provider/model runs the child,
+// before the first provider event arrives.
+func emitSubagentStart(onEvent func(canvasacp.PatchEvent), agent, runID, provider, model string) {
+	if onEvent == nil {
+		return
+	}
+	onEvent(canvasacp.PatchEvent{
+		Kind:   canvasacp.EventKindActivity,
+		Agent:  agent,
+		TaskID: "sub:" + runID + ":start",
+		Title:  fmt.Sprintf("%s · %s", provider, model),
+		Status: "running",
+		TS:     time.Now().UnixMilli(),
+	})
 }

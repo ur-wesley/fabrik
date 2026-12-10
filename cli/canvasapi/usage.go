@@ -31,8 +31,9 @@ type ModelUsageStat struct {
 
 // ProviderUsage describes live auth, tier, CLI stats, and Fabrik-local token
 // totals for one configured ACP provider.
+// ProviderUsage is the usage/auth card for one provider. Fields are ordered for
+// pointer-word packing.
 type ProviderUsage struct {
-	// Identity & auth state
 	Error                      string           `json:"error,omitempty"`
 	PlanDisplayMessage         string           `json:"plan_display_message,omitempty"`
 	BillingCycleEnd            string           `json:"billing_cycle_end,omitempty"`
@@ -40,23 +41,23 @@ type ProviderUsage struct {
 	AccountLabel               string           `json:"account_label,omitempty"`
 	PlanTier                   string           `json:"plan_tier,omitempty"`
 	ActiveModel                string           `json:"active_model,omitempty"`
+	FirstName                  string           `json:"first_name,omitempty"`
 	TopModels                  []ModelUsageStat `json:"top_models,omitempty"`
 	AuthProviders              []string         `json:"auth_providers,omitempty"`
-	FirstName                  string           `json:"first_name,omitempty"`
-	FabrikChatSessions         int              `json:"fabrik_chat_sessions"`
-	FabrikQueueTokensIn        int              `json:"fabrik_queue_tokens_in"`
+	TodayTokensIn              int              `json:"today_tokens_in"`
+	TodayTokensOut             int              `json:"today_tokens_out"`
 	TodayCostUSD               float64          `json:"today_cost_usd"`
 	WeekTokensIn               int              `json:"week_tokens_in"`
 	WeekTokensOut              int              `json:"week_tokens_out"`
 	WeekCostUSD                float64          `json:"week_cost_usd"`
 	SessionsToday              int              `json:"sessions_today"`
 	SessionsWeek               int              `json:"sessions_week"`
-	TodayTokensIn              int              `json:"today_tokens_in"`
+	FabrikChatSessions         int              `json:"fabrik_chat_sessions"`
 	OnDemandRemainingCents     int              `json:"on_demand_remaining_cents,omitempty"`
 	FabrikChatTokensIn         int              `json:"fabrik_chat_tokens_in"`
 	FabrikChatTokensOut        int              `json:"fabrik_chat_tokens_out"`
 	FabrikQueueJobs            int              `json:"fabrik_queue_jobs"`
-	TodayTokensOut             int              `json:"today_tokens_out"`
+	FabrikQueueTokensIn        int              `json:"fabrik_queue_tokens_in"`
 	FabrikQueueTokensOut       int              `json:"fabrik_queue_tokens_out"`
 	PlanIncludedLimitCents     int              `json:"plan_included_limit_cents,omitempty"`
 	PlanIncludedUsedCents      int              `json:"plan_included_used_cents,omitempty"`
@@ -276,6 +277,26 @@ func getACPProviderUsageWithRunner(
 		totals = map[string]canvasstore.ProviderTokenTotals{}
 	}
 
+	results, agyBin, agProbe := probeAllProviderUsage(ctx, runner, cfg, totals, includeQuota)
+	quota := resolveQuotaProviders(ctx, runner, agyBin, agProbe, results, includeQuota, cachedQuota)
+	report := ProviderUsageReport{
+		Providers:      results,
+		QuotaProviders: quota,
+		CheckedAt:      time.Now().UTC().Format(time.RFC3339),
+	}
+	defaultUsageCache.set(report, includeQuota)
+	return report, nil
+}
+
+// probeAllProviderUsage probes every provider in parallel and returns its usage
+// cards plus the resolved Antigravity binary, which the quota prober reuses.
+func probeAllProviderUsage(
+	ctx context.Context,
+	runner exec.Runner,
+	cfg canvasstore.CanvasConfig,
+	totals map[string]canvasstore.ProviderTokenTotals,
+	includeQuota bool,
+) ([]ProviderUsage, string, antigravityProbeResult) {
 	list := []canvasacp.Provider{
 		canvasacp.ProviderOpenCode, canvasacp.ProviderCursor,
 		canvasacp.ProviderAntigravity, canvasacp.ProviderClaude,
@@ -303,61 +324,87 @@ func getACPProviderUsageWithRunner(
 		if p == canvasacp.ProviderAntigravity {
 			agyBin = effectiveBin
 		}
-		t := totals[key]
-		results[i] = ProviderUsage{
-			Provider:             key,
-			Enabled:              pc.Enabled,
-			IsDefault:            strings.EqualFold(cfg.ACP.DefaultProvider, key),
-			ActiveModel:          strings.TrimSpace(pc.DefaultModel),
-			FabrikChatSessions:   t.ChatSessions,
-			FabrikChatTokensIn:   t.ChatTokensIn,
-			FabrikChatTokensOut:  t.ChatTokensOut,
-			FabrikQueueJobs:      t.QueueJobs,
-			FabrikQueueTokensIn:  t.QueueTokensIn,
-			FabrikQueueTokensOut: t.QueueTokensOut,
-		}
+		results[i] = providerUsageCard(key, pc, cfg, totals[key])
 		if !pc.Enabled {
 			continue
 		}
 		wg.Add(1)
 		go func(idx int, prov canvasacp.Provider, binary string, pccfg canvasstore.ACPProviderConfig) {
 			defer wg.Done()
-			switch prov {
-			case canvasacp.ProviderCursor:
-				probeCursorUsageWithEnv(ctx, runner, binary, providerAuthEnvForProbe(runner, pccfg), pccfg.ExtraArgs, &results[idx], includeQuota)
-			case canvasacp.ProviderAntigravity:
-				agProbe = probeAntigravityUsageWithQuota(ctx, runner, binary, &results[idx], includeQuota)
-			case canvasacp.ProviderClaude:
-				probeClaudeUsage(ctx, runner, binary, &results[idx])
-			case canvasacp.ProviderOpenCode:
-				probeOpenCodeUsage(ctx, runner, binary, &results[idx])
-			case canvasacp.ProviderACP:
-				probeACPGenericUsage(ctx, runner, binary, &results[idx])
-			default:
-				probeOpenCodeUsage(ctx, runner, binary, &results[idx])
-			}
+			probeProviderUsageInto(ctx, runner, prov, binary, pccfg, &results[idx], includeQuota, &agProbe)
 		}(i, p, effectiveBin, pc)
 	}
+	wg.Wait()
+	return results, agyBin, agProbe
+}
 
-	var quota []QuotaProvider
-	if includeQuota {
-		wg.Wait()
-		quota = probeNativeQuotasWithPrefetch(ctx, runner, agyBin, results, &agProbe)
-		recordQuotaHistory(ctx, quota, time.Now().UTC())
-	} else {
-		wg.Wait()
+// providerUsageCard is the usage card of a provider before its probe runs.
+func providerUsageCard(
+	key string,
+	pc canvasstore.ACPProviderConfig,
+	cfg canvasstore.CanvasConfig,
+	t canvasstore.ProviderTokenTotals,
+) ProviderUsage {
+	return ProviderUsage{
+		Provider:             key,
+		Enabled:              pc.Enabled,
+		IsDefault:            strings.EqualFold(cfg.ACP.DefaultProvider, key),
+		ActiveModel:          strings.TrimSpace(pc.DefaultModel),
+		FabrikChatSessions:   t.ChatSessions,
+		FabrikChatTokensIn:   t.ChatTokensIn,
+		FabrikChatTokensOut:  t.ChatTokensOut,
+		FabrikQueueJobs:      t.QueueJobs,
+		FabrikQueueTokensIn:  t.QueueTokensIn,
+		FabrikQueueTokensOut: t.QueueTokensOut,
+	}
+}
+
+// probeProviderUsageInto runs the provider-specific usage probe into u.
+func probeProviderUsageInto(
+	ctx context.Context,
+	runner exec.Runner,
+	prov canvasacp.Provider,
+	binary string,
+	pc canvasstore.ACPProviderConfig,
+	u *ProviderUsage,
+	includeQuota bool,
+	agProbe *antigravityProbeResult,
+) {
+	switch prov {
+	case canvasacp.ProviderCursor:
+		probeCursorUsageWithEnv(ctx, runner, binary, providerAuthEnvForProbe(ctx, runner, pc),
+			pc.ExtraArgs, u, includeQuota)
+	case canvasacp.ProviderAntigravity:
+		*agProbe = probeAntigravityUsageWithQuota(ctx, runner, binary, u, includeQuota)
+	case canvasacp.ProviderClaude:
+		probeClaudeUsage(ctx, runner, binary, u)
+	case canvasacp.ProviderACP:
+		probeACPGenericUsage(ctx, runner, binary, u)
+	case canvasacp.ProviderOpenCode:
+		probeOpenCodeUsage(ctx, runner, binary, u)
+	}
+}
+
+// resolveQuotaProviders returns fresh quota windows when asked for them, else the
+// cached ones.
+func resolveQuotaProviders(
+	ctx context.Context,
+	runner exec.Runner,
+	agyBin string,
+	agProbe antigravityProbeResult,
+	results []ProviderUsage,
+	includeQuota bool,
+	cachedQuota []QuotaProvider,
+) []QuotaProvider {
+	if !includeQuota {
 		if len(cachedQuota) > 0 {
-			quota = cachedQuota
+			return cachedQuota
 		}
+		return nil
 	}
-
-	report := ProviderUsageReport{
-		Providers:      results,
-		QuotaProviders: quota,
-		CheckedAt:      time.Now().UTC().Format(time.RFC3339),
-	}
-	defaultUsageCache.set(report, includeQuota)
-	return report, nil
+	quota := probeNativeQuotasWithPrefetch(ctx, runner, agyBin, results, &agProbe)
+	recordQuotaHistory(ctx, quota, time.Now().UTC())
+	return quota
 }
 
 func fakeProviderUsageReport() ProviderUsageReport {

@@ -12,11 +12,11 @@ import (
 // needs status and endpoints, and every authenticated host gets its own scoped
 // session instead of the daemon token.
 type MCPDaemonInfo struct {
-	PID           int    `json:"pid"`
 	BaseURL       string `json:"base_url"`
 	URL           string `json:"url"`
 	SSEURL        string `json:"sse_url"`
 	Version       string `json:"version"`
+	PID           int    `json:"pid"`
 	SchemaVersion int    `json:"schema_version"`
 }
 
@@ -24,10 +24,7 @@ type MCPDaemonInfo struct {
 // `fabrik mcp serve` when none is running and replacing an older one. An empty
 // binPath means the running fabrik binary.
 func EnsureMCPDaemon(ctx context.Context, binPath string) (MCPDaemonInfo, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	info, err := mcpdaemon.EnsureRunning(ctx, mcpdaemon.EnsureOptions{
+	info, err := mcpdaemon.EnsureRunning(nonNilContext(ctx), mcpdaemon.EnsureOptions{
 		BinPath: strings.TrimSpace(binPath),
 	})
 	if err != nil {

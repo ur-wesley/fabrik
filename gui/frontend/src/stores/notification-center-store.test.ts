@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, test } from 'bun:test';
+import { beforeEach, describe, expect, spyOn, test } from 'bun:test';
+import { api } from '../lib/api';
 import { resetMockNotifications } from '../lib/api/mock/mock-notifications';
 import {
   selectHighestUnreadSeverity,
@@ -161,5 +162,67 @@ describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
 
     store.markSourceRead('terminal', 'C:\\Arbeit\\beta');
     expect(selectTerminalTabAttention(store.items(), ['term-9'])).toBeNull();
+  });
+
+  test('markAllRead always calls the backend so a stale OS badge clears', async () => {
+    const store = useNotificationCenter();
+    store.record({
+      kind: 'taskDone',
+      source: 'queue',
+      title: 'Build finished',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'chats',
+      jobId: 'j-1',
+    });
+    await waitUntil(() => {
+      const first = store.items()[0];
+      return first !== undefined && !first.id.startsWith('tmp-cn-');
+    });
+
+    // A stale OS badge or an unread row outside the in-memory slice keeps the local slice empty.
+    store.resetForTests();
+    expect(store.items().length).toBe(0);
+    expect(store.unreadCount()).toBe(0);
+
+    const calls = spyOn(api, 'markAllNotificationsRead');
+    try {
+      store.markAllRead();
+      await waitUntil(() => calls.mock.calls.length === 1);
+      expect(calls.mock.calls.length).toBe(1);
+      expect(store.items().length).toBe(0);
+    } finally {
+      calls.mockRestore();
+    }
+  });
+
+  test('markAllRead flips local unread items and persists read state', async () => {
+    const store = useNotificationCenter();
+    store.record({
+      kind: 'taskDone',
+      source: 'queue',
+      title: 'Build finished',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'chats',
+      jobId: 'j-1',
+    });
+    await waitUntil(() => {
+      const first = store.items()[0];
+      return first !== undefined && !first.id.startsWith('tmp-cn-');
+    });
+    expect(store.unreadCount()).toBe(1);
+
+    store.markAllRead();
+    expect(store.unreadCount()).toBe(0);
+
+    // The backend write is fire-and-forget; a rehydrate must eventually observe it as read.
+    let persistedRead = false;
+    for (let attempt = 0; attempt < 50 && !persistedRead; attempt += 1) {
+      await store.hydrate();
+      persistedRead = store.items()[0]?.read === true;
+      if (!persistedRead) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+    expect(persistedRead).toBe(true);
   });
 });

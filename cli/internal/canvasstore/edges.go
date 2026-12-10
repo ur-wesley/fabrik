@@ -113,7 +113,7 @@ func CreateEdge(
 		id, boardID, fromID, toID, k, boolToInt(autoLinked), confidence, ts); err != nil {
 		return Edge{}, err
 	}
-	recordChangeBestEffort(boardID, "edge", id, "create", "{}")
+	recordChangeBestEffort(ctx, boardID, "edge", id, "create", "{}")
 	return Edge{
 		ID: id, BoardID: boardID, FromID: fromID, ToID: toID,
 		Kind: k, AutoLinked: autoLinked, Confidence: confidence, CreatedAt: ts,
@@ -264,7 +264,7 @@ func UpdateEdge(ctx context.Context, id, kind string, autoLinked bool, confidenc
 	if err != nil {
 		return Edge{}, err
 	}
-	recordChangeBestEffort(updated.BoardID, "edge", id, "update", "{}")
+	recordChangeBestEffort(ctx, updated.BoardID, "edge", id, "update", "{}")
 	return updated, nil
 }
 
@@ -281,7 +281,8 @@ func DeleteEdge(ctx context.Context, id string) error {
 	defer releaseDB(db)
 
 	var boardID string
-	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_edges WHERE id = ?`, id).Scan(&boardID); berr != nil && !errors.Is(berr, sql.ErrNoRows) {
+	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_edges WHERE id = ?`,
+		id).Scan(&boardID); berr != nil && !errors.Is(berr, sql.ErrNoRows) {
 		return berr
 	}
 	res, err := execWrite(ctx, db, `DELETE FROM canvas_edges WHERE id = ?`, id)
@@ -295,6 +296,6 @@ func DeleteEdge(ctx context.Context, id string) error {
 	if n == 0 {
 		return fmt.Errorf("fabrik: canvas edge %s not found", id)
 	}
-	recordChangeBestEffort(boardID, "edge", id, "delete", "{}")
+	recordChangeBestEffort(ctx, boardID, "edge", id, "delete", "{}")
 	return nil
 }

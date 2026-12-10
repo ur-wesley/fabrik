@@ -28,13 +28,14 @@ func TestClassifyRunFailureMatrix(t *testing.T) {
 	for _, c := range cases {
 		code, class, auto, max, _ := ClassifyRunFailure(c.err)
 		if code != c.code || class != c.class || auto != c.autoRetry || max != c.max {
-			t.Errorf("ClassifyRunFailure(%q) = %q/%q/%v/%d, want %q/%q/%v/%d", c.err, code, class, auto, max, c.code, c.class, c.autoRetry, c.max)
+			t.Errorf("ClassifyRunFailure(%q) = %q/%q/%v/%d, want %q/%q/%v/%d", c.err, code, class, auto,
+				max, c.code, c.class, c.autoRetry, c.max)
 		}
 	}
 	// Backoff for provider_network must be 5000.
-	_, _, auto, _, backoff := ClassifyRunFailure("network econnreset")
+	_, _, auto, max, backoff := ClassifyRunFailure("network econnreset")
 	if !auto || backoff != 5000 {
-		t.Fatalf("provider_network backoff = %d auto=%v", backoff, auto)
+		t.Fatalf("provider_network backoff = %d auto=%v max=%d", backoff, auto, max)
 	}
 	_ = strings.TrimSpace("ok")
 }

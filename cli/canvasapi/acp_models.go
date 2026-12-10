@@ -14,8 +14,11 @@ import (
 )
 
 const (
-	modelCacheTTL         = 10 * time.Minute
-	modelListProbeTimeout = 8 * time.Second
+	modelCacheTTL = 10 * time.Minute
+	// modelListProbeTimeout is generous on purpose: a cold CLI start on Windows
+	// (`opencode models`, `cursor-agent models`, `agy models`) can take well over
+	// 8 s, and a timeout must never blank the model picker.
+	modelListProbeTimeout = 15 * time.Second
 )
 
 type cachedModelList struct {
@@ -58,6 +61,9 @@ func (c *modelCacheStore) getFreshOrStale(
 }
 
 func (c *modelCacheStore) set(key string, models []ModelInfo) {
+	if len(models) == 0 {
+		return
+	}
 	c.mu.Lock()
 	c.entries[key] = cachedModelList{
 		models:    append([]ModelInfo(nil), models...),
@@ -147,15 +153,26 @@ func fallbackModelsFor(provider canvasacp.Provider) []ModelInfo {
 	}
 }
 
-// ListModels returns the model picker list for a provider. Missing binaries
-// yield the static fallback list with no error; disabled models are filtered.
+// listModelsProbe is the provider probe ListModels reads. Tests swap it to
+// simulate a failing probe without shelling out to a real CLI.
+//
+//nolint:gochecknoglobals // test seam: ListModels reads it, tests replace it.
+var listModelsProbe = rawModelsForProvider
+
+// ListModels returns the model picker list for a provider. Disabled models are
+// filtered. A failed probe still yields the stale cache entry or the static
+// fallback catalog with no error: the picker must never go blank because a
+// transient CLI timeout, a cancelled probe, or a missing binary raced it.
 func ListModels(ctx context.Context, provider string) ([]ModelInfo, error) {
-	if err := ensureProviderEnabled(ctx, provider); err != nil {
-		return nil, err
-	}
 	cfg, err := canvasstore.GetCanvasConfig(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if id, inst, ok := resolveAgentInstance(cfg, provider); ok {
+		return listAgentInstanceModels(ctx, id, inst, cfg)
+	}
+	if ensErr := ensureProviderEnabled(ctx, provider); ensErr != nil {
+		return nil, ensErr
 	}
 	p := strings.ToLower(strings.TrimSpace(provider))
 	pc, ok := cfg.ACP.Providers[p]
@@ -166,10 +183,15 @@ func ListModels(ctx context.Context, provider string) ([]ModelInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := rawModelsForProvider(ctx, prov, pc)
-	if err != nil {
-		return nil, err
+	raw, probeErr := listModelsProbe(ctx, prov, pc)
+	if probeErr != nil {
+		if len(raw) == 0 {
+			return nil, probeErr
+		}
+		log.Printf("canvas models: provider=%s probe failed, using %d cached/fallback models: %v",
+			p, len(raw), probeErr)
 	}
+	raw = usableModels(prov, raw)
 	raw = canvasacp.AnnotateModelContextLimits(prov, raw)
 	pc = seedModelAllowlistOnce(ctx, p, pc, raw)
 	out := []ModelInfo{}
@@ -181,10 +203,57 @@ func ListModels(ctx context.Context, provider string) ([]ModelInfo, error) {
 	return out, nil
 }
 
+// usableModels deduplicates model IDs (case-insensitive, first occurrence wins,
+// order preserved) and falls back to the provider's static catalog when the
+// probe produced nothing usable, so the picker never renders an empty list.
+func usableModels(provider canvasacp.Provider, raw []ModelInfo) []ModelInfo {
+	seen := make(map[string]bool, len(raw))
+	out := make([]ModelInfo, 0, len(raw))
+	for _, m := range raw {
+		id := strings.TrimSpace(m.ID)
+		if id == "" {
+			continue
+		}
+		key := strings.ToLower(id)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		m.ID = id
+		if strings.TrimSpace(m.Label) == "" {
+			m.Label = id
+		}
+		out = append(out, m)
+	}
+	if len(out) > 0 {
+		return out
+	}
+	return fallbackModelsFor(provider)
+}
+
 // modelAccessSeedMu serializes the one-time allowlist seed. ListModels runs in
 // parallel per provider and every seed rewrites the shared canvas config, so
 // without the lock concurrent read-modify-writes would drop each other's updates.
+//
+//nolint:gochecknoglobals // the allowlist seed lock is intentionally process-wide and mutex-guarded.
 var modelAccessSeedMu sync.Mutex
+
+// markModelAccessSeededFor marks every provider of a just-saved config as
+// seeded. A config write is the user's explicit model access decision (for
+// example Settings "Enable all"), so a later ListModels call must never seed
+// that provider again and collapse the choice down to a single model.
+func markModelAccessSeededFor(providers map[string]canvasstore.ACPProviderConfig) {
+	if len(providers) == 0 {
+		return
+	}
+	keys := make([]string, 0, len(providers))
+	for key := range providers {
+		keys = append(keys, key)
+	}
+	if err := canvasstore.MarkAllModelAccessSeeded(background(), keys); err != nil {
+		log.Printf("canvas models: seed mark for saved providers: %v", err)
+	}
+}
 
 // seedModelAllowlistOnce runs the one-time model access seed for provider key.
 // A provider still on "all" with no DisabledModels is switched to an allowlist

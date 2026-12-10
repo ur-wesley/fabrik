@@ -851,7 +851,7 @@ export function ProjectPicker(): JSX.Element {
                   <span aria-hidden="true">·</span>
                   <span class="flex items-center gap-1">
                     <Kbd combo="Enter" />
-                    <span>Enter</span>
+                    <span>Into folder</span>
                   </span>
                   <span aria-hidden="true">·</span>
                   <span class="flex items-center gap-1">

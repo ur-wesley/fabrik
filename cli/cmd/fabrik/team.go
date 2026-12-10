@@ -86,32 +86,70 @@ func newTeamAgentShowCmd() *cobra.Command {
 	}
 }
 
-func newTeamAgentCreateCmd() *cobra.Command {
-	var slug, name, role, provider, model string
+// teamCreated is one created team row plus the fields the CLI prints for it.
+type teamCreated struct {
+	row  any
+	id   string
+	slug string
+}
+
+// teamCreateSpec describes one `team <entity> create` command: its one-line
+// help, the usage it prints when --slug is missing, the --slug help, and how it
+// creates the row.
+type teamCreateSpec struct {
+	create   func(cmd *cobra.Command, slug string) (teamCreated, error)
+	short    string
+	usage    string
+	slugHelp string
+}
+
+// newTeamCreateCmd builds the shared shape of `team agent create` and
+// `team squad create`: a slug-gated create call that prints either JSON or the
+// new row's id and slug. Each command adds its own flags to the result.
+func newTeamCreateCmd(spec teamCreateSpec) *cobra.Command {
+	var slug string
 	cmd := &cobra.Command{
-		Use: "create", Short: "Create an agent",
-		RunE: func(cmd *cobra.Command, args []string) error {
+		Use:   "create",
+		Short: spec.short,
+		RunE: func(cmd *cobra.Command, _ []string) error {
 			if strings.TrimSpace(slug) == "" {
-				return clierr.Usage("fabrik: usage: fabrik team agent create --slug S [--name N]")
+				return clierr.Usage(spec.usage)
 			}
-			a, err := canvasapi.CreateTeamAgent(cmd.Context(), canvasapi.TeamAgentInput{
-				Slug: slug, Name: name, Role: role, Provider: provider, Model: model,
-			})
+			created, err := spec.create(cmd, slug)
 			if err != nil {
 				return err
 			}
 			if teamWantsJSON(cmd) {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(a)
+				return json.NewEncoder(cmd.OutOrStdout()).Encode(created.row)
 			}
-			writeOut(cmd, "%s  %s\n", a.ID, a.Slug)
+			writeOut(cmd, "%s  %s\n", created.id, created.slug)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&slug, "slug", "", "agent slug")
-	cmd.Flags().StringVar(&name, "name", "", "display name")
-	cmd.Flags().StringVar(&role, "role", "teammate", "teammate|lead|system")
-	cmd.Flags().StringVar(&provider, "provider", "", "provider")
-	cmd.Flags().StringVar(&model, "model", "", "model")
+	cmd.Flags().StringVar(&slug, "slug", "", spec.slugHelp)
+	return cmd
+}
+
+func newTeamAgentCreateCmd() *cobra.Command {
+	var in canvasapi.TeamAgentInput
+	cmd := newTeamCreateCmd(teamCreateSpec{
+		short:    "Create an agent",
+		usage:    "fabrik: usage: fabrik team agent create --slug S [--name N]",
+		slugHelp: "agent slug",
+		create: func(cmd *cobra.Command, slug string) (teamCreated, error) {
+			in.Slug = slug
+			a, err := canvasapi.CreateTeamAgent(cmd.Context(), in)
+			if err != nil {
+				return teamCreated{}, err
+			}
+			return teamCreated{row: a, id: a.ID, slug: a.Slug}, nil
+		},
+	})
+	flags := cmd.Flags()
+	flags.StringVar(&in.Name, "name", "", "display name")
+	flags.StringVar(&in.Role, "role", "teammate", "teammate|lead|system")
+	flags.StringVar(&in.Provider, "provider", "", "provider")
+	flags.StringVar(&in.Model, "model", "", "model")
 	return cmd
 }
 
@@ -263,31 +301,24 @@ func newTeamSquadShowCmd() *cobra.Command {
 }
 
 func newTeamSquadCreateCmd() *cobra.Command {
-	var slug, name, leader, mode, instructions string
-	cmd := &cobra.Command{
-		Use: "create", Short: "Create a squad",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			if strings.TrimSpace(slug) == "" {
-				return clierr.Usage("fabrik: usage: fabrik team squad create --slug S [--leader ID] [--mode leader|direct]")
-			}
-			s, err := canvasapi.CreateTeamSquad(cmd.Context(), canvasapi.TeamSquadInput{
-				Slug: slug, Name: name, LeaderID: leader, HandoffMode: mode, Instructions: instructions,
-			})
+	var in canvasapi.TeamSquadInput
+	cmd := newTeamCreateCmd(teamCreateSpec{
+		short:    "Create a squad",
+		usage:    "fabrik: usage: fabrik team squad create --slug S [--leader ID] [--mode leader|direct]",
+		slugHelp: "squad slug",
+		create: func(cmd *cobra.Command, slug string) (teamCreated, error) {
+			in.Slug = slug
+			sq, err := canvasapi.CreateTeamSquad(cmd.Context(), in)
 			if err != nil {
-				return err
+				return teamCreated{}, err
 			}
-			if teamWantsJSON(cmd) {
-				return json.NewEncoder(cmd.OutOrStdout()).Encode(s)
-			}
-			writeOut(cmd, "%s  %s\n", s.ID, s.Slug)
-			return nil
+			return teamCreated{row: sq, id: sq.ID, slug: sq.Slug}, nil
 		},
-	}
-	cmd.Flags().StringVar(&slug, "slug", "", "squad slug")
-	cmd.Flags().StringVar(&name, "name", "", "display name")
-	cmd.Flags().StringVar(&leader, "leader", "", "leader agent id or slug")
-	cmd.Flags().StringVar(&mode, "mode", "leader", "leader|direct")
-	cmd.Flags().StringVar(&instructions, "instructions", "", "squad instructions")
+	})
+	flags := cmd.Flags()
+	flags.StringVar(&in.LeaderID, "leader", "", "leader agent id or slug")
+	flags.StringVar(&in.HandoffMode, "mode", "leader", "leader|direct")
+	flags.StringVar(&in.Instructions, "instructions", "", "squad instructions")
 	return cmd
 }
 

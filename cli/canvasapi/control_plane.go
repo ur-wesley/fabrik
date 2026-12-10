@@ -1,6 +1,7 @@
 package canvasapi
 
 import (
+	"log"
 	"strings"
 	"sync"
 
@@ -16,9 +17,9 @@ import (
 
 //nolint:gochecknoglobals // process-wide hooks are intentionally global and mutex-guarded.
 var controlPlaneHooks = struct {
-	sync.RWMutex
 	emit         EmitFunc
 	continuation *ChatContinuationService
+	sync.RWMutex
 }{}
 
 // SetControlPlaneHooks installs the host's emit function and continuation
@@ -73,9 +74,24 @@ func emitControlEvent(name, boardID, sessionID string, payload map[string]any) {
 		}
 	}
 	func() {
-		defer func() { _ = recover() }()
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("canvasapi: control event %q subscriber panicked: %v", name, r)
+			}
+		}()
 		emit(name, strings.TrimSpace(boardID), strings.TrimSpace(sessionID), payload)
 	}()
+}
+
+// notifySafely runs a host notify hook, logging a panic instead of unwinding
+// the IPC handler that triggered it.
+func notifySafely(fn func(boardID string), boardID string) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("canvasapi: canvas notify hook panicked for board %s: %v", boardID, r)
+		}
+	}()
+	fn(boardID)
 }
 
 // emitDelegateUpdated publishes a canvas-delegate-updated event for a

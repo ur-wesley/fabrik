@@ -163,12 +163,12 @@ func cursorAuthEnv(env []string) []string {
 // and places them BEFORE subArgs (where Commander's root Et.opts() reads them).
 func cursorModelListArgs(extraArgs []string, subArgs ...string) []string {
 	valueFlags := map[string]bool{
-		"--api-key":   true,
+		"--api-key":    true,
 		"--auth-token": true,
-		"--endpoint":  true,
-		"-e":          true,
-		"--header":    true,
-		"-H":          true,
+		"--endpoint":   true,
+		"-e":           true,
+		"--header":     true,
+		"-H":           true,
 	}
 	boolFlags := map[string]bool{
 		"--insecure": true,

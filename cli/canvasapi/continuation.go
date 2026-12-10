@@ -3,6 +3,7 @@ package canvasapi
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
@@ -42,7 +43,11 @@ func NewChatContinuationService(emit EmitFunc, triggerDrain func(boardID, sessio
 
 // OnRunFinished records a build_run_summary for a scheduler run and, when the
 // session gate allows, enqueues one continuation turn. Idempotent on runID.
-func (s *ChatContinuationService) OnRunFinished(ctx context.Context, boardID, originSessionID, runID string, summary BuildRunSummary) error {
+func (s *ChatContinuationService) OnRunFinished(
+	ctx context.Context,
+	boardID, originSessionID, runID string,
+	summary BuildRunSummary,
+) error {
 	originSessionID = strings.TrimSpace(originSessionID)
 	runID = strings.TrimSpace(runID)
 	if originSessionID == "" || runID == "" {
@@ -55,7 +60,10 @@ func (s *ChatContinuationService) OnRunFinished(ctx context.Context, boardID, or
 // OnDelegatedTaskFinished records a delegate_result for a finished delegated
 // task and, when the session gate allows, enqueues one continuation turn.
 // Idempotent on taskID.
-func (s *ChatContinuationService) OnDelegatedTaskFinished(ctx context.Context, boardID, parentSessionID, taskID string) error {
+func (s *ChatContinuationService) OnDelegatedTaskFinished(
+	ctx context.Context,
+	boardID, parentSessionID, taskID string,
+) error {
 	parentSessionID = strings.TrimSpace(parentSessionID)
 	taskID = strings.TrimSpace(taskID)
 	if parentSessionID == "" || taskID == "" {
@@ -119,12 +127,15 @@ func truncateFirstLine(s string, max int) string {
 
 // maybeContinue persists the summary, enforces the gate, and enqueues one
 // idempotent continuation turn when allowed.
-func (s *ChatContinuationService) maybeContinue(ctx context.Context, boardID, sessionID, dedupeKey, summaryBody string) error {
+func (s *ChatContinuationService) maybeContinue(
+	ctx context.Context,
+	boardID, sessionID, dedupeKey, summaryBody string,
+) error {
 	sess, err := canvasstore.GetACPSession(ctx, sessionID)
 	if err != nil {
 		return err
 	}
-	if _, err := canvasstore.AppendChatMessage(ctx, sessionID, "system", summaryBody, "", ""); err != nil {
+	if _, err = canvasstore.AppendChatMessage(ctx, sessionID, "system", summaryBody, "", ""); err != nil {
 		return err
 	}
 	if !sess.AutoContinue || sess.QueuePaused || strings.TrimSpace(sess.ArchivedAt) != "" {
@@ -135,7 +146,9 @@ func (s *ChatContinuationService) maybeContinue(ctx context.Context, boardID, se
 			"Auto-continue paused after %d automatic turns without a human message. Send a message or press Resume to continue.",
 			MaxAutoContinueTurns,
 		)
-		_, _ = canvasstore.AppendChatMessage(ctx, sessionID, "system", notice, "", "")
+		if _, nerr := canvasstore.AppendChatMessage(ctx, sessionID, "system", notice, "", ""); nerr != nil {
+			log.Printf("canvasapi: persist auto-continue pause notice for %s: %v", sessionID, nerr)
+		}
 		s.emitEvent(CanvasEventChatContinuation, boardID, sessionID, map[string]any{
 			"paused_reason": "circuit_breaker",
 			"dedupe_key":    dedupeKey,
@@ -143,15 +156,16 @@ func (s *ChatContinuationService) maybeContinue(ctx context.Context, boardID, se
 		return nil
 	}
 	body := "Automatic follow-up: " + summaryBody + " Continue the thread with the next step."
-	item, inserted, err := canvasstore.EnqueueChatMessageWithOptions(ctx, sessionID, body, "", "continuation", dedupeKey)
+	_, inserted, err := canvasstore.EnqueueChatMessageWithOptions(ctx, sessionID, body, "", "continuation", dedupeKey)
 	if err != nil {
 		return err
 	}
-	_ = item
 	if !inserted {
 		return nil // duplicate notification: never enqueue twice
 	}
-	_ = canvasstore.IncrementACPSessionAutoContinueCount(ctx, sessionID)
+	if cerr := canvasstore.IncrementACPSessionAutoContinueCount(ctx, sessionID); cerr != nil {
+		log.Printf("canvasapi: count auto-continue turn for %s: %v", sessionID, cerr)
+	}
 	s.emitEvent(CanvasEventChatContinuation, boardID, sessionID, map[string]any{"dedupe_key": dedupeKey})
 	if !GetActiveChatTurn(sessionID).Active && s.triggerDrain != nil {
 		s.triggerDrain(boardID, sessionID)
@@ -183,7 +197,7 @@ func SetSessionAutoContinue(boardID, sessionID string, enabled bool) (*ACPSessio
 	if strings.TrimSpace(boardID) != "" && strings.TrimSpace(sess.BoardID) != strings.TrimSpace(boardID) {
 		return nil, fmt.Errorf("fabrik: session %s does not belong to board %s", sid, strings.TrimSpace(boardID))
 	}
-	if err := canvasstore.SetACPSessionAutoContinue(ctx, sid, enabled); err != nil {
+	if err = canvasstore.SetACPSessionAutoContinue(ctx, sid, enabled); err != nil {
 		return nil, err
 	}
 	updated, err := canvasstore.GetACPSession(ctx, sid)
@@ -206,5 +220,7 @@ func resetAutoContinueOnHumanSend(sessionID, source string) {
 		return
 	}
 	// Best-effort: a missed reset only delays the circuit breaker by one turn.
-	_ = canvasstore.ResetACPSessionAutoContinueCount(background(), sid)
+	if err := canvasstore.ResetACPSessionAutoContinueCount(background(), sid); err != nil {
+		log.Printf("canvasapi: reset auto-continue counter for %s: %v", sid, err)
+	}
 }

@@ -33,18 +33,21 @@ type acpStdioOpener func(ctx context.Context, bin string, args []string, dir str
 
 // stdioProcessTransport shells out to a real ACP agent over stdio (line-delimited JSON-RPC).
 type stdioProcessTransport struct {
-	cmd    *exec.Cmd
-	stdin  io.WriteCloser
-	reader *bufio.Reader
-	stderr *bytes.Buffer
-	wmu    sync.Mutex
-	closed chan struct{}
+	stdin   io.WriteCloser
+	cmd     *exec.Cmd
+	reader  *bufio.Reader
+	stderr  *bytes.Buffer
+	closed  chan struct{}
+	wmu     sync.Mutex
 	closeMu sync.Mutex
 }
 
-func defaultACPStdioOpener(ctx context.Context, bin string, args []string, dir string, env []string) (acpTransport, error) {
+func defaultACPStdioOpener(
+	ctx context.Context, bin string, args []string, dir string, env []string,
+) (acpTransport, error) {
 	//nolint:gosec // G204: binary comes from adapter config; no shell involved.
 	cmd := exec.CommandContext(ctx, bin, args...)
+	//nolint:contextcheck // ConfigureProcessTree takes no ctx: cmd.Cancel needs an uncancelled tree-kill context.
 	iexec.ConfigureProcessTree(cmd)
 	if strings.TrimSpace(dir) != "" {
 		cmd.Dir = dir
@@ -127,6 +130,7 @@ func (t *stdioProcessTransport) Close() error {
 	//nolint:errcheck,gosec // best-effort teardown.
 	t.stdin.Close()
 	if t.cmd != nil && t.cmd.Process != nil {
+		//nolint:errcheck,gosec // best-effort teardown: the process is exiting anyway.
 		_ = t.cmd.Process.Kill()
 	}
 	//nolint:errcheck,gosec // best-effort wait.
@@ -138,32 +142,31 @@ func (t *stdioProcessTransport) Close() error {
 type pendingACPPermission struct {
 	requestID json.RawMessage
 	options   []acpPermissionOption
-	sessionID string
 }
 
 type stdioSessionState struct {
 	transport   acpTransport
-	writeMu     sync.Mutex
+	terms       *acpTerminalManager
+	pending     map[string]*pendingACPPermission
 	agentID     string
-	loadSupport bool
 	workspace   string
 	accessMode  string
-	terms       *acpTerminalManager
-	pendingMu   sync.Mutex
-	pending     map[string]*pendingACPPermission
 	nextReqID   int64
+	writeMu     sync.Mutex
+	pendingMu   sync.Mutex
+	loadSupport bool
 }
 
 // StdioACPAdapter is a spec-compliant JSON-RPC 2.0 ACP stdio client.
 type StdioACPAdapter struct {
-	mu        sync.Mutex
-	opts      AdapterOptions
 	sessions  map[string]SessionHandle
 	states    map[string]*stdioSessionState
 	active    map[string]*stdioActiveTurn
 	cancelled map[string]bool
-	nextID    int
 	opener    acpStdioOpener
+	opts      AdapterOptions
+	nextID    int
+	mu        sync.Mutex
 }
 
 type stdioActiveTurn struct {
@@ -211,7 +214,9 @@ func (a *StdioACPAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
 }
 
 // StartSession mints a deterministic handle.
-func (a *StdioACPAdapter) StartSession(ctx context.Context, boardID, model string, scope []string) (SessionHandle, error) {
+func (a *StdioACPAdapter) StartSession(
+	ctx context.Context, boardID, model string, scope []string,
+) (SessionHandle, error) {
 	if err := ctx.Err(); err != nil {
 		return SessionHandle{}, err
 	}
@@ -242,7 +247,9 @@ func (a *StdioACPAdapter) Send(ctx context.Context, handle SessionHandle, userMs
 }
 
 // SendWithAttachments streams a prompt with image/resource parts.
-func (a *StdioACPAdapter) SendWithAttachments(ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment) (<-chan PatchEvent, error) {
+func (a *StdioACPAdapter) SendWithAttachments(
+	ctx context.Context, handle SessionHandle, userMsg string, attachments []Attachment,
+) (<-chan PatchEvent, error) {
 	if strings.TrimSpace(userMsg) == "" && len(attachments) == 0 {
 		return nil, fmt.Errorf("fabrik: message is required")
 	}
@@ -269,7 +276,10 @@ func (a *StdioACPAdapter) SendWithAttachments(ctx context.Context, handle Sessio
 	optsCopy := a.opts
 	if strings.TrimSpace(optsCopy.Binary) == "" {
 		a.mu.Unlock()
-		return nil, fmt.Errorf("fabrik: ACP provider requires a configured binary path in Settings (e.g. opencode with args [acp] or claude-code-acp)")
+		return nil, fmt.Errorf(
+			"fabrik: ACP provider requires a configured binary path in Settings " +
+				"(e.g. opencode with args [acp] or claude-code-acp)",
+		)
 	}
 	sendCtx, cancel, resetIdle := withIdleTimeout(ctx, sendTimeoutForWithOptions(stored.Agent, optsCopy))
 	turn := &stdioActiveTurn{cancel: cancel, resetIdle: resetIdle}
@@ -285,7 +295,10 @@ func (a *StdioACPAdapter) SendWithAttachments(ctx context.Context, handle Sessio
 			idleFor := sendTimeoutForWithOptions(effective.Agent, optsCopy)
 			ev := PatchEvent{Kind: EventKindError, Status: "error", Title: "Agent run failed", Detail: runErr.Error()}
 			if ctx.Err() != nil || sendCtx.Err() != nil {
-				ev = PatchEvent{Kind: EventKindActivity, Title: "Cancelled", Status: "cancelled", Detail: activityCancelDetail(ctx, sendCtx, runErr, idleFor)}
+				ev = PatchEvent{
+					Kind: EventKindActivity, Title: "Cancelled", Status: "cancelled",
+					Detail: activityCancelDetail(ctx, sendCtx, runErr, idleFor),
+				}
 			}
 			select {
 			case <-ctx.Done():
@@ -318,11 +331,25 @@ func (a *StdioACPAdapter) runPromptTurn(
 	handle SessionHandle, opts AdapterOptions,
 	userMsg string, attachments []Attachment, outCh chan<- PatchEvent,
 ) error {
+	resumedTurn := a.hasLiveSession(handle.ID)
 	st, err := a.ensureSession(sendCtx, handle, opts)
 	if err != nil {
 		return err
 	}
-	emit := func(ev PatchEvent) error {
+	idRaw, err := a.writePromptRequest(st, handle, userMsg, attachments, resumedTurn)
+	if err != nil {
+		return err
+	}
+	emit := a.turnEmitter(ctx, sendCtx, handle, st, outCh)
+	return a.pumpTurnMessages(ctx, sendCtx, st, handle, idRaw, emit)
+}
+
+// turnEmitter builds the per-turn event sink: it stamps the provider session id,
+// honours cancellation, and keeps the idle window alive on any agent output.
+func (a *StdioACPAdapter) turnEmitter(
+	ctx, sendCtx context.Context, handle SessionHandle, st *stdioSessionState, outCh chan<- PatchEvent,
+) func(PatchEvent) error {
+	return func(ev PatchEvent) error {
 		if strings.TrimSpace(ev.ProviderSessionID) == "" {
 			ev.ProviderSessionID = st.agentID
 		}
@@ -347,16 +374,46 @@ func (a *StdioACPAdapter) runPromptTurn(
 			return nil
 		}
 	}
-	prompt := acpBuildPromptParts(userMsg, attachments)
+}
+
+// hasLiveSession reports whether this session already ran a turn; the next
+// prompt is then a resumed turn and gets the scoped resume prompt.
+func (a *StdioACPAdapter) hasLiveSession(id string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	_, ok := a.states[id]
+	return ok
+}
+
+// writePromptRequest sends session/prompt and returns the raw request id.
+func (a *StdioACPAdapter) writePromptRequest(
+	st *stdioSessionState, handle SessionHandle, userMsg string, attachments []Attachment, resumed bool,
+) (json.RawMessage, error) {
+	prompt := acpBuildPromptParts(acpPromptText(handle, userMsg, resumed), attachments)
 	st.writeMu.Lock()
 	st.nextReqID++
 	promptID := st.nextReqID
 	st.writeMu.Unlock()
-	idRaw, _ := json.Marshal(promptID)
-	params, _ := json.Marshal(map[string]any{"sessionId": st.agentID, "prompt": prompt})
-	if werr := a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: idRaw, Method: acpMethodSessionPrompt, Params: params}); werr != nil {
-		return werr
+	idRaw, err := json.Marshal(promptID)
+	if err != nil {
+		return nil, err
 	}
+	params, err := json.Marshal(map[string]any{"sessionId": st.agentID, "prompt": prompt})
+	if err != nil {
+		return nil, err
+	}
+	msg := acpRPCMessage{JSONRPC: acpRPCVersion, ID: idRaw, Method: acpMethodSessionPrompt, Params: params}
+	if werr := a.writeMsg(st, msg); werr != nil {
+		return nil, werr
+	}
+	return idRaw, nil
+}
+
+// pumpTurnMessages reads agent messages until the prompt response arrives.
+func (a *StdioACPAdapter) pumpTurnMessages(
+	ctx, sendCtx context.Context, st *stdioSessionState, handle SessionHandle,
+	idRaw json.RawMessage, emit func(PatchEvent) error,
+) error {
 	for {
 		if sendCtx.Err() != nil {
 			return sendCtx.Err()
@@ -368,55 +425,75 @@ func (a *StdioACPAdapter) runPromptTurn(
 			}
 			return rerr
 		}
-		// Response to our prompt?
-		if len(msg.ID) > 0 && acpIDEquals(msg.ID, idRaw) && (len(msg.Result) > 0 || msg.Error != nil) {
-			if msg.Error != nil {
-				return fmt.Errorf("fabrik: ACP prompt failed: %s", strings.TrimSpace(msg.Error.Message))
-			}
-			// Prompt completed; surface stopReason when present.
-			var res struct {
-				StopReason string `json:"stopReason"`
-				StopReasonAlt string `json:"stop_reason"`
-			}
-			if len(msg.Result) > 0 {
-				_ = json.Unmarshal(msg.Result, &res)
-			}
-			_ = res
+		done, herr := a.handleTurnMessage(ctx, st, idRaw, msg, emit)
+		if herr != nil {
+			return herr
+		}
+		if done {
 			return nil
 		}
-		// Incoming notification or request.
-		if strings.TrimSpace(msg.Method) != "" {
-			if len(msg.ID) > 0 {
-				// Request from agent.
-				if herr := a.handleAgentRequest(sendCtx, st, handle, msg, emit); herr != nil {
-					return herr
-				}
-			} else {
-				// Notification.
-				if strings.TrimSpace(msg.Method) == acpMethodSessionUpdate {
-					var p struct {
-						SessionID string          `json:"sessionId"`
-						SessionIDAlt string       `json:"session_id"`
-						Update    json.RawMessage `json:"update"`
-					}
-					if jerr := json.Unmarshal(msg.Params, &p); jerr == nil && len(p.Update) > 0 {
-						for _, ev := range decodeACPSessionUpdate(p.Update, st.terms.snapshot) {
-							if verr := ev.Validate(); verr != nil {
-								continue
-							}
-							if eerr := emit(ev); eerr != nil {
-								return eerr
-							}
-						}
-					}
-				}
-			}
-			continue
-		}
-		// Unsolicited response (e.g. late handshake): ignore.
 	}
 }
 
+// handleTurnMessage dispatches one inbound message and reports whether the
+// prompt response arrived, which ends the turn.
+func (a *StdioACPAdapter) handleTurnMessage(
+	ctx context.Context, st *stdioSessionState,
+	idRaw json.RawMessage, msg acpRPCMessage, emit func(PatchEvent) error,
+) (bool, error) {
+	if len(msg.ID) > 0 && acpIDEquals(msg.ID, idRaw) && (len(msg.Result) > 0 || msg.Error != nil) {
+		if msg.Error != nil {
+			return true, fmt.Errorf("fabrik: ACP prompt failed: %s", strings.TrimSpace(msg.Error.Message))
+		}
+		return true, nil
+	}
+	if strings.TrimSpace(msg.Method) == "" {
+		// Unsolicited response (e.g. late handshake): ignore.
+		return false, nil
+	}
+	if len(msg.ID) > 0 {
+		return false, a.handleAgentRequest(ctx, st, msg, emit)
+	}
+	return false, emitSessionUpdateNotification(st, msg, emit)
+}
+
+// decodeSessionUpdateParams extracts the raw `update` object of session/update params.
+func decodeSessionUpdateParams(params json.RawMessage) (json.RawMessage, bool) {
+	var p struct {
+		Update json.RawMessage `json:"update"`
+	}
+	if err := json.Unmarshal(params, &p); err != nil {
+		return nil, false
+	}
+	return p.Update, len(p.Update) > 0
+}
+
+// emitSessionUpdateNotification emits the events of a session/update notification.
+func emitSessionUpdateNotification(
+	st *stdioSessionState, msg acpRPCMessage, emit func(PatchEvent) error,
+) error {
+	if strings.TrimSpace(msg.Method) != acpMethodSessionUpdate {
+		return nil
+	}
+	update, ok := decodeSessionUpdateParams(msg.Params)
+	if !ok {
+		return nil
+	}
+	return emitSessionUpdates(st, update, emit)
+}
+
+// emitSessionUpdates decodes one session/update payload and emits its valid events.
+func emitSessionUpdates(st *stdioSessionState, update json.RawMessage, emit func(PatchEvent) error) error {
+	for _, ev := range decodeACPSessionUpdate(update, st.terms.snapshot) {
+		if verr := ev.Validate(); verr != nil {
+			continue
+		}
+		if eerr := emit(ev); eerr != nil {
+			return eerr
+		}
+	}
+	return nil
+}
 func acpIDEquals(a, b json.RawMessage) bool {
 	return strings.TrimSpace(string(a)) == strings.TrimSpace(string(b))
 }
@@ -427,154 +504,215 @@ func (a *StdioACPAdapter) writeMsg(st *stdioSessionState, msg acpRPCMessage) err
 	return st.transport.WriteMessage(msg)
 }
 
-func (a *StdioACPAdapter) ensureSession(ctx context.Context, handle SessionHandle, opts AdapterOptions) (*stdioSessionState, error) {
-	a.mu.Lock()
-	if st, ok := a.states[handle.ID]; ok {
-		a.mu.Unlock()
-		// Refresh access mode for read-only guards.
-		am := strings.TrimSpace(handle.AccessMode)
-		if am == "" {
-			if stored, ok2 := a.sessions[handle.ID]; ok2 {
-				am = strings.TrimSpace(stored.AccessMode)
-			}
-		}
-		if am != "" {
-			st.accessMode = am
-			st.terms.setReadOnly(acpIsReadOnly(am))
-		}
+func (a *StdioACPAdapter) ensureSession(
+	ctx context.Context, handle SessionHandle, opts AdapterOptions,
+) (*stdioSessionState, error) {
+	if st := a.reuseSession(handle); st != nil {
 		return st, nil
 	}
-	a.mu.Unlock()
-
 	bin := strings.TrimSpace(opts.Binary)
 	if bin == "" {
-		return nil, fmt.Errorf("fabrik: ACP provider requires a configured binary path in Settings (e.g. opencode with args [acp] or claude-code-acp)")
+		return nil, fmt.Errorf(
+			"fabrik: ACP provider requires a configured binary path in Settings " +
+				"(e.g. opencode with args [acp] or claude-code-acp)",
+		)
 	}
-	workspace := strings.TrimSpace(handle.RepoPath)
-	if workspace == "" {
-		if wd, werr := os.Getwd(); werr == nil {
-			workspace = wd
+	st, err := a.spawnSession(ctx, handle, opts, bin)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	a.states[handle.ID] = st
+	if stored, ok := a.sessions[handle.ID]; ok {
+		stored.ProviderSessionID = st.agentID
+		a.sessions[handle.ID] = stored
+	}
+	a.mu.Unlock()
+	return st, nil
+}
+
+// reuseSession returns the cached session state, refreshing its access mode so
+// read-only guards follow the latest handle.
+func (a *StdioACPAdapter) reuseSession(handle SessionHandle) *stdioSessionState {
+	a.mu.Lock()
+	st, ok := a.states[handle.ID]
+	if !ok {
+		a.mu.Unlock()
+		return nil
+	}
+	am := strings.TrimSpace(handle.AccessMode)
+	if am == "" {
+		if stored, sok := a.sessions[handle.ID]; sok {
+			am = strings.TrimSpace(stored.AccessMode)
 		}
 	}
-	dir := workspace
+	a.mu.Unlock()
+	if am != "" {
+		st.accessMode = am
+		st.terms.setReadOnly(acpIsReadOnly(am))
+	}
+	return st
+}
+
+// spawnSession starts the agent process and performs the ACP handshake.
+func (a *StdioACPAdapter) spawnSession(
+	ctx context.Context, handle SessionHandle, opts AdapterOptions, bin string,
+) (*stdioSessionState, error) {
+	workspace := acpWorkspaceDir(handle.RepoPath)
 	env := append([]string(nil), opts.envSlice()...)
 	// Pin the resolved fabrik CLI so the agent's MCP configs and shell tools
 	// never pick up a stale `fabrik` earlier on PATH.
 	env = append(env, fabrikBinEnvOverrides(handle.RepoPath)...)
-
-	transport, err := a.opener(ctx, bin, append([]string(nil), opts.ExtraArgs...), dir, env)
+	transport, err := a.opener(ctx, bin, append([]string(nil), opts.ExtraArgs...), workspace, env)
 	if err != nil {
 		return nil, err
 	}
 	st := &stdioSessionState{
-		transport: transport, workspace: workspace,
+		transport:  transport,
+		workspace:  workspace,
 		accessMode: strings.TrimSpace(handle.AccessMode),
 		terms:      newACPTerminalManager(acpIsReadOnly(handle.AccessMode)),
 		pending:    map[string]*pendingACPPermission{},
 		nextReqID:  1,
 	}
-	// initialize handshake.
-	initParams, _ := json.Marshal(map[string]any{
+	agentID, err := a.handshakeSession(ctx, st, handle)
+	if err != nil {
+		//nolint:errcheck,gosec // best-effort cleanup of the half-open transport.
+		transport.Close()
+		return nil, err
+	}
+	st.agentID = agentID
+	return st, nil
+}
+
+// acpWorkspaceDir resolves the workspace root for a session.
+func acpWorkspaceDir(repoPath string) string {
+	if ws := strings.TrimSpace(repoPath); ws != "" {
+		return ws
+	}
+	if wd, err := os.Getwd(); err == nil {
+		return wd
+	}
+	return ""
+}
+
+// handshakeSession runs initialize plus session/new (or session/load).
+func (a *StdioACPAdapter) handshakeSession(
+	ctx context.Context, st *stdioSessionState, handle SessionHandle,
+) (string, error) {
+	initRes, err := a.acpRequest(ctx, st, acpMethodInitialize, map[string]any{
 		"protocolVersion": acpProtocolVersion,
 		"clientCapabilities": map[string]any{
 			"fs":       map[string]any{"readTextFile": true, "writeTextFile": true},
 			"terminal": true,
 		},
 	})
-	st.nextReqID++
-	initIDRaw, _ := json.Marshal(st.nextReqID)
-	st.writeMu.Lock()
-	werr := transport.WriteMessage(acpRPCMessage{JSONRPC: acpRPCVersion, ID: initIDRaw, Method: acpMethodInitialize, Params: initParams})
-	st.writeMu.Unlock()
-	if werr != nil {
-		transport.Close()
-		return nil, werr
+	if err != nil {
+		return "", err
 	}
-	initRes, rerr := acpReadResponse(ctx, transport, initIDRaw)
-	if rerr != nil {
-		transport.Close()
-		return nil, rerr
+	loadSupport := acpLoadSessionSupport(initRes)
+	st.loadSupport = loadSupport
+	return a.openAgentSession(ctx, st, handle, loadSupport)
+}
+
+// openAgentSession resumes a stored provider session when the agent supports
+// session/load, otherwise it starts a fresh one.
+func (a *StdioACPAdapter) openAgentSession(
+	ctx context.Context, st *stdioSessionState, handle SessionHandle, loadSupport bool,
+) (string, error) {
+	resumeID := a.resumeSessionID(handle)
+	if resumeID != "" && loadSupport {
+		res, err := a.acpRequest(ctx, st, acpMethodSessionLoad, map[string]any{
+			"sessionId": resumeID,
+			"cwd":       st.workspace,
+		})
+		if err != nil {
+			return "", err
+		}
+		agentID, err := acpSessionIDFrom(res)
+		if err != nil {
+			return "", err
+		}
+		if agentID == "" {
+			agentID = resumeID
+		}
+		return agentID, nil
 	}
-	var initOut struct {
+	res, err := a.acpRequest(ctx, st, acpMethodSessionNew, map[string]any{
+		"cwd":        st.workspace,
+		"mcpServers": acpConvertMCPServers(handle.MCPServers),
+	})
+	if err != nil {
+		return "", err
+	}
+	agentID, err := acpSessionIDFrom(res)
+	if err != nil {
+		return "", err
+	}
+	if agentID == "" {
+		return "", fmt.Errorf("fabrik: ACP agent did not return a session id")
+	}
+	return agentID, nil
+}
+
+// resumeSessionID resolves the provider session id a handle wants to resume.
+func (a *StdioACPAdapter) resumeSessionID(handle SessionHandle) string {
+	if id := strings.TrimSpace(handle.ProviderSessionID); id != "" {
+		return id
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if stored, ok := a.sessions[handle.ID]; ok {
+		return strings.TrimSpace(stored.ProviderSessionID)
+	}
+	return ""
+}
+
+// acpLoadSessionSupport reports whether the agent advertised session/load.
+func acpLoadSessionSupport(raw json.RawMessage) bool {
+	var out struct {
 		AgentCapabilities struct {
 			LoadSession *bool `json:"loadSession"`
 		} `json:"agentCapabilities"`
 	}
-	_ = json.Unmarshal(initRes, &initOut)
-	loadSupport := initOut.AgentCapabilities.LoadSession != nil && *initOut.AgentCapabilities.LoadSession
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return false
+	}
+	return out.AgentCapabilities.LoadSession != nil && *out.AgentCapabilities.LoadSession
+}
 
-	// session/new or session/load.
-	resumeID := strings.TrimSpace(handle.ProviderSessionID)
-	if resumeID == "" {
-		a.mu.Lock()
-		if stored, ok := a.sessions[handle.ID]; ok {
-			resumeID = strings.TrimSpace(stored.ProviderSessionID)
-		}
-		a.mu.Unlock()
+// acpSessionIDFrom extracts sessionId from an ACP response payload.
+func acpSessionIDFrom(raw json.RawMessage) (string, error) {
+	var out struct {
+		SessionID string `json:"sessionId"`
 	}
-	var agentID string
-	if resumeID != "" && loadSupport {
-		loadParams, _ := json.Marshal(map[string]any{"sessionId": resumeID, "cwd": workspace})
-		st.nextReqID++
-		loadIDRaw, _ := json.Marshal(st.nextReqID)
-		st.writeMu.Lock()
-		werr = transport.WriteMessage(acpRPCMessage{JSONRPC: acpRPCVersion, ID: loadIDRaw, Method: acpMethodSessionLoad, Params: loadParams})
-		st.writeMu.Unlock()
-		if werr != nil {
-			transport.Close()
-			return nil, werr
-		}
-		loadRes, rerr := acpReadResponse(ctx, transport, loadIDRaw)
-		if rerr != nil {
-			transport.Close()
-			return nil, rerr
-		}
-		var out struct {
-			SessionID string `json:"sessionId"`
-		}
-		_ = json.Unmarshal(loadRes, &out)
-		agentID = strings.TrimSpace(out.SessionID)
-		if agentID == "" {
-			agentID = resumeID
-		}
-	} else {
-		newParams, _ := json.Marshal(map[string]any{
-			"cwd":        workspace,
-			"mcpServers": acpConvertMCPServers(handle.MCPServers),
-		})
-		st.nextReqID++
-		newIDRaw, _ := json.Marshal(st.nextReqID)
-		st.writeMu.Lock()
-		werr = transport.WriteMessage(acpRPCMessage{JSONRPC: acpRPCVersion, ID: newIDRaw, Method: acpMethodSessionNew, Params: newParams})
-		st.writeMu.Unlock()
-		if werr != nil {
-			transport.Close()
-			return nil, werr
-		}
-		newRes, rerr := acpReadResponse(ctx, transport, newIDRaw)
-		if rerr != nil {
-			transport.Close()
-			return nil, rerr
-		}
-		var out struct {
-			SessionID string `json:"sessionId"`
-		}
-		_ = json.Unmarshal(newRes, &out)
-		agentID = strings.TrimSpace(out.SessionID)
-		if agentID == "" {
-			return nil, fmt.Errorf("fabrik: ACP agent did not return a session id")
-		}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return "", err
 	}
-	st.agentID = agentID
-	st.loadSupport = loadSupport
-	a.mu.Lock()
-	a.states[handle.ID] = st
-	if stored, ok := a.sessions[handle.ID]; ok {
-		stored.ProviderSessionID = agentID
-		a.sessions[handle.ID] = stored
+	return strings.TrimSpace(out.SessionID), nil
+}
+
+// acpRequest sends one JSON-RPC request on st and returns its result payload.
+func (a *StdioACPAdapter) acpRequest(
+	ctx context.Context, st *stdioSessionState, method string, params map[string]any,
+) (json.RawMessage, error) {
+	rawParams, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
 	}
-	a.mu.Unlock()
-	return st, nil
+	st.writeMu.Lock()
+	st.nextReqID++
+	reqID := st.nextReqID
+	st.writeMu.Unlock()
+	idRaw, err := json.Marshal(reqID)
+	if err != nil {
+		return nil, err
+	}
+	msg := acpRPCMessage{JSONRPC: acpRPCVersion, ID: idRaw, Method: method, Params: rawParams}
+	if werr := a.writeMsg(st, msg); werr != nil {
+		return nil, werr
+	}
+	return acpReadResponse(ctx, st.transport, idRaw)
 }
 
 // acpReadResponse reads until the response with the given id arrives.
@@ -601,76 +739,100 @@ func acpReadResponse(ctx context.Context, t acpTransport, id json.RawMessage) (j
 	}
 }
 
+// handleAgentRequest answers one inbound agent->client request.
 func (a *StdioACPAdapter) handleAgentRequest(
-	ctx context.Context, st *stdioSessionState, handle SessionHandle,
-	msg acpRPCMessage, emit func(PatchEvent) error,
+	ctx context.Context, st *stdioSessionState, msg acpRPCMessage, emit func(PatchEvent) error,
 ) error {
 	method := strings.TrimSpace(msg.Method)
 	switch method {
 	case acpMethodRequestPermission:
-		ev, _, options := decodeACPPermission(msg.Params)
-		reqKey := strings.TrimSpace(string(msg.ID))
-		permID := ""
-		if ev.Permission != nil {
-			permID = strings.TrimSpace(ev.Permission.ID)
-		}
-		if permID == "" {
-			permID = reqKey
-			if ev.Permission != nil {
-				ev.Permission.ID = permID
-			}
-		}
-		ev.TaskID = permID
-		st.pendingMu.Lock()
-		st.pending[permID] = &pendingACPPermission{requestID: append([]byte(nil), msg.ID...), options: append([]acpPermissionOption(nil), options...)}
-		st.pendingMu.Unlock()
-		st.pendingMu.Lock()
-		_ = st
-		st.pendingMu.Unlock()
-		if verr := ev.Validate(); verr != nil {
-			// Still record pending so ReplyPermission works; skip emit.
-			return nil
-		}
-		return emit(ev)
+		return a.handlePermissionRequest(st, msg, emit)
 	case acpMethodSessionUpdate:
-		var p struct {
-			Update json.RawMessage `json:"update"`
-		}
-		if jerr := json.Unmarshal(msg.Params, &p); jerr == nil && len(p.Update) > 0 {
-			for _, ev := range decodeACPSessionUpdate(p.Update, st.terms.snapshot) {
-				if verr := ev.Validate(); verr != nil {
-					continue
-				}
-				if eerr := emit(ev); eerr != nil {
-					return eerr
-				}
-			}
-		}
-		// session/update as request (some agents send with id): acknowledge.
-		if len(msg.ID) > 0 {
-			res, _ := json.Marshal(map[string]any{})
-			_ = a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: msg.ID, Result: res})
-		}
-		return nil
+		return a.handleSessionUpdateRequest(st, msg, emit)
 	default:
-		res, rerr, handled := acpDispatchClientRequest(st.workspace, st.accessMode, st.terms, method, msg.Params)
-		if !handled {
-			errPayload, _ := json.Marshal(&acpRPCError{Code: -32601, Message: "method not found: " + method})
-			_ = a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: msg.ID, Error: &acpRPCError{Code: -32601, Message: "method not found: " + method}})
-			_ = errPayload
-			return nil
-		}
-		if rerr != nil {
-			_ = a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: msg.ID, Error: rerr})
-			return nil
-		}
-		raw, _ := json.Marshal(res)
-		if len(raw) == 0 {
-			raw = json.RawMessage(`{}`)
-		}
-		_ = ctx
-		return a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: msg.ID, Result: raw})
+		return a.handleClientMethod(ctx, st, method, msg)
 	}
+}
+
+// validPatchEvent reports whether an event is safe to surface.
+func validPatchEvent(ev PatchEvent) (PatchEvent, bool) {
+	if err := ev.Validate(); err != nil {
+		return ev, false
+	}
+	return ev, true
+}
+
+// handlePermissionRequest records the pending request and surfaces the prompt.
+func (a *StdioACPAdapter) handlePermissionRequest(
+	st *stdioSessionState, msg acpRPCMessage, emit func(PatchEvent) error,
+) error {
+	ev, _, options := decodeACPPermission(msg.Params)
+	permID := ""
+	if ev.Permission != nil {
+		permID = strings.TrimSpace(ev.Permission.ID)
+	}
+	if permID == "" {
+		permID = strings.TrimSpace(string(msg.ID))
+		if ev.Permission != nil {
+			ev.Permission.ID = permID
+		}
+	}
+	ev.TaskID = permID
+	// Record pending before any early return: ReplyPermission needs the options.
+	st.pendingMu.Lock()
+	st.pending[permID] = &pendingACPPermission{
+		requestID: append([]byte(nil), msg.ID...),
+		options:   append([]acpPermissionOption(nil), options...),
+	}
+	st.pendingMu.Unlock()
+	ev, ok := validPatchEvent(ev)
+	if !ok {
+		return nil
+	}
+	return emit(ev)
+}
+
+// handleSessionUpdateRequest emits a session/update sent as a request and acks it.
+func (a *StdioACPAdapter) handleSessionUpdateRequest(
+	st *stdioSessionState, msg acpRPCMessage, emit func(PatchEvent) error,
+) error {
+	if update, ok := decodeSessionUpdateParams(msg.Params); ok {
+		if eerr := emitSessionUpdates(st, update, emit); eerr != nil {
+			return eerr
+		}
+	}
+	if len(msg.ID) == 0 {
+		return nil
+	}
+	// session/update as request (some agents send with id): acknowledge.
+	return a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: msg.ID, Result: json.RawMessage(`{}`)})
+}
+
+// handleClientMethod serves fs/* and terminal/* requests issued by the agent.
+func (a *StdioACPAdapter) handleClientMethod(
+	ctx context.Context, st *stdioSessionState, method string, msg acpRPCMessage,
+) error {
+	res, rerr, handled := acpDispatchClientRequest(
+		ctx, st.workspace, st.accessMode, st.terms, method, msg.Params,
+	)
+	if !handled {
+		return a.writeMsg(st, acpRPCMessage{
+			JSONRPC: acpRPCVersion,
+			ID:      msg.ID,
+			Error:   &acpRPCError{Code: acpMethodNotFoundCode, Message: "method not found: " + method},
+		})
+	}
+	if rerr != nil {
+		return a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: msg.ID, Error: rerr})
+	}
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return err
+	}
+	if len(raw) == 0 {
+		raw = json.RawMessage(`{}`)
+	}
+	return a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: msg.ID, Result: raw})
 }
 
 // Interrupt sends session/cancel without dropping the session.
@@ -693,9 +855,11 @@ func (a *StdioACPAdapter) Interrupt(handle SessionHandle) error {
 		turn.cancel()
 	}
 	a.mu.Unlock()
-	params, _ := json.Marshal(map[string]any{"sessionId": st.agentID})
-	_ = a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, Method: acpMethodSessionCancel, Params: params})
-	return nil
+	params, err := json.Marshal(map[string]any{"sessionId": st.agentID})
+	if err != nil {
+		return err
+	}
+	return a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, Method: acpMethodSessionCancel, Params: params})
 }
 
 // Cancel aborts the turn, closes stdio/terminals, and drops session state.
@@ -729,8 +893,38 @@ func (a *StdioACPAdapter) Cancel(handle SessionHandle) error {
 	return nil
 }
 
+// takePending resolves and consumes one pending permission request.
+func takePending(st *stdioSessionState, requestID string) *pendingACPPermission {
+	key := strings.TrimSpace(requestID)
+	st.pendingMu.Lock()
+	defer st.pendingMu.Unlock()
+	pend, ok := st.pending[key]
+	if !ok && len(st.pending) == 1 {
+		// Single outstanding request: honour the caller's id as an alias.
+		for k, v := range st.pending {
+			pend, ok = v, true
+			delete(st.pending, k)
+		}
+	}
+	delete(st.pending, key)
+	if !ok {
+		return nil
+	}
+	// Drop a now-single alias entry pointing at the consumed request.
+	if len(st.pending) == 1 {
+		for k, v := range st.pending {
+			if v == pend {
+				delete(st.pending, k)
+			}
+		}
+	}
+	return pend
+}
+
 // ReplyPermission answers a pending session/request_permission request.
-func (a *StdioACPAdapter) ReplyPermission(ctx context.Context, handle SessionHandle, requestID, decision, message string) error {
+func (a *StdioACPAdapter) ReplyPermission(
+	ctx context.Context, handle SessionHandle, requestID, decision, message string,
+) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -749,48 +943,18 @@ func (a *StdioACPAdapter) ReplyPermission(ctx context.Context, handle SessionHan
 		return fmt.Errorf("fabrik: no active session transport for %q", handle.ID)
 	}
 	a.mu.Unlock()
-	st.pendingMu.Lock()
-	pend, ok := st.pending[strings.TrimSpace(requestID)]
-	if !ok {
-		// Fallback: match by raw request key or single pending entry.
-		for k, v := range st.pending {
-			if k == strings.TrimSpace(requestID) {
-				pend = v
-				ok = true
-				break
-			}
-		}
-		if !ok && len(st.pending) == 1 {
-			for _, v := range st.pending {
-				pend = v
-				ok = true
-				break
-			}
-			// Consume the single entry under the requested key.
-			delete(st.pending, strings.TrimSpace(requestID))
-		}
-	}
-	if ok {
-		delete(st.pending, strings.TrimSpace(requestID))
-		if len(st.pending) == 1 {
-			// Also drop the consumed single entry alias.
-			for k := range st.pending {
-				if st.pending[k] == pend {
-					delete(st.pending, k)
-					break
-				}
-			}
-		}
-	}
-	st.pendingMu.Unlock()
-	if !ok || pend == nil {
+	pend := takePending(st, requestID)
+	if pend == nil {
 		return fmt.Errorf("fabrik: unknown pending request %q", requestID)
 	}
 	_ = message
-	payload, _ := acpOutcomeForDecision(decision, pend.options)
-	raw, _ := json.Marshal(payload)
-	if err := a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: pend.requestID, Result: raw}); err != nil {
+	payload := acpOutcomeForDecision(decision, pend.options)
+	raw, err := json.Marshal(payload)
+	if err != nil {
 		return err
+	}
+	if werr := a.writeMsg(st, acpRPCMessage{JSONRPC: acpRPCVersion, ID: pend.requestID, Result: raw}); werr != nil {
+		return werr
 	}
 	// A user reply is activity: give the agent a fresh idle window to respond.
 	a.mu.Lock()
@@ -804,7 +968,9 @@ func (a *StdioACPAdapter) ReplyPermission(ctx context.Context, handle SessionHan
 }
 
 // ReplyQuestion is unsupported: standard ACP uses request_permission forms.
-func (a *StdioACPAdapter) ReplyQuestion(ctx context.Context, handle SessionHandle, formID string, answer map[string]any) error {
+func (a *StdioACPAdapter) ReplyQuestion(
+	ctx context.Context, handle SessionHandle, formID string, answer map[string]any,
+) error {
 	return fmt.Errorf("fabrik: ACP provider does not support questions (standard ACP uses request_permission)")
 }
 
@@ -812,7 +978,6 @@ func (a *StdioACPAdapter) ReplyQuestion(ctx context.Context, handle SessionHandl
 func (a *StdioACPAdapter) RejectQuestion(ctx context.Context, handle SessionHandle, formID string) error {
 	return fmt.Errorf("fabrik: ACP provider does not support questions (standard ACP uses request_permission)")
 }
-
 func acpBuildPromptParts(text string, attachments []Attachment) []map[string]any {
 	parts := []map[string]any{{"type": "text", "text": text}}
 	for _, att := range attachments {

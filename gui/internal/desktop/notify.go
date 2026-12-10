@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,20 @@ import (
 
 // DefaultAppName is the unified Windows AUMID and fallback display name for desktop notifications.
 const DefaultAppName = "Fabrik"
+
+// maxBadgeCount is the highest unread count rendered verbatim in the dock/taskbar badge.
+const maxBadgeCount = 99
+
+// DockBadgeService sets and removes the OS dock/taskbar app icon badge.
+type DockBadgeService interface {
+	SetBadge(label string) error
+	RemoveBadge() error
+}
+
+// DeliveredNotificationCleaner clears already-delivered OS notification banners.
+type DeliveredNotificationCleaner interface {
+	RemoveAllDeliveredNotifications() error
+}
 
 // NotificationRequest describes a native OS toast/banner notification.
 type NotificationRequest struct {
@@ -70,6 +85,8 @@ type OSNotificationStatus struct {
 type Notifier struct {
 	emit            events.Emitter
 	service         *notifications.NotificationService
+	dock            DockBadgeService
+	delivered       DeliveredNotificationCleaner
 	focusWindow     func()
 	appName         string
 	iconPath        string
@@ -89,9 +106,10 @@ func NewNotifier(emit events.Emitter) *Notifier {
 	}
 }
 
-// AttachRuntime binds the Wails notification service, focus callback, app identity, and icon PNG bytes.
+// AttachRuntime binds the Wails notification and dock services, focus callback, app identity, and icon PNG bytes.
 func (n *Notifier) AttachRuntime(
 	svc *notifications.NotificationService,
+	dockSvc DockBadgeService,
 	focusWindow func(),
 	appName string,
 	appIconPNG []byte,
@@ -110,6 +128,12 @@ func (n *Notifier) AttachRuntime(
 	n.platform = nil
 	n.mu.Unlock()
 
+	var delivered DeliveredNotificationCleaner
+	if svc != nil {
+		delivered = svc
+	}
+	n.AttachBadgeServices(dockSvc, delivered)
+
 	if oldPlatform != nil {
 		oldPlatform.shutdown()
 	}
@@ -120,6 +144,68 @@ func (n *Notifier) AttachRuntime(
 	n.iconPath = iconPath
 	n.platform = plat
 	n.mu.Unlock()
+}
+
+// AttachBadgeServices wires the OS dock/taskbar badge and delivered-notification services.
+// nil disables that side. Safe to call while other goroutines notify or sync the badge.
+func (n *Notifier) AttachBadgeServices(dockSvc DockBadgeService, delivered DeliveredNotificationCleaner) {
+	n.mu.Lock()
+	n.dock = dockSvc
+	n.delivered = delivered
+	n.mu.Unlock()
+}
+
+// SyncBadgeCount mirrors unread onto the OS dock/taskbar badge. A count of zero removes the
+// badge and every delivered OS notification, so "mark all read" clears banners too.
+// Best-effort and nil-safe: it returns early when no runtime is attached.
+func (n *Notifier) SyncBadgeCount(unread int) {
+	if unread <= 0 {
+		n.ClearBadgeAndDelivered()
+		return
+	}
+	dockSvc := n.badgeServices()
+	if dockSvc == nil {
+		return
+	}
+	//nolint:errcheck // best-effort: a missing dock/badge backend must not fail RPC handlers.
+	_ = dockSvc.SetBadge(badgeLabel(unread))
+}
+
+// ClearBadgeAndDelivered unconditionally removes the OS dock/taskbar badge and every delivered
+// OS notification. Best-effort and nil-safe, so read-all and clear-all always take effect.
+func (n *Notifier) ClearBadgeAndDelivered() {
+	dockSvc := n.badgeServices()
+	delivered := n.deliveredCleaner()
+	if dockSvc != nil {
+		//nolint:errcheck // best-effort: a missing dock backend must not fail RPC handlers.
+		_ = dockSvc.RemoveBadge()
+	}
+	if delivered != nil {
+		//nolint:errcheck // best-effort: an unavailable notification centre must not fail RPC handlers.
+		_ = delivered.RemoveAllDeliveredNotifications()
+	}
+}
+
+// badgeServices reads the dock service without holding the lock across the call into it:
+// macOS marshals onto the main queue, so a held lock could deadlock other goroutines.
+func (n *Notifier) badgeServices() DockBadgeService {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.dock
+}
+
+func (n *Notifier) deliveredCleaner() DeliveredNotificationCleaner {
+	n.mu.RLock()
+	defer n.mu.RUnlock()
+	return n.delivered
+}
+
+// badgeLabel renders unread as a badge label, capping the label at "99+".
+func badgeLabel(unread int) string {
+	if unread > maxBadgeCount {
+		return strconv.Itoa(maxBadgeCount) + "+"
+	}
+	return strconv.Itoa(unread)
 }
 
 // Shutdown releases any platform-specific notification workers.

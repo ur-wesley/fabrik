@@ -10,17 +10,10 @@ const structuredFieldSizeCap = 16384
 
 // classifyToolKind maps normalized tool names across Claude, OpenCode, Cursor
 // and Antigravity to ACP ToolKind constants.
+// classifyToolKind maps normalized tool names across Claude, OpenCode, Cursor
+// and Antigravity to ACP ToolKind constants.
 func classifyToolKind(tool string) string {
-	n := normalizeArtifactToolName(tool)
-	// Strip Cursor nested wrapper suffixes: readToolCall -> read.
-	// normalizeArtifactToolName already lowercases.
-	for _, suffix := range []string{"_tool_call", "toolcall", "tool_call"} {
-		if strings.HasSuffix(n, suffix) && len(n) > len(suffix) {
-			n = strings.TrimSuffix(n, suffix)
-			break
-		}
-	}
-	n = strings.TrimSpace(n)
+	n := strings.TrimSpace(trimCursorToolSuffix(normalizeArtifactToolName(tool)))
 	switch n {
 	case "read", "read_file", "view", "view_file", "cat", "open", "show", "show_file",
 		"display", "viewfile", "readfile", "open_file":
@@ -50,41 +43,58 @@ func classifyToolKind(tool string) string {
 		"reflect", "memory", "notebook_think":
 		return ToolKindThink
 	default:
-		// Substring fallbacks for provider-specific compound names.
-		if strings.Contains(n, "todowrite") || strings.Contains(n, "todo_write") ||
-			strings.Contains(n, "updatetodos") || strings.Contains(n, "update_steps") ||
-			strings.Contains(n, "update_focus") {
-			return ToolKindThink
+		return classifyToolKindFallback(n)
+	}
+}
+
+// trimCursorToolSuffix strips a Cursor nested wrapper suffix (readToolCall -> read).
+func trimCursorToolSuffix(n string) string {
+	for _, suffix := range []string{"_tool_call", "toolcall", "tool_call"} {
+		if strings.HasSuffix(n, suffix) && len(n) > len(suffix) {
+			return strings.TrimSuffix(n, suffix)
 		}
-		if strings.Contains(n, "mcp") || strings.Contains(n, "canvas_") {
-			return ToolKindOther
-		}
-		if strings.Contains(n, "bash") || strings.Contains(n, "shell") ||
-			strings.Contains(n, "terminal") || strings.Contains(n, "exec") ||
-			strings.Contains(n, "command") {
-			// Avoid misclassifying question/permission flows.
-			if n == "askuserquestion" || n == "question" {
-				return ToolKindOther
-			}
-			return ToolKindExecute
-		}
-		if strings.Contains(n, "grep") || strings.Contains(n, "glob") ||
-			strings.Contains(n, "search") || strings.Contains(n, "find") {
-			return ToolKindSearch
-		}
-		if strings.Contains(n, "edit") || strings.Contains(n, "write") ||
-			strings.Contains(n, "patch") || strings.Contains(n, "replace") ||
-			strings.Contains(n, "strreplace") {
-			return ToolKindEdit
-		}
-		if strings.Contains(n, "read") || strings.Contains(n, "view") || strings.Contains(n, "cat") {
-			return ToolKindRead
-		}
-		if strings.Contains(n, "fetch") || strings.Contains(n, "curl") || strings.Contains(n, "wget") {
-			return ToolKindFetch
-		}
+	}
+	return n
+}
+
+// classifyToolKindFallback matches provider-specific compound names by substring.
+func classifyToolKindFallback(n string) string {
+	if containsAny(n, "todowrite", "todo_write", "updatetodos", "update_steps", "update_focus") {
+		return ToolKindThink
+	}
+	if containsAny(n, "mcp", "canvas_") {
 		return ToolKindOther
 	}
+	if containsAny(n, "bash", "shell", "terminal", "exec", "command") {
+		// Avoid misclassifying question/permission flows.
+		if n == "askuserquestion" || n == "question" {
+			return ToolKindOther
+		}
+		return ToolKindExecute
+	}
+	if containsAny(n, "grep", "glob", "search", "find") {
+		return ToolKindSearch
+	}
+	if containsAny(n, "edit", "write", "patch", "replace", "strreplace") {
+		return ToolKindEdit
+	}
+	if containsAny(n, "read", "view", "cat") {
+		return ToolKindRead
+	}
+	if containsAny(n, "fetch", "curl", "wget") {
+		return ToolKindFetch
+	}
+	return ToolKindOther
+}
+
+// containsAny reports whether s contains any of the given substrings.
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 // getFirstStringCaseVaried returns the first non-empty string value for keys,
@@ -181,66 +191,93 @@ func normalizeForEditMatch(tool string) string {
 // metaDiff carries a provider-supplied diff (e.g. OpenCode metadata.diff or
 // Cursor apply_patch payload); when empty and old/new text exists a unified
 // diff is synthesized.
+// extractToolEdit builds a structured edit event from provider tool inputs.
+// metaDiff carries a provider-supplied diff (e.g. OpenCode metadata.diff or
+// Cursor apply_patch payload); when empty and old/new text exists a unified
+// diff is synthesized.
 func extractToolEdit(tool string, input map[string]json.RawMessage, metaDiff string) *ToolEditEvent {
 	n := normalizeForEditMatch(tool)
-	editLike := isEditLikeTool(n)
-	if !editLike {
-		// Substring fallback so namespaced variants still match.
-		ln := strings.ToLower(n)
-		if strings.Contains(ln, "edit") || strings.Contains(ln, "write") ||
-			strings.Contains(ln, "patch") || strings.Contains(ln, "replace") ||
-			strings.Contains(ln, "strreplace") || strings.Contains(ln, "notebook") {
-			editLike = true
-		}
-	}
-	if !editLike {
+	if !matchesEditToolName(n) {
 		return nil
 	}
-	path := getToolPath(input)
-	// Antigravity edit_file may carry the file path under Target* keys when no
-	// explicit path key exists; only treat Target as a path when it looks like
-	// one (short, single-line, with a path separator or extension).
-	if path == "" {
-		if t := getFirstStringCaseVaried(input, "TargetFile", "Target", "target"); t != "" {
-			if looksLikePath(t) {
-				path = strings.TrimSpace(t)
-			}
-		}
-	}
-
+	path := toolEditPath(input)
 	oldText, newText := extractEditOldNew(input)
-	startLine, _ := parseToolInt(input, "StartLine", "start_line", "startLine", "line", "Line", "line_number", "LineNumber", "offset", "Offset")
+	startLine, _ := parseToolInt(input, "StartLine", "start_line", "startLine", "line",
+		"Line", "line_number", "LineNumber", "offset", "Offset")
 	// offset is 0-based in some providers; keep raw value (omitempty hides 0).
-
-	operation := "update"
-	switch n {
-	case "write", "write_file", "write_to_file", "create_file", "create":
-		operation = "create"
-	}
-
-	metaDiff = strings.TrimSpace(metaDiff)
-	var diff string
-	var adds, dels int
-	if metaDiff != "" {
-		diff = metaDiff
-		adds, dels = countDiffLines(diff)
-	} else {
-		if strings.TrimSpace(oldText) == "" && strings.TrimSpace(newText) == "" {
-			return nil
-		}
-		diff, adds, dels = buildUnifiedDiff(path, oldText, newText, startLine)
-	}
-	if path == "" && strings.TrimSpace(oldText) == "" && strings.TrimSpace(newText) == "" && strings.TrimSpace(diff) == "" {
+	diff, adds, dels, ok := toolEditDiff(path, oldText, newText, metaDiff, startLine)
+	if !ok || toolEditEmpty(path, oldText, newText, diff) {
 		return nil
 	}
 	ev := &ToolEditEvent{
 		Path:      strings.TrimSpace(path),
-		Operation: operation,
+		Operation: toolEditOperation(n),
 		Adds:      adds,
 		Dels:      dels,
 		StartLine: startLine,
 	}
-	var truncated bool
+	storeEditFields(ev, diff, oldText, newText)
+	return ev
+}
+
+// matchesEditToolName reports whether a normalized tool name edits files.
+func matchesEditToolName(n string) bool {
+	if isEditLikeTool(n) {
+		return true
+	}
+	// Substring fallback so namespaced variants still match.
+	ln := strings.ToLower(n)
+	return containsAny(ln, "edit", "write", "patch", "replace", "strreplace", "notebook")
+}
+
+// toolEditOperation maps a tool name to its edit operation label.
+func toolEditOperation(n string) string {
+	switch n {
+	case "write", "write_file", "write_to_file", "create_file", "create":
+		return "create"
+	default:
+		return "update"
+	}
+}
+
+// toolEditPath resolves the edited path, including Antigravity Target* fallbacks.
+func toolEditPath(input map[string]json.RawMessage) string {
+	if path := getToolPath(input); path != "" {
+		return path
+	}
+	// Antigravity edit_file may carry the file path under Target* keys when no
+	// explicit path key exists; only treat Target as a path when it looks like
+	// one (short, single-line, with a path separator or extension).
+	if t := getFirstStringCaseVaried(input, "TargetFile", "Target", "target"); t != "" && looksLikePath(t) {
+		return strings.TrimSpace(t)
+	}
+	return ""
+}
+
+// toolEditDiff resolves the diff and its add/delete counts.
+func toolEditDiff(path, oldText, newText, metaDiff string, startLine int) (string, int, int, bool) {
+	if diff := strings.TrimSpace(metaDiff); diff != "" {
+		adds, dels := countDiffLines(diff)
+		return diff, adds, dels, true
+	}
+	if strings.TrimSpace(oldText) == "" && strings.TrimSpace(newText) == "" {
+		return "", 0, 0, false
+	}
+	diff, adds, dels := buildUnifiedDiff(path, oldText, newText, startLine)
+	return diff, adds, dels, true
+}
+
+// toolEditEmpty reports whether an edit carries no path and no content.
+func toolEditEmpty(path, oldText, newText, diff string) bool {
+	return path == "" &&
+		strings.TrimSpace(oldText) == "" &&
+		strings.TrimSpace(newText) == "" &&
+		strings.TrimSpace(diff) == ""
+}
+
+// storeEditFields caps and stores the diff plus old/new text of an edit event.
+func storeEditFields(ev *ToolEditEvent, diff, oldText, newText string) {
+	truncated := false
 	if diff != "" {
 		if c, cut := capStructuredString(diff); cut {
 			diff = c
@@ -263,7 +300,6 @@ func extractToolEdit(tool string, input map[string]json.RawMessage, metaDiff str
 		ev.NewText = newText
 	}
 	ev.Truncated = truncated
-	return ev
 }
 
 func looksLikePath(s string) bool {
@@ -453,7 +489,10 @@ func itoa(n int) string {
 }
 
 // extractToolExec builds a structured exec event for shell-like tools.
-func extractToolExec(tool string, input map[string]json.RawMessage, output string, exitCode *int, durationMS int, running bool) *ToolExecEvent {
+func extractToolExec(
+	tool string, input map[string]json.RawMessage, output string,
+	exitCode *int, durationMS int, running bool,
+) *ToolExecEvent {
 	n := normalizeForEditMatch(tool)
 	if !isExecLikeTool(n) {
 		return nil
@@ -512,57 +551,76 @@ func extractToolLocations(tool string, input map[string]json.RawMessage) []ToolL
 	if len(input) == 0 {
 		return nil
 	}
-	kind := classifyToolKind(tool)
-	switch kind {
+	switch classifyToolKind(tool) {
 	case ToolKindRead, ToolKindEdit, ToolKindSearch, ToolKindDelete, ToolKindMove:
 	default:
 		return nil
 	}
-	// Multi-path inputs.
-	if raw, ok := firstKeyRaw(input, "files", "paths", "Files", "Paths"); ok {
-		var arr []string
-		if err := json.Unmarshal(raw, &arr); err == nil && len(arr) > 0 {
-			start, _ := parseToolInt(input, "StartLine", "start_line", "startLine", "offset", "Offset", "line", "Line")
-			end, _ := parseToolInt(input, "EndLine", "end_line", "endLine")
-			if end == 0 {
-				if limit, ok := parseToolInt(input, "limit", "Limit", "count", "num_lines", "NumLines"); ok && limit > 0 {
-					if start > 0 {
-						end = start + limit
-					} else {
-						end = limit
-					}
-				}
-			}
-			var out []ToolLocation
-			for _, p := range arr {
-				if strings.TrimSpace(p) == "" {
-					continue
-				}
-				out = append(out, ToolLocation{Path: strings.TrimSpace(p), StartLine: start, EndLine: end})
-			}
-			if len(out) > 0 {
-				return out
-			}
-		}
+	if locs := multiPathToolLocations(input); len(locs) > 0 {
+		return locs
 	}
-	path := getToolPath(input)
-	// Grep/search may carry the directory under different keys.
+	path := toolLocationPath(input)
 	if path == "" {
-		path = getFirstStringCaseVaried(input, "directory", "Directory", "dir", "Dir", "cwd", "Cwd")
-	}
-	if strings.TrimSpace(path) == "" {
 		return nil
 	}
-	start, _ := parseToolInt(input, "StartLine", "start_line", "startLine", "offset", "Offset", "line", "Line", "line_number", "LineNumber", "from", "From")
-	end, _ := parseToolInt(input, "EndLine", "end_line", "endLine", "to", "To")
+	start, end := toolLocationRange(input)
+	return []ToolLocation{{Path: path, StartLine: start, EndLine: end}}
+}
+
+// multiPathToolLocations extracts locations from files/paths array inputs.
+func multiPathToolLocations(input map[string]json.RawMessage) []ToolLocation {
+	raw, ok := firstKeyRaw(input, "files", "paths", "Files", "Paths")
+	if !ok {
+		return nil
+	}
+	var arr []string
+	if err := json.Unmarshal(raw, &arr); err != nil || len(arr) == 0 {
+		return nil
+	}
+	start, _ := parseToolInt(input, "StartLine", "start_line", "startLine", "offset", "Offset", "line", "Line")
+	end, _ := parseToolInt(input, "EndLine", "end_line", "endLine")
 	if end == 0 {
-		if limit, ok := parseToolInt(input, "limit", "Limit", "count", "Count", "num_lines", "NumLines", "max_lines"); ok && limit > 0 {
+		if limit, lok := parseToolInt(input, "limit", "Limit", "count", "num_lines", "NumLines"); lok && limit > 0 {
+			end = limit
 			if start > 0 {
-				end = start + limit - 1
-			} else {
-				end = limit
+				end = start + limit
 			}
 		}
 	}
-	return []ToolLocation{{Path: strings.TrimSpace(path), StartLine: start, EndLine: end}}
+	out := make([]ToolLocation, 0, len(arr))
+	for _, p := range arr {
+		if strings.TrimSpace(p) == "" {
+			continue
+		}
+		out = append(out, ToolLocation{Path: strings.TrimSpace(p), StartLine: start, EndLine: end})
+	}
+	return out
+}
+
+// toolLocationPath resolves the single path of a read/edit/search tool call.
+func toolLocationPath(input map[string]json.RawMessage) string {
+	if path := getToolPath(input); path != "" {
+		return path
+	}
+	// Grep/search may carry the directory under different keys.
+	return strings.TrimSpace(getFirstStringCaseVaried(input, "directory", "Directory", "dir", "Dir", "cwd", "Cwd"))
+}
+
+// toolLocationRange resolves the line window of a single-path tool call.
+func toolLocationRange(input map[string]json.RawMessage) (int, int) {
+	start, _ := parseToolInt(input, "StartLine", "start_line", "startLine", "offset", "Offset",
+		"line", "Line", "line_number", "LineNumber", "from", "From")
+	end, _ := parseToolInt(input, "EndLine", "end_line", "endLine", "to", "To")
+	if end != 0 {
+		return start, end
+	}
+	limit, ok := parseToolInt(input, "limit", "Limit", "count", "Count", "num_lines",
+		"NumLines", "max_lines")
+	if !ok || limit <= 0 {
+		return start, end
+	}
+	if start > 0 {
+		return start, start + limit - 1
+	}
+	return start, limit
 }

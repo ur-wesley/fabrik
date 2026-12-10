@@ -1,8 +1,8 @@
-import { afterEach, describe, expect, it, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
 import { createRoot, createSignal } from 'solid-js';
-import { ok, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
+import { errAsync, ok, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
 import { api } from '../../lib/api';
-import { fabrikKeys } from '../../lib/queries';
+import { fabrikKeys, fetchCanvasModels, invalidateCanvasACPQueries } from '../../lib/queries';
 import { queryClient } from '../../lib/query-client';
 import {
   CANVAS_ACP_CONFIG_CHANGED_EVENT,
@@ -17,6 +17,22 @@ import { useChatStream } from './use-chat-stream';
 const activeSpies: { mockRestore: () => void }[] = [];
 const activeDisposers: (() => void)[] = [];
 
+/**
+ * The ACP catalog reads config, discovery and models through the query cache. Cancel first:
+ * a fetch still in flight from this test would otherwise land in the next test's cache.
+ */
+async function resetCanvasQueries(): Promise<void> {
+  await queryClient.cancelQueries({ queryKey: fabrikKeys.canvas.all });
+  queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
+}
+
+beforeEach(async () => {
+  // `bun test` shares one process and one query client across files. A canvas entry cached by a
+  // previous file (e.g. a provider's model list) is inside the 30 s stale window and would answer
+  // this file's reads instead of its spies, so start every test from an empty canvas cache.
+  await resetCanvasQueries();
+});
+
 afterEach(async () => {
   for (const dispose of activeDisposers.splice(0)) {
     dispose();
@@ -24,10 +40,7 @@ afterEach(async () => {
   for (const spy of activeSpies.splice(0)) {
     spy.mockRestore();
   }
-  // The ACP catalog reads config, discovery and models through the query cache. Cancel first:
-  // a fetch still in flight from this test would otherwise land in the next test's cache.
-  await queryClient.cancelQueries({ queryKey: fabrikKeys.canvas.all });
-  queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
+  await resetCanvasQueries();
 });
 
 async function flushMicrotasks(): Promise<void> {
@@ -275,5 +288,69 @@ describe('useChatStream ACP config changed', () => {
     await flushMicrotasks();
     await flushMicrotasks();
     expect(listModels.mock.calls.length).toBeGreaterThan(whileHidden);
+  });
+});
+
+describe('useChatAcpCatalog failure handling', () => {
+  it('leaves a provider unloaded after a failed read so a retry reloads it', async () => {
+    let fail = true;
+    activeSpies.push(
+      spyOn(api, 'canvasListModels').mockImplementation(() =>
+        fail ? errAsync(new Error('probe failed')) : okAsync(backendModels(['cursor-a'])),
+      ),
+    );
+    const h = mountCatalog();
+    h.state.setDiscovery([discoveryCard('cursor', 'cursor-a')]);
+    h.state.setProvider('cursor');
+
+    await h.catalog.fetchModels('cursor');
+    await flushMicrotasks();
+    expect(h.state.models()).toEqual([]);
+    expect(h.state.modelsLoading()).toBe(false);
+    expect(h.state.modelsLoaded()).toBe(false);
+
+    fail = false;
+    await h.catalog.fetchModels('cursor');
+    await flushMicrotasks();
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['cursor-a']);
+    expect(h.state.modelsLoaded()).toBe(true);
+  });
+
+  it('keeps the previous models when a refresh read fails', async () => {
+    let fail = false;
+    activeSpies.push(
+      spyOn(api, 'canvasListModels').mockImplementation(() =>
+        fail ? errAsync(new Error('probe failed')) : okAsync(backendModels(['cursor-a'])),
+      ),
+    );
+    const h = mountCatalog();
+    h.state.setDiscovery([discoveryCard('cursor', 'cursor-a')]);
+    h.state.setProvider('cursor');
+
+    await h.catalog.fetchModels('cursor');
+    await flushMicrotasks();
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['cursor-a']);
+
+    fail = true;
+    await h.catalog.fetchModels('cursor', { fresh: true });
+    await flushMicrotasks();
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['cursor-a']);
+  });
+});
+
+describe('invalidateCanvasACPQueries', () => {
+  it('evicts cached model lists so the next read is a fresh backend call', async () => {
+    const listModels = spyOn(api, 'canvasListModels').mockImplementation(() =>
+      okAsync(backendModels(['fresh-model'])),
+    );
+    activeSpies.push(listModels);
+    queryClient.setQueryData(fabrikKeys.canvas.acpModels('cursor'), backendModels(['stale-model']));
+
+    invalidateCanvasACPQueries();
+
+    expect(queryClient.getQueryData(fabrikKeys.canvas.acpModels('cursor'))).toBeUndefined();
+    const models = await fetchCanvasModels('cursor');
+    expect(models.map((entry) => entry.id)).toEqual(['fresh-model']);
+    expect(listModels.mock.calls.length).toBe(1);
   });
 });

@@ -8,6 +8,7 @@ import { api } from '../../lib/api';
 import { fabrikKeys } from '../../lib/queries';
 import { queryClient } from '../../lib/query-client';
 import type { CanvasACPSession } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { ChatAttachment } from '../../lib/chat-attachments';
 import { CANVAS_EVENT_CHAT_HISTORY_CHANGED } from '../../types/canvas';
 import { useChatCenterState } from './use-chat-center-state';
 import { useChatStream } from './use-chat-stream';
@@ -26,7 +27,13 @@ afterEach(async () => {
   queryClient.removeQueries({ queryKey: fabrikKeys.canvas.all });
 });
 
-function mountHarness(initialSessionId: string | null) {
+function mountHarness(
+  initialSessionId: string | null,
+  overrides: {
+    readonly boardId?: () => string | null;
+    readonly repoPath?: () => string | null | undefined;
+  } = {},
+) {
   const [sessionId, setSessionId] = createSignal<string | null>(initialSessionId);
   let stateRef!: ReturnType<typeof useChatCenterState>;
   let streamRef!: ReturnType<typeof useChatStream>;
@@ -41,8 +48,8 @@ function mountHarness(initialSessionId: string | null) {
     });
     const stream = useChatStream({
       state,
-      boardId: () => 'cb-1',
-      repoPath: () => 'C:\\Arbeit\\fabrik',
+      boardId: overrides.boardId ?? (() => 'cb-1'),
+      repoPath: overrides.repoPath ?? (() => 'C:\\Arbeit\\fabrik'),
       thoughtId: () => undefined,
       sessionId,
       sessionTitle: () => 'Test Chat',
@@ -303,5 +310,43 @@ describe('useChatStream rewind reloads', () => {
     await flushMicrotasks();
     expect(history.mock.calls.length).toBe(afterMatch);
     h.state.flags.inFlightSendSessionId = null;
+  });
+
+  it('keeps a rewound draft through a pane re-render and clears it on a real board switch', async () => {
+    spyReads(() => okAsync([]));
+    const [row, setRow] = createSignal({ id: 'row-1' });
+    const [board, setBoard] = createSignal<string | null>('cb-1');
+    const h = mountHarness('cas-rewind-1', {
+      // Mirrors the pane wiring: the board getter reads the selected thread row, which a thread
+      // list reload replaces with an equal copy while the board id stays the same.
+      boardId: () => {
+        void row();
+        return board();
+      },
+    });
+    await flushMicrotasks();
+    const attachment: ChatAttachment = {
+      id: 'a.txt',
+      name: 'a.txt',
+      mime_type: 'text/plain',
+      size: 3,
+      kind: 'file',
+    };
+
+    // A rewind refilled the composer from the rolled back turn.
+    h.state.setDraft('earlier prompt');
+    h.state.setAttachments([attachment]);
+
+    // The thread list refresh re-notifies the board getter with the same board id.
+    setRow({ id: 'row-2' });
+    await flushMicrotasks();
+    expect(h.state.draft()).toBe('earlier prompt');
+    expect(h.state.attachments().map((item) => item.name)).toEqual(['a.txt']);
+
+    // A real board switch still drops the composer with the thread it belonged to.
+    setBoard('cb-2');
+    await flushMicrotasks();
+    expect(h.state.draft()).toBe('');
+    expect(h.state.attachments()).toEqual([]);
   });
 });

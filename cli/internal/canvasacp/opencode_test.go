@@ -2,6 +2,7 @@ package canvasacp
 
 import (
 	"context"
+	"strings"
 	"sync"
 	"testing"
 
@@ -566,11 +567,15 @@ func TestBuildResumePromptIncludesScopeContext(t *testing.T) {
 		ID: "x", Provider: ProviderOpenCode, BoardID: "board-7",
 		ScopeContext: "  - ct-2 [build] \"Done\": ok  \n",
 	}
-	assert.Equal(t, "Scoped canvas context (current):\n- ct-2 [build] \"Done\": ok\n\nnext step",
-		buildResumePrompt(h, "next step"))
+	p := buildResumePrompt(h, "next step")
+	assert.Contains(t, p, "Scoped canvas context (current):\n- ct-2 [build] \"Done\": ok\n\n")
+	assert.Contains(t, p, "## Delegation rules")
+	assert.True(t, strings.HasSuffix(p, "next step"))
 
 	h.ScopeContext = "   "
-	assert.Equal(t, "next step", buildResumePrompt(h, "next step"))
+	bare := buildResumePrompt(h, "next step")
+	assert.NotContains(t, bare, "Scoped canvas context")
+	assert.True(t, strings.HasSuffix(bare, "next step"))
 }
 
 func TestGeneralAgentDirectFirstPrompt(t *testing.T) {

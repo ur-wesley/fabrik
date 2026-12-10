@@ -19,16 +19,14 @@ func startStubHost(t *testing.T) (token string) {
 	dir := t.TempDir()
 	h := hostipc.Handlers{
 		QueueDispatch: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
-			var req map[string]any
-			_ = json.Unmarshal(body, &req)
+			req := decodeStubBody(t, body)
 			return http.StatusOK, map[string]any{
 				"ok": true, "action": req["action"], "sid": sessionID, "bid": boardID,
 				"jobs": []any{}, "state": map[string]any{"paused": false},
 			}
 		},
 		Delegate: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
-			var req map[string]any
-			_ = json.Unmarshal(body, &req)
+			req := decodeStubBody(t, body)
 			return http.StatusOK, map[string]any{
 				"ok": true, "action": req["action"],
 				"task":     map[string]any{"id": "task-1", "status": "running"},
@@ -37,8 +35,7 @@ func startStubHost(t *testing.T) (token string) {
 			}
 		},
 		Worktree: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
-			var req map[string]any
-			_ = json.Unmarshal(body, &req)
+			req := decodeStubBody(t, body)
 			return http.StatusOK, map[string]any{
 				"ok": true, "action": req["action"],
 				"worktree": map[string]any{"path": "/tmp/wt", "branch": "b"},
@@ -46,8 +43,7 @@ func startStubHost(t *testing.T) (token string) {
 			}
 		},
 		Ship: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
-			var req map[string]any
-			_ = json.Unmarshal(body, &req)
+			req := decodeStubBody(t, body)
 			return http.StatusOK, map[string]any{
 				"ok": true, "action": req["action"],
 				"result":       map[string]any{"commit_sha": "abc123"},
@@ -60,7 +56,11 @@ func startStubHost(t *testing.T) (token string) {
 	}
 	srv, err := hostipc.NewServer(dir, &h)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() {
+		if cerr := srv.Close(); cerr != nil {
+			t.Logf("close host server: %v", cerr)
+		}
+	})
 	t.Setenv("FABRIK_CANVAS_DIR", dir)
 	t.Setenv("FABRIK_HOST_TOKEN", srv.MintSession("cas-test", "cb-test"))
 	t.Setenv("FABRIK_SESSION_ID", "cas-test")
@@ -133,11 +133,11 @@ func TestThreadStatusCancelReadRoundTrip(t *testing.T) {
 
 	out, err := ThreadStatus(ctx, threadStatusIn{TaskID: "task-1"})
 	require.NoError(t, err)
-	assert.Equal(t, true, out.(map[string]any)["ok"])
+	assertThreadOK(t, out)
 
 	out, err = ThreadCancel(ctx, threadCancelIn{TaskID: "task-1"})
 	require.NoError(t, err)
-	assert.Equal(t, true, out.(map[string]any)["ok"])
+	assertThreadOK(t, out)
 
 	_, err = ThreadCancel(ctx, threadCancelIn{})
 	require.Error(t, err)
@@ -145,7 +145,7 @@ func TestThreadStatusCancelReadRoundTrip(t *testing.T) {
 
 	out, err = ThreadRead(ctx, threadReadIn{TaskID: "task-1", Limit: 5})
 	require.NoError(t, err)
-	assert.Equal(t, true, out.(map[string]any)["ok"])
+	assertThreadOK(t, out)
 
 	_, err = ThreadRead(ctx, threadReadIn{})
 	require.Error(t, err)
@@ -159,7 +159,7 @@ func TestThreadWorktreeRoundTrip(t *testing.T) {
 	for _, action := range []string{"create", "status", "remove"} {
 		out, err := ThreadWorktree(ctx, threadWorktreeIn{Action: action, BranchSlug: "x"})
 		require.NoError(t, err, action)
-		assert.Equal(t, true, out.(map[string]any)["ok"], action)
+		assertThreadOK(t, out, action)
 	}
 	_, err := ThreadWorktree(ctx, threadWorktreeIn{Action: "bogus"})
 	require.Error(t, err)
@@ -173,7 +173,7 @@ func TestGitShipRoundTrip(t *testing.T) {
 	for _, action := range []string{"capabilities", "commit", "push", "pr", "merge"} {
 		out, err := GitShip(ctx, gitShipIn{Action: action, Message: "m", Title: "t"})
 		require.NoError(t, err, action)
-		assert.Equal(t, true, out.(map[string]any)["ok"], action)
+		assertThreadOK(t, out, action)
 	}
 	_, err := GitShip(ctx, gitShipIn{Action: "bogus"})
 	require.Error(t, err)
@@ -196,4 +196,23 @@ func TestThreadToolsOfflineHostError(t *testing.T) {
 	_, err = GitShip(ctx, gitShipIn{Action: "capabilities"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not running")
+}
+
+// decodeStubBody decodes one stub host request body. The echo handlers below
+// only ever receive well-formed JSON, so a failure is a test bug.
+func decodeStubBody(t *testing.T, body []byte) map[string]any {
+	t.Helper()
+	var req map[string]any
+	if err := json.Unmarshal(body, &req); err != nil {
+		t.Errorf("decode stub body: %v", err)
+	}
+	return req
+}
+
+// assertThreadOK requires a thread tool result to be an object with ok=true.
+func assertThreadOK(t *testing.T, out any, msgAndArgs ...any) {
+	t.Helper()
+	fields, isMap := out.(map[string]any)
+	require.True(t, isMap, "thread result is an object, got %T", out)
+	assert.Equal(t, true, fields["ok"], msgAndArgs...)
 }

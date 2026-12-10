@@ -35,6 +35,7 @@ func SteerActiveJob(ctx context.Context, jobID, text string) error {
 		return serr
 	}
 	if active {
+		//nolint:errcheck // supplement status is advisory.
 		_ = canvasstore.MarkSupplement(ctx, sup.ID, "delivered")
 	}
 	return nil

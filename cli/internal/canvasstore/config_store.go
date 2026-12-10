@@ -49,7 +49,8 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 	if cfg.ACP.Providers == nil {
 		cfg.ACP.Providers = map[string]ACPProviderConfig{}
 	}
-	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude, ACPProviderACP} {
+	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity,
+		ACPProviderClaude, ACPProviderACP} {
 		cur, ok := cfg.ACP.Providers[k]
 		if !ok {
 			if k == ACPProviderACP {
@@ -334,7 +335,8 @@ func preserveLegacyProviders(providers map[string]json.RawMessage, cfg *CanvasCo
 	if providers == nil {
 		return
 	}
-	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude, ACPProviderACP} {
+	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity,
+		ACPProviderClaude, ACPProviderACP} {
 		provRaw, ok := providers[k]
 		if !ok || len(provRaw) == 0 {
 			continue

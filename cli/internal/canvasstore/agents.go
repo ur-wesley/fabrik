@@ -20,32 +20,32 @@ const (
 )
 
 // AgentProfile is one first-class teammate/lead agent stored in canvas_agents.
-type AgentProfile struct {
-	ID                   string   `json:"id"`
-	Slug                 string   `json:"slug"`
-	Name                 string   `json:"name"`
-	Avatar               string   `json:"avatar"`
-	Description          string   `json:"description"`
-	Instructions         string   `json:"instructions"`
-	ConversationStarters []string `json:"conversation_starters"`
-	Role                 string   `json:"role"`
-	BuiltinTemplate      string   `json:"builtin_template"`
-	Provider             string   `json:"provider"`
-	Model                string   `json:"model"`
-	ThinkingLevel        string   `json:"thinking_level"`
-	AccessMode           string   `json:"access_mode"`
-	MaxConcurrentRuns    int      `json:"max_concurrent_runs"`
+type AgentProfile struct { //nolint:govet // fieldalignment: JSON shape mirrors the API; order is documented.
+	ID                   string            `json:"id"`
+	Slug                 string            `json:"slug"`
+	Name                 string            `json:"name"`
+	Avatar               string            `json:"avatar"`
+	Description          string            `json:"description"`
+	Instructions         string            `json:"instructions"`
+	ConversationStarters []string          `json:"conversation_starters"`
+	Role                 string            `json:"role"`
+	BuiltinTemplate      string            `json:"builtin_template"`
+	Provider             string            `json:"provider"`
+	Model                string            `json:"model"`
+	ThinkingLevel        string            `json:"thinking_level"`
+	AccessMode           string            `json:"access_mode"`
+	MaxConcurrentRuns    int               `json:"max_concurrent_runs"`
 	CustomEnv            map[string]string `json:"custom_env,omitempty"`
-	ExtraArgs            []string `json:"extra_args,omitempty"`
-	MCPOverrides         map[string]bool `json:"mcp_overrides,omitempty"`
-	DisabledLocalSkills  []string `json:"disabled_local_skills,omitempty"`
-	ArchivedAt           string   `json:"archived_at,omitempty"`
-	CreatedAt            string   `json:"created_at"`
-	UpdatedAt            string   `json:"updated_at"`
+	ExtraArgs            []string          `json:"extra_args,omitempty"`
+	MCPOverrides         map[string]bool   `json:"mcp_overrides,omitempty"`
+	DisabledLocalSkills  []string          `json:"disabled_local_skills,omitempty"`
+	ArchivedAt           string            `json:"archived_at,omitempty"`
+	CreatedAt            string            `json:"created_at"`
+	UpdatedAt            string            `json:"updated_at"`
 }
 
 // AgentInput carries create/update fields for an agent profile.
-type AgentInput struct {
+type AgentInput struct { //nolint:govet // fieldalignment: mirrors AgentProfile; layout churn not worth it.
 	Slug                 string
 	Name                 string
 	Avatar               string
@@ -104,14 +104,14 @@ func scanAgent(row *sql.Row) (AgentProfile, error) {
 		return AgentProfile{}, err
 	}
 	a.MaxConcurrentRuns = maxRuns
-	_ = json.Unmarshal([]byte(starters), &a.ConversationStarters)
+	unmarshalQuiet(starters, &a.ConversationStarters)
 	if a.ConversationStarters == nil {
 		a.ConversationStarters = []string{}
 	}
-	_ = json.Unmarshal([]byte(customEnv), &a.CustomEnv)
-	_ = json.Unmarshal([]byte(extraArgs), &a.ExtraArgs)
-	_ = json.Unmarshal([]byte(mcpOv), &a.MCPOverrides)
-	_ = json.Unmarshal([]byte(disabled), &a.DisabledLocalSkills)
+	unmarshalQuiet(customEnv, &a.CustomEnv)
+	unmarshalQuiet(extraArgs, &a.ExtraArgs)
+	unmarshalQuiet(mcpOv, &a.MCPOverrides)
+	unmarshalQuiet(disabled, &a.DisabledLocalSkills)
 	if a.ExtraArgs == nil {
 		a.ExtraArgs = []string{}
 	}
@@ -136,14 +136,14 @@ func scanAgentRows(rows *sql.Rows) ([]AgentProfile, error) {
 			return nil, err
 		}
 		a.MaxConcurrentRuns = maxRuns
-		_ = json.Unmarshal([]byte(starters), &a.ConversationStarters)
+		unmarshalQuiet(starters, &a.ConversationStarters)
 		if a.ConversationStarters == nil {
 			a.ConversationStarters = []string{}
 		}
-		_ = json.Unmarshal([]byte(customEnv), &a.CustomEnv)
-		_ = json.Unmarshal([]byte(extraArgs), &a.ExtraArgs)
-		_ = json.Unmarshal([]byte(mcpOv), &a.MCPOverrides)
-		_ = json.Unmarshal([]byte(disabled), &a.DisabledLocalSkills)
+		unmarshalQuiet(customEnv, &a.CustomEnv)
+		unmarshalQuiet(extraArgs, &a.ExtraArgs)
+		unmarshalQuiet(mcpOv, &a.MCPOverrides)
+		unmarshalQuiet(disabled, &a.DisabledLocalSkills)
 		if a.ExtraArgs == nil {
 			a.ExtraArgs = []string{}
 		}
@@ -332,26 +332,57 @@ func UpdateAgent(ctx context.Context, id string, in AgentInput) (AgentProfile, e
 	if err != nil {
 		return AgentProfile{}, err
 	}
-	role, err := normalizeAgentRole(orDefault(in.Role, existing.Role))
+	resolved, err := mergeAgentInput(existing, in)
 	if err != nil {
 		return AgentProfile{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return AgentProfile{}, err
+	}
+	defer releaseDB(db)
+	ts := nowRFC3339()
+	if _, err := execWrite(ctx, db, `
+		UPDATE canvas_agents SET name = ?, avatar = ?, description = ?, instructions = ?,
+		  conversation_starters_json = ?, role = ?, builtin_template = ?, provider = ?,
+		  model = ?, thinking_level = ?, access_mode = ?, max_concurrent_runs = ?,
+		  custom_env_json = ?, extra_args_json = ?, mcp_overrides_json = ?,
+		  disabled_local_skills_json = ?, updated_at = ? WHERE id = ?`,
+		resolved.Name, resolved.Avatar, resolved.Description, resolved.Instructions,
+		marshalAgentJSON(resolved.ConversationStarters, "[]"), resolved.Role, resolved.BuiltinTemplate,
+		resolved.Provider,
+		resolved.Model, resolved.ThinkingLevel, resolved.AccessMode, resolved.MaxConcurrentRuns,
+		marshalAgentJSON(resolved.CustomEnv, "{}"), marshalAgentJSON(resolved.ExtraArgs, "[]"),
+		marshalAgentJSON(resolved.MCPOverrides, "{}"), marshalAgentJSON(resolved.DisabledLocalSkills, "[]"),
+		ts, id); err != nil {
+		return AgentProfile{}, err
+	}
+	return GetAgent(ctx, id)
+}
+
+// mergeAgentInput validates in and fills every field left blank from existing, so
+// a partial update keeps the stored profile. It answers "what should be written".
+func mergeAgentInput(existing AgentProfile, in AgentInput) (AgentInput, error) {
+	role, err := normalizeAgentRole(orDefault(in.Role, existing.Role))
+	if err != nil {
+		return AgentInput{}, err
 	}
 	thinking := strings.ToLower(strings.TrimSpace(in.ThinkingLevel))
 	if thinking == "" {
 		thinking = existing.ThinkingLevel
-	} else if _, nerr := NormalizeThinkingLevel(thinking); nerr != nil {
-		return AgentProfile{}, nerr
+	} else if _, terr := NormalizeThinkingLevel(thinking); terr != nil {
+		return AgentInput{}, terr
 	}
 	access := strings.TrimSpace(in.AccessMode)
 	if access == "" {
 		access = existing.AccessMode
-	} else if _, nerr := NormalizeAccessMode(access); nerr != nil {
-		return AgentProfile{}, nerr
+	} else if _, aerr := NormalizeAccessMode(access); aerr != nil {
+		return AgentInput{}, aerr
 	}
 	provider := existing.Provider
 	if strings.TrimSpace(in.Provider) != "" {
-		if _, nerr := NormalizeACPProvider(in.Provider); nerr != nil {
-			return AgentProfile{}, nerr
+		if _, perr := NormalizeACPProvider(in.Provider); perr != nil {
+			return AgentInput{}, perr
 		}
 		provider = strings.ToLower(strings.TrimSpace(in.Provider))
 	}
@@ -367,66 +398,46 @@ func UpdateAgent(ctx context.Context, id string, in AgentInput) (AgentProfile, e
 		starters = existing.ConversationStarters
 	}
 	if len(starters) > 3 {
-		return AgentProfile{}, fmt.Errorf("fabrik: at most 3 conversation starters allowed")
+		return AgentInput{}, fmt.Errorf("fabrik: at most 3 conversation starters allowed")
 	}
 	name := orDefault(strings.TrimSpace(in.Name), existing.Name)
 	avatar := in.Avatar
 	if strings.TrimSpace(in.Avatar) == "" && existing.Avatar != "" && in.Avatar == "" && name == existing.Name {
 		avatar = existing.Avatar
 	}
-	description := in.Description
-	if in.Description == "" {
-		description = existing.Description
+	return AgentInput{
+		Slug:                 in.Slug,
+		Name:                 name,
+		Avatar:               avatar,
+		Description:          orDefault(in.Description, existing.Description),
+		Instructions:         orDefault(in.Instructions, existing.Instructions),
+		ConversationStarters: starters,
+		Role:                 role,
+		BuiltinTemplate:      orDefault(strings.TrimSpace(in.BuiltinTemplate), existing.BuiltinTemplate),
+		Provider:             provider,
+		Model:                orDefault(in.Model, existing.Model),
+		ThinkingLevel:        thinking,
+		AccessMode:           access,
+		MaxConcurrentRuns:    maxRuns,
+		CustomEnv:            orNilMap(in.CustomEnv, existing.CustomEnv),
+		ExtraArgs:            orNilSlice(in.ExtraArgs, existing.ExtraArgs),
+		MCPOverrides:         orNilMap(in.MCPOverrides, existing.MCPOverrides),
+		DisabledLocalSkills:  orNilSlice(in.DisabledLocalSkills, existing.DisabledLocalSkills),
+	}, nil
+}
+
+func orNilMap[V any](next, fallback map[string]V) map[string]V {
+	if next == nil {
+		return fallback
 	}
-	instructions := in.Instructions
-	if in.Instructions == "" {
-		instructions = existing.Instructions
+	return next
+}
+
+func orNilSlice(next, fallback []string) []string {
+	if next == nil {
+		return fallback
 	}
-	model := in.Model
-	if in.Model == "" {
-		model = existing.Model
-	}
-	builtin := strings.TrimSpace(in.BuiltinTemplate)
-	if builtin == "" {
-		builtin = existing.BuiltinTemplate
-	}
-	customEnv := in.CustomEnv
-	if customEnv == nil {
-		customEnv = existing.CustomEnv
-	}
-	extraArgs := in.ExtraArgs
-	if extraArgs == nil {
-		extraArgs = existing.ExtraArgs
-	}
-	mcpOv := in.MCPOverrides
-	if mcpOv == nil {
-		mcpOv = existing.MCPOverrides
-	}
-	disabled := in.DisabledLocalSkills
-	if disabled == nil {
-		disabled = existing.DisabledLocalSkills
-	}
-	db, err := ensureDB(ctx)
-	if err != nil {
-		return AgentProfile{}, err
-	}
-	defer releaseDB(db)
-	ts := nowRFC3339()
-	if _, err := execWrite(ctx, db, `
-		UPDATE canvas_agents SET name = ?, avatar = ?, description = ?, instructions = ?,
-		  conversation_starters_json = ?, role = ?, builtin_template = ?, provider = ?,
-		  model = ?, thinking_level = ?, access_mode = ?, max_concurrent_runs = ?,
-		  custom_env_json = ?, extra_args_json = ?, mcp_overrides_json = ?,
-		  disabled_local_skills_json = ?, updated_at = ? WHERE id = ?`,
-		name, avatar, description, instructions,
-		marshalAgentJSON(starters, "[]"), role, builtin, provider,
-		model, thinking, access, maxRuns,
-		marshalAgentJSON(customEnv, "{}"), marshalAgentJSON(extraArgs, "[]"),
-		marshalAgentJSON(mcpOv, "{}"), marshalAgentJSON(disabled, "[]"),
-		ts, id); err != nil {
-		return AgentProfile{}, err
-	}
-	return GetAgent(ctx, id)
+	return next
 }
 
 func orDefault(v, fallback string) string {
@@ -483,13 +494,17 @@ func ArchiveAgent(ctx context.Context, id string) (AgentProfile, error) {
 	}
 	if n > 0 {
 		var squadSlug string
-		_ = db.QueryRowContext(ctx, `SELECT slug FROM canvas_squads WHERE leader_id = ? AND archived_at = '' LIMIT 1`, id).Scan(&squadSlug)
+		//nolint:errcheck // a failed read only leaves the squad slug blank in the message.
+		_ = db.QueryRowContext(ctx,
+			`SELECT slug FROM canvas_squads WHERE leader_id = ? AND archived_at = '' LIMIT 1`,
+			id).Scan(&squadSlug)
 		return AgentProfile{}, fmt.Errorf(
 			"fabrik: cannot archive agent %q: it is the leader of active squad %q (reassign the squad's lead first)",
 			slug, squadSlug)
 	}
 	ts := nowRFC3339()
-	if _, err := execWrite(ctx, db, `UPDATE canvas_agents SET archived_at = ?, updated_at = ? WHERE id = ?`, ts, ts, id); err != nil {
+	update := `UPDATE canvas_agents SET archived_at = ?, updated_at = ? WHERE id = ?`
+	if _, err := execWrite(ctx, db, update, ts, ts, id); err != nil {
 		return AgentProfile{}, err
 	}
 	return GetAgent(ctx, id)
@@ -533,27 +548,62 @@ type defaultAgentSeed struct {
 // EnsureDefaultAgentsAndSquads idempotently seeds built-in agent profiles and one
 // default delivery squad without overwriting user edits.
 func EnsureDefaultAgentsAndSquads(ctx context.Context) error {
+	if err := seedDefaultAgents(ctx); err != nil {
+		return err
+	}
+	return seedDefaultSquad(ctx)
+}
+
+// seedDefaultAgents inserts the built-in profiles whose slug is not stored yet.
+func seedDefaultAgents(ctx context.Context) error {
 	db, err := ensureDB(ctx)
 	if err != nil {
 		return err
 	}
 	defer releaseDB(db)
-	seeds := []defaultAgentSeed{
-		{Slug: "lead", Name: "Lead", Description: "Delivery squad lead orchestrator", Role: AgentRoleLead, BuiltinTemplate: "orchestrator", Provider: "opencode"},
-		{Slug: "orchestrator", Name: "Orchestrator", Description: "Build orchestrator", Role: AgentRoleSystem, BuiltinTemplate: "orchestrator", Provider: "opencode"},
-		{Slug: "plan", Name: "Plan", Description: "Planning specialist", Role: AgentRoleTeammate, BuiltinTemplate: "plan", Provider: "opencode"},
-		{Slug: "explore", Name: "Explore", Description: "Codebase explorer", Role: AgentRoleTeammate, BuiltinTemplate: "explore", Provider: "opencode"},
-		{Slug: "builder", Name: "Builder", Description: "Implementation specialist", Role: AgentRoleTeammate, BuiltinTemplate: "builder", Provider: "opencode"},
-		{Slug: "tester", Name: "Tester", Description: "Test specialist", Role: AgentRoleTeammate, BuiltinTemplate: "tester", Provider: "opencode"},
-		{Slug: "reviewer", Name: "Reviewer", Description: "Code reviewer", Role: AgentRoleTeammate, BuiltinTemplate: "reviewer", Provider: "opencode"},
-		{Slug: "security", Name: "Security", Description: "Security reviewer", Role: AgentRoleTeammate, BuiltinTemplate: "security", Provider: "opencode"},
-		{Slug: "researcher", Name: "Researcher", Description: "Research specialist", Role: AgentRoleTeammate, BuiltinTemplate: "researcher", Provider: "opencode"},
-	}
 	tx, cleanup, err := beginWriteTx(ctx, db)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
+	seeds := []defaultAgentSeed{
+		{
+			Slug: "lead", Name: "Lead", Description: "Delivery squad lead orchestrator",
+			Role: AgentRoleLead, BuiltinTemplate: "orchestrator", Provider: "opencode",
+		},
+		{
+			Slug: "orchestrator", Name: "Orchestrator", Description: "Build orchestrator",
+			Role: AgentRoleSystem, BuiltinTemplate: "orchestrator", Provider: "opencode",
+		},
+		{
+			Slug: "plan", Name: "Plan", Description: "Planning specialist",
+			Role: AgentRoleTeammate, BuiltinTemplate: "plan", Provider: "opencode",
+		},
+		{
+			Slug: "explore", Name: "Explore", Description: "Codebase explorer",
+			Role: AgentRoleTeammate, BuiltinTemplate: "explore", Provider: "opencode",
+		},
+		{
+			Slug: "builder", Name: "Builder", Description: "Implementation specialist",
+			Role: AgentRoleTeammate, BuiltinTemplate: "builder", Provider: "opencode",
+		},
+		{
+			Slug: "tester", Name: "Tester", Description: "Test specialist",
+			Role: AgentRoleTeammate, BuiltinTemplate: "tester", Provider: "opencode",
+		},
+		{
+			Slug: "reviewer", Name: "Reviewer", Description: "Code reviewer",
+			Role: AgentRoleTeammate, BuiltinTemplate: "reviewer", Provider: "opencode",
+		},
+		{
+			Slug: "security", Name: "Security", Description: "Security reviewer",
+			Role: AgentRoleTeammate, BuiltinTemplate: "security", Provider: "opencode",
+		},
+		{
+			Slug: "researcher", Name: "Researcher", Description: "Research specialist",
+			Role: AgentRoleTeammate, BuiltinTemplate: "researcher", Provider: "opencode",
+		},
+	}
 	for _, s := range seeds {
 		instructions := ""
 		if d, lerr := agentdef.Load(s.BuiltinTemplate); lerr == nil {
@@ -573,58 +623,61 @@ func EnsureDefaultAgentsAndSquads(ctx context.Context) error {
 			return err
 		}
 	}
-	if err := commitWriteTx(tx, cleanup); err != nil {
-		return err
-	}
-	// Default delivery squad.
+	return commitWriteTx(tx, cleanup)
+}
+
+// seedDefaultSquad creates the delivery squad and its default members when missing.
+func seedDefaultSquad(ctx context.Context) error {
 	lead, err := GetAgentBySlug(ctx, "lead")
 	if err != nil {
 		return err
 	}
-	db2, err := ensureDB(ctx)
+	db, err := ensureDB(ctx)
 	if err != nil {
 		return err
 	}
-	defer releaseDB(db2)
-	tx2, cleanup2, err := beginWriteTx(ctx, db2)
+	defer releaseDB(db)
+	tx, cleanup, err := beginWriteTx(ctx, db)
 	if err != nil {
 		return err
 	}
-	defer cleanup2()
+	defer cleanup()
 	ts := nowRFC3339()
 	var squadID string
-	err = tx2.QueryRowContext(ctx, `SELECT id FROM canvas_squads WHERE slug = 'delivery-squad'`).Scan(&squadID)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM canvas_squads WHERE slug = 'delivery-squad'`).Scan(&squadID)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	if errors.Is(err, sql.ErrNoRows) {
-		squadID, err = store.NewHashID("csq-")
-		if err != nil {
+		if squadID, err = store.NewHashID("csq-"); err != nil {
 			return err
 		}
-		if _, err := tx2.ExecContext(ctx, `
-			INSERT INTO canvas_squads (id, slug, name, description, leader_id, instructions, handoff_mode, archived_at, created_at, updated_at)
-			VALUES (?, 'delivery-squad', 'Delivery Squad', 'Default delivery squad', ?, '', 'leader', '', ?, ?)`,
-			squadID, lead.ID, ts, ts); err != nil {
-			return err
+		if _, xerr := tx.ExecContext(ctx, `
+			INSERT INTO canvas_squads (id, slug, name, description, leader_id, instructions,
+			  handoff_mode, archived_at, created_at, updated_at)
+			VALUES (?, 'delivery-squad', 'Delivery Squad', 'Default delivery squad', ?,
+			  '', 'leader', '', ?, ?)`,
+			squadID, lead.ID, ts, ts); xerr != nil {
+			return xerr
 		}
 	}
 	for _, memberSlug := range []string{"lead", "explore", "builder", "tester", "reviewer"} {
 		var memberID string
-		if merr := tx2.QueryRowContext(ctx, `SELECT id FROM canvas_agents WHERE slug = ?`, memberSlug).Scan(&memberID); merr != nil {
+		lookup := tx.QueryRowContext(ctx, `SELECT id FROM canvas_agents WHERE slug = ?`, memberSlug)
+		if merr := lookup.Scan(&memberID); merr != nil {
 			continue
 		}
 		mid, merr := store.NewHashID("csm-")
 		if merr != nil {
 			return merr
 		}
-		if _, err := tx2.ExecContext(ctx, `
+		if _, xerr := tx.ExecContext(ctx, `
 			INSERT INTO canvas_squad_members (id, squad_id, member_type, member_id, role)
 			SELECT ?, ?, 'agent', ?, '' WHERE NOT EXISTS (
 			  SELECT 1 FROM canvas_squad_members WHERE squad_id = ? AND member_type = 'agent' AND member_id = ?)`,
-			mid, squadID, memberID, squadID, memberID); err != nil {
-			return err
+			mid, squadID, memberID, squadID, memberID); xerr != nil {
+			return xerr
 		}
 	}
-	return commitWriteTx(tx2, cleanup2)
+	return commitWriteTx(tx, cleanup)
 }

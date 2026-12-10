@@ -56,12 +56,12 @@ type BuildOrchestrationConfig struct {
 
 // ACPConfig holds agent provider defaults and per-provider overrides.
 type ACPConfig struct {
-	Providers         map[string]ACPProviderConfig   `json:"providers"`
+	Providers         map[string]ACPProviderConfig      `json:"providers"`
 	Instances         map[string]ProviderInstanceConfig `json:"instances,omitempty"`
-	DefaultProvider   string                         `json:"default_provider"`
-	DefaultAgent      string                         `json:"default_agent,omitempty"`
-	DefaultAccessMode string                         `json:"default_access_mode,omitempty"`
-	TimeoutSeconds    int                            `json:"timeout_seconds"`
+	DefaultProvider   string                            `json:"default_provider"`
+	DefaultAgent      string                            `json:"default_agent,omitempty"`
+	DefaultAccessMode string                            `json:"default_access_mode,omitempty"`
+	TimeoutSeconds    int                               `json:"timeout_seconds"`
 	// QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
 	QuotaAlertsDisabled bool `json:"quota_alerts_disabled,omitempty"`
 }
@@ -69,16 +69,26 @@ type ACPConfig struct {
 // ProviderInstanceConfig is one named provider instance (e.g. "claude:work").
 // It mirrors canvasacp.ProviderInstanceConfig so the store stays free of a
 // provider import; Instances is optional and Providers keeps working alone.
-type ProviderInstanceConfig struct {
-	Env          map[string]string `json:"env,omitempty"`
-	ExtraArgs    []string          `json:"extra_args,omitempty"`
-	ID           string            `json:"id"`
-	Driver       string            `json:"driver"`
-	DisplayName  string            `json:"display_name,omitempty"`
-	AccentColor  string            `json:"accent_color,omitempty"`
-	BinaryPath   string            `json:"binary_path,omitempty"`
-	DefaultModel string            `json:"default_model,omitempty"`
-	Enabled      bool              `json:"enabled"`
+// Command, Output, PromptMode, Models and TimeoutSec configure the generic
+// "exec" driver and, for Command, an explicit launch argv for "acp".
+type ProviderInstanceConfig struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
+	Env       map[string]string `json:"env,omitempty"`
+	ExtraArgs []string          `json:"extra_args,omitempty"`
+	Command   []string          `json:"command,omitempty"`
+	Models    []string          `json:"models,omitempty"`
+	// AccessArgs maps a session access mode to argv the exec driver appends
+	// (see canvasacp.ProviderInstanceConfig.AccessArgs).
+	AccessArgs   map[string][]string `json:"access_args,omitempty"`
+	ID           string              `json:"id"`
+	Driver       string              `json:"driver"`
+	DisplayName  string              `json:"display_name,omitempty"`
+	AccentColor  string              `json:"accent_color,omitempty"`
+	BinaryPath   string              `json:"binary_path,omitempty"`
+	DefaultModel string              `json:"default_model,omitempty"`
+	Output       string              `json:"output,omitempty"`
+	PromptMode   string              `json:"prompt_mode,omitempty"`
+	TimeoutSec   int                 `json:"timeout_sec,omitempty"`
+	Enabled      bool                `json:"enabled"`
 }
 
 // ACPProviderConfig is one ACP backend (opencode | cursor | antigravity | claude | acp).

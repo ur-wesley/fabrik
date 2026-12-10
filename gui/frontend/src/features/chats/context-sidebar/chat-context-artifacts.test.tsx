@@ -25,7 +25,7 @@ function persistedArtifact(overrides: Partial<CanvasChatArtifact> = {}): CanvasC
 }
 
 describe('ChatContextArtifacts', () => {
-  test('renders empty state when no artifacts', () => {
+  test('starts collapsed with a zero summary and reveals the empty state on expand', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const dispose = render(
@@ -33,8 +33,15 @@ describe('ChatContextArtifacts', () => {
       host,
     );
     try {
+      expect(host.textContent).toContain('Artifacts');
+      expect(host.textContent).toContain('0');
+      const trigger = host.querySelector('button[aria-expanded]');
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+      expect(host.textContent).not.toContain('No artifacts yet');
+
+      (trigger as HTMLButtonElement).click();
+      expect(trigger?.getAttribute('aria-expanded')).toBe('true');
       expect(host.textContent).toContain('No artifacts yet');
-      expect(host.textContent).toContain('Artifacts · 0');
     } finally {
       dispose();
       host.remove();
@@ -106,7 +113,11 @@ describe('ChatContextArtifacts', () => {
       host,
     );
     try {
-      expect(host.textContent).toContain('Artifacts · 4');
+      expect(host.textContent).toContain('Artifacts');
+      expect(host.textContent).toContain('4');
+      expect(host.querySelector('button[aria-expanded]')?.getAttribute('aria-expanded')).toBe(
+        'true',
+      );
       expect(host.textContent).toContain('Demo Plan');
       expect(host.textContent).toContain('Ship Walkthrough');
       expect(host.textContent).toContain('Sequence diagram');

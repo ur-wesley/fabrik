@@ -236,11 +236,17 @@ func PreviewTeamSquadBriefs(ctx context.Context, squadID string) (scheduler.Squa
 	return scheduler.PreviewSquadBriefs(ctx, squadID)
 }
 
-func EvaluateTeamSquadRouting(ctx context.Context, in scheduler.SquadCommentRouteInput) (scheduler.SquadRouteDecision, error) {
+func EvaluateTeamSquadRouting(
+	ctx context.Context,
+	in scheduler.SquadCommentRouteInput,
+) (scheduler.SquadRouteDecision, error) {
 	return scheduler.EvaluateSquadCommentRouting(ctx, in)
 }
 
-func EscalateTeamSquadRun(ctx context.Context, squadID, repoPath, issueID, failedAgentID, runID, errSummary string) (scheduler.SquadLeadWake, error) {
+func EscalateTeamSquadRun(
+	ctx context.Context,
+	squadID, repoPath, issueID, failedAgentID, runID, errSummary string,
+) (scheduler.SquadLeadWake, error) {
 	return scheduler.EscalateSquadRunFailure(ctx, squadID, repoPath, issueID, failedAgentID, runID, errSummary)
 }
 
@@ -298,10 +304,11 @@ func DraftTeamAgent(ctx context.Context, description string) (TeamAgent, error) 
 		name = "Draft Agent"
 	}
 	return TeamAgent{
-		Slug:                 slug,
-		Name:                 name,
-		Description:          desc,
-		Instructions:         "Draft from request: " + desc + "\n\nRole: teammate specialist. Refine instructions, provider, and skills before assigning work.",
+		Slug:        slug,
+		Name:        name,
+		Description: desc,
+		Instructions: "Draft from request: " + desc +
+			"\n\nRole: teammate specialist. Refine instructions, provider, and skills before assigning work.",
 		Role:                 canvasstore.AgentRoleTeammate,
 		Provider:             "opencode",
 		ThinkingLevel:        "auto",
@@ -316,18 +323,18 @@ func DraftTeamAgent(ctx context.Context, description string) (TeamAgent, error) 
 // ListTeamQueueSnapshot returns queued + running queue jobs across all
 // projects/boards so Team workloads can be computed without a board context.
 func ListTeamQueueSnapshot(ctx context.Context) ([]QueueJob, error) {
-	projects, err := ListProjects()
+	projects, err := listProjects(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []QueueJob
 	for _, p := range projects {
-		boards, berr := ListBoards(p.ID)
+		boards, berr := listBoards(ctx, p.ID)
 		if berr != nil {
 			continue
 		}
 		for _, b := range boards {
-			jobs, jerr := ListQueueJobs(b.ID)
+			jobs, jerr := listQueueJobs(ctx, b.ID)
 			if jerr != nil {
 				continue
 			}
@@ -341,6 +348,5 @@ func ListTeamQueueSnapshot(ctx context.Context) ([]QueueJob, error) {
 	if out == nil {
 		out = []QueueJob{}
 	}
-	_ = ctx
 	return out, nil
 }

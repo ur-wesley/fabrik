@@ -75,7 +75,7 @@ func CreateACPSessionWithOptions(
 	if boardID == "" {
 		return ACPSession{}, errors.New("fabrik: board id is required")
 	}
-	p, err := NormalizeACPProvider(provider)
+	p, err := NormalizeACPProviderID(ctx, provider)
 	if err != nil {
 		return ACPSession{}, err
 	}
@@ -130,7 +130,8 @@ func CreateACPSessionWithOptions(
 			provider_session_id, thinking_level, agent, access_mode, archived_at,
 			title, tools_config_json, created_at, thread_kind, parent_session_id, build_status)
 		VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, '', '', ?, ?, ?, ?, ?)`,
-		id, boardID, p, model, scope, thinkingLevel, agent, accessMode, toolsCfg, ts, threadKind, parentSessionID, buildStatus); err != nil {
+		id, boardID, p, model, scope, thinkingLevel, agent, accessMode, toolsCfg, ts,
+		threadKind, parentSessionID, buildStatus); err != nil {
 		return ACPSession{}, err
 	}
 	return ACPSession{
@@ -375,7 +376,7 @@ func SetACPSessionProvider(ctx context.Context, id, provider, model string) (ACP
 	if err != nil {
 		return ACPSession{}, err
 	}
-	p, err := NormalizeACPProvider(provider)
+	p, err := NormalizeACPProviderID(ctx, provider)
 	if err != nil {
 		return ACPSession{}, err
 	}
@@ -461,7 +462,8 @@ func UpdateACPSessionBuildStatus(ctx context.Context, sessionID, status string) 
 }
 
 // UpdateACPSessionThreadMeta sets thread_kind, parent_session_id and build_status.
-func UpdateACPSessionThreadMeta(ctx context.Context, sessionID, threadKind, parentSessionID, buildStatus string) (ACPSession, error) {
+func UpdateACPSessionThreadMeta(ctx context.Context, sessionID, threadKind, parentSessionID,
+	buildStatus string) (ACPSession, error) {
 	id, err := requireID(sessionID, "acp session")
 	if err != nil {
 		return ACPSession{}, err

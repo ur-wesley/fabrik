@@ -63,9 +63,9 @@ func callHostThread(ctx context.Context, endpoint string, payload map[string]any
 	if err := json.Unmarshal(respRaw, &decoded); err != nil {
 		return nil, fmt.Errorf("fabrik: host returned non-JSON (status %d)", status)
 	}
-	if ok, _ := decoded["ok"].(bool); !ok || status < 200 || status >= 300 {
+	if !boolField(decoded, "ok") || status < 200 || status >= 300 {
 		msg := "unknown host error"
-		if e, _ := decoded["error"].(string); strings.TrimSpace(e) != "" {
+		if e := stringField(decoded, "error"); strings.TrimSpace(e) != "" {
 			msg = e
 		}
 		return nil, fmt.Errorf("fabrik: host dispatch failed: %s", msg)
@@ -206,11 +206,11 @@ func handleThreadWorktree(ctx context.Context,
 type gitShipIn struct {
 	Action      string `json:"action"`
 	Message     string `json:"message,omitempty"`
-	StageAll    bool   `json:"stage_all,omitempty"`
-	SetUpstream bool   `json:"set_upstream,omitempty"`
 	Title       string `json:"title,omitempty"`
 	Body        string `json:"body,omitempty"`
 	Base        string `json:"base,omitempty"`
+	StageAll    bool   `json:"stage_all,omitempty"`
+	SetUpstream bool   `json:"set_upstream,omitempty"`
 	Draft       bool   `json:"draft,omitempty"`
 	RemoveAfter bool   `json:"remove_after,omitempty"`
 }

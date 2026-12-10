@@ -662,13 +662,13 @@ func parseOpenAIUsageJSON(body []byte) ([]QuotaWindow, string) {
 type claudeCredentialsInfo struct {
 	AccessToken      string
 	SubscriptionType string
-	// ExpiresAt is the OAuth access-token expiry as unix millis, 0 when unknown.
-	ExpiresAt int64
 	// RefreshToken is the OAuth refresh token, empty when the file has none.
 	RefreshToken string
 	// FilePath is the credentials file the token was read from, empty for
 	// keychain reads (which cannot be refreshed by re-reading a file).
 	FilePath string
+	// ExpiresAt is the OAuth access-token expiry as unix millis, 0 when unknown.
+	ExpiresAt int64
 }
 
 // claudeTokenExpired reports whether info carries a known expiry that has
@@ -730,22 +730,22 @@ func normalizeClaudeExpiresInt(n int64) int64 {
 func parseClaudeCredentialsBytes(data []byte, sourcePath string) claudeCredentialsInfo {
 	var raw struct {
 		ClaudeAiOauth struct {
+			ExpiresAt        any    `json:"expiresAt"`
 			AccessToken      string `json:"accessToken"`
 			SubscriptionType string `json:"subscriptionType"`
 			RefreshToken     string `json:"refreshToken"`
-			ExpiresAt        any    `json:"expiresAt"`
 		} `json:"claudeAiOauth"`
 		OAuth struct {
+			ExpiresAt        any    `json:"expiresAt"`
 			AccessToken      string `json:"accessToken"`
 			SubscriptionType string `json:"subscriptionType"`
 			RefreshToken     string `json:"refreshToken"`
-			ExpiresAt        any    `json:"expiresAt"`
 		} `json:"oauth"`
+		ExpiresAt        any    `json:"expiresAt"`
+		ExpiresAtAlt     any    `json:"expires_at"`
 		AccessToken      string `json:"accessToken"`
 		SubscriptionType string `json:"subscriptionType"`
 		RefreshToken     string `json:"refreshToken"`
-		ExpiresAt        any    `json:"expiresAt"`
-		ExpiresAtAlt     any    `json:"expires_at"`
 	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return claudeCredentialsInfo{}
@@ -796,11 +796,11 @@ func readClaudeCredentialsInfo(path string) claudeCredentialsInfo {
 
 // readClaudeKeychainCredentials falls back to the macOS Keychain entry that
 // Claude Code uses when the token is not on disk. Other platforms return false.
-func readClaudeKeychainCredentials() (claudeCredentialsInfo, bool) {
+func readClaudeKeychainCredentials(ctx context.Context) (claudeCredentialsInfo, bool) {
 	if runtime.GOOS != "darwin" {
 		return claudeCredentialsInfo{}, false
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	//nolint:gosec // G204: fixed security-tool invocation for the Claude Code keychain entry.
 	cmd := osexec.CommandContext(ctx, "security", "find-generic-password", "-s", "Claude Code-credentials", "-w")
@@ -816,11 +816,12 @@ func readClaudeKeychainCredentials() (claudeCredentialsInfo, bool) {
 }
 
 func readClaudeOAuthInfoForSources(
+	ctx context.Context,
 	auth map[string]opencodeAuthEntry,
 	allowClaudeCLI, allowOpenCodeAuth bool,
 ) claudeCredentialsInfo {
 	if allowClaudeCLI {
-		if info, ok := readClaudeCLICredentials(); ok {
+		if info, ok := readClaudeCLICredentials(ctx); ok {
 			return info
 		}
 	}
@@ -835,7 +836,7 @@ func readClaudeOAuthInfoForSources(
 // readClaudeCLICredentials reads the Claude CLI credentials file from the
 // explicit env override, CLAUDE_CONFIG_DIR, or the default ~/.claude location,
 // with a macOS Keychain fallback when no file yields a token.
-func readClaudeCLICredentials() (claudeCredentialsInfo, bool) {
+func readClaudeCLICredentials(ctx context.Context) (claudeCredentialsInfo, bool) {
 	if p := strings.TrimSpace(os.Getenv("FABRIK_CLAUDE_CREDENTIALS_FILE")); p != "" {
 		if info := readClaudeCredentialsInfo(p); info.AccessToken != "" {
 			return info, true
@@ -844,6 +845,8 @@ func readClaudeCLICredentials() (claudeCredentialsInfo, bool) {
 	}
 	var candidates []string
 	if dir := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); dir != "" {
+		dir = filepath.Clean(dir)
+		//nolint:gosec // G703: CLAUDE_CONFIG_DIR is the operator's explicit config path, honored by design.
 		if info, err := os.Stat(dir); err == nil && !info.IsDir() {
 			candidates = append(candidates, dir)
 		} else {
@@ -858,7 +861,7 @@ func readClaudeCLICredentials() (claudeCredentialsInfo, bool) {
 			return info, true
 		}
 	}
-	if info, ok := readClaudeKeychainCredentials(); ok {
+	if info, ok := readClaudeKeychainCredentials(ctx); ok {
 		return info, true
 	}
 	return claudeCredentialsInfo{}, false
@@ -866,8 +869,8 @@ func readClaudeCLICredentials() (claudeCredentialsInfo, bool) {
 
 // anthropicOAuthTokenAvailable reports whether any readable OAuth token exists
 // for Anthropic, independent of provider enablement or auth-status shape.
-func anthropicOAuthTokenAvailable(auth map[string]opencodeAuthEntry) bool {
-	if info, ok := readClaudeCLICredentials(); ok && info.AccessToken != "" {
+func anthropicOAuthTokenAvailable(ctx context.Context, auth map[string]opencodeAuthEntry) bool {
+	if info, ok := readClaudeCLICredentials(ctx); ok && info.AccessToken != "" {
 		return true
 	}
 	if e, ok := auth["anthropic"]; ok && e.Type == "oauth" && strings.TrimSpace(e.Access) != "" {
@@ -889,7 +892,7 @@ func probeAnthropicQuotaNative(
 	auth map[string]opencodeAuthEntry,
 	allowClaudeCLI, allowOpenCodeAuth bool,
 ) (QuotaProvider, bool) {
-	info := readClaudeOAuthInfoForSources(auth, allowClaudeCLI, allowOpenCodeAuth)
+	info := readClaudeOAuthInfoForSources(ctx, auth, allowClaudeCLI, allowOpenCodeAuth)
 	if info.AccessToken == "" {
 		return QuotaProvider{
 			ID: "anthropic", Name: "Anthropic",
@@ -1358,104 +1361,104 @@ func parseAntigravityTokenInfo(raw string) antigravityTokenInfo {
 	if trimmed == "" {
 		return antigravityTokenInfo{}
 	}
-	var payload struct {
-		AccessToken      string `json:"access_token"`
-		AccessTokenCamel string `json:"accessToken"`
-		Expiry           string `json:"expiry"`
-		ExpiryAt         string `json:"expires_at"`
-		IDTokenEmail     string `json:"id_token_email"`
-		IDTokenEmailAlt  string `json:"idTokenEmail"`
-		Email            string `json:"email"`
-		UserEmail        string `json:"user_email"`
-		UserEmailCamel   string `json:"userEmail"`
-		AuthMethod       string `json:"auth_method"`
-		AuthMethodCamel  string `json:"authMethod"`
-		IDToken          string `json:"id_token"`
-		IDTokenCamel     string `json:"idToken"`
-		Token            struct {
-			AccessToken     string `json:"access_token"`
-			AccessTokenAlt  string `json:"accessToken"`
-			Expiry          string `json:"expiry"`
-			ExpiryAt        string `json:"expires_at"`
-			IDTokenEmail    string `json:"id_token_email"`
-			IDTokenEmailAlt string `json:"idTokenEmail"`
-			Email           string `json:"email"`
-			AuthMethod      string `json:"auth_method"`
-			AuthMethodCamel string `json:"authMethod"`
-		} `json:"token"`
-	}
+	var payload antigravityTokenPayload
 	if err := json.Unmarshal([]byte(trimmed), &payload); err != nil {
 		return antigravityTokenInfo{}
 	}
-	tok := strings.TrimSpace(payload.Token.AccessToken)
-	if tok == "" {
-		tok = strings.TrimSpace(payload.Token.AccessTokenAlt)
-	}
-	expStr := strings.TrimSpace(payload.Token.Expiry)
-	if expStr == "" {
-		expStr = strings.TrimSpace(payload.Token.ExpiryAt)
-	}
-	if tok == "" {
-		tok = strings.TrimSpace(payload.AccessToken)
-		if expStr == "" {
-			expStr = strings.TrimSpace(payload.Expiry)
-		}
-		if expStr == "" {
-			expStr = strings.TrimSpace(payload.ExpiryAt)
-		}
-	}
-	if tok == "" {
-		tok = strings.TrimSpace(payload.AccessTokenCamel)
-	}
+	tok, expStr := antigravityTokenAndExpiry(payload)
 	if tok == "" {
 		return antigravityTokenInfo{}
 	}
-	email := strings.TrimSpace(payload.Token.IDTokenEmail)
-	if email == "" {
-		email = strings.TrimSpace(payload.Token.IDTokenEmailAlt)
+	return antigravityTokenInfo{
+		AccessToken: tok,
+		Email:       antigravityTokenEmail(payload),
+		AuthMethod:  antigravityTokenAuthMethod(payload),
+		Expired:     antigravityExpiryPassed(expStr),
 	}
-	if email == "" {
-		email = strings.TrimSpace(payload.Token.Email)
+}
+
+// antigravityTokenPayload is the token-file shape Antigravity writes. Both
+// snake_case and camelCase spellings exist across CLI versions, and the token
+// block is absent in older files.
+type antigravityTokenPayload struct {
+	AccessToken      string `json:"access_token"`
+	AccessTokenCamel string `json:"accessToken"`
+	Expiry           string `json:"expiry"`
+	ExpiryAt         string `json:"expires_at"`
+	IDTokenEmail     string `json:"id_token_email"`
+	IDTokenEmailAlt  string `json:"idTokenEmail"`
+	Email            string `json:"email"`
+	UserEmail        string `json:"user_email"`
+	UserEmailCamel   string `json:"userEmail"`
+	AuthMethod       string `json:"auth_method"`
+	AuthMethodCamel  string `json:"authMethod"`
+	IDToken          string `json:"id_token"`
+	IDTokenCamel     string `json:"idToken"`
+	Token            struct {
+		AccessToken     string `json:"access_token"`
+		AccessTokenAlt  string `json:"accessToken"`
+		Expiry          string `json:"expiry"`
+		ExpiryAt        string `json:"expires_at"`
+		IDTokenEmail    string `json:"id_token_email"`
+		IDTokenEmailAlt string `json:"idTokenEmail"`
+		Email           string `json:"email"`
+		AuthMethod      string `json:"auth_method"`
+		AuthMethodCamel string `json:"authMethod"`
+	} `json:"token"`
+}
+
+// antigravityTokenAndExpiry picks the access token and its expiry string,
+// preferring the nested `token` block over the top-level aliases.
+func antigravityTokenAndExpiry(p antigravityTokenPayload) (token, expiry string) {
+	token = firstNonBlank(p.Token.AccessToken, p.Token.AccessTokenAlt)
+	expiry = firstNonBlank(p.Token.Expiry, p.Token.ExpiryAt)
+	if token == "" {
+		token = p.AccessToken
+		expiry = firstNonBlank(expiry, p.Expiry, p.ExpiryAt)
 	}
-	if email == "" {
-		email = strings.TrimSpace(payload.IDTokenEmail)
+	if token == "" {
+		token = p.AccessTokenCamel
 	}
-	if email == "" {
-		email = strings.TrimSpace(payload.IDTokenEmailAlt)
+	return token, expiry
+}
+
+// antigravityTokenEmail resolves the account email, falling back to the id_token
+// claim when no plain email field is set.
+func antigravityTokenEmail(p antigravityTokenPayload) string {
+	email := firstNonBlank(p.Token.IDTokenEmail, p.Token.IDTokenEmailAlt, p.Token.Email,
+		p.IDTokenEmail, p.IDTokenEmailAlt, p.Email, p.UserEmail, p.UserEmailCamel)
+	if email != "" {
+		return email
 	}
-	if email == "" {
-		email = strings.TrimSpace(payload.Email)
+	return emailFromAntigravityIDToken(firstNonBlank(p.IDToken, p.IDTokenCamel))
+}
+
+// antigravityTokenAuthMethod resolves the recorded auth method, preferring the
+// nested `token` block.
+func antigravityTokenAuthMethod(p antigravityTokenPayload) string {
+	return firstNonBlank(p.Token.AuthMethod, p.Token.AuthMethodCamel, p.AuthMethod, p.AuthMethodCamel)
+}
+
+// antigravityExpiryPassed reports whether an RFC3339 expiry is at most 30s away.
+func antigravityExpiryPassed(expiry string) bool {
+	if expiry == "" {
+		return false
 	}
-	if email == "" {
-		email = strings.TrimSpace(payload.UserEmail)
+	t, err := time.Parse(time.RFC3339, expiry)
+	if err != nil {
+		return false
 	}
-	if email == "" {
-		email = strings.TrimSpace(payload.UserEmailCamel)
-	}
-	if email == "" {
-		idTok := strings.TrimSpace(payload.IDToken)
-		if idTok == "" {
-			idTok = strings.TrimSpace(payload.IDTokenCamel)
+	return time.Now().After(t.Add(-30 * time.Second))
+}
+
+// firstNonBlank returns the first trimmed value that is not empty.
+func firstNonBlank(values ...string) string {
+	for _, v := range values {
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
 		}
-		email = emailFromAntigravityIDToken(idTok)
 	}
-	method := strings.TrimSpace(payload.Token.AuthMethod)
-	if method == "" {
-		method = strings.TrimSpace(payload.Token.AuthMethodCamel)
-	}
-	if method == "" {
-		method = strings.TrimSpace(payload.AuthMethod)
-	}
-	if method == "" {
-		method = strings.TrimSpace(payload.AuthMethodCamel)
-	}
-	expired := false
-	if expStr != "" {
-		if t, err := time.Parse(time.RFC3339, expStr); err == nil && time.Now().After(t.Add(-30*time.Second)) {
-			expired = true
-		}
-	}
-	return antigravityTokenInfo{AccessToken: tok, Email: email, AuthMethod: method, Expired: expired}
+	return ""
 }
 
 // emailFromAntigravityIDToken best-effort decodes the email claim from a JWT
@@ -1940,7 +1943,7 @@ func probeNativeQuotasWithPrefetch(
 	// Relaxed Claude gate: the `auth status` shape changes over time, so an
 	// enabled Claude provider with a readable OAuth token always probes,
 	// even when the status payload looks unfamiliar.
-	if hasClaude && claudeUsage.Enabled && !allowClaudeCLI && anthropicOAuthTokenAvailable(auth) {
+	if hasClaude && claudeUsage.Enabled && !allowClaudeCLI && anthropicOAuthTokenAvailable(ctx, auth) {
 		allowClaudeCLI = true
 	}
 	if allowClaudeCLI || allowOpenCodeAnthropic {

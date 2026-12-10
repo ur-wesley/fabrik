@@ -185,7 +185,8 @@ func TestReadCursorTokenStatusExpiredFile(t *testing.T) {
 	expiredAccess := makeCursorTestJWT(now.Add(-2 * time.Hour).Unix())
 	expiredRefresh := makeCursorTestJWT(now.Add(-time.Hour).Unix())
 	p := filepath.Join(t.TempDir(), "auth.json")
-	require.NoError(t, os.WriteFile(p, []byte(`{"accessToken":"`+expiredAccess+`","refreshToken":"`+expiredRefresh+`"}`), 0o600))
+	require.NoError(t, os.WriteFile(p,
+		[]byte(`{"accessToken":"`+expiredAccess+`","refreshToken":"`+expiredRefresh+`"}`), 0o600))
 	t.Setenv("FABRIK_CURSOR_AUTH_FILE", p)
 
 	st := readCursorTokenStatus()

@@ -14,7 +14,7 @@ import (
 )
 
 // Client talks to the live host described by <canvasDir>/host.json.
-type Client struct {
+type Client struct { //nolint:govet // fieldalignment: mirrors the host descriptor layout.
 	desc  HostDescriptor
 	token string
 }

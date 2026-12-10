@@ -11,7 +11,7 @@ import (
 )
 
 // QueueJob is one unit of work in the Tracker queue.
-type QueueJob struct {
+type QueueJob struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	StartedAt        *string           `json:"started_at,omitempty"`
 	SubagentModels   map[string]string `json:"subagent_models,omitempty"`
 	FinishedAt       *string           `json:"finished_at,omitempty"`
@@ -48,121 +48,121 @@ type QueueJob struct {
 	TokensIn         int               `json:"tokens_in"`
 	Position         int               `json:"position"`
 	// Phase 3A attribution & steering fields (canvas 033).
-	AgentProfileID       string   `json:"agent_profile_id,omitempty"`
-	SquadID              string   `json:"squad_id,omitempty"`
-	IsLeaderRun          bool     `json:"is_leader_run,omitempty"`
-	TriggerKind          string   `json:"trigger_kind,omitempty"`
-	TriggerRefID         string   `json:"trigger_ref_id,omitempty"`
-	WorkflowStep         string   `json:"workflow_step,omitempty"`
-	SessionID            string   `json:"session_id,omitempty"`
-	ProviderSessionID    string   `json:"provider_session_id,omitempty"`
-	FailureCode          string   `json:"failure_code,omitempty"`
-	Attempt              int      `json:"attempt,omitempty"`
-	MaxAttempts          int      `json:"max_attempts,omitempty"`
-	RetryOfJobID         string   `json:"retry_of_job_id,omitempty"`
-	CacheRead            int      `json:"cache_read,omitempty"`
-	CacheWrite           int      `json:"cache_write,omitempty"`
-	CostUSD              float64  `json:"cost_usd,omitempty"`
-	CoalescedCommentIDs  []string `json:"coalesced_comment_ids,omitempty"`
+	AgentProfileID      string   `json:"agent_profile_id,omitempty"`
+	SquadID             string   `json:"squad_id,omitempty"`
+	IsLeaderRun         bool     `json:"is_leader_run,omitempty"`
+	TriggerKind         string   `json:"trigger_kind,omitempty"`
+	TriggerRefID        string   `json:"trigger_ref_id,omitempty"`
+	WorkflowStep        string   `json:"workflow_step,omitempty"`
+	SessionID           string   `json:"session_id,omitempty"`
+	ProviderSessionID   string   `json:"provider_session_id,omitempty"`
+	FailureCode         string   `json:"failure_code,omitempty"`
+	Attempt             int      `json:"attempt,omitempty"`
+	MaxAttempts         int      `json:"max_attempts,omitempty"`
+	RetryOfJobID        string   `json:"retry_of_job_id,omitempty"`
+	CacheRead           int      `json:"cache_read,omitempty"`
+	CacheWrite          int      `json:"cache_write,omitempty"`
+	CostUSD             float64  `json:"cost_usd,omitempty"`
+	CoalescedCommentIDs []string `json:"coalesced_comment_ids,omitempty"`
 }
 
 // QueueJobInput carries writable queue fields on create.
-type QueueJobInput struct {
-	SubagentModels   map[string]string
-	RunID            string
-	DependsOnJobID   string
-	Title            string
-	RepoPath         string
-	Lane             string
-	Provider         string
-	Model            string
-	Status           string
-	IssueID          string
-	ThoughtID        string
-	Kind             string
-	Agent            string
-	Isolation        string
-	FailPolicy       string
-	OriginSessionID  string
-	OriginTurnID     string
-	DependsOnJobIDs  []string
-	AllowedSubagents []string
-	Wave             int
-	StepIndex        int
-	Position         int
-	AgentProfileID   string
-	SquadID          string
-	IsLeaderRun      bool
-	TriggerKind      string
-	TriggerRefID     string
-	WorkflowStep     string
-	SessionID        string
+type QueueJobInput struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
+	SubagentModels    map[string]string
+	RunID             string
+	DependsOnJobID    string
+	Title             string
+	RepoPath          string
+	Lane              string
+	Provider          string
+	Model             string
+	Status            string
+	IssueID           string
+	ThoughtID         string
+	Kind              string
+	Agent             string
+	Isolation         string
+	FailPolicy        string
+	OriginSessionID   string
+	OriginTurnID      string
+	DependsOnJobIDs   []string
+	AllowedSubagents  []string
+	Wave              int
+	StepIndex         int
+	Position          int
+	AgentProfileID    string
+	SquadID           string
+	IsLeaderRun       bool
+	TriggerKind       string
+	TriggerRefID      string
+	WorkflowStep      string
+	SessionID         string
 	ProviderSessionID string
-	FailureCode      string
-	Attempt          int
-	MaxAttempts      int
-	RetryOfJobID     string
-	CacheRead        int
-	CacheWrite       int
-	CostUSD          float64
+	FailureCode       string
+	Attempt           int
+	MaxAttempts       int
+	RetryOfJobID      string
+	CacheRead         int
+	CacheWrite        int
+	CostUSD           float64
 }
 
 // QueueJobUpdate carries mutable queue fields on update.
-type QueueJobUpdate struct {
-	SubagentModels      map[string]string
-	DependsOnJobID      string
-	BlockedByJobID      string
-	Provider            string
-	Model               string
-	Status              string
-	Kind                string
-	Agent               string
-	LogText             string
-	FinishedAt          string
-	Title               string
-	WorktreePath        string
-	Isolation           string
-	ErrorText           string
-	StartedAt           string
-	Lane                string
-	FailPolicy          string
-	DiffText            string
-	DependsOnJobIDs     []string
-	AllowedSubagents    []string
-	TokensIn            int
-	Position            int
-	Wave                int
-	TokensOut           int
-	HasTokens           bool
-	HasWorktreePath     bool
-	HasBlockedBy        bool
-	HasPos              bool
-	HasAgent            bool
-	HasDependsOn        bool
-	HasAllowedSubagents bool
-	HasWave             bool
-	HasSubagentModels   bool
-	AgentProfileID      string
-	HasAgentProfileID   bool
-	SquadID             string
-	HasSquadID          bool
-	TriggerKind         string
-	TriggerRefID        string
-	WorkflowStep        string
-	SessionID           string
-	ProviderSessionID   string
+type QueueJobUpdate struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
+	SubagentModels       map[string]string
+	DependsOnJobID       string
+	BlockedByJobID       string
+	Provider             string
+	Model                string
+	Status               string
+	Kind                 string
+	Agent                string
+	LogText              string
+	FinishedAt           string
+	Title                string
+	WorktreePath         string
+	Isolation            string
+	ErrorText            string
+	StartedAt            string
+	Lane                 string
+	FailPolicy           string
+	DiffText             string
+	DependsOnJobIDs      []string
+	AllowedSubagents     []string
+	TokensIn             int
+	Position             int
+	Wave                 int
+	TokensOut            int
+	HasTokens            bool
+	HasWorktreePath      bool
+	HasBlockedBy         bool
+	HasPos               bool
+	HasAgent             bool
+	HasDependsOn         bool
+	HasAllowedSubagents  bool
+	HasWave              bool
+	HasSubagentModels    bool
+	AgentProfileID       string
+	HasAgentProfileID    bool
+	SquadID              string
+	HasSquadID           bool
+	TriggerKind          string
+	TriggerRefID         string
+	WorkflowStep         string
+	SessionID            string
+	ProviderSessionID    string
 	HasProviderSessionID bool
-	FailureCode         string
-	Attempt             int
-	HasAttempt          bool
-	MaxAttempts         int
-	HasMaxAttempts      bool
-	CacheRead           int
-	HasCacheRead        bool
-	CacheWrite          int
-	HasCacheWrite       bool
-	CostUSD             float64
-	HasCostUSD          bool
+	FailureCode          string
+	Attempt              int
+	HasAttempt           bool
+	MaxAttempts          int
+	HasMaxAttempts       bool
+	CacheRead            int
+	HasCacheRead         bool
+	CacheWrite           int
+	HasCacheWrite        bool
+	CostUSD              float64
+	HasCostUSD           bool
 }
 
 // CheckpointInput carries incremental output fields for an active queue job.
@@ -330,6 +330,7 @@ func CreateQueueJob(ctx context.Context, boardID string, in QueueJobInput) (Queu
 		return QueueJob{}, err
 	}
 	// Best-effort outbox record inside the same transaction (never fails the create).
+	//nolint:errcheck // the caller already wrote; the change log is best-effort.
 	_ = mustAppendChangeTx(ctx, tx, boardID, "queue_job", id, "create")
 	if err := tx.Commit(); err != nil {
 		return QueueJob{}, err
@@ -462,7 +463,8 @@ func insertQueueJobTx(ctx context.Context, tx *sql.Tx, row queueInsertRow) error
 		   agent_profile_id, squad_id, is_leader_run, trigger_kind, trigger_ref_id, workflow_step,
 		   session_id, provider_session_id, failure_code, attempt, max_attempts, retry_of_job_id,
 		   cache_read, cache_write, cost_usd, coalesced_comment_ids_json)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', 0, 0, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+			?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')`,
 		row.id, row.boardID, strings.TrimSpace(row.in.RepoPath), thought, issue,
 		strings.TrimSpace(row.in.Title), row.norm.kind, row.norm.lane,
 		strings.TrimSpace(row.in.Provider), strings.TrimSpace(row.in.Model),
@@ -473,7 +475,8 @@ func insertQueueJobTx(ctx context.Context, tx *sql.Tx, row queueInsertRow) error
 		strings.TrimSpace(row.in.OriginSessionID), strings.TrimSpace(row.in.OriginTurnID),
 		strings.TrimSpace(row.in.AgentProfileID), strings.TrimSpace(row.in.SquadID), isLeader,
 		strings.TrimSpace(row.in.TriggerKind), strings.TrimSpace(row.in.TriggerRefID), strings.TrimSpace(row.in.WorkflowStep),
-		strings.TrimSpace(row.in.SessionID), strings.TrimSpace(row.in.ProviderSessionID), strings.TrimSpace(row.in.FailureCode),
+		strings.TrimSpace(row.in.SessionID), strings.TrimSpace(row.in.ProviderSessionID),
+		strings.TrimSpace(row.in.FailureCode),
 		attempt, maxAttempts, strings.TrimSpace(row.in.RetryOfJobID),
 		row.in.CacheRead, row.in.CacheWrite, row.in.CostUSD); err != nil {
 		return err
@@ -520,14 +523,14 @@ func assembleQueueJob(
 		Agent: norm.agent, AllowedSubagents: norm.allowedSubagents, SubagentModels: norm.subagentModels,
 		OriginSessionID: strings.TrimSpace(in.OriginSessionID),
 		OriginTurnID:    strings.TrimSpace(in.OriginTurnID),
-		AgentProfileID: strings.TrimSpace(in.AgentProfileID), SquadID: strings.TrimSpace(in.SquadID),
+		AgentProfileID:  strings.TrimSpace(in.AgentProfileID), SquadID: strings.TrimSpace(in.SquadID),
 		IsLeaderRun: in.IsLeaderRun, TriggerKind: strings.TrimSpace(in.TriggerKind),
 		TriggerRefID: strings.TrimSpace(in.TriggerRefID), WorkflowStep: strings.TrimSpace(in.WorkflowStep),
 		SessionID: strings.TrimSpace(in.SessionID), ProviderSessionID: strings.TrimSpace(in.ProviderSessionID),
 		FailureCode: strings.TrimSpace(in.FailureCode), Attempt: attempt, MaxAttempts: maxAttempts,
 		RetryOfJobID: strings.TrimSpace(in.RetryOfJobID), CacheRead: in.CacheRead, CacheWrite: in.CacheWrite,
-		CostUSD: in.CostUSD,
-		CreatedAt:       ts, UpdatedAt: ts,
+		CostUSD:   in.CostUSD,
+		CreatedAt: ts, UpdatedAt: ts,
 	}
 }
 

@@ -22,6 +22,7 @@ type sessionTokenPayload struct {
 
 // MintSessionToken mints a scoped bearer token binding sessionID to boardID.
 func MintSessionToken(secret []byte, sessionID, boardID string) string {
+	//nolint:errcheck // a two-string payload cannot fail to marshal.
 	payload, _ := json.Marshal(sessionTokenPayload{SessionID: sessionID, BoardID: boardID})
 	mac := hmac.New(sha256.New, secret)
 	mac.Write(payload)

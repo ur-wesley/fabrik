@@ -82,7 +82,8 @@ func TestRaiseQuotaAlertsSkipsStaleAndUnsupportedProviders(t *testing.T) {
 func TestRaiseQuotaAlertsAuthExpiredOncePerDay(t *testing.T) {
 	useQuotaAlertsCanvas(t)
 	ctx := context.Background()
-	expired := []QuotaProvider{{ID: "anthropic", Name: "Anthropic", AuthExpired: true, Supported: true, Note: "Run claude login again."}}
+	expired := []QuotaProvider{{ID: "anthropic", Name: "Anthropic", AuthExpired: true, Supported: true,
+		Note: "Run claude login again."}}
 
 	day1 := time.Date(2026, 12, 6, 9, 0, 0, 0, time.UTC)
 	raiseQuotaAlerts(ctx, expired, day1)
@@ -106,7 +107,8 @@ func TestRaiseQuotaAlertsHonorsDisabledConfig(t *testing.T) {
 
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	raiseQuotaAlerts(ctx, []QuotaProvider{
-		{ID: "openai", Name: "OpenAI", Supported: true, Windows: []QuotaWindow{{Label: "5h", PercentLeft: 1, WindowSeconds: 18000}}},
+		{ID: "openai", Name: "OpenAI", Supported: true,
+			Windows: []QuotaWindow{{Label: "5h", PercentLeft: 1, WindowSeconds: 18000}}},
 		{ID: "anthropic", Name: "Anthropic", AuthExpired: true, Supported: true},
 	}, now)
 	assert.Empty(t, quotaAlertNotifications(t))

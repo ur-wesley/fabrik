@@ -1,9 +1,8 @@
-import { For, Show, splitProps, type JSX } from 'solid-js';
+import { For, Show, createSignal, splitProps, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../../../components/ui/action-tooltip';
 import { Badge } from '../../../components/ui/badge';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { RowButton } from '../../../components/ui/row-button';
-import { SectionLabel } from '../../../components/ui/section-label';
 import { cn } from '../../../lib/utils';
 import {
   artifactKindBadgeVariant,
@@ -11,6 +10,7 @@ import {
   artifactKindLabel,
 } from '../../../lib/artifact-kinds';
 import type { ContextArtifactItem } from './chat-artifacts-model';
+import { ChatContextSection } from './chat-context-section';
 
 export interface ChatContextArtifactsProps {
   readonly artifacts: readonly ContextArtifactItem[];
@@ -33,10 +33,19 @@ function needsReview(item: ContextArtifactItem): boolean {
 
 export function ChatContextArtifacts(props: ChatContextArtifactsProps): JSX.Element {
   const [local] = splitProps(props, ['artifacts', 'onOpenArtifact']);
+  const [userOpen, setUserOpen] = createSignal<boolean | null>(null);
+
+  // An artifact-less thread keeps the section closed; an explicit toggle wins.
+  const isOpen = (): boolean => userOpen() ?? local.artifacts.length > 0;
 
   return (
-    <section aria-label="Session artifacts" class="flex flex-col gap-1.5">
-      <SectionLabel as="h4">Artifacts · {local.artifacts.length}</SectionLabel>
+    <ChatContextSection
+      title="Artifacts"
+      summary={String(local.artifacts.length)}
+      ariaLabel="Session artifacts"
+      open={isOpen()}
+      onOpenChange={setUserOpen}
+    >
       <Show
         when={local.artifacts.length > 0}
         fallback={
@@ -91,6 +100,6 @@ export function ChatContextArtifacts(props: ChatContextArtifactsProps): JSX.Elem
           </For>
         </ul>
       </Show>
-    </section>
+    </ChatContextSection>
   );
 }

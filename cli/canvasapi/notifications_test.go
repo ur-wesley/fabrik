@@ -109,3 +109,53 @@ func TestNotificationsSQLiteRoundtrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, list, 200)
 }
+
+func TestCountUnreadNotifications(t *testing.T) {
+	ResetForTest()
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	t.Cleanup(ResetForTest)
+
+	count, err := CountUnreadNotifications()
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	_, err = CreateNotification(CanvasNotificationInput{
+		Kind:   "taskDone",
+		Source: "queue",
+		Title:  "Build finished",
+	})
+	require.NoError(t, err)
+	question, err := CreateNotification(CanvasNotificationInput{
+		Kind:      "inputRequired",
+		Source:    "chat",
+		Title:     "Input required",
+		SessionID: "sess-1",
+	})
+	require.NoError(t, err)
+	_, err = CreateNotification(CanvasNotificationInput{
+		Kind:     "taskDone",
+		Source:   "queue",
+		Title:    "Already seen",
+		MarkRead: true,
+	})
+	require.NoError(t, err)
+
+	count, err = CountUnreadNotifications()
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+
+	require.NoError(t, MarkNotificationRead(question.ID))
+	count, err = CountUnreadNotifications()
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+
+	require.NoError(t, MarkAllNotificationsRead())
+	count, err = CountUnreadNotifications()
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	require.NoError(t, ClearNotifications())
+	count, err = CountUnreadNotifications()
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+}

@@ -574,10 +574,10 @@ func TestCursorSendLabelsSessionStartAsCursor(t *testing.T) {
 // cursorListCaptureRunner is a custom exec.EnvStreamer that records env,
 // binary name and args for ListModels forwarding assertions.
 type cursorListCaptureRunner struct {
-	exec.Fake
 	capturedEnvs  [][]string
 	capturedArgs  [][]string
 	capturedNames []string
+	exec.Fake
 }
 
 func (r *cursorListCaptureRunner) RunStreamEnv(
@@ -587,7 +587,7 @@ func (r *cursorListCaptureRunner) RunStreamEnv(
 	r.capturedEnvs = append(r.capturedEnvs, append([]string(nil), env...))
 	r.capturedArgs = append(r.capturedArgs, append([]string(nil), args...))
 	r.capturedNames = append(r.capturedNames, name)
-	out, err := r.Fake.RunIn(ctx, dir, name, args...)
+	out, err := r.RunIn(ctx, dir, name, args...)
 	if err != nil {
 		return out, err
 	}
@@ -618,8 +618,8 @@ func TestCursorListModelsForwardsEnv(t *testing.T) {
 		},
 	}
 	a := NewCursorAdapterWithOptions(r, AdapterOptions{Env: map[string]string{
-		"CURSOR_API_KEY":       "cur-key",
-		"GROK_BUILD_API_KEY":   "grok-key",
+		"CURSOR_API_KEY":        "cur-key",
+		"GROK_BUILD_API_KEY":    "grok-key",
 		"GROK_BUILD_AUTH_TOKEN": "grok-token-123",
 	}})
 	models, err := a.ListModels(context.Background())
@@ -685,7 +685,11 @@ func TestCursorListModelsForwardsGlobalFlagsBeforeModels(t *testing.T) {
 		}
 	}
 	require.GreaterOrEqual(t, modelIdx, 0)
-	for _, flag := range []string{"--api-key", "--auth-token=tok2", "-e", "--endpoint=https://ep2.example.com", "-H", "--header=X-B: 2", "-k", "--insecure"} {
+	flags := []string{
+		"--api-key", "--auth-token=tok2", "-e", "--endpoint=https://ep2.example.com",
+		"-H", "--header=X-B: 2", "-k", "--insecure",
+	}
+	for _, flag := range flags {
 		idx := indexOf(gotArgs, flag)
 		require.GreaterOrEqual(t, idx, 0, "want flag %q in %v", flag, gotArgs)
 		assert.Less(t, idx, modelIdx, "flag %q must precede models", flag)

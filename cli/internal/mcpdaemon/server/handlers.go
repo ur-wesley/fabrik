@@ -122,6 +122,9 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	// The shutdown must outlive the request whose answer just went out, so it
+	// cannot inherit r.Context(); Close bounds the drain itself.
+	//nolint:contextcheck // shutdown deliberately detaches from the request context
 	go func() {
 		//nolint:errcheck // shutdown path: Close cleanup errors are not actionable.
 		_ = s.Close()

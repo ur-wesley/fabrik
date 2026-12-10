@@ -152,12 +152,12 @@ func keepDaemonRunning(cmd *cobra.Command, srv *mcpdaemonserver.Server) error {
 
 // mcpDaemonStatus is the machine-readable `fabrik mcp status --json` shape.
 type mcpDaemonStatus struct {
-	Running       bool   `json:"running"`
-	PID           int    `json:"pid,omitempty"`
 	URL           string `json:"url,omitempty"`
 	SSEURL        string `json:"sse_url,omitempty"`
 	Version       string `json:"version,omitempty"`
+	PID           int    `json:"pid,omitempty"`
 	SchemaVersion int    `json:"schema_version,omitempty"`
+	Running       bool   `json:"running"`
 }
 
 func newMCPStatusCmd() *cobra.Command {
@@ -357,6 +357,8 @@ func registerModeName(mode mcpconfig.RegisterMode) string {
 		return registerTransportHTTP
 	case mcpconfig.ModeConnect:
 		return registerTransportConnect
+	case mcpconfig.ModeStdio:
+		return registerTransportStdio
 	default:
 		return registerTransportStdio
 	}

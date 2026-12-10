@@ -21,7 +21,7 @@ type ImproveDeepScanner func(
 const defaultVerifyFixAttempts = 2
 
 // SequentialQueue coordinates per-board dual-lane execution.
-type SequentialQueue struct {
+type SequentialQueue struct { //nolint:govet // fieldalignment: documented shape; layout churn not worth it.
 	coord             *Coordinator
 	onEvent           func(QueueEvent)
 	exec              JobExecutor

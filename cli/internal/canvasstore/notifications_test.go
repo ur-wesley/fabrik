@@ -136,3 +136,53 @@ func TestNotificationsCRUDDedupeScopeAndPrune(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, list, maxStoredNotifications)
 }
+
+func TestCountUnreadNotifications(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+
+	// No canvas.db yet: zero unread, no error.
+	count, err := CountUnreadNotifications(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	_, err = CreateNotification(ctx, NotificationInput{
+		Kind:      NotificationKindInputRequired,
+		Source:    NotificationSourceChat,
+		Title:     "Input required",
+		SessionID: "sess-1",
+	})
+	require.NoError(t, err)
+	done, err := CreateNotification(ctx, NotificationInput{
+		Kind:   NotificationKindTaskDone,
+		Source: NotificationSourceQueue,
+		Title:  "Build finished",
+	})
+	require.NoError(t, err)
+	_, err = CreateNotification(ctx, NotificationInput{
+		Kind:     NotificationKindTaskDone,
+		Source:   NotificationSourceQueue,
+		Title:    "Already seen",
+		MarkRead: true,
+	})
+	require.NoError(t, err)
+
+	count, err = CountUnreadNotifications(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 2, count)
+
+	require.NoError(t, MarkNotificationRead(ctx, done.ID))
+	count, err = CountUnreadNotifications(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 1, count)
+
+	require.NoError(t, MarkAllNotificationsRead(ctx))
+	count, err = CountUnreadNotifications(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+
+	require.NoError(t, ClearNotifications(ctx))
+	count, err = CountUnreadNotifications(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, 0, count)
+}

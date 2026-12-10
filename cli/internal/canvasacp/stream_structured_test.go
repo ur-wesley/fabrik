@@ -64,7 +64,8 @@ func TestExtractToolEditClaudeEdit(t *testing.T) {
 }
 
 func TestExtractToolEditClaudeMultiEdit(t *testing.T) {
-	in := mustStructuredInputMap(t, `{"file_path":"b.txt","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":"d"}]}`)
+	in := mustStructuredInputMap(t,
+		`{"file_path":"b.txt","edits":[{"old_string":"a","new_string":"b"},{"old_string":"c","new_string":"d"}]}`)
 	ev := extractToolEdit("MultiEdit", in, "")
 	require.NotNil(t, ev)
 	assert.Equal(t, "b.txt", ev.Path)

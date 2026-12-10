@@ -18,19 +18,19 @@ type antigravityToolInfo struct {
 }
 
 type antigravityStepUpdate struct {
-	ToolInfo       *antigravityToolInfo `json:"tool_info"`
-	ConversationID string               `json:"conversation_id"`
-	State          string               `json:"state"`
-	StepType       string               `json:"step_type"`
-	TextDelta      string               `json:"text_delta"`
-	ThinkingDelta  string               `json:"thinking_delta"`
-	ThoughtDelta   string               `json:"thought_delta"`
-	ToolName       string               `json:"tool_name"`
-	Error          string               `json:"error"`
-	Usage          json.RawMessage      `json:"usage"`
+	ToolInfo *antigravityToolInfo `json:"tool_info"`
 	// StepIndex is a pointer so a missing index is distinguishable from step 0.
-	StepIndex       *int    `json:"step_index"`
-	DurationSeconds float64 `json:"duration_seconds"`
+	StepIndex       *int            `json:"step_index"`
+	ConversationID  string          `json:"conversation_id"`
+	State           string          `json:"state"`
+	StepType        string          `json:"step_type"`
+	TextDelta       string          `json:"text_delta"`
+	ThinkingDelta   string          `json:"thinking_delta"`
+	ThoughtDelta    string          `json:"thought_delta"`
+	ToolName        string          `json:"tool_name"`
+	Error           string          `json:"error"`
+	Usage           json.RawMessage `json:"usage"`
+	DurationSeconds float64         `json:"duration_seconds"`
 }
 
 // antigravityThinkingSuffix separates the hidden-thinking activity row from the
@@ -205,7 +205,9 @@ func (d *LineDecoder) decodeAntigravityStepUpdate(
 		return out
 
 	case "tool":
-		events := decodeAntigravityToolStep(su.ToolName, su.ToolInfo, state, taskID, su.DurationSeconds, su.Error, withSession)
+		events := decodeAntigravityToolStep(
+			su.ToolName, su.ToolInfo, state, taskID, su.DurationSeconds, su.Error, withSession,
+		)
 		if orphan {
 			return append(antigravityOrphanStart(su, stepType, taskID, withSession), events...)
 		}
@@ -384,6 +386,24 @@ func decodeAntigravityToolError(raw json.RawMessage) string {
 	return strings.TrimSpace(rawToDisplayString(raw))
 }
 
+// antigravityToolStep is the resolved state of one Antigravity tool step.
+type antigravityToolStep struct {
+	inputMap      map[string]json.RawMessage
+	agent         string
+	tool          string
+	effectiveName string
+	title         string
+	inputSummary  string
+	durSuffix     string
+	state         string
+	taskID        string
+	infoErr       string
+	stepErr       string
+	effectiveRaw  json.RawMessage
+	outputRaw     json.RawMessage
+	durationMS    int
+}
+
 func decodeAntigravityToolStep(
 	toolName string,
 	info *antigravityToolInfo,
@@ -392,6 +412,23 @@ func decodeAntigravityToolStep(
 	stepErr string,
 	withSession func(PatchEvent) PatchEvent,
 ) []PatchEvent {
+	step := resolveAntigravityToolStep(toolName, info, state, taskID, durationSec, stepErr)
+	extra := antigravityTodosFocusEvents(step, withSession)
+	switch step.state {
+	case "ERROR", "FAILED":
+		return step.errorEvents(extra, withSession)
+	case "DONE", "COMPLETED":
+		return step.completedEvents(extra, withSession)
+	default:
+		return step.startEvents(extra, withSession)
+	}
+}
+
+// resolveAntigravityToolStep normalizes one tool step before event rendering.
+func resolveAntigravityToolStep(
+	toolName string, info *antigravityToolInfo, state, taskID string,
+	durationSec float64, stepErr string,
+) antigravityToolStep {
 	rawName := strings.TrimSpace(toolName)
 	var paramsRaw, outputRaw json.RawMessage
 	var infoErr string
@@ -417,134 +454,168 @@ func decodeAntigravityToolStep(
 	if strings.ToLower(strings.TrimSpace(rawName)) == "call_mcp_tool" && len(unwrappedRaw) > 0 {
 		effectiveRaw = unwrappedRaw
 	}
-	agent := detectAgent(tool, inputMap)
 	title := buildToolTitle(tool, "", "", inputMap)
 	if title == "" {
 		title = effectiveName
 	}
-	inputSummary := inputSummaryForDetail(inputMap)
-	durationMS := 0
-	if durationSec > 0 {
-		durationMS = int(durationSec * 1000)
+	return antigravityToolStep{
+		inputMap:      inputMap,
+		outputRaw:     outputRaw,
+		effectiveRaw:  effectiveRaw,
+		tool:          tool,
+		effectiveName: effectiveName,
+		title:         title,
+		agent:         detectAgent(tool, inputMap),
+		inputSummary:  inputSummaryForDetail(inputMap),
+		durSuffix:     antigravityDurationSuffix(durationSec),
+		state:         state,
+		taskID:        taskID,
+		infoErr:       infoErr,
+		stepErr:       stepErr,
+		durationMS:    antigravityDurationMS(durationSec),
 	}
-	durSuffix := ""
-	if durationSec > 0 {
-		ms := durationSec * 1000
-		if ms < 1000 {
-			durSuffix = fmt.Sprintf(" · %dms", int(ms))
-		} else {
-			durSuffix = fmt.Sprintf(" · %.1fs", durationSec)
-		}
-	}
+}
 
-	// Todos / focus tools emit structured events in addition to tool activity.
+// antigravityDurationMS converts a step duration to milliseconds.
+func antigravityDurationMS(durationSec float64) int {
+	if durationSec <= 0 {
+		return 0
+	}
+	return int(durationSec * 1000)
+}
+
+// antigravityDurationSuffix renders the " · 850ms" / " · 1.2s" detail suffix.
+func antigravityDurationSuffix(durationSec float64) string {
+	if durationSec <= 0 {
+		return ""
+	}
+	ms := durationSec * 1000
+	if ms < 1000 {
+		return fmt.Sprintf(" · %dms", int(ms))
+	}
+	return fmt.Sprintf(" · %.1fs", durationSec)
+}
+
+// antigravityTodosFocusEvents emits the todos/focus companion events of a step.
+func antigravityTodosFocusEvents(
+	step antigravityToolStep, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
 	var extra []PatchEvent
-	if todos, ok := extractTodosFromTool(tool, inputMap); ok {
+	todos, ok := extractTodosFromTool(step.tool, step.inputMap)
+	if !ok {
+		todos, ok = extractTodosFromTool(step.effectiveName, step.inputMap)
+	}
+	if ok {
 		extra = append(extra, withSession(PatchEvent{
 			Kind:   EventKindTodos,
-			TaskID: taskID,
-			Tool:   tool,
-			Title:  "Todos updated",
-			Status: "updated",
-			Todos:  todos,
-		}))
-	} else if todos, ok := extractTodosFromTool(effectiveName, inputMap); ok {
-		extra = append(extra, withSession(PatchEvent{
-			Kind:   EventKindTodos,
-			TaskID: taskID,
-			Tool:   tool,
+			TaskID: step.taskID,
+			Tool:   step.tool,
 			Title:  "Todos updated",
 			Status: "updated",
 			Todos:  todos,
 		}))
 	}
-	if focus, ok := extractFocusFromTool(tool, inputMap); ok {
+	if focus, fok := extractFocusFromTool(step.tool, step.inputMap); fok {
 		extra = append(extra, withSession(PatchEvent{
 			Kind:   EventKindFocus,
-			TaskID: taskID,
-			Tool:   tool,
+			TaskID: step.taskID,
+			Tool:   step.tool,
 			Title:  "Focus updated",
 			Status: "updated",
 			Detail: focus,
 		}))
 	}
+	return extra
+}
 
-	switch state {
-	case "ERROR", "FAILED":
-		errMsg := firstNonEmpty(infoErr, stepErr, "tool "+tool+" failed")
-		outputStr := outputSnippetString(rawToDisplayString(outputRaw))
-		out := []PatchEvent{withSession(PatchEvent{
-			Kind:       EventKindError,
-			Status:     "error",
-			Title:      title,
-			Detail:     truncateRunes(combineToolDetail(inputSummary, durSuffix, errMsg), 1400),
-			Tool:       tool,
-			ToolKind:   classifyToolKind(tool),
-			TaskID:     taskID,
-			Agent:      agent,
-			DurationMS: durationMS,
-			Exec:       extractToolExec(tool, inputMap, outputStr, nil, durationMS, false),
-			Locations:  extractToolLocations(tool, inputMap),
-		})}
-		out = append(out, extra...)
-		return out
-	case "DONE", "COMPLETED":
-		outputStr := outputSnippetString(rawToDisplayString(outputRaw))
-		detail := combineToolDetail(inputSummary, durSuffix, outputStr)
-		out := finalizeCompletedToolEvent(completedToolSpec{
-			tool:         tool,
-			rawName:      effectiveName,
-			title:        title,
-			taskID:       taskID,
-			agent:        agent,
-			detail:       detail,
-			inputSummary: inputSummary,
-			inputRaw:     effectiveRaw,
-			durationMS:   durationMS,
-			output:       outputStr,
-		}, withSession)
-		// finalize already emits todos/focus, but ensure update_steps/update_focus
-		// variants are covered even if name casing differs.
-		if len(extra) > 0 {
-			// Deduplicate: only append focus/todos not already emitted.
-			hasTodos, hasFocus := false, false
-			for _, ev := range out {
-				if ev.Kind == EventKindTodos {
-					hasTodos = true
-				}
-				if ev.Kind == EventKindFocus {
-					hasFocus = true
-				}
-			}
-			for _, ev := range extra {
-				if ev.Kind == EventKindTodos && hasTodos {
-					continue
-				}
-				if ev.Kind == EventKindFocus && hasFocus {
-					continue
-				}
-				out = append(out, ev)
-			}
-		}
-		return out
-	default:
-		outputStr := outputSnippetString(rawToDisplayString(outputRaw))
-		out := []PatchEvent{withSession(PatchEvent{
-			Kind:       EventKindToolStart,
-			Tool:       tool,
-			ToolKind:   classifyToolKind(tool),
-			Title:      title,
-			TaskID:     taskID,
-			Agent:      agent,
-			Detail:     inputSummary,
-			DurationMS: durationMS,
-			Edit:       extractToolEdit(tool, inputMap, ""),
-			Exec:       extractToolExec(tool, inputMap, outputStr, nil, durationMS, true),
-			Locations:  extractToolLocations(tool, inputMap),
-		})}
-		out = append(out, extra...)
+// errorEvents renders the failed-step events.
+func (step antigravityToolStep) errorEvents(
+	extra []PatchEvent, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	errMsg := firstNonEmpty(step.infoErr, step.stepErr, "tool "+step.tool+" failed")
+	outputStr := outputSnippetString(rawToDisplayString(step.outputRaw))
+	out := []PatchEvent{withSession(PatchEvent{
+		Kind:       EventKindError,
+		Status:     "error",
+		Title:      step.title,
+		Detail:     truncateRunes(combineToolDetail(step.inputSummary, step.durSuffix, errMsg), 1400),
+		Tool:       step.tool,
+		ToolKind:   classifyToolKind(step.tool),
+		TaskID:     step.taskID,
+		Agent:      step.agent,
+		DurationMS: step.durationMS,
+		Exec:       extractToolExec(step.tool, step.inputMap, outputStr, nil, step.durationMS, false),
+		Locations:  extractToolLocations(step.tool, step.inputMap),
+	})}
+	return append(out, extra...)
+}
+
+// completedEvents renders the finished-step events.
+func (step antigravityToolStep) completedEvents(
+	extra []PatchEvent, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	outputStr := outputSnippetString(rawToDisplayString(step.outputRaw))
+	out := finalizeCompletedToolEvent(completedToolSpec{
+		tool:         step.tool,
+		rawName:      step.effectiveName,
+		title:        step.title,
+		taskID:       step.taskID,
+		agent:        step.agent,
+		detail:       combineToolDetail(step.inputSummary, step.durSuffix, outputStr),
+		inputSummary: step.inputSummary,
+		inputRaw:     step.effectiveRaw,
+		durationMS:   step.durationMS,
+		output:       outputStr,
+	}, withSession)
+	// finalize already emits todos/focus, so only add variants it missed.
+	return dedupeTodosFocus(out, extra)
+}
+
+// startEvents renders the running-step events.
+func (step antigravityToolStep) startEvents(
+	extra []PatchEvent, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	outputStr := outputSnippetString(rawToDisplayString(step.outputRaw))
+	out := []PatchEvent{withSession(PatchEvent{
+		Kind:       EventKindToolStart,
+		Tool:       step.tool,
+		ToolKind:   classifyToolKind(step.tool),
+		Title:      step.title,
+		TaskID:     step.taskID,
+		Agent:      step.agent,
+		Detail:     step.inputSummary,
+		DurationMS: step.durationMS,
+		Edit:       extractToolEdit(step.tool, step.inputMap, ""),
+		Exec:       extractToolExec(step.tool, step.inputMap, outputStr, nil, step.durationMS, true),
+		Locations:  extractToolLocations(step.tool, step.inputMap),
+	})}
+	return append(out, extra...)
+}
+
+// dedupeTodosFocus appends todos/focus extras that were not emitted yet.
+func dedupeTodosFocus(out, extra []PatchEvent) []PatchEvent {
+	if len(extra) == 0 {
 		return out
 	}
+	hasTodos, hasFocus := false, false
+	for _, ev := range out {
+		if ev.Kind == EventKindTodos {
+			hasTodos = true
+		}
+		if ev.Kind == EventKindFocus {
+			hasFocus = true
+		}
+	}
+	for _, ev := range extra {
+		if ev.Kind == EventKindTodos && hasTodos {
+			continue
+		}
+		if ev.Kind == EventKindFocus && hasFocus {
+			continue
+		}
+		out = append(out, ev)
+	}
+	return out
 }
 
 func (d *LineDecoder) decodeAntigravityResult(

@@ -28,10 +28,7 @@ func WriteRuntimeBrief(path, staticBrief string) error {
 	}
 	section := RuntimeBriefBegin + "\n" + strings.TrimSpace(staticBrief) + "\n" + RuntimeBriefEnd + "\n"
 	if existing == "" {
-		if err := os.MkdirAll(filepath.Dir(clean), 0o750); err != nil {
-			return err
-		}
-		return os.WriteFile(clean, []byte(section), 0o644)
+		return writeBriefFile(clean, section)
 	}
 	if strings.Contains(existing, RuntimeBriefBegin) && strings.Contains(existing, RuntimeBriefEnd) {
 		start := strings.Index(existing, RuntimeBriefBegin)
@@ -48,10 +45,10 @@ func WriteRuntimeBrief(path, staticBrief string) error {
 		if rest != "" && !strings.HasSuffix(next, "\n") {
 			next += "\n"
 		}
-		return os.WriteFile(clean, []byte(next), 0o644)
+		return writeBriefFile(clean, next)
 	}
 	next := strings.TrimRight(existing, "\r\n") + "\n\n" + section
-	return os.WriteFile(clean, []byte(next), 0o644)
+	return writeBriefFile(clean, next)
 }
 
 // RemoveRuntimeBrief removes the fenced brief section, restoring surrounding content.
@@ -91,7 +88,17 @@ func RemoveRuntimeBrief(path string) error {
 		}
 		return nil
 	}
-	return os.WriteFile(clean, []byte(next), 0o644)
+	return writeBriefFile(clean, next)
+}
+
+// writeBriefFile writes a runtime brief, creating its parent directory on demand.
+// clean is a path fabrik resolved from its own provider runtime layout.
+func writeBriefFile(clean, content string) error {
+	if err := os.MkdirAll(filepath.Dir(clean), 0o750); err != nil {
+		return err
+	}
+	//nolint:gosec // G306,G703: brief path comes from fabrik's runtime layout, never from agent input.
+	return os.WriteFile(clean, []byte(content), 0o600)
 }
 
 // BriefSHA256 returns the hex sha256 of a static brief payload.
@@ -102,18 +109,18 @@ func BriefSHA256(staticBrief string) string {
 
 // SkillBundle is one enabled skill with its file payloads ("" key = SKILL.md body).
 type SkillBundle struct {
+	Files map[string]string
 	Slug  string
 	Body  string
-	Files map[string]string
 }
 
 // MaterializedContextReceipt summarizes provider-native skill materialization.
 type MaterializedContextReceipt struct {
-	Provider      string   `json:"provider"`
+	Provider     string   `json:"provider"`
 	BriefSHA256  string   `json:"brief_sha256"`
+	WorkspaceDir string   `json:"workspace_dir"`
 	Skills       []string `json:"skills"`
 	Paths        []string `json:"paths"`
-	WorkspaceDir string   `json:"workspace_dir"`
 }
 
 // providerSkillsDir maps a provider to its native skills path under workspace.
@@ -156,7 +163,9 @@ func slugPath(s string) string {
 
 // MaterializeSkillBundles writes skill bundles into provider-native paths without
 // overwriting existing repo skills (collision-free slug suffix). It returns a receipt.
-func MaterializeSkillBundles(workspace string, provider Provider, brief string, bundles []SkillBundle) (MaterializedContextReceipt, error) {
+func MaterializeSkillBundles(
+	workspace string, provider Provider, brief string, bundles []SkillBundle,
+) (MaterializedContextReceipt, error) {
 	workspace = strings.TrimSpace(workspace)
 	if workspace == "" {
 		return MaterializedContextReceipt{}, fmt.Errorf("fabrik: workspace path is required")
@@ -217,7 +226,10 @@ func MaterializeSkillBundles(workspace string, provider Provider, brief string, 
 				return receipt, err
 			}
 		}
-		relDir, _ := filepath.Rel(workspace, target)
+		relDir, relErr := filepath.Rel(workspace, target)
+		if relErr != nil {
+			relDir = target
+		}
 		receipt.Skills = append(receipt.Skills, slug)
 		receipt.Paths = append(receipt.Paths, filepath.ToSlash(relDir))
 	}

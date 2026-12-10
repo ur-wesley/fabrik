@@ -4,6 +4,7 @@ import {
   clampThinkingLevelForModel,
   favoriteKey,
   filterFavoriteModels,
+  filterParsedModels,
   findRowForModel,
   isThinkingLevelValidForRow,
   orderModelsForPicker,
@@ -12,7 +13,6 @@ import {
   reasoningLevelLabel,
   readModelThinkingLevel,
   resolveRowThinkingLevel,
-  splitCollapsedModels,
   stepReasoningLevel,
   thinkingShortLabel,
   variantMemberId,
@@ -378,24 +378,6 @@ describe('orderModelsForPicker', () => {
   });
 });
 
-describe('splitCollapsedModels', () => {
-  const items = Array.from({ length: 6 }, (_, i) =>
-    parseModelEntry({ value: `m${i + 1}`, label: `m${i + 1}` }),
-  );
-
-  test('collapses to four when not expanded and query empty', () => {
-    const { visible, hiddenCount } = splitCollapsedModels(items, { expanded: false, query: '' });
-    expect(visible).toHaveLength(4);
-    expect(hiddenCount).toBe(2);
-  });
-
-  test('shows all matches when query is set', () => {
-    const { visible, hiddenCount } = splitCollapsedModels(items, { expanded: false, query: 'm' });
-    expect(visible).toHaveLength(6);
-    expect(hiddenCount).toBe(0);
-  });
-});
-
 describe('pickerShortcutBinding', () => {
   test('returns Mod+N for the first nine rows', () => {
     expect(pickerShortcutBinding(0)).toBe('Mod+1');
@@ -416,5 +398,83 @@ describe('thinking map', () => {
   test('thinkingShortLabel maps off to None', () => {
     expect(thinkingShortLabel('off')).toBe('None');
     expect(thinkingShortLabel('high')).toBe('High');
+  });
+});
+
+describe('buildPickerRows owner-safe grouping', () => {
+  test('keeps every distinct model id selectable and drops exact duplicates', () => {
+    const rows = buildPickerRows(
+      [
+        { value: 'model-a', label: 'A' },
+        { value: 'MODEL-A', label: 'A duplicate' },
+        { value: ' model-a ', label: 'A spaced duplicate' },
+        { value: '   ', label: 'blank' },
+        { value: 'model-b', label: 'B' },
+      ],
+      { collapseFamilies: true },
+    );
+    expect(rows.map((row) => row.value)).toEqual(['model-a', 'model-b']);
+  });
+
+  test('expands a family whose members share a level so no model becomes unreachable', () => {
+    const family: readonly ModelPickerOption[] = [
+      {
+        value: 'gpt-5-fast-high',
+        label: 'GPT-5 Fast High',
+        reasoningMode: 'variant',
+        family: 'gpt-5',
+        familyLabel: 'GPT-5',
+        reasoning: 'high',
+      },
+      {
+        value: 'gpt-5-high',
+        label: 'GPT-5 High',
+        reasoningMode: 'variant',
+        family: 'gpt-5',
+        familyLabel: 'GPT-5',
+        reasoning: 'high',
+      },
+      {
+        value: 'gpt-5-low',
+        label: 'GPT-5 Low',
+        reasoningMode: 'variant',
+        family: 'gpt-5',
+        familyLabel: 'GPT-5',
+        reasoning: 'low',
+      },
+    ];
+    const rows = buildPickerRows(family, { collapseFamilies: true });
+    expect(rows.map((row) => row.value)).toEqual(['gpt-5-fast-high', 'gpt-5-high', 'gpt-5-low']);
+    // Each row selects its own model id, so both "high" variants stay reachable.
+    expect(rows.every((row) => row.modelId === row.value)).toBe(true);
+    expect(findRowForModel(rows, 'gpt-5-high')?.modelId).toBe('gpt-5-high');
+  });
+
+  test('still collapses a family with one member per level', () => {
+    const rows = buildPickerRows(CODEX_FAMILY, { collapseFamilies: true });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.members).toHaveLength(CODEX_FAMILY.length);
+  });
+});
+
+describe('filterParsedModels', () => {
+  const rows = buildPickerRows([OPUS, ...CODEX_FAMILY, FAST], { collapseFamilies: true });
+
+  test('matches a collapsed variant member id', () => {
+    const found = filterParsedModels(rows, 'gpt-5.3-codex-high');
+    expect(found.map((row) => row.value)).toEqual(['gpt-5.3-codex']);
+  });
+
+  test('matches a member level and its human level label', () => {
+    expect(filterParsedModels(rows, 'xhigh').map((row) => row.value)).toEqual(['gpt-5.3-codex']);
+    expect(filterParsedModels(rows, 'extra high').map((row) => row.value)).toEqual([
+      'gpt-5.3-codex',
+    ]);
+  });
+
+  test('keeps non-member matches and returns everything for a blank query', () => {
+    expect(filterParsedModels(rows, 'opus').map((row) => row.value)).toEqual(['claude-opus-4-6']);
+    expect(filterParsedModels(rows, '   ')).toHaveLength(rows.length);
+    expect(filterParsedModels(rows, 'zzzzzz')).toHaveLength(0);
   });
 });

@@ -51,7 +51,7 @@ const (
 	CwdHeader         = "X-Fabrik-Cwd"
 	ToolsHeader       = "X-Fabrik-Tools"
 	Trim2Header       = "X-Fabrik-Trim2"
-	TokenHeader       = "X-Fabrik-MCP-Token"
+	TokenHeader       = "X-Fabrik-MCP-Token" //nolint:gosec // G101: header name, not a credential.
 
 	SessionIDHeader = "Mcp-Session-Id"
 
@@ -71,14 +71,14 @@ const (
 
 // DaemonInfo is the on-disk mcp-daemon.json discovery record.
 type DaemonInfo struct {
-	PID           int    `json:"pid"`
 	BaseURL       string `json:"base_url"`
 	URL           string `json:"url"`
 	SSEURL        string `json:"sse_url,omitempty"`
 	Token         string `json:"token"`
 	Version       string `json:"version"`
-	SchemaVersion int    `json:"schema_version,omitempty"`
 	StartedAt     string `json:"started_at"`
+	PID           int    `json:"pid"`
+	SchemaVersion int    `json:"schema_version,omitempty"`
 }
 
 // EnsureOptions configures EnsureRunning.

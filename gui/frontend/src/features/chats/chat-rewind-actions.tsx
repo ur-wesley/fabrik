@@ -61,7 +61,11 @@ export interface RewindActions {
     text: string,
     restoreFiles: boolean,
   ) => Promise<void>;
-  readonly handleRewind: (userMessageId: string, restoreFiles: boolean) => Promise<void>;
+  readonly handleRewind: (
+    userMessageId: string,
+    restoreFiles: boolean,
+    fallbackText?: string,
+  ) => Promise<void>;
   /** `previewText` is the body the dialog showed, checked before the thread is rolled back. */
   readonly handleRetry: (
     userMessageId: string,
@@ -157,12 +161,20 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
     await opts.sendMessage(text, attachments);
   };
 
-  const handleRewind = async (userMessageId: string, restoreFiles: boolean): Promise<void> => {
+  /**
+   * Rolls the thread back and refills the composer. `fallbackText` is the body the dialog previewed:
+   * a rewind whose answer carries no body still restores the text the user saw.
+   */
+  const handleRewind = async (
+    userMessageId: string,
+    restoreFiles: boolean,
+    fallbackText?: string,
+  ): Promise<void> => {
     const rewound = await rewindTo(userMessageId, restoreFiles);
     if (rewound === null) {
       return;
     }
-    appendDraft(rewound.body);
+    appendDraft(rewound.body.trim() !== '' ? rewound.body : (fallbackText ?? ''));
     appendAttachments(parseAttachmentsJSON(rewound.attachments_json));
     const turns = rewound.dropped_turns > 0 ? rewound.dropped_turns : 1;
     const turnWord = turns === 1 ? 'turn' : 'turns';
@@ -314,7 +326,7 @@ export function createRewindActions(opts: RewindActionsOptions): RewindActions {
       void handleRetry(current.userMessageId, restoreFiles, current.initialText);
       return;
     }
-    void handleRewind(current.userMessageId, restoreFiles);
+    void handleRewind(current.userMessageId, restoreFiles, current.initialText);
   };
 
   const turnActions = (): TurnActions => ({

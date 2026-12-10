@@ -118,13 +118,45 @@ export function providerLabel(value: CanvasACPProvider): string {
   return acpProviderLabel(value);
 }
 
-export function focusComposerInput(): void {
+function composerInputElement(): HTMLTextAreaElement | null {
   const element =
     document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input="true"]') ??
     document.getElementById('chats-composer-input');
-  if (element instanceof HTMLTextAreaElement) {
-    element.focus();
+  return element instanceof HTMLTextAreaElement ? element : null;
+}
+
+/** Focuses the composer field, caret after the draft, so a refilled draft continues where it stopped. */
+function focusComposerAtEnd(element: HTMLTextAreaElement): void {
+  element.focus();
+  const end = element.value.length;
+  try {
+    element.setSelectionRange(end, end);
+  } catch {
+    /* a field without a selection range still gets the focus */
   }
+}
+
+export function focusComposerInput(): void {
+  const element = composerInputElement();
+  if (element === null) {
+    return;
+  }
+  focusComposerAtEnd(element);
+  // A closing dialog restores focus to its now-deleted trigger, or to the body, one frame later.
+  // Take the composer back, but never steal focus the user has already moved elsewhere.
+  if (typeof requestAnimationFrame !== 'function') {
+    return;
+  }
+  requestAnimationFrame(() => {
+    const active = document.activeElement;
+    if (active !== null && active !== document.body && active.isConnected) {
+      return;
+    }
+    const current = composerInputElement();
+    if (current !== null) {
+      focusComposerAtEnd(current);
+    }
+  });
 }
 
 export function buildStarterPrompts(scoped: readonly ScopedThoughtSummary[]): readonly string[] {

@@ -391,7 +391,10 @@ func TestClaudeResumedPromptCarriesScopeContext(t *testing.T) {
 	assert.Contains(t, p, "Ship build results")
 	assert.Contains(t, p, "what changed?")
 
-	// Without a scope context a resumed turn is still just the user message.
+	// Without a scope context a resumed turn carries only the delegation contract.
 	h.ScopeContext = ""
-	assert.Equal(t, "what changed?", buildClaudePrompt(h, "what changed?"))
+	bare := buildClaudePrompt(h, "what changed?")
+	assert.NotContains(t, bare, "Scoped canvas context")
+	assert.Contains(t, bare, "## Delegation rules")
+	assert.True(t, strings.HasSuffix(bare, "what changed?"))
 }

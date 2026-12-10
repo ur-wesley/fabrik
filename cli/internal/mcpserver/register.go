@@ -237,10 +237,24 @@ func registerCanvasTools(s *mcp.Server, enabled map[string]bool, cfg SessionConf
 			"draft, remove_after)",
 			handleGitShip)
 	}
+	if toolEnabled(enabled, "session_switch_agent") {
+		addTool(s, cfg, "session_switch_agent", "Switch this chat session's primary agent for the next "+
+			"turn in the same session (agent: plan|build|discuss|canvas|architect|dispatch|general, reason, "+
+			"continue_prompt to queue the next turn). Ask the user once, then switch here instead of telling "+
+			"them to open a new session.",
+			handleSessionSwitchAgent)
+	}
 	if toolEnabled(enabled, "subagent_run") {
 		addTool(s, cfg, "subagent_run", "Run one Fabrik subagent (explore|builder|tester|reviewer|... or canvas-*) "+
-			"on a possibly cross-provider target; inherits parent provider unless provider/model is given",
+			"on a possibly cross-provider target. target: '<instance>[:<model>]' e.g. 'vibe', "+
+			"'vibe:devstral-2', 'opencode:opencode-go/deepseek-v4-flash'. Call subagent_targets to list. "+
+			"Inherits the parent provider unless target/provider/model is given",
 			handleSubagentRun)
+	}
+	if toolEnabled(enabled, "subagent_targets") {
+		addTool(s, cfg, "subagent_targets", "List the subagent_run targets (built-in providers + agent "+
+			"instances) with driver, enabled, healthy, default_model and models; pass an id as "+
+			"subagent_run target '<id>[:<model>]'", handleSubagentTargets)
 	}
 }
 

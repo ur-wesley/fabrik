@@ -109,8 +109,14 @@ func gunzipModel(b []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = zr.Close() }()
-	return io.ReadAll(zr)
+	out, readErr := io.ReadAll(zr)
+	if closeErr := zr.Close(); closeErr != nil && readErr == nil {
+		readErr = closeErr
+	}
+	if readErr != nil {
+		return nil, readErr
+	}
+	return out, nil
 }
 
 // parseModelV2 decodes the v2 container (header + two length-prefixed

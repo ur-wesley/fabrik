@@ -23,7 +23,7 @@ const (
 
 // modelPrefixQuotaProviders maps the provider segment of an "<provider>/<model>" id
 // (as used by opencode-style model lists) to the quota provider ID it bills against.
-var modelPrefixQuotaProviders = map[string]string{
+var modelPrefixQuotaProviders = map[string]string{ //nolint:gochecknoglobals // read-only lookup table.
 	"anthropic":                 QuotaProviderAnthropic,
 	"openai":                    QuotaProviderOpenAI,
 	"github-copilot":            QuotaProviderCopilot,

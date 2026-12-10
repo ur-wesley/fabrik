@@ -54,7 +54,13 @@ export async function switchChatProvider(
     state.setModel(previousModel);
   };
   const card = state.discovery().find((entry: CanvasACPDiscovery) => entry.provider === value);
-  const listed = await fetchCanvasModels(value).catch(() => null);
+  // A provider that was never loaded, or whose cache came back empty, is fetched fresh so newly
+  // enabled models appear immediately instead of behind a stale 30 s cache entry.
+  const cachedForProvider = state.modelsByProvider()[value] ?? [];
+  const needsFresh = !state.loadedProviders().has(value) || cachedForProvider.length === 0;
+  const listed = await fetchCanvasModels(value, needsFresh ? { fresh: true } : undefined).catch(
+    () => null,
+  );
   if (listed !== null) {
     state.setModelsForProvider(value, mapCanvasModelsToChatModels(listed));
   }

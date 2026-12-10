@@ -15,13 +15,6 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/checkpoint"
 )
 
-func slice1Git(t *testing.T, repo string, args ...string) {
-	t.Helper()
-	cmd := exec.CommandContext(context.Background(), "git", append([]string{"-C", repo}, args...)...)
-	out, err := cmd.CombinedOutput()
-	require.NoErrorf(t, err, "git %v: %s", args, out)
-}
-
 func slice1RefExists(t *testing.T, repo, ref string) bool {
 	t.Helper()
 	cmd := exec.CommandContext(context.Background(), "git", "-C", repo, "rev-parse", "--verify", ref)
@@ -34,7 +27,8 @@ func deleteCheckpointRowForTest(ctx context.Context, sid, uid string) error {
 		return err
 	}
 	defer canvasstore.CloseDB(db)
-	_, err = db.ExecContext(ctx, `DELETE FROM canvas_chat_checkpoints WHERE session_id = ? AND user_message_id = ?`, sid, uid)
+	_, err = db.ExecContext(ctx,
+		`DELETE FROM canvas_chat_checkpoints WHERE session_id = ? AND user_message_id = ?`, sid, uid)
 	return err
 }
 

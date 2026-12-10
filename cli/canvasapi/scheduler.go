@@ -104,6 +104,12 @@ func NewSchedulerParallelPool(concurrency int) *scheduler.ParallelPool {
 	return scheduler.NewParallelPool(concurrency)
 }
 
+// resolveQueueProviderAndModel resolves the provider/model a queue job, workflow
+// node or delegation target runs on. Defaults only fill gaps: an explicit
+// provider (built-in driver or agent instance) and an explicit model are never
+// replaced. An unresolvable explicit provider is returned unchanged so
+// providerFor can report it with its "did you mean" suggestions instead of
+// silently falling back to the default provider.
 func resolveQueueProviderAndModel(ctx context.Context, provider, model string) (string, string) {
 	p, m := strings.TrimSpace(provider), strings.TrimSpace(model)
 	cfg, cfgErr := canvasstore.GetCanvasConfig(ctx)
@@ -114,7 +120,15 @@ func resolveQueueProviderAndModel(ctx context.Context, provider, model string) (
 			p = canvasstore.ACPProviderOpenCode
 		}
 	}
-	if pNorm, err := canvasacp.NormalizeProvider(p); err == nil {
+	if cfgErr == nil {
+		if id, isInstance, err := resolveProviderOrInstanceIn(cfg, p); err == nil {
+			p = id
+			if isInstance && m == "" {
+				inst, _ := AgentInstance(cfg, id)
+				m = strings.TrimSpace(inst.DefaultModel)
+			}
+		}
+	} else if pNorm, err := canvasacp.NormalizeProvider(p); err == nil {
 		p = string(pNorm)
 	}
 	if m == "" && cfgErr == nil {

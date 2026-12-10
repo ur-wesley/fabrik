@@ -34,12 +34,12 @@ type SquadMemberView struct {
 }
 
 // SquadBriefPreview is the full preview for CLI/UI.
-type SquadBriefPreview struct {
-	Squad         canvasstore.Squad `json:"squad"`
-	LeaderBrief   string            `json:"leader_brief"`
-	MemberBriefs  []MemberBrief     `json:"member_briefs"`
-	OwnsStatus    bool              `json:"owns_status"`
-	Issue         IssueContext      `json:"issue"`
+type SquadBriefPreview struct { //nolint:govet // fieldalignment: documented shape; layout churn not worth it.
+	Squad        canvasstore.Squad `json:"squad"`
+	LeaderBrief  string            `json:"leader_brief"`
+	MemberBriefs []MemberBrief     `json:"member_briefs"`
+	OwnsStatus   bool              `json:"owns_status"`
+	Issue        IssueContext      `json:"issue"`
 }
 
 func agentDisplayName(a canvasstore.AgentProfile) string {
@@ -53,7 +53,8 @@ func agentMention(a canvasstore.AgentProfile) string {
 	return fmt.Sprintf("[@%s](mention://agent/%s)", agentDisplayName(a), a.Slug)
 }
 
-func memberView(m canvasstore.SquadMember, skills []canvasstore.Skill, agent *canvasstore.AgentProfile) SquadMemberView {
+func memberView(m canvasstore.SquadMember, skills []canvasstore.Skill,
+	agent *canvasstore.AgentProfile) SquadMemberView {
 	v := SquadMemberView{MemberType: m.MemberType, MemberID: m.MemberID, Role: m.Role}
 	if m.MemberType == canvasstore.SquadMemberHuman {
 		name := strings.TrimSpace(m.Role)
@@ -100,18 +101,26 @@ func skillNames(skills []canvasstore.Skill) []string {
 }
 
 // BuildLeaderBriefing renders the 3-block system-managed Lead brief.
-func BuildLeaderBriefing(squad canvasstore.Squad, members []canvasstore.SquadMember, skillsByAgent map[string][]canvasstore.Skill, issueCtx IssueContext, ownsStatus bool) string {
+func BuildLeaderBriefing(squad canvasstore.Squad, members []canvasstore.SquadMember,
+	skillsByAgent map[string][]canvasstore.Skill, issueCtx IssueContext, ownsStatus bool) string {
 	var b strings.Builder
 	b.WriteString("# Squad Operating Protocol (system-managed, non-editable)\n")
-	b.WriteString("You are the Squad Lead. Read the issue and comments; do not implement directly unless the squad has no matching member.\n")
-	b.WriteString("Delegate via exact mention token `[@Name](mention://agent/<slug>)` or staged sub-issues — never both for the same unit of work.\n")
-	b.WriteString("Record every evaluation via `fabrik squad activity <issue-id> action|no_action|failed --reason \"...\"` or MCP `squad_activity`.\n")
-	b.WriteString("On `no_action`, stay silent: the server rejects posting a comment after `no_action` within the same run.\n")
-	b.WriteString("Stop immediately after dispatch; leave the parent issue `active`. Only move to `in_review` once the overall goal is met (never `done`).\n")
+	b.WriteString("You are the Squad Lead. Read the issue and comments; do not implement directly " +
+		"unless the squad has no matching member.\n")
+	b.WriteString("Delegate via exact mention token `[@Name](mention://agent/<slug>)` or staged " +
+		"sub-issues — never both for the same unit of work.\n")
+	b.WriteString("Record every evaluation via `fabrik squad activity <issue-id> " +
+		"action|no_action|failed --reason \"...\"` or MCP `squad_activity`.\n")
+	b.WriteString("On `no_action`, stay silent: the server rejects posting a comment after `no_action` " +
+		"within the same run.\n")
+	b.WriteString("Stop immediately after dispatch; leave the parent issue `active`. Only move to " +
+		"`in_review` once the overall goal is met (never `done`).\n")
 	if ownsStatus {
 		b.WriteString("You own this issue's status: you may move it to `in_review` when the goal is met.\n")
 	} else {
-		b.WriteString("Status-ownership scope: you were woken as a guest `@squad` mention on an issue assigned to someone else — explicitly forbid changing issue status. Do not transition, close, or reassign status; leave status changes to the owner.\n")
+		b.WriteString("Status-ownership scope: you were woken as a guest `@squad` mention on an issue " +
+			"assigned to someone else — explicitly forbid changing issue status. Do not transition, " +
+			"close, or reassign status; leave status changes to the owner.\n")
 	}
 	if strings.TrimSpace(issueCtx.IssueID) != "" {
 		fmt.Fprintf(&b, "Turn context: issue %s", strings.TrimSpace(issueCtx.IssueID))
@@ -133,9 +142,9 @@ func BuildLeaderBriefing(squad canvasstore.Squad, members []canvasstore.SquadMem
 	if lead, err := lookupAgentForBrief(squad.LeaderID); err == nil {
 		leadName = agentDisplayName(lead)
 		leadSlug = lead.Slug
-		b.WriteString(fmt.Sprintf("- Lead: [@%s](mention://agent/%s) (self)\n", leadName, leadSlug))
+		fmt.Fprintf(&b, "- Lead: [@%s](mention://agent/%s) (self)\n", leadName, leadSlug)
 	} else {
-		b.WriteString(fmt.Sprintf("- Lead: %s (self)\n", leadName))
+		fmt.Fprintf(&b, "- Lead: %s (self)\n", leadName)
 	}
 	for _, m := range members {
 		if m.MemberType == canvasstore.SquadMemberAgent && m.MemberID == squad.LeaderID {
@@ -170,7 +179,7 @@ func BuildLeaderBriefing(squad canvasstore.Squad, members []canvasstore.SquadMem
 }
 
 // lookupAgentForBrief is overridden in tests via agentBriefLookup.
-var agentBriefLookup func(id string) (canvasstore.AgentProfile, error)
+var agentBriefLookup func(id string) (canvasstore.AgentProfile, error) //nolint:gochecknoglobals // test seam.
 
 // lookupAgentForBrief resolves an agent without importing ctx state in pure builders.
 func lookupAgentForBrief(id string) (canvasstore.AgentProfile, error) {
@@ -182,7 +191,8 @@ func lookupAgentForBrief(id string) (canvasstore.AgentProfile, error) {
 }
 
 // BuildMemberBriefing renders a specialist brief with handoff mode instructions.
-func BuildMemberBriefing(squad canvasstore.Squad, selfMember canvasstore.SquadMember, members []canvasstore.SquadMember, skillsByAgent map[string][]canvasstore.Skill) string {
+func BuildMemberBriefing(squad canvasstore.Squad, selfMember canvasstore.SquadMember,
+	members []canvasstore.SquadMember, skillsByAgent map[string][]canvasstore.Skill) string {
 	var b strings.Builder
 	selfName := strings.TrimSpace(selfMember.MemberID)
 	if selfMember.MemberType == canvasstore.SquadMemberAgent {
@@ -225,9 +235,15 @@ func BuildMemberBriefing(squad canvasstore.Squad, selfMember canvasstore.SquadMe
 	}
 	b.WriteString("\n## Handoff Instructions\n")
 	if strings.ToLower(strings.TrimSpace(squad.HandoffMode)) == canvasstore.SquadHandoffDirect {
-		b.WriteString("Members hand off directly: mention the next owner with `[@Peer](mention://agent/<slug>)` and stop. Mention a human to wait for the human. If the pair already exchanged 3 rounds, the issue hit 20 handoffs in 24h, the run failed, or no valid next owner is named, the server auto-escalates back to the Squad Lead.\n")
+		b.WriteString("Members hand off directly: mention the next owner with " +
+			"`[@Peer](mention://agent/<slug>)` and stop. Mention a human to wait for the human. " +
+			"If the pair already exchanged 3 rounds, the issue hit 20 handoffs in 24h, the run " +
+			"failed, or no valid next owner is named, the server auto-escalates back to the " +
+			"Squad Lead.\n")
 	} else {
-		b.WriteString("Leader assigns: after your work, reply without an explicit `@agent`/`@squad` mention and the Squad Lead picks the next step. Mention a peer only to flag them; routing still goes through the Lead.\n")
+		b.WriteString("Leader assigns: after your work, reply without an explicit `@agent`/`@squad` " +
+			"mention and the Squad Lead picks the next step. Mention a peer only to flag them; " +
+			"routing still goes through the Lead.\n")
 	}
 	return b.String()
 }

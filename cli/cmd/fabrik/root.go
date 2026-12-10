@@ -27,7 +27,7 @@ and registers the fabrik MCP server for Cursor, OpenCode, Pi, Antigravity, Gemin
 		newGraphCmd(), newWikiCmd(), newMCPCmd(), newUsageCmd(), newVcCmd(),
 		newSyncCmd(), newHistoryCmd(), newExportCmd(), newCanvasCmd(), newFlowCmd(),
 		newHomeCmd(), newConfigCmd(), newTeamCmd(), newAgentCmd(), newSquadCmd(), newSkillCmd(),
-		newQuickActionCmd(),
+		newQuickActionCmd(), newAgentsCmd(),
 	)
 	_ = ui.OK
 	return root

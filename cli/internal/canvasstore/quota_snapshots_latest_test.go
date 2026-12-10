@@ -14,11 +14,16 @@ func TestLatestQuotaSnapshotsReturnsNewestPerWindow(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 90, WindowSeconds: 18000}, now.Add(-2*time.Hour))
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 40, WindowSeconds: 18000}, now.Add(-time.Minute))
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "Weekly", PercentLeft: 70, WindowSeconds: 604800}, now.Add(-3*time.Hour))
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "Weekly", PercentLeft: 65, WindowSeconds: 604800}, now.Add(-time.Hour))
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "anthropic", WindowLabel: "5h", PercentLeft: 10, WindowSeconds: 18000}, now)
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 90,
+		WindowSeconds: 18000}, now.Add(-2*time.Hour))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 40,
+		WindowSeconds: 18000}, now.Add(-time.Minute))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "Weekly",
+		PercentLeft: 70, WindowSeconds: 604800}, now.Add(-3*time.Hour))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "Weekly",
+		PercentLeft: 65, WindowSeconds: 604800}, now.Add(-time.Hour))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "anthropic", WindowLabel: "5h",
+		PercentLeft: 10, WindowSeconds: 18000}, now)
 
 	got, err := LatestQuotaSnapshots(ctx, "openai")
 	require.NoError(t, err)

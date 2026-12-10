@@ -133,7 +133,7 @@ func refreshHandleSubagentModels(ctx context.Context, handle SessionHandle, tool
 	return handle
 }
 
-func resolveSessionRepoPath(sess canvasstore.ACPSession, fallbackRepoPath string) string {
+func resolveSessionRepoPath(ctx context.Context, sess canvasstore.ACPSession, fallbackRepoPath string) string {
 	repo := strings.TrimSpace(fallbackRepoPath)
 	if repo != "" {
 		return repo
@@ -141,7 +141,6 @@ func resolveSessionRepoPath(sess canvasstore.ACPSession, fallbackRepoPath string
 	if sess.BoardID == "" {
 		return ""
 	}
-	ctx := background()
 	board, err := canvasstore.GetBoard(ctx, sess.BoardID)
 	if err != nil || board.ProjectID == "" {
 		return ""
@@ -322,7 +321,7 @@ func getChatSessionToolsWithForce(sessionID, repoPath, forceServerName string) (
 			return ChatSessionToolsState{}, err
 		}
 		toolsJSON = sess.ToolsConfigJSON
-		resolvedRepo = resolveSessionRepoPath(sess, resolvedRepo)
+		resolvedRepo = resolveSessionRepoPath(ctx, sess, resolvedRepo)
 	}
 	state, _, err := resolveToolsWithDiscovery(ctx, resolvedRepo, toolsJSON, forceServerName, true)
 	if err != nil {
@@ -343,7 +342,7 @@ func SetChatTools(sessionID, repoPath, toolsConfigJSON string) (ACPSession, erro
 	if err != nil {
 		return ACPSession{}, err
 	}
-	resolvedRepo := resolveSessionRepoPath(sess, repoPath)
+	resolvedRepo := resolveSessionRepoPath(ctx, sess, repoPath)
 	defaultChatStore.update(sid, func(h *SessionHandle) {
 		*h = applySessionToolsToHandle(ctx, *h, resolvedRepo, sess.ToolsConfigJSON)
 		*h = refreshHandleSubagentModels(ctx, *h, sess.ToolsConfigJSON)

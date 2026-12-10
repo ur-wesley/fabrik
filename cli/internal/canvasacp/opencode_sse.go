@@ -150,21 +150,46 @@ func handleSSESessionCompacted(data json.RawMessage, ctx sseEventContext) error 
 	})
 }
 
-func handleSSEPartUpdated(data json.RawMessage, ctx sseEventContext) error {
-	var d struct {
-		ID   string `json:"id"`
-		Part struct {
-			ID     string          `json:"id"`
-			Tool   string          `json:"tool"`
-			State  json.RawMessage `json:"state"`
-			Output json.RawMessage `json:"output"`
-			Status string          `json:"status"`
-			Title  string          `json:"title"`
-			Input  json.RawMessage `json:"input"`
-			Metadata map[string]json.RawMessage `json:"metadata"`
-		} `json:"part"`
+// openCodePartPayload is a part.updated payload carrying one tool part.
+type openCodePartPayload struct {
+	ID   string           `json:"id"`
+	Part openCodeToolPart `json:"part"`
+}
+
+// openCodeToolPart is the tool part of a part.updated payload.
+type openCodeToolPart struct {
+	Metadata map[string]json.RawMessage `json:"metadata"`
+	ID       string                     `json:"id"`
+	Tool     string                     `json:"tool"`
+	Status   string                     `json:"status"`
+	Title    string                     `json:"title"`
+	Input    json.RawMessage            `json:"input"`
+	State    json.RawMessage            `json:"state"`
+	Output   json.RawMessage            `json:"output"`
+}
+
+// openCodeToolState is the nested state object of an opencode tool part.
+type openCodeToolState struct {
+	Metadata map[string]json.RawMessage `json:"metadata"`
+	Status   string                     `json:"status"`
+	Output   json.RawMessage            `json:"output"`
+}
+
+// decodeOpenCodePartUpdated decodes a part.updated payload that carries a tool part.
+func decodeOpenCodePartUpdated(data json.RawMessage) (openCodePartPayload, bool) {
+	var d openCodePartPayload
+	if err := json.Unmarshal(data, &d); err != nil {
+		return openCodePartPayload{}, false
 	}
-	if err := json.Unmarshal(data, &d); err != nil || strings.TrimSpace(d.Part.Tool) == "" {
+	if strings.TrimSpace(d.Part.Tool) == "" {
+		return openCodePartPayload{}, false
+	}
+	return d, true
+}
+
+func handleSSEPartUpdated(data json.RawMessage, ctx sseEventContext) error {
+	d, ok := decodeOpenCodePartUpdated(data)
+	if !ok {
 		return nil
 	}
 	toolID := firstNonEmpty(d.ID, d.Part.ID)
@@ -183,44 +208,10 @@ func handleSSEPartUpdated(data json.RawMessage, ctx sseEventContext) error {
 		}
 	}
 	inputMap := parseInputMap(inputRaw)
-	metaDiff := ""
-	if d.Part.Metadata != nil {
-		for _, k := range []string{"diff", "filediff", "file_diff", "patch"} {
-			if rv, ok := d.Part.Metadata[k]; ok {
-				if s := rawToDisplayString(rv); strings.TrimSpace(s) != "" {
-					metaDiff = strings.TrimSpace(s)
-					break
-				}
-			}
-		}
-	}
 	outputStr := outputSnippetString(rawToDisplayString(d.Part.Output))
-	var stateObj struct {
-		Status   string          `json:"status"`
-		Output   json.RawMessage `json:"output"`
-		Metadata map[string]json.RawMessage `json:"metadata"`
-	}
-	status := strings.TrimSpace(d.Part.Status)
-	if len(d.Part.State) > 0 {
-		//nolint:errcheck // best effort live update
-		json.Unmarshal(d.Part.State, &stateObj)
-		if strings.TrimSpace(stateObj.Status) != "" {
-			status = stateObj.Status
-		}
-		if strings.TrimSpace(outputStr) == "" {
-			outputStr = outputSnippetString(rawToDisplayString(stateObj.Output))
-		}
-		if metaDiff == "" && stateObj.Metadata != nil {
-			for _, k := range []string{"diff", "filediff", "file_diff", "patch"} {
-				if rv, ok := stateObj.Metadata[k]; ok {
-					if s := rawToDisplayString(rv); strings.TrimSpace(s) != "" {
-						metaDiff = strings.TrimSpace(s)
-						break
-					}
-				}
-			}
-		}
-	}
+	status, outputStr, metaDiff := mergeToolState(
+		d.Part.State, strings.TrimSpace(d.Part.Status), outputStr, metadataDiffString(d.Part.Metadata),
+	)
 	title := buildToolTitle(toolLower, strings.TrimSpace(d.Part.Title), "", inputMap)
 	if strings.TrimSpace(title) == "" {
 		title = name
@@ -244,6 +235,40 @@ func handleSSEPartUpdated(data json.RawMessage, ctx sseEventContext) error {
 		Exec:         extractToolExec(toolLower, inputMap, outputStr, nil, sseDurationMS(ctx.state, toolID), true),
 		Locations:    extractToolLocations(toolLower, inputMap),
 	})
+}
+
+// mergeToolState folds a tool part's state object into status, output, and diff.
+func mergeToolState(raw json.RawMessage, status, output, metaDiff string) (string, string, string) {
+	if len(raw) == 0 {
+		return status, output, metaDiff
+	}
+	var st openCodeToolState
+	//nolint:errcheck,gosec // best-effort live update: a partial state is still useful.
+	json.Unmarshal(raw, &st)
+	if s := strings.TrimSpace(st.Status); s != "" {
+		status = s
+	}
+	if strings.TrimSpace(output) == "" {
+		output = outputSnippetString(rawToDisplayString(st.Output))
+	}
+	if metaDiff == "" {
+		metaDiff = metadataDiffString(st.Metadata)
+	}
+	return status, output, metaDiff
+}
+
+// metadataDiffString returns the first diff-like value of tool metadata.
+func metadataDiffString(metadata map[string]json.RawMessage) string {
+	for _, k := range []string{"diff", "filediff", "file_diff", "patch"} {
+		rv, ok := metadata[k]
+		if !ok {
+			continue
+		}
+		if s := strings.TrimSpace(rawToDisplayString(rv)); s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func sseDurationMS(state *openCodeSSEState, toolID string) int {
@@ -320,13 +345,13 @@ func handleSSEToolInputStarted(data json.RawMessage, ctx sseEventContext) error 
 
 func handleSSEToolCalled(data json.RawMessage, ctx sseEventContext) error {
 	var d struct {
-		ID    string          `json:"id"`
-		Input json.RawMessage `json:"input"`
 		// Some servers nest input under part/metadata.
 		Part struct {
-			Input    json.RawMessage            `json:"input"`
 			Metadata map[string]json.RawMessage `json:"metadata"`
+			Input    json.RawMessage            `json:"input"`
 		} `json:"part"`
+		ID    string          `json:"id"`
+		Input json.RawMessage `json:"input"`
 	}
 	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
 	if !ok {
@@ -396,9 +421,9 @@ func handleSSEToolCalled(data json.RawMessage, ctx sseEventContext) error {
 
 func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 	var d struct {
-		ID     string          `json:"id"`
-		Output json.RawMessage `json:"output"`
 		Metadata map[string]json.RawMessage `json:"metadata"`
+		ID       string                     `json:"id"`
+		Output   json.RawMessage            `json:"output"`
 	}
 	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
 	if !ok {
@@ -408,48 +433,22 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 	in := ctx.state.toolInputs[d.ID]
 	outStr := strings.TrimSpace(string(d.Output))
 	if isOpenCodeDelegationTool(name) {
-		ctx.state.awaitingParentFollowUp = true
-		if child := extractAsyncChildSessionID(outStr); child != "" {
-			ctx.state.trackChild(child)
-			ctx.state.childParentTask[child] = d.ID
-			inMap := parseInputMap(json.RawMessage(in))
-			if ag := detectAgent(strings.ToLower(strings.TrimSpace(name)), inMap); ag != "" {
-				ctx.state.childAgent[child] = ag
-			} else if ag := getFirstStringCaseVaried(inMap, "subagent_type", "subagentType", "agent", "type"); ag != "" {
-				ctx.state.childAgent[child] = ag
-			}
-		}
+		noteOpenCodeDelegation(ctx, d.ID, name, in, outStr)
 	}
 	if ctx.eventSession == "" || ctx.eventSession == ctx.state.parentSessionID {
 		ctx.state.noteParentActivity()
 	}
-	dirty := canvasBoardDirtyToolCall(name, in)
-	if !dirty && outStr != "" {
-		dirty = canvasBoardDirtyToolCall(name, outStr)
-	}
 	toolLower := strings.ToLower(strings.TrimSpace(name))
 	inputMap := parseInputMap(json.RawMessage(in))
 	outputStr := outputSnippetString(rawToDisplayString(d.Output))
-	metaDiff := ""
-	if d.Metadata != nil {
-		for _, k := range []string{"diff", "filediff", "file_diff", "patch"} {
-			if rv, ok := d.Metadata[k]; ok {
-				if s := rawToDisplayString(rv); strings.TrimSpace(s) != "" {
-					metaDiff = strings.TrimSpace(s)
-					break
-				}
-			}
-		}
-	}
-	durationMS := sseDurationMS(ctx.state, d.ID)
-	title := buildToolTitle(toolLower, "", strings.TrimSpace(name), inputMap)
-	if strings.TrimSpace(title) == "" {
-		title = name
-	}
 	parentTaskID, childAgent, isChild := sseChildScope(ctx)
 	agent := detectAgent(toolLower, inputMap)
 	if isChild && agent == "" {
 		agent = childAgent
+	}
+	title := buildToolTitle(toolLower, "", strings.TrimSpace(name), inputMap)
+	if strings.TrimSpace(title) == "" {
+		title = name
 	}
 	inputSummary := inputSummaryForDetail(inputMap)
 	var detail string
@@ -465,11 +464,16 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 		detail:       detail,
 		inputSummary: inputSummary,
 		inputRaw:     json.RawMessage(in),
-		durationMS:   durationMS,
-		metaDiff:     metaDiff,
+		durationMS:   sseDurationMS(ctx.state, d.ID),
+		metaDiff:     metadataDiffString(d.Metadata),
 		output:       outputStr,
 	}
 	evs := finalizeCompletedToolEvent(spec, func(ev PatchEvent) PatchEvent { return ev })
+	return emitCompletedToolEvents(ctx, evs, parentTaskID)
+}
+
+// emitCompletedToolEvents emits finalized tool events, scoping them to the parent task.
+func emitCompletedToolEvents(ctx sseEventContext, evs []PatchEvent, parentTaskID string) error {
 	for _, ev := range evs {
 		if parentTaskID != "" && strings.TrimSpace(ev.ParentTaskID) == "" &&
 			(ev.Kind == EventKindToolEnd || ev.Kind == EventKindTodos || ev.Kind == EventKindFocus) {
@@ -479,9 +483,26 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 			return err
 		}
 	}
-	// Ensure BoardDirty from local dirty check propagates (finalize already handles).
-	_ = dirty
 	return nil
+}
+
+// noteOpenCodeDelegation records a task/subagent tool call for the parent session.
+func noteOpenCodeDelegation(ctx sseEventContext, taskID, name, in, outStr string) {
+	ctx.state.awaitingParentFollowUp = true
+	child := extractAsyncChildSessionID(outStr)
+	if child == "" {
+		return
+	}
+	ctx.state.trackChild(child)
+	ctx.state.childParentTask[child] = taskID
+	inMap := parseInputMap(json.RawMessage(in))
+	if ag := detectAgent(strings.ToLower(strings.TrimSpace(name)), inMap); ag != "" {
+		ctx.state.childAgent[child] = ag
+		return
+	}
+	if ag := getFirstStringCaseVaried(inMap, "subagent_type", "subagentType", "agent", "type"); ag != "" {
+		ctx.state.childAgent[child] = ag
+	}
 }
 
 func handleSSEToolFailed(data json.RawMessage, ctx sseEventContext) error {
@@ -578,52 +599,7 @@ func handleSSEPermissionAsked(data json.RawMessage, ctx sseEventContext) error {
 	if req.SessionID != "" && req.SessionID != ctx.sessionID {
 		return nil
 	}
-	// Enrich Edit/Command when metadata/input present.
-	var rawObj map[string]json.RawMessage
-	if err := json.Unmarshal(data, &rawObj); err == nil {
-		var toolName string
-		for _, k := range []string{"tool", "toolName", "name", "action"} {
-			if rv, ok := rawObj[k]; ok {
-				var s string
-				if err := json.Unmarshal(rv, &s); err == nil && strings.TrimSpace(s) != "" {
-					toolName = s
-					break
-				}
-			}
-		}
-		var inputRaw json.RawMessage
-		for _, k := range []string{"input", "args", "arguments", "metadata", "params"} {
-			if rv, ok := rawObj[k]; ok && len(rv) > 0 {
-				inputRaw = rv
-				break
-			}
-		}
-		if toolName != "" || len(inputRaw) > 0 {
-			inputMap := parseInputMap(inputRaw)
-			// Metadata may nest input under .input.
-			if len(inputMap) == 0 && len(inputRaw) > 0 {
-				var meta map[string]json.RawMessage
-				if err := json.Unmarshal(inputRaw, &meta); err == nil {
-					if inner, ok := meta["input"]; ok {
-						inputMap = parseInputMap(inner)
-					} else {
-						inputMap = meta
-					}
-				}
-			}
-			norm := strings.ToLower(strings.TrimSpace(toolName))
-			if req.Edit == nil && norm != "" {
-				req.Edit = extractToolEdit(norm, inputMap, rawToDisplayString(firstNonEmptyRaw(inputMap, "diff", "filediff", "file_diff")))
-			}
-			if strings.TrimSpace(req.Command) == "" && norm != "" {
-				if execEv := extractToolExec(norm, inputMap, "", nil, 0, false); execEv != nil {
-					req.Command = execEv.Command
-				} else {
-					req.Command = getFirstStringCaseVaried(inputMap, "command", "cmd", "CommandLine", "script")
-				}
-			}
-		}
-	}
+	enrichPermissionRequest(&req, data)
 	reqCopy := req
 	return ctx.emit(PatchEvent{
 		Kind:       EventKindPermission,
@@ -634,6 +610,85 @@ func handleSSEPermissionAsked(data json.RawMessage, ctx sseEventContext) error {
 		Status:     "pending",
 		Permission: &reqCopy,
 	})
+}
+
+// enrichPermissionRequest fills Edit and Command from the raw permission payload.
+func enrichPermissionRequest(req *PermissionRequest, data json.RawMessage) {
+	rawObj, ok := decodeRawObject(data)
+	if !ok {
+		return
+	}
+	toolName := firstRawString(rawObj, "tool", "toolName", "name", "action")
+	inputRaw := firstNonEmptyRaw(rawObj, "input", "args", "arguments", "metadata", "params")
+	if toolName == "" && len(inputRaw) == 0 {
+		return
+	}
+	norm := strings.ToLower(strings.TrimSpace(toolName))
+	if norm == "" {
+		return
+	}
+	inputMap := parseInputMap(inputRaw)
+	if len(inputMap) == 0 {
+		// Metadata may nest input under .input.
+		inputMap = parseNestedInputMap(inputRaw)
+	}
+	if req.Edit == nil {
+		diff := rawToDisplayString(firstNonEmptyRaw(inputMap, "diff", "filediff", "file_diff"))
+		req.Edit = extractToolEdit(norm, inputMap, diff)
+	}
+	if strings.TrimSpace(req.Command) == "" {
+		req.Command = permissionCommand(norm, inputMap)
+	}
+}
+
+// permissionCommand derives the command line shown for a permission prompt.
+func permissionCommand(toolName string, inputMap map[string]json.RawMessage) string {
+	if execEv := extractToolExec(toolName, inputMap, "", nil, 0, false); execEv != nil {
+		return execEv.Command
+	}
+	return getFirstStringCaseVaried(inputMap, "command", "cmd", "CommandLine", "script")
+}
+
+// firstRawString decodes the first non-empty string value among keys.
+func firstRawString(obj map[string]json.RawMessage, keys ...string) string {
+	for _, k := range keys {
+		rv, ok := obj[k]
+		if !ok {
+			continue
+		}
+		var s string
+		if err := json.Unmarshal(rv, &s); err != nil {
+			continue
+		}
+		if strings.TrimSpace(s) != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// decodeRawObject decodes data into a keyed raw-message map.
+func decodeRawObject(data json.RawMessage) (map[string]json.RawMessage, bool) {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(data, &obj); err != nil {
+		return nil, false
+	}
+	if len(obj) == 0 {
+		return nil, false
+	}
+	return obj, true
+}
+
+// parseNestedInputMap unwraps payloads that nest tool input under .input.
+func parseNestedInputMap(raw json.RawMessage) map[string]json.RawMessage {
+	meta, ok := decodeRawObject(raw)
+	if !ok {
+		return nil
+	}
+	if inner, ok := meta["input"]; ok {
+		return parseInputMap(inner)
+	}
+	return meta
 }
 
 func firstNonEmptyRaw(m map[string]json.RawMessage, keys ...string) json.RawMessage {

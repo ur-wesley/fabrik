@@ -267,7 +267,7 @@ func UndoTurnFiles(sessionID, userMessageID string, paths []string) ([]string, e
 	if repo == "" || !checkpoint.Available(ctx, repo) {
 		return nil, fmt.Errorf("fabrik: chat turn %s has no git repository to restore", uid)
 	}
-	if err := checkSharedRepoWriters(ctx, checkpointRootOrRepo(ctx, repo), sid); err != nil {
+	if err = checkSharedRepoWriters(ctx, checkpointRootOrRepo(ctx, repo), sid); err != nil {
 		return nil, err
 	}
 	targets := paths
@@ -438,7 +438,7 @@ func sessionRepoRoot(ctx context.Context, sessionID string) (string, error) {
 	if wt := strings.TrimSpace(sess.WorktreePath); wt != "" {
 		return wt, nil
 	}
-	return resolveSessionRepoPath(sess, ""), nil
+	return resolveSessionRepoPath(ctx, sess, ""), nil
 }
 
 // truncateTurnDiff caps a unified diff at maxTurnDiffBytes on a rune boundary.

@@ -3,6 +3,7 @@ import { okAsync } from '@ur-wesley/ts-prelude/result';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { api } from '../../../lib/api';
+import { BUILD_SUBAGENTS, BUILD_SUBAGENT_PHASES } from '../../../lib/build-orchestration';
 import { queryClient } from '../../../lib/query-client';
 import type {
   CanvasACPDiscovery,
@@ -171,7 +172,7 @@ describe('ChatContextTools component', () => {
       expect(host.textContent).toContain('SolidJS UI');
       expect(host.textContent).toContain('TDD');
       expect(host.textContent).toContain('fabrik');
-      expect(host.textContent).toContain('1/2 · 1/1');
+      expect(host.textContent).toContain('1/1 MCP · 1/2 skills');
 
       const tddSwitch = host.querySelector(
         'input[aria-label="Toggle skill tdd"]',
@@ -616,11 +617,11 @@ describe('ChatContextTools component', () => {
       expect(host.textContent).toContain('Thread subagents');
       expect(subagentSelects().length).toBe(9);
 
-      const subagentsPill = Array.from(host.querySelectorAll('button')).find(
-        (btn) => btn.textContent?.trim() === 'Subagents (9)',
-      );
-      expect(subagentsPill).toBeDefined();
-      subagentsPill?.click();
+      const agentsSegment = Array.from(
+        host.querySelectorAll<HTMLElement>('div.rounded-control'),
+      ).find((el) => el.textContent?.trim() === 'Agents (9)');
+      expect(agentsSegment).toBeDefined();
+      agentsSegment?.click();
       await flushTicks();
 
       expect(host.querySelector('ul[aria-label="Session MCP servers"]')).toBeNull();
@@ -710,9 +711,217 @@ describe('ChatContextTools component', () => {
         '{"subagent_models":{"builder":"opencode:opencode-go/glm-5"}}',
       );
       expect(
-        host.querySelector('button[aria-label="Reset session skill and MCP overrides"]'),
+        host.querySelector('button[aria-label="Reset session tool and subagent overrides"]'),
       ).not.toBeNull();
       expect(host.textContent).toContain('1 overridden');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('shows Global (inherit) in every thread subagent select before any override', async () => {
+    queryClient.clear();
+    spies.push(
+      spyOn(api, 'canvasChatGetSessionTools').mockImplementation(() =>
+        okAsync(singleMCPState('cas-inherit')),
+      ),
+    );
+    spies.push(
+      spyOn(api, 'canvasGetConfig').mockImplementation(() => okAsync(subagentGlobalConfig())),
+    );
+    spies.push(spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okAsync([])));
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <ChatContextTools sessionId="cas-inherit" repoPath="/repo" toolsConfigJSON="{}" />,
+      host,
+    );
+
+    try {
+      await flushTicks();
+      const triggers = Array.from(
+        host.querySelectorAll<HTMLButtonElement>('button[aria-label^="Thread model for"]'),
+      );
+      expect(triggers.length).toBe(BUILD_SUBAGENTS.length);
+      for (const trigger of triggers) {
+        // The trigger's first child is the Kobalte value element (the rest is the chevron).
+        expect(trigger.firstElementChild?.textContent?.trim()).toBe('Global (inherit)');
+      }
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('groups thread subagents under their build phases', async () => {
+    queryClient.clear();
+    spies.push(
+      spyOn(api, 'canvasChatGetSessionTools').mockImplementation(() =>
+        okAsync(singleMCPState('cas-phases')),
+      ),
+    );
+    spies.push(spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okAsync([])));
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <ChatContextTools sessionId="cas-phases" repoPath="/repo" toolsConfigJSON="{}" />,
+      host,
+    );
+
+    try {
+      await flushTicks();
+      const lists = Array.from(
+        host.querySelectorAll<HTMLUListElement>('ul[aria-label^="Thread subagent models"]'),
+      );
+      expect(lists.map((list) => list.getAttribute('aria-label'))).toEqual(
+        BUILD_SUBAGENT_PHASES.map((phase) => `Thread subagent models — ${phase}`),
+      );
+
+      const headingTexts = Array.from(host.querySelectorAll<HTMLParagraphElement>('p'))
+        .map((el) => el.textContent?.trim() ?? '')
+        .filter((text) => (BUILD_SUBAGENT_PHASES as readonly string[]).includes(text));
+      expect(headingTexts).toEqual([...BUILD_SUBAGENT_PHASES]);
+
+      for (const [index, phase] of BUILD_SUBAGENT_PHASES.entries()) {
+        const list = lists[index];
+        expect(list).toBeDefined();
+        expect(list?.querySelectorAll('li').length).toBe(
+          BUILD_SUBAGENTS.filter((entry) => entry.phase === phase).length,
+        );
+      }
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('sorts skills by scope then title and keeps MCP server order on toggle', async () => {
+    const sortPayload: CanvasChatSessionToolsState = {
+      session_id: 'cas-sort',
+      has_overrides: false,
+      skills: [
+        {
+          id: 'zeta-user',
+          title: 'Zeta',
+          description: 'User skill',
+          source: '~/.config/skills/zeta',
+          scope: 'user',
+          default_enabled: true,
+          enabled: true,
+          overridden: false,
+        },
+        {
+          id: 'tdd',
+          title: 'TDD',
+          description: 'Test-driven loop',
+          source: 'embedded',
+          scope: 'fabrik',
+          default_enabled: false,
+          enabled: false,
+          overridden: false,
+        },
+        {
+          id: 'beta-ws',
+          title: 'Beta',
+          description: 'Workspace skill B',
+          source: '.agents/skills/beta',
+          scope: 'workspace',
+          default_enabled: true,
+          enabled: true,
+          overridden: false,
+        },
+        {
+          id: 'alpha-ws',
+          title: 'Alpha',
+          description: 'Workspace skill A',
+          source: '.agents/skills/alpha',
+          scope: 'workspace',
+          default_enabled: true,
+          enabled: true,
+          overridden: false,
+        },
+      ],
+      mcp: [
+        {
+          name: 'fabrik',
+          transport: 'stdio',
+          source: 'fabrik',
+          available: true,
+          default_enabled: true,
+          enabled: true,
+          overridden: false,
+        },
+        {
+          name: 'alpha-mcp',
+          transport: 'http',
+          source: 'cursor',
+          available: true,
+          default_enabled: true,
+          enabled: true,
+          overridden: false,
+        },
+      ],
+    };
+
+    let currentConfig = '{}';
+    spies.push(
+      spyOn(api, 'canvasChatGetSessionTools').mockImplementation(() => {
+        const parsed = JSON.parse(currentConfig) as { mcp?: Record<string, boolean> };
+        const overrides = parsed.mcp ?? {};
+        return okAsync({
+          ...sortPayload,
+          mcp: (sortPayload.mcp ?? []).map((m) => {
+            const ov = overrides[m.name];
+            const enabled = ov !== undefined ? ov : m.default_enabled;
+            return { ...m, enabled, overridden: enabled !== m.default_enabled };
+          }),
+        });
+      }),
+    );
+    spies.push(
+      spyOn(api, 'canvasChatSetSessionTools').mockImplementation((sid, _repo, cfg) => {
+        currentConfig = cfg;
+        return okAsync({ id: sid, tools_config_json: cfg } as unknown as CanvasACPSession);
+      }),
+    );
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => <ChatContextTools sessionId="cas-sort" repoPath="/repo" toolsConfigJSON="{}" />,
+      host,
+    );
+
+    const labelOrder = (listLabel: string, inputPrefix: string): string[] =>
+      Array.from(host.querySelectorAll(`ul[aria-label="${listLabel}"] input`))
+        .map((el) => el.getAttribute('aria-label') ?? '')
+        .filter((label) => label.startsWith(inputPrefix));
+
+    try {
+      await flushTicks();
+      const skills = [
+        'Toggle skill alpha-ws',
+        'Toggle skill beta-ws',
+        'Toggle skill zeta-user',
+        'Toggle skill tdd',
+      ];
+      const mcp = ['Toggle MCP server fabrik', 'Toggle MCP server alpha-mcp'];
+      expect(labelOrder('Session skills', 'Toggle skill ')).toEqual(skills);
+      expect(labelOrder('Session MCP servers', 'Toggle MCP server ')).toEqual(mcp);
+
+      const fabrikMCP = host.querySelector(
+        'input[aria-label="Toggle MCP server fabrik"]',
+      ) as HTMLInputElement | null;
+      expect(fabrikMCP).not.toBeNull();
+      fabrikMCP?.click();
+      await flushTicks();
+
+      expect(currentConfig).toBe('{"mcp":{"fabrik":false}}');
+      expect(labelOrder('Session skills', 'Toggle skill ')).toEqual(skills);
+      expect(labelOrder('Session MCP servers', 'Toggle MCP server ')).toEqual(mcp);
     } finally {
       dispose();
       host.remove();

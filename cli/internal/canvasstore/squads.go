@@ -66,7 +66,7 @@ type SquadMember struct {
 }
 
 // SquadActivity is one row of canvas_squad_activity.
-type SquadActivity struct {
+type SquadActivity struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	ID           string `json:"id"`
 	SquadID      string `json:"squad_id"`
 	IssueID      string `json:"issue_id"`
@@ -222,7 +222,8 @@ func CreateSquad(ctx context.Context, in SquadInput) (Squad, error) {
 	}
 	defer cleanup()
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO canvas_squads (id, slug, name, description, leader_id, instructions, handoff_mode, archived_at, created_at, updated_at)
+		INSERT INTO canvas_squads (id, slug, name, description, leader_id, instructions, handoff_mode,
+			archived_at, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, '', ?, ?)`,
 		id, slug, strings.TrimSpace(in.Name), strings.TrimSpace(in.Description),
 		leaderID, in.Instructions, mode, ts, ts); err != nil {
@@ -364,8 +365,8 @@ func SetSquadLeader(ctx context.Context, squadID, newLeaderID string) (Squad, er
 	if strings.TrimSpace(lead.ArchivedAt) != "" {
 		return Squad{}, fmt.Errorf("fabrik: cannot set archived agent %q as squad lead", lead.Slug)
 	}
-	if _, err := GetSquad(ctx, squadID); err != nil {
-		return Squad{}, err
+	if _, err4 := GetSquad(ctx, squadID); err4 != nil {
+		return Squad{}, err4
 	}
 	db, err := ensureDB(ctx)
 	if err != nil {
@@ -408,9 +409,9 @@ func ArchiveSquad(ctx context.Context, id string) (Squad, error) {
 	}
 	defer releaseDB(db)
 	ts := nowRFC3339()
-	if _, err := execWrite(ctx, db, `UPDATE canvas_squads SET archived_at = ?, updated_at = ? WHERE id = ?`,
-		ts, ts, id); err != nil {
-		return Squad{}, err
+	if _, err4 := execWrite(ctx, db, `UPDATE canvas_squads SET archived_at = ?, updated_at = ? WHERE id = ?`,
+		ts, ts, id); err4 != nil {
+		return Squad{}, err4
 	}
 	archived, err := GetSquad(ctx, id)
 	if err != nil {
@@ -434,8 +435,8 @@ func AddSquadMember(ctx context.Context, squadID, memberType, memberID, role str
 	if err != nil {
 		return SquadMember{}, err
 	}
-	if _, err := GetSquad(ctx, squadID); err != nil {
-		return SquadMember{}, err
+	if _, err4 := GetSquad(ctx, squadID); err4 != nil {
+		return SquadMember{}, err4
 	}
 	if mt == SquadMemberAgent {
 		if _, gerr := GetAgent(ctx, memberID); gerr != nil {
@@ -455,12 +456,12 @@ func AddSquadMember(ctx context.Context, squadID, memberType, memberID, role str
 		return SquadMember{}, err
 	}
 	defer releaseDB(db)
-	if _, err := execWrite(ctx, db, `
+	if _, err4 := execWrite(ctx, db, `
 		INSERT INTO canvas_squad_members (id, squad_id, member_type, member_id, role)
 		VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT(squad_id, member_type, member_id) DO UPDATE SET role = excluded.role`,
-		id, squadID, mt, memberID, strings.TrimSpace(role)); err != nil {
-		return SquadMember{}, err
+		id, squadID, mt, memberID, strings.TrimSpace(role)); err4 != nil {
+		return SquadMember{}, err4
 	}
 	var out SquadMember
 	err = db.QueryRowContext(ctx, `
@@ -468,6 +469,22 @@ func AddSquadMember(ctx context.Context, squadID, memberType, memberID, role str
 		FROM canvas_squad_members WHERE squad_id = ? AND member_type = ? AND member_id = ?`,
 		squadID, mt, memberID).Scan(&out.ID, &out.SquadID, &out.MemberType, &out.MemberID, &out.Role)
 	return out, err
+}
+
+// resolveSquadMemberID maps an agent id-or-slug to its stored id and refuses to
+// drop the squad lead, which would leave the squad unroutable.
+func resolveSquadMemberID(ctx context.Context, sq Squad, memberID string) (string, error) {
+	resolved := memberID
+	if _, gerr := GetAgent(ctx, memberID); gerr != nil {
+		if bySlug, serr := GetAgentBySlug(ctx, memberID); serr == nil {
+			resolved = bySlug.ID
+		}
+	}
+	// Match raw and resolved ids: either spelling may be the stored lead id.
+	if sq.LeaderID != "" && (resolved == sq.LeaderID || memberID == sq.LeaderID) {
+		return "", fmt.Errorf("fabrik: cannot remove squad leader %q (reassign the squad's lead first)", memberID)
+	}
+	return resolved, nil
 }
 
 // RemoveSquadMember removes a member; removing the current leader is rejected
@@ -488,18 +505,11 @@ func RemoveSquadMember(ctx context.Context, squadID, memberType, memberID string
 	}
 	resolveID := memberID
 	if mt == SquadMemberAgent {
-		if _, gerr := GetAgent(ctx, memberID); gerr != nil {
-			if bySlug, serr := GetAgentBySlug(ctx, memberID); serr == nil {
-				resolveID = bySlug.ID
-			}
+		resolved, rerr := resolveSquadMemberID(ctx, sq, memberID)
+		if rerr != nil {
+			return rerr
 		}
-		if sq.LeaderID != "" && resolveID == sq.LeaderID {
-			return fmt.Errorf("fabrik: cannot remove squad leader %q (reassign the squad's lead first)", memberID)
-		}
-		// Also match raw + resolved ids.
-		if memberID == sq.LeaderID {
-			return fmt.Errorf("fabrik: cannot remove squad leader %q (reassign the squad's lead first)", memberID)
-		}
+		resolveID = resolved
 	}
 	db, err := ensureDB(ctx)
 	if err != nil {
@@ -517,7 +527,11 @@ func RemoveSquadMember(ctx context.Context, squadID, memberType, memberID string
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n > 0 {
+		n, nerr := res.RowsAffected()
+		if nerr != nil {
+			return nerr
+		}
+		if n > 0 {
 			return nil
 		}
 	}
@@ -563,16 +577,16 @@ func RecordSquadActivity(ctx context.Context, in SquadActivityInput) (SquadActiv
 	if squadID == "" {
 		return SquadActivity{}, errors.New("fabrik: squad id is required")
 	}
-	verdict, err := normalizeVerdict(in.Verdict)
-	if err != nil {
-		return SquadActivity{}, err
+	verdict, verr := normalizeVerdict(in.Verdict)
+	if verr != nil {
+		return SquadActivity{}, verr
 	}
-	if _, err := GetSquad(ctx, squadID); err != nil {
-		return SquadActivity{}, err
+	if _, gerr := GetSquad(ctx, squadID); gerr != nil {
+		return SquadActivity{}, gerr
 	}
-	id, err := store.NewHashID("csa-")
-	if err != nil {
-		return SquadActivity{}, err
+	id, herr := store.NewHashID("csa-")
+	if herr != nil {
+		return SquadActivity{}, herr
 	}
 	ts := nowRFC3339()
 	db, err := ensureDB(ctx)
@@ -580,13 +594,14 @@ func RecordSquadActivity(ctx context.Context, in SquadActivityInput) (SquadActiv
 		return SquadActivity{}, err
 	}
 	defer releaseDB(db)
-	if _, err := execWrite(ctx, db, `
-		INSERT INTO canvas_squad_activity (id, squad_id, issue_id, repo_path, run_id, verdict, reason, from_member_id, to_member_id, round, created_at)
+	if _, xerr := execWrite(ctx, db, `
+		INSERT INTO canvas_squad_activity (id, squad_id, issue_id, repo_path, run_id, verdict, reason,
+			from_member_id, to_member_id, round, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, squadID, strings.TrimSpace(in.IssueID), strings.TrimSpace(in.RepoPath),
 		strings.TrimSpace(in.RunID), verdict, in.Reason,
-		strings.TrimSpace(in.FromMemberID), strings.TrimSpace(in.ToMemberID), in.Round, ts); err != nil {
-		return SquadActivity{}, err
+		strings.TrimSpace(in.FromMemberID), strings.TrimSpace(in.ToMemberID), in.Round, ts); xerr != nil {
+		return SquadActivity{}, xerr
 	}
 	var out SquadActivity
 	err = db.QueryRowContext(ctx, `
@@ -681,8 +696,10 @@ func CountPairRounds(ctx context.Context, repoPath, issueID, memberA, memberB st
 		return 0, err
 	}
 	defer releaseDB(db)
-	q := `SELECT COUNT(*) FROM canvas_squad_activity WHERE verdict = 'handoff' AND ((from_member_id = ? AND to_member_id = ?) OR (from_member_id = ? AND to_member_id = ?))`
-	args := []any{strings.TrimSpace(memberA), strings.TrimSpace(memberB), strings.TrimSpace(memberB), strings.TrimSpace(memberA)}
+	q := `SELECT COUNT(*) FROM canvas_squad_activity WHERE verdict = 'handoff' AND ((from_member_id = ?
+			AND to_member_id = ?) OR (from_member_id = ? AND to_member_id = ?))`
+	args := []any{strings.TrimSpace(memberA), strings.TrimSpace(memberB), strings.TrimSpace(memberB),
+		strings.TrimSpace(memberA)}
 	if rp := strings.TrimSpace(repoPath); rp != "" {
 		q += ` AND repo_path = ?`
 		args = append(args, rp)

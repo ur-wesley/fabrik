@@ -1,6 +1,7 @@
 package canvasapi
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -70,7 +71,12 @@ func GetRTKGain(repoPath string) RTKGainSummary {
 
 // ResolvedRTKEnv returns PATH/RTK_BIN overrides when rtk is enabled and resolved, or nil.
 func ResolvedRTKEnv() []string {
-	cfg, err := canvasstore.GetCanvasConfig(background())
+	return resolvedRTKEnv(background())
+}
+
+// resolvedRTKEnv is the context-aware form for callers that already hold a ctx.
+func resolvedRTKEnv(ctx context.Context) []string {
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
 	if err != nil {
 		cfg = canvasstore.DefaultCanvasConfig()
 	}

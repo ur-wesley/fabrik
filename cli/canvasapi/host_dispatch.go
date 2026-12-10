@@ -38,43 +38,50 @@ type HostDispatchDeps struct {
 
 // hostDispatchRequest is the parsed JSON body for every dispatch endpoint.
 type hostDispatchRequest struct {
-	Action       string `json:"action"`
-	BoardID      string `json:"board_id"`
-	ThoughtID    string `json:"thought_id"`
-	JobID        string `json:"job_id"`
-	RunID        string `json:"run_id"`
-	TaskID       string `json:"task_id"`
-	Agent        string `json:"agent"`
-	Prompt       string `json:"prompt"`
-	Task         string `json:"task"`
-	Title        string `json:"title"`
-	Message      string `json:"message"`
-	Body         string `json:"body"`
-	Base         string `json:"base"`
-	BranchSlug   string `json:"branch_slug"`
-	Provider     string `json:"provider"`
-	Model        string `json:"model"`
-	Isolation    string `json:"isolation"`
-	SessionID    string `json:"session_id"`
-	ParentSessID string `json:"parent_session_id"`
-	TurnID       string `json:"turn_id"`
-	OriginTurnID string `json:"origin_turn_id"`
-	ParentTurnID string `json:"parent_turn_id"`
-	Limit        int    `json:"limit"`
-	Force        bool   `json:"force"`
-	StageAll     bool   `json:"stage_all"`
-	SetUpstream  bool   `json:"set_upstream"`
-	Draft        bool   `json:"draft"`
-	RemoveAfter  bool   `json:"remove_after"`
-	SkipSelf     bool   `json:"skip_self"`
+	Action         string `json:"action"`
+	BoardID        string `json:"board_id"`
+	ThoughtID      string `json:"thought_id"`
+	JobID          string `json:"job_id"`
+	RunID          string `json:"run_id"`
+	TaskID         string `json:"task_id"`
+	Agent          string `json:"agent"`
+	Prompt         string `json:"prompt"`
+	Reason         string `json:"reason"`
+	ContinuePrompt string `json:"continue_prompt"`
+	Task           string `json:"task"`
+	Title          string `json:"title"`
+	Message        string `json:"message"`
+	Body           string `json:"body"`
+	Base           string `json:"base"`
+	BranchSlug     string `json:"branch_slug"`
+	Provider       string `json:"provider"`
+	Model          string `json:"model"`
+	Isolation      string `json:"isolation"`
+	SessionID      string `json:"session_id"`
+	ParentSessID   string `json:"parent_session_id"`
+	TurnID         string `json:"turn_id"`
+	OriginTurnID   string `json:"origin_turn_id"`
+	ParentTurnID   string `json:"parent_turn_id"`
+	Limit          int    `json:"limit"`
+	Force          bool   `json:"force"`
+	StageAll       bool   `json:"stage_all"`
+	SetUpstream    bool   `json:"set_upstream"`
+	Draft          bool   `json:"draft"`
+	RemoveAfter    bool   `json:"remove_after"`
+	SkipSelf       bool   `json:"skip_self"`
 }
 
+// parseDispatchRequest decodes a host dispatch body. The action handlers
+// validate the required fields, so a malformed body degrades to zero values and
+// is rejected there with a 400.
 func parseDispatchRequest(body []byte) hostDispatchRequest {
 	var r hostDispatchRequest
 	if len(body) == 0 {
 		return r
 	}
-	_ = json.Unmarshal(body, &r)
+	if err := json.Unmarshal(body, &r); err != nil {
+		return hostDispatchRequest{}
+	}
 	return r
 }
 
@@ -111,10 +118,7 @@ func NewHostDispatchHandler(deps HostDispatchDeps) hostipc.Handlers {
 				bid = strings.TrimSpace(parseDispatchRequest(body).BoardID)
 			}
 			if deps.OnCanvasNotify != nil && bid != "" {
-				func() {
-					defer func() { _ = recover() }()
-					deps.OnCanvasNotify(bid)
-				}()
+				notifySafely(deps.OnCanvasNotify, bid)
 			}
 			return http.StatusOK, map[string]any{"ok": true, "board_id": bid}
 		},
@@ -189,7 +193,11 @@ func handleHostSubagentEvent(sessionID, boardID string, admin bool, body []byte)
 // hostCaller resolves the authenticated caller: for admin tokens the board
 // comes from the body; otherwise the session + board are re-read from SQLite
 // using the verified token claims.
-func hostCaller(admin bool, sessionID, tokenBoardID string, r hostDispatchRequest) (canvasstore.ACPSession, canvasstore.Board, bool, string, error) {
+func hostCaller(
+	admin bool,
+	sessionID, tokenBoardID string,
+	r hostDispatchRequest,
+) (canvasstore.ACPSession, canvasstore.Board, bool, string, error) {
 	ctx := background()
 	if admin {
 		bid := strings.TrimSpace(r.BoardID)
@@ -218,14 +226,16 @@ func hostCaller(admin bool, sessionID, tokenBoardID string, r hostDispatchReques
 		bid = strings.TrimSpace(sess.BoardID)
 	}
 	if strings.TrimSpace(r.BoardID) != "" && strings.TrimSpace(r.BoardID) != bid {
-		return canvasstore.ACPSession{}, canvasstore.Board{}, false, "", fmt.Errorf("fabrik: board mismatch for session %s", sid)
+		return canvasstore.ACPSession{}, canvasstore.Board{}, false, "",
+			fmt.Errorf("fabrik: board mismatch for session %s", sid)
 	}
 	board, err := canvasstore.GetBoard(ctx, bid)
 	if err != nil {
 		return canvasstore.ACPSession{}, canvasstore.Board{}, false, "", err
 	}
 	if strings.TrimSpace(sess.BoardID) != "" && strings.TrimSpace(sess.BoardID) != strings.TrimSpace(board.ID) {
-		return canvasstore.ACPSession{}, canvasstore.Board{}, false, "", fmt.Errorf("fabrik: session %s does not belong to board %s", sid, board.ID)
+		return canvasstore.ACPSession{}, canvasstore.Board{}, false, "",
+			fmt.Errorf("fabrik: session %s does not belong to board %s", sid, board.ID)
 	}
 	hasRepo := hostBoardHasRepo(ctx, board)
 	return sess, board, hasRepo, sid, nil
@@ -270,282 +280,398 @@ func subtreeBuildAgent(agent string) string {
 	}
 }
 
+// queueAction is the resolved dispatch context of one queue action.
+type queueAction struct {
+	deps    HostDispatchDeps
+	boardID string
+	req     hostDispatchRequest
+	sess    canvasstore.ACPSession
+	admin   bool
+	hasRepo bool
+}
+
+// requireDispatchAllowed applies the session privilege ceiling for a non-admin
+// caller. Admin callers skip the ceiling by design (E4).
+func requireDispatchAllowed(admin bool, sess canvasstore.ACPSession, action string, hasRepo bool) error {
+	if admin {
+		return nil
+	}
+	return canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, action, hasRepo)
+}
+
 // handleHostQueue serves POST /v1/queue/dispatch.
 func handleHostQueue(deps HostDispatchDeps, sessionID, boardID string, admin bool, r hostDispatchRequest) (int, any) {
-	ctx := background()
 	sess, board, hasRepo, _, herr := hostCaller(admin, sessionID, boardID, r)
 	if herr != nil {
 		return hostErr(http.StatusUnauthorized, herr)
 	}
-	action := shortAction(r.Action)
-	boardID = strings.TrimSpace(board.ID)
+	in := queueAction{
+		deps: deps, sess: sess, req: r, boardID: strings.TrimSpace(board.ID),
+		admin: admin, hasRepo: hasRepo,
+	}
+	return in.dispatch(shortAction(r.Action))
+}
+
+// dispatch routes one queue action to its handler.
+func (in queueAction) dispatch(action string) (int, any) {
 	switch action {
 	case "enqueue_subtree":
-		agent := strings.TrimSpace(r.Agent)
-		if agent == "" {
-			agent = "dispatch"
-		}
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, agent, hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, "enqueue_subtree", hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-		}
-		thoughtID := strings.TrimSpace(r.ThoughtID)
-		if thoughtID == "" {
-			return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: thought_id is required for queue.enqueue_subtree"))
-		}
-		repoPath := ""
-		if wt := strings.TrimSpace(sess.WorktreePath); wt != "" && !admin {
-			repoPath = wt
-		}
-		res, err := SchedulerEnqueueSubtreeBuild(boardID, SubtreeBuildInput{
-			ThoughtID: thoughtID, RepoPath: repoPath,
-			Provider: strings.TrimSpace(r.Provider), Model: strings.TrimSpace(r.Model),
-			Isolation: strings.TrimSpace(r.Isolation), Agent: subtreeBuildAgent(agent),
-			OriginSessionID: strings.TrimSpace(sess.ID), OriginTurnID: dispatchTurnID(r),
-		})
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "enqueue_subtree", "run_id": res.RunID, "jobs": res.Jobs}
+		return in.enqueueSubtree()
 	case "enqueue":
-		agent := strings.TrimSpace(r.Agent)
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, "enqueue_subtree", hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
+		return in.enqueue()
+	case "start", "process":
+		return in.start(action)
+	case "pause":
+		return in.pause()
+	case "resume":
+		return in.resume()
+	case "cancel":
+		return in.cancel()
+	case "retry":
+		return in.retry()
+	case "status", "list":
+		return in.status()
+	case "switch_agent":
+		return in.switchAgent()
+	default:
+		return hostErr(http.StatusBadRequest, fmt.Errorf(
+			"fabrik: invalid queue action %q (want enqueue_subtree|start|pause|resume|cancel|retry|status|"+
+				"switch_agent)",
+			in.req.Action))
+	}
+}
+
+// enqueueSubtree queues a subtree build of one thought.
+func (in queueAction) enqueueSubtree() (int, any) {
+	agent := strings.TrimSpace(in.req.Agent)
+	if agent == "" {
+		agent = "dispatch"
+	}
+	if err := requireDispatchAllowed(in.admin, in.sess, agent, in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	if err := requireDispatchAllowed(in.admin, in.sess, "enqueue_subtree", in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	thoughtID := strings.TrimSpace(in.req.ThoughtID)
+	if thoughtID == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: thought_id is required for queue.enqueue_subtree"))
+	}
+	repoPath := in.requestedRepoPath()
+	res, err := SchedulerEnqueueSubtreeBuild(in.boardID, SubtreeBuildInput{
+		ThoughtID: thoughtID, RepoPath: repoPath,
+		Provider: strings.TrimSpace(in.req.Provider), Model: strings.TrimSpace(in.req.Model),
+		Isolation: strings.TrimSpace(in.req.Isolation), Agent: subtreeBuildAgent(agent),
+		OriginSessionID: strings.TrimSpace(in.sess.ID), OriginTurnID: dispatchTurnID(in.req),
+	})
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{
+		"ok": true, "action": "enqueue_subtree", "run_id": res.RunID, "jobs": res.Jobs,
+	}
+}
+
+// enqueue queues one job on the board.
+func (in queueAction) enqueue() (int, any) {
+	ctx := background()
+	if err := requireDispatchAllowed(in.admin, in.sess, "enqueue_subtree", in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	repoPath := in.requestedRepoPath()
+	if repoPath == "" {
+		if rp, rerr := boardRepoPath(ctx, in.boardID); rerr == nil {
+			repoPath = rp
 		}
-		repoPath := ""
-		if wt := strings.TrimSpace(sess.WorktreePath); wt != "" && !admin {
-			repoPath = wt
-		}
-		if repoPath == "" {
-			if rp, rerr := boardRepoPath(boardID); rerr == nil {
-				repoPath = rp
-			}
-		}
-		job, err := SchedulerEnqueue(boardID, canvasstore.QueueJobInput{
-			RepoPath: repoPath, ThoughtID: strings.TrimSpace(r.ThoughtID),
-			Title: strings.TrimSpace(r.Title), Provider: strings.TrimSpace(r.Provider),
-			Model: strings.TrimSpace(r.Model), Status: canvasstore.QueueStatusQueued,
-			OriginSessionID: strings.TrimSpace(sess.ID), OriginTurnID: dispatchTurnID(r),
-			Agent: agent,
-		})
-		if err != nil {
+	}
+	job, err := SchedulerEnqueue(in.boardID, canvasstore.QueueJobInput{
+		RepoPath: repoPath, ThoughtID: strings.TrimSpace(in.req.ThoughtID),
+		Title: strings.TrimSpace(in.req.Title), Provider: strings.TrimSpace(in.req.Provider),
+		Model: strings.TrimSpace(in.req.Model), Status: canvasstore.QueueStatusQueued,
+		OriginSessionID: strings.TrimSpace(in.sess.ID), OriginTurnID: dispatchTurnID(in.req),
+		Agent: strings.TrimSpace(in.req.Agent),
+	})
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "enqueue", "job": job}
+}
+
+// requestedRepoPath is the worktree a non-admin caller is confined to, if any.
+func (in queueAction) requestedRepoPath() string {
+	if in.admin {
+		return ""
+	}
+	return strings.TrimSpace(in.sess.WorktreePath)
+}
+
+// start runs the board queue.
+func (in queueAction) start(action string) (int, any) {
+	if err := requireDispatchAllowed(in.admin, in.sess, "start", in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	if in.deps.Start != nil {
+		if err := in.deps.Start(in.boardID); err != nil {
 			return hostErr(http.StatusBadRequest, err)
 		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "enqueue", "job": job}
-	case "start", "process":
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, "start", hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-		}
-		if deps.Start != nil {
-			if err := deps.Start(boardID); err != nil {
-				return hostErr(http.StatusBadRequest, err)
-			}
-			return http.StatusOK, map[string]any{"ok": true, "action": action, "started": true}
-		}
-		SchedulerStartBoard(boardID, nil)
 		return http.StatusOK, map[string]any{"ok": true, "action": action, "started": true}
-	case "pause":
-		if !admin {
-			// Pause is a safe control (stops spend), always allowed.
-			_ = sess
-		}
-		if deps.Pause != nil {
-			st, err := deps.Pause(boardID, false)
-			if err != nil {
-				return hostErr(http.StatusBadRequest, err)
-			}
-			return http.StatusOK, map[string]any{"ok": true, "action": "pause", "state": st}
-		}
-		st, err := SchedulerPauseBoard(boardID, false)
+	}
+	SchedulerStartBoard(in.boardID, nil)
+	return http.StatusOK, map[string]any{"ok": true, "action": action, "started": true}
+}
+
+// pause stops the board queue. Pausing is a safe control (it stops spend), so it
+// is always allowed.
+func (in queueAction) pause() (int, any) {
+	if in.deps.Pause != nil {
+		st, err := in.deps.Pause(in.boardID, false)
 		if err != nil {
 			return hostErr(http.StatusBadRequest, err)
 		}
 		return http.StatusOK, map[string]any{"ok": true, "action": "pause", "state": st}
-	case "resume":
-		if deps.Resume != nil {
-			st, err := deps.Resume(boardID)
-			if err != nil {
-				return hostErr(http.StatusBadRequest, err)
-			}
-			return http.StatusOK, map[string]any{"ok": true, "action": "resume", "state": st}
-		}
-		st, err := SchedulerResumeBoard(boardID)
+	}
+	st, err := SchedulerPauseBoard(in.boardID, false)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "pause", "state": st}
+}
+
+// resume restarts the board queue.
+func (in queueAction) resume() (int, any) {
+	if in.deps.Resume != nil {
+		st, err := in.deps.Resume(in.boardID)
 		if err != nil {
 			return hostErr(http.StatusBadRequest, err)
 		}
 		return http.StatusOK, map[string]any{"ok": true, "action": "resume", "state": st}
-	case "cancel":
-		jobID := strings.TrimSpace(r.JobID)
-		if jobID == "" {
-			return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: job_id is required for queue.cancel"))
+	}
+	st, err := SchedulerResumeBoard(in.boardID)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "resume", "state": st}
+}
+
+// cancel cancels one queued job.
+func (in queueAction) cancel() (int, any) {
+	ctx := background()
+	jobID := strings.TrimSpace(in.req.JobID)
+	if jobID == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: job_id is required for queue.cancel"))
+	}
+	if !in.admin {
+		if job, gerr := canvasstore.GetQueueJob(ctx, jobID); gerr == nil &&
+			strings.TrimSpace(job.BoardID) != in.boardID {
+			return hostErr(http.StatusBadRequest, fmt.Errorf(
+				"fabrik: job %s does not belong to board %s", jobID, in.boardID))
 		}
-		if !admin {
-			if job, gerr := canvasstore.GetQueueJob(ctx, jobID); gerr == nil && strings.TrimSpace(job.BoardID) != boardID {
-				return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: job %s does not belong to board %s", jobID, boardID))
-			}
-		}
-		if deps.Cancel != nil {
-			if err := deps.Cancel(boardID, jobID); err != nil {
-				return hostErr(http.StatusBadRequest, err)
-			}
-			return http.StatusOK, map[string]any{"ok": true, "action": "cancel", "job_id": jobID}
-		}
-		if err := SchedulerCancelJob(jobID); err != nil {
+	}
+	if in.deps.Cancel != nil {
+		if err := in.deps.Cancel(in.boardID, jobID); err != nil {
 			return hostErr(http.StatusBadRequest, err)
 		}
 		return http.StatusOK, map[string]any{"ok": true, "action": "cancel", "job_id": jobID}
-	case "retry":
-		runID := strings.TrimSpace(r.RunID)
-		jobID := strings.TrimSpace(r.JobID)
-		if runID == "" && jobID == "" {
-			return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: run_id or job_id is required for queue.retry"))
-		}
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, "start", hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-		}
-		if deps.Retry != nil {
-			res, err := deps.Retry(boardID, runID, jobID)
-			if err != nil {
-				return hostErr(http.StatusBadRequest, err)
-			}
-			return http.StatusOK, map[string]any{"ok": true, "action": "retry", "result": res}
-		}
-		if runID != "" {
-			res, err := SchedulerRetryRun(boardID, runID)
-			if err != nil {
-				return hostErr(http.StatusBadRequest, err)
-			}
-			return http.StatusOK, map[string]any{"ok": true, "action": "retry", "run_id": res.RunID, "jobs": res.Jobs}
-		}
-		res, err := SchedulerRetryFromJob(boardID, jobID, r.SkipSelf)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "retry", "run_id": res.RunID, "jobs": res.Jobs}
-	case "status", "list":
-		if deps.Status != nil {
-			st, err := deps.Status(boardID)
-			if err != nil {
-				return hostErr(http.StatusBadRequest, err)
-			}
-			return http.StatusOK, map[string]any{"ok": true, "action": "status", "state": st}
-		}
-		st, err := SchedulerGetBoardQueueState(boardID)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		jobs, err := canvasstore.ListQueueJobs(ctx, boardID)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		if jobs == nil {
-			jobs = []canvasstore.QueueJob{}
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "status", "state": st, "jobs": jobs}
-	default:
-		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: invalid queue action %q (want enqueue_subtree|start|pause|resume|cancel|retry|status)", r.Action))
 	}
+	if err := SchedulerCancelJob(jobID); err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "cancel", "job_id": jobID}
+}
+
+// retry re-runs a queue job or a whole run.
+func (in queueAction) retry() (int, any) {
+	runID := strings.TrimSpace(in.req.RunID)
+	jobID := strings.TrimSpace(in.req.JobID)
+	if runID == "" && jobID == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: run_id or job_id is required for queue.retry"))
+	}
+	if err := requireDispatchAllowed(in.admin, in.sess, "start", in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	if in.deps.Retry != nil {
+		res, err := in.deps.Retry(in.boardID, runID, jobID)
+		if err != nil {
+			return hostErr(http.StatusBadRequest, err)
+		}
+		return http.StatusOK, map[string]any{"ok": true, "action": "retry", "result": res}
+	}
+	if runID != "" {
+		return in.retryRun(runID)
+	}
+	res, err := SchedulerRetryFromJob(in.boardID, jobID, in.req.SkipSelf)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "retry", "run_id": res.RunID, "jobs": res.Jobs}
+}
+
+// retryRun re-runs every job of one run.
+func (in queueAction) retryRun(runID string) (int, any) {
+	res, err := SchedulerRetryRun(in.boardID, runID)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "retry", "run_id": res.RunID, "jobs": res.Jobs}
+}
+
+// status reports the board queue state and its jobs.
+func (in queueAction) status() (int, any) {
+	ctx := background()
+	if in.deps.Status != nil {
+		st, err := in.deps.Status(in.boardID)
+		if err != nil {
+			return hostErr(http.StatusBadRequest, err)
+		}
+		return http.StatusOK, map[string]any{"ok": true, "action": "status", "state": st}
+	}
+	st, err := SchedulerGetBoardQueueState(in.boardID)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	jobs, err := canvasstore.ListQueueJobs(ctx, in.boardID)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	if jobs == nil {
+		jobs = []canvasstore.QueueJob{}
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "status", "state": st, "jobs": jobs}
+}
+
+// delegateAction is the resolved dispatch context of one delegate action.
+type delegateAction struct {
+	boardID string
+	req     hostDispatchRequest
+	sess    canvasstore.ACPSession
+	admin   bool
+	hasRepo bool
 }
 
 // handleHostDelegate serves POST /v1/delegate.
-func handleHostDelegate(deps HostDispatchDeps, sessionID, boardID string, admin bool, r hostDispatchRequest) (int, any) {
-	ctx := background()
+func handleHostDelegate(
+	deps HostDispatchDeps,
+	sessionID, boardID string,
+	admin bool,
+	r hostDispatchRequest,
+) (int, any) {
+	_ = deps
 	sess, board, hasRepo, _, herr := hostCaller(admin, sessionID, boardID, r)
 	if herr != nil {
 		return hostErr(http.StatusUnauthorized, herr)
 	}
-	_ = ctx
-	action := shortAction(r.Action)
-	boardID = strings.TrimSpace(board.ID)
+	in := delegateAction{sess: sess, req: r, boardID: strings.TrimSpace(board.ID), admin: admin, hasRepo: hasRepo}
+	return in.dispatch(shortAction(r.Action))
+}
+
+// dispatch routes one delegate action to its handler.
+func (in delegateAction) dispatch(action string) (int, any) {
 	switch action {
 	case "delegate", "start":
-		agent := strings.TrimSpace(r.Agent)
-		if agent == "" {
-			agent = "general"
-		}
-		prompt := strings.TrimSpace(r.Prompt)
-		if prompt == "" {
-			prompt = strings.TrimSpace(r.Task)
-		}
-		if prompt == "" {
-			return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: prompt is required for thread.delegate"))
-		}
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, agent, hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-		}
-		task, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{
-			BoardID: boardID, ParentSessionID: strings.TrimSpace(sess.ID),
-			ParentTurnID: dispatchTurnID(r), Task: prompt, Agent: agent,
-			Provider: strings.TrimSpace(r.Provider), Model: strings.TrimSpace(r.Model),
-			Isolation: strings.TrimSpace(r.Isolation),
-		})
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "delegate", "task": task}
+		return in.start()
 	case "status", "list":
-		taskID := strings.TrimSpace(r.TaskID)
-		if taskID != "" {
-			task, err := GetDelegatedTask(boardID, taskID)
-			if err != nil {
-				return hostErr(http.StatusBadRequest, err)
-			}
-			return http.StatusOK, map[string]any{"ok": true, "action": "status", "task": task}
-		}
-		parentID := strings.TrimSpace(r.ParentSessID)
-		if parentID == "" {
-			parentID = strings.TrimSpace(sess.ID)
-		}
-		tasks, err := ListDelegatedTasks(boardID, parentID)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		if tasks == nil {
-			tasks = []canvasstore.DelegatedTask{}
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "status", "tasks": tasks}
+		return in.status()
 	case "cancel":
-		taskID := strings.TrimSpace(r.TaskID)
-		if taskID == "" {
-			return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: task_id is required for thread.cancel"))
-		}
-		updated, err := CancelDelegatedTask(ctx, boardID, taskID)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "cancel", "task": updated}
+		return in.cancel()
 	case "read":
-		taskID := strings.TrimSpace(r.TaskID)
-		if taskID == "" {
-			return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: task_id is required for thread.read"))
-		}
-		msgs, summary, err := ReadDelegatedTaskTranscript(boardID, taskID, r.Limit)
+		return in.read()
+	default:
+		return hostErr(http.StatusBadRequest, fmt.Errorf(
+			"fabrik: invalid delegate action %q (want delegate|status|cancel|read)", in.req.Action))
+	}
+}
+
+// start spawns a delegated child thread.
+func (in delegateAction) start() (int, any) {
+	ctx := background()
+	agent := strings.TrimSpace(in.req.Agent)
+	if agent == "" {
+		agent = "general"
+	}
+	prompt := strings.TrimSpace(in.req.Prompt)
+	if prompt == "" {
+		prompt = strings.TrimSpace(in.req.Task)
+	}
+	if prompt == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: prompt is required for thread.delegate"))
+	}
+	if err := requireDispatchAllowed(in.admin, in.sess, agent, in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	task, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{
+		BoardID: in.boardID, ParentSessionID: strings.TrimSpace(in.sess.ID),
+		ParentTurnID: dispatchTurnID(in.req), Task: prompt, Agent: agent,
+		Provider: strings.TrimSpace(in.req.Provider), Model: strings.TrimSpace(in.req.Model),
+		Isolation: strings.TrimSpace(in.req.Isolation),
+	})
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "delegate", "task": task}
+}
+
+// status reports one delegated task, or all tasks of a parent thread.
+func (in delegateAction) status() (int, any) {
+	if taskID := strings.TrimSpace(in.req.TaskID); taskID != "" {
+		task, err := GetDelegatedTask(in.boardID, taskID)
 		if err != nil {
 			return hostErr(http.StatusBadRequest, err)
 		}
-		if msgs == nil {
-			msgs = []canvasstore.ChatMessage{}
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "read", "messages": msgs, "summary": summary}
-	default:
-		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: invalid delegate action %q (want delegate|status|cancel|read)", r.Action))
+		return http.StatusOK, map[string]any{"ok": true, "action": "status", "task": task}
+	}
+	parentID := strings.TrimSpace(in.req.ParentSessID)
+	if parentID == "" {
+		parentID = strings.TrimSpace(in.sess.ID)
+	}
+	tasks, err := ListDelegatedTasks(in.boardID, parentID)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	if tasks == nil {
+		tasks = []canvasstore.DelegatedTask{}
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "status", "tasks": tasks}
+}
+
+// cancel cancels one delegated task.
+func (in delegateAction) cancel() (int, any) {
+	ctx := background()
+	taskID := strings.TrimSpace(in.req.TaskID)
+	if taskID == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: task_id is required for thread.cancel"))
+	}
+	updated, err := CancelDelegatedTask(ctx, in.boardID, taskID)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "cancel", "task": updated}
+}
+
+// read returns a delegated task's transcript.
+func (in delegateAction) read() (int, any) {
+	taskID := strings.TrimSpace(in.req.TaskID)
+	if taskID == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: task_id is required for thread.read"))
+	}
+	msgs, summary, err := ReadDelegatedTaskTranscript(in.boardID, taskID, in.req.Limit)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	if msgs == nil {
+		msgs = []canvasstore.ChatMessage{}
+	}
+	return http.StatusOK, map[string]any{
+		"ok": true, "action": "read", "messages": msgs, "summary": summary,
 	}
 }
 
 // handleHostWorktree serves POST /v1/worktree.
-func handleHostWorktree(deps HostDispatchDeps, sessionID, boardID string, admin bool, r hostDispatchRequest) (int, any) {
+func handleHostWorktree(
+	deps HostDispatchDeps,
+	sessionID, boardID string,
+	admin bool,
+	r hostDispatchRequest,
+) (int, any) {
 	_ = deps
 	ctx := background()
 	sess, board, hasRepo, _, herr := hostCaller(admin, sessionID, boardID, r)
@@ -587,81 +713,119 @@ func handleHostWorktree(deps HostDispatchDeps, sessionID, boardID string, admin 
 		}
 		return http.StatusOK, map[string]any{"ok": true, "action": "remove", "removed": true}
 	default:
-		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: invalid worktree action %q (want create|status|remove)", r.Action))
+		return hostErr(http.StatusBadRequest, fmt.Errorf(
+			"fabrik: invalid worktree action %q (want create|status|remove)", r.Action))
 	}
+}
+
+// shipAction is the resolved dispatch context of one ship action.
+type shipAction struct {
+	boardID string
+	session string
+	req     hostDispatchRequest
+	sess    canvasstore.ACPSession
+	admin   bool
+	hasRepo bool
 }
 
 // handleHostShip serves POST /v1/ship.
 func handleHostShip(deps HostDispatchDeps, sessionID, boardID string, admin bool, r hostDispatchRequest) (int, any) {
 	_ = deps
-	ctx := background()
 	sess, board, hasRepo, _, herr := hostCaller(admin, sessionID, boardID, r)
 	if herr != nil {
 		return hostErr(http.StatusUnauthorized, herr)
 	}
-	action := shortAction(r.Action)
-	boardID = strings.TrimSpace(board.ID)
-	targetSession := strings.TrimSpace(r.SessionID)
-	if targetSession == "" {
-		targetSession = strings.TrimSpace(sess.ID)
+	in := shipAction{
+		sess: sess, req: r, boardID: strings.TrimSpace(board.ID),
+		session: strings.TrimSpace(r.SessionID), admin: admin, hasRepo: hasRepo,
 	}
+	if in.session == "" {
+		in.session = strings.TrimSpace(sess.ID)
+	}
+	return in.dispatch(shortAction(r.Action))
+}
+
+// dispatch routes one ship action to its handler.
+func (in shipAction) dispatch(action string) (int, any) {
 	switch action {
 	case "commit":
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, "ship", hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-		}
-		msg := strings.TrimSpace(r.Message)
-		if msg == "" {
-			msg = strings.TrimSpace(r.Body)
-		}
-		res, err := ShipCommit(ctx, boardID, targetSession, msg, r.StageAll)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "commit", "result": res}
+		return in.commit()
 	case "push":
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, "ship", hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-		}
-		res, err := ShipPush(ctx, boardID, targetSession, r.SetUpstream)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "push", "result": res}
+		return in.push()
 	case "pr", "create_pr":
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, "ship", hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-		}
-		res, err := ShipCreatePR(ctx, boardID, targetSession,
-			strings.TrimSpace(r.Title), strings.TrimSpace(r.Body), strings.TrimSpace(r.Base), r.Draft)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "pr", "result": res}
+		return in.createPR()
 	case "merge":
-		if !admin {
-			if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, "ship", hasRepo); err != nil {
-				return hostErr(http.StatusForbidden, err)
-			}
-		}
-		res, err := ShipMergeWorktree(ctx, boardID, targetSession, r.RemoveAfter)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "merge", "result": res}
+		return in.merge()
 	case "capabilities", "status":
-		caps, err := CheckShipCapabilities(ctx, boardID, targetSession)
-		if err != nil {
-			return hostErr(http.StatusBadRequest, err)
-		}
-		return http.StatusOK, map[string]any{"ok": true, "action": "capabilities", "capabilities": caps}
+		return in.capabilities()
 	default:
-		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: invalid ship action %q (want commit|push|pr|merge|capabilities)", r.Action))
+		return hostErr(http.StatusBadRequest, fmt.Errorf(
+			"fabrik: invalid ship action %q (want commit|push|pr|merge|capabilities)", in.req.Action))
 	}
+}
+
+// commit stages and commits the session worktree.
+func (in shipAction) commit() (int, any) {
+	ctx := background()
+	if err := requireDispatchAllowed(in.admin, in.sess, "ship", in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	msg := strings.TrimSpace(in.req.Message)
+	if msg == "" {
+		msg = strings.TrimSpace(in.req.Body)
+	}
+	res, err := ShipCommit(ctx, in.boardID, in.session, msg, in.req.StageAll)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "commit", "result": res}
+}
+
+// push pushes the session branch.
+func (in shipAction) push() (int, any) {
+	ctx := background()
+	if err := requireDispatchAllowed(in.admin, in.sess, "ship", in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	res, err := ShipPush(ctx, in.boardID, in.session, in.req.SetUpstream)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "push", "result": res}
+}
+
+// createPR opens a pull request for the session branch.
+func (in shipAction) createPR() (int, any) {
+	ctx := background()
+	if err := requireDispatchAllowed(in.admin, in.sess, "ship", in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	res, err := ShipCreatePR(ctx, in.boardID, in.session,
+		strings.TrimSpace(in.req.Title), strings.TrimSpace(in.req.Body), strings.TrimSpace(in.req.Base), in.req.Draft)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "pr", "result": res}
+}
+
+// merge merges the session branch into its base branch.
+func (in shipAction) merge() (int, any) {
+	ctx := background()
+	if err := requireDispatchAllowed(in.admin, in.sess, "ship", in.hasRepo); err != nil {
+		return hostErr(http.StatusForbidden, err)
+	}
+	res, err := ShipMergeWorktree(ctx, in.boardID, in.session, in.req.RemoveAfter)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "merge", "result": res}
+}
+
+// capabilities reports the repo/worktree/gh state of the session.
+func (in shipAction) capabilities() (int, any) {
+	caps, err := CheckShipCapabilities(background(), in.boardID, in.session)
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{"ok": true, "action": "capabilities", "capabilities": caps}
 }

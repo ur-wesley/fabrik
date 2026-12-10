@@ -197,8 +197,10 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     sendMessage: stream.sendMessage,
     handleSpinDiscuss: stream.handleSpinDiscuss,
     runBuildFlow: () => {},
+    // Returns the reload: a rewind awaits it before a resend, and a dropped Promise would race
+    // the truncated transcript.
     reloadHistory: (sessionId) =>
-      void stream.loadHistory(sessionId, { force: true, discardOptimistic: true }),
+      stream.loadHistory(sessionId, { force: true, discardOptimistic: true }),
     onForkSelected: (session) => local.onSessionCreated(session.board_id, session),
     onSessionUpdated: (session) => local.onSessionUpdated?.(session),
     runSlashText: (text) => {

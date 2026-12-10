@@ -11,7 +11,7 @@ import (
 var maxChangesPerBoard = 5000
 
 // Change is one entry in the per-board change outbox.
-type Change struct {
+type Change struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	Seq         int64  `json:"seq"`
 	BoardID     string `json:"board_id"`
 	Entity      string `json:"entity"`
@@ -49,7 +49,8 @@ func AppendChange(ctx context.Context, boardID, entity, entityID, op, payloadJSO
 	return c, nil
 }
 
-func appendChangeTx(ctx context.Context, tx *sql.Tx, boardID, entity, entityID, op, payloadJSON string) (Change, error) {
+func appendChangeTx(ctx context.Context, tx *sql.Tx, boardID, entity, entityID, op,
+	payloadJSON string) (Change, error) {
 	boardID = strings.TrimSpace(boardID)
 	entity = strings.TrimSpace(entity)
 	entityID = strings.TrimSpace(entityID)
@@ -96,7 +97,7 @@ func pruneChangesTx(ctx context.Context, tx *sql.Tx, boardID string) error {
 	err := tx.QueryRowContext(ctx, `
 		SELECT seq FROM canvas_changes WHERE board_id = ?
 		ORDER BY seq DESC LIMIT 1 OFFSET ?`, boardID, maxChangesPerBoard-1).Scan(&cutoff)
-	if err == sql.ErrNoRows {
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
 	if err != nil {
@@ -202,12 +203,12 @@ func ListChangesSinceAll(ctx context.Context, afterSeq int64, limit int) ([]Chan
 
 // recordChangeBestEffort appends a change without ever failing the caller.
 // Used to wire the outbox into existing mutations without changing their errors.
-func recordChangeBestEffort(boardID, entity, entityID, op, payloadJSON string) {
+func recordChangeBestEffort(ctx context.Context, boardID, entity, entityID, op, payloadJSON string) {
 	if strings.TrimSpace(boardID) == "" {
 		return
 	}
-	ctx := context.Background()
 	if _, err := AppendChange(ctx, boardID, entity, entityID, op, payloadJSON); err != nil {
-		_ = err
+		// The caller's write already succeeded; a failed change-log entry is dropped.
+		return
 	}
 }

@@ -7,21 +7,21 @@ type Issue struct {
 	Reporter     *string    `json:"reporter,omitempty"`
 	StartedAt    *string    `json:"started_at"`
 	ClosedAt     *string    `json:"closed_at"`
-	ID           string     `json:"id"`
+	Kind         string     `json:"kind"`
 	Title        string     `json:"title"`
 	Body         string     `json:"body"`
 	Acceptance   string     `json:"acceptance"`
 	Status       string     `json:"status"`
-	Kind         string     `json:"kind"`
+	ID           string     `json:"id"`
 	CreatedAt    string     `json:"created_at"`
 	UpdatedAt    string     `json:"updated_at"`
-	Labels       []string   `json:"labels,omitempty"`
+	AssigneeType string     `json:"assignee_type,omitempty"`
 	Blockers     []IssueRef `json:"blockers,omitempty"`
 	Blocking     []IssueRef `json:"blocking,omitempty"`
 	Children     []IssueRef `json:"children,omitempty"`
 	Notes        []Note     `json:"notes,omitempty"`
 	Comments     []Comment  `json:"comments,omitempty"`
-	AssigneeType string     `json:"assignee_type,omitempty"`
+	Labels       []string   `json:"labels,omitempty"`
 	Priority     int        `json:"priority"`
 	Stage        int        `json:"stage,omitempty"`
 	Ready        bool       `json:"ready"`
@@ -44,19 +44,19 @@ type Note struct {
 
 // Comment is one threaded issue comment with @mention metadata and steering state.
 type Comment struct {
-	ID          string   `json:"id"`
-	IssueID     string   `json:"issue_id,omitempty"`
-	ThreadID    string   `json:"thread_id,omitempty"`
-	AuthorType  string   `json:"author_type,omitempty"`
-	AuthorID    string   `json:"author_id,omitempty"`
-	AuthorName  string   `json:"author_name,omitempty"`
-	Body        string   `json:"body"`
-	IsNote      bool     `json:"is_note,omitempty"`
-	SourceRunID string   `json:"source_run_id,omitempty"`
-	Mentions    []string `json:"mentions,omitempty"`
-	DeliveryMode string  `json:"delivery_mode,omitempty"`
-	SteerStatus string   `json:"steer_status,omitempty"`
-	CreatedAt   string   `json:"created_at"`
+	Body         string   `json:"body"`
+	IssueID      string   `json:"issue_id,omitempty"`
+	ThreadID     string   `json:"thread_id,omitempty"`
+	AuthorType   string   `json:"author_type,omitempty"`
+	AuthorID     string   `json:"author_id,omitempty"`
+	AuthorName   string   `json:"author_name,omitempty"`
+	ID           string   `json:"id"`
+	SourceRunID  string   `json:"source_run_id,omitempty"`
+	DeliveryMode string   `json:"delivery_mode,omitempty"`
+	SteerStatus  string   `json:"steer_status,omitempty"`
+	CreatedAt    string   `json:"created_at"`
+	Mentions     []string `json:"mentions,omitempty"`
+	IsNote       bool     `json:"is_note,omitempty"`
 }
 
 // CommentInput carries create-time comment fields.
@@ -66,9 +66,9 @@ type CommentInput struct {
 	AuthorType  string
 	AuthorID    string
 	AuthorName  string
-	IsNote      bool
 	SourceRunID string
 	Mentions    []string
+	IsNote      bool
 }
 
 type Dep struct {
@@ -143,19 +143,19 @@ type ListFilter struct {
 }
 
 type UpdateInput struct {
-	Title         *string
-	Body          *string
+	ParentID      *string
+	Labels        *[]string
 	Acceptance    *string
 	Priority      *int
 	Kind          *string
 	Status        *string
+	Body          *string
 	Assignee      *string
+	Title         *string
 	AssigneeType  *string
-	ParentID      *string
-	Labels        *[]string
 	Reporter      *string
-	By            string
 	Stage         *int
+	By            string
 	ClearParent   bool
 	ClearAssignee bool
 	Force         bool
@@ -186,9 +186,9 @@ func (i Issue) Export() ExportIssue {
 	}
 }
 
-type Record struct { //nolint:govet // fieldalignment: API shape mirrors ExportIssue; layout churn not worth it.
-	ExportIssue
+type Record struct {
 	Deps     []Dep     `json:"deps,omitempty"`
 	Notes    []Note    `json:"notes,omitempty"`
 	Comments []Comment `json:"comments,omitempty"`
+	ExportIssue
 }

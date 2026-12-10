@@ -98,17 +98,17 @@ func TestSquadMemberAddRemoveLeaderGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := AddSquadMember(ctx, sq.ID, "agent", other.ID, "builder"); err != nil {
-		t.Fatal(err)
+	if _, err4 := AddSquadMember(ctx, sq.ID, "agent", other.ID, "builder"); err4 != nil {
+		t.Fatal(err4)
 	}
-	if err := RemoveSquadMember(ctx, sq.ID, "agent", lead.ID); err == nil {
+	if err4 := RemoveSquadMember(ctx, sq.ID, "agent", lead.ID); err4 == nil {
 		t.Fatal("expected leader removal guard")
 	}
-	if err := RemoveSquadMember(ctx, sq.ID, "agent", other.ID); err != nil {
-		t.Fatal(err)
+	if err4 := RemoveSquadMember(ctx, sq.ID, "agent", other.ID); err4 != nil {
+		t.Fatal(err4)
 	}
-	if _, err := AddSquadMember(ctx, sq.ID, "human", "me", "requester"); err != nil {
-		t.Fatal(err)
+	if _, err4 := AddSquadMember(ctx, sq.ID, "human", "me", "requester"); err4 != nil {
+		t.Fatal(err4)
 	}
 	members, err := ListSquadMembers(ctx, sq.ID)
 	if err != nil {
@@ -130,7 +130,8 @@ func TestArchiveSquadKeepsHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RecordSquadActivity(ctx, SquadActivityInput{SquadID: sq.ID, IssueID: "f-1", Verdict: "action", Reason: "dispatch"}); err != nil {
+	if _, err4 := RecordSquadActivity(ctx, SquadActivityInput{SquadID: sq.ID, IssueID: "f-1",
+		Verdict: "action", Reason: "dispatch"}); err4 != nil {
 		t.Fatal(err)
 	}
 	arch, err := ArchiveSquad(ctx, sq.ID)
@@ -181,13 +182,14 @@ func TestSquadActivityCounts(t *testing.T) {
 	}
 	a := mustAgent(t, "sq-a-cnt")
 	b := mustAgent(t, "sq-b-cnt")
-	if _, err := AddSquadMember(ctx, sq.ID, "agent", a.ID, ""); err != nil {
-		t.Fatal(err)
+	if _, err4 := AddSquadMember(ctx, sq.ID, "agent", a.ID, ""); err4 != nil {
+		t.Fatal(err4)
 	}
-	if _, err := AddSquadMember(ctx, sq.ID, "agent", b.ID, ""); err != nil {
-		t.Fatal(err)
+	if _, err4 := AddSquadMember(ctx, sq.ID, "agent", b.ID, ""); err4 != nil {
+		t.Fatal(err4)
 	}
-	if _, err := RecordSquadActivity(ctx, SquadActivityInput{SquadID: sq.ID, IssueID: "iss-1", RepoPath: "/r", RunID: "run-1", Verdict: "no_action", Reason: "nothing"}); err != nil {
+	if _, err3 := RecordSquadActivity(ctx, SquadActivityInput{SquadID: sq.ID, IssueID: "iss-1",
+		RepoPath: "/r", RunID: "run-1", Verdict: "no_action", Reason: "nothing"}); err3 != nil {
 		t.Fatal(err)
 	}
 	has, err := HasNoActionInRun(ctx, "run-1")
@@ -199,7 +201,8 @@ func TestSquadActivityCounts(t *testing.T) {
 		t.Fatalf("HasNoActionInRun false: %v %v", has, err)
 	}
 	for i := 0; i < 2; i++ {
-		if _, err := RecordSquadActivity(ctx, SquadActivityInput{SquadID: sq.ID, IssueID: "iss-1", RepoPath: "/r", Verdict: "handoff", FromMemberID: a.ID, ToMemberID: b.ID, Round: i + 1}); err != nil {
+		if _, err2 := RecordSquadActivity(ctx, SquadActivityInput{SquadID: sq.ID, IssueID: "iss-1",
+			RepoPath: "/r", Verdict: "handoff", FromMemberID: a.ID, ToMemberID: b.ID, Round: i + 1}); err2 != nil {
 			t.Fatal(err)
 		}
 	}

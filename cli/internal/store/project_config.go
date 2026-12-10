@@ -67,11 +67,12 @@ type LeadConfig struct {
 
 // ColumnHandoffRule routes a kanban column entry to an owner (Phase 4A).
 type ColumnHandoffRule struct {
-	Status         string `toml:"status" yaml:"status" json:"status"`
-	HandlerType    string `toml:"handler_type" yaml:"handler_type" json:"handler_type"`
-	HandlerID      string `toml:"handler_id,omitempty" yaml:"handler_id,omitempty" json:"handler_id,omitempty"`
-	Prompt         string `toml:"prompt,omitempty" yaml:"prompt,omitempty" json:"prompt,omitempty"`
-	OnDoneStatus   string `toml:"on_done_status,omitempty" yaml:"on_done_status,omitempty" json:"on_done_status,omitempty"`
+	Status       string `toml:"status" yaml:"status" json:"status"`
+	HandlerType  string `toml:"handler_type" yaml:"handler_type" json:"handler_type"`
+	HandlerID    string `toml:"handler_id,omitempty" yaml:"handler_id,omitempty" json:"handler_id,omitempty"`
+	Prompt       string `toml:"prompt,omitempty" yaml:"prompt,omitempty" json:"prompt,omitempty"`
+	OnDoneStatus string `toml:"on_done_status,omitempty" yaml:"on_done_status,omitempty" json:"on_done_status,omitempty"`
+	//nolint:lll // three serialization tags for one field cannot fit in 120 columns.
 	OnRejectStatus string `toml:"on_reject_status,omitempty" yaml:"on_reject_status,omitempty" json:"on_reject_status,omitempty"`
 }
 
@@ -81,12 +82,12 @@ type ColumnWorkflowConfig struct {
 }
 
 type ProjectConfig struct {
-	Project ProjectSettings `toml:"project" yaml:"project" json:"project"`
-	Wiki    WikiConfig      `toml:"wiki" yaml:"wiki" json:"wiki"`
-	Sync    SyncConfig      `toml:"sync" yaml:"sync" json:"sync"`
-	Session SessionConfig   `toml:"session" yaml:"session" json:"session"`
-	Lead    LeadConfig      `toml:"lead" yaml:"lead" json:"lead"`
+	Project  ProjectSettings      `toml:"project" yaml:"project" json:"project"`
+	Wiki     WikiConfig           `toml:"wiki" yaml:"wiki" json:"wiki"`
+	Lead     LeadConfig           `toml:"lead" yaml:"lead" json:"lead"`
+	Sync     SyncConfig           `toml:"sync" yaml:"sync" json:"sync"`
 	Workflow ColumnWorkflowConfig `toml:"workflow" yaml:"workflow" json:"workflow"`
+	Session  SessionConfig        `toml:"session" yaml:"session" json:"session"`
 }
 
 // DefaultProjectConfig returns the settings applied when a file omits a field.
@@ -262,12 +263,14 @@ func ValidateProjectConfig(cfg ProjectConfig) error {
 			return fmt.Errorf("workflow.handoffs[%d].status is required", i)
 		}
 		if !isWorkflowHandoffStatus(st) {
-			return fmt.Errorf("workflow.handoffs[%d].status %q must be backlog, open, active, in_review, needs_testing, blocked, done, or cancelled", i, h.Status)
+			return fmt.Errorf("workflow.handoffs[%d].status %q must be backlog, open, "+
+				"active, in_review, needs_testing, blocked, done, or cancelled", i, h.Status)
 		}
 		switch strings.ToLower(strings.TrimSpace(h.HandlerType)) {
 		case "none", "agent", "squad", "project_lead", "human":
 		default:
-			return fmt.Errorf("workflow.handoffs[%d].handler_type %q must be none, agent, squad, project_lead, or human", i, h.HandlerType)
+			return fmt.Errorf("workflow.handoffs[%d].handler_type %q must be none, agent, "+
+				"squad, project_lead, or human", i, h.HandlerType)
 		}
 		ht := strings.ToLower(strings.TrimSpace(h.HandlerType))
 		if (ht == "agent" || ht == "squad") && strings.TrimSpace(h.HandlerID) == "" {

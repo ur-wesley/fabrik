@@ -560,7 +560,8 @@ func isSandboxProviderTarget(linkPath, target string) bool {
 	return strings.HasPrefix(resolved, sandboxProvidersPrefix)
 }
 
-// sandboxProviderSymlinkTarget returns the symlink target if p is a Linux symlink pointing under /opt/fabrik/providers/.
+// sandboxProviderSymlinkTarget returns the symlink target if p is a Linux symlink
+// pointing under /opt/fabrik/providers/.
 func sandboxProviderSymlinkTarget(deps providerVersionDeps, p string) (string, bool) {
 	if deps.GOOS != "linux" || strings.TrimSpace(p) == "" {
 		return "", false
@@ -638,23 +639,31 @@ func resolveProviderBinary(
 	// When running against real OS filesystem, also probe common user install directories
 	// so newly installed binaries work immediately without restarting the desktop app.
 	if deps.canProbeCandidates(runner) {
-		var sandboxFallback string
-		for _, candidate := range candidateBinaryPaths(provider, deps) {
-			if info, err := deps.stat(candidate); err == nil && !info.IsDir() {
-				if deps.GOOS == "linux" && isSandboxManagedPath(deps, candidate) {
-					if sandboxFallback == "" {
-						sandboxFallback = candidate
-					}
-					continue
-				}
-				return candidate, candidate, true
-			}
-		}
-		if sandboxFallback != "" {
-			return sandboxFallback, sandboxFallback, true
+		if candidate, ok := probeCandidateBinaries(provider, deps); ok {
+			return candidate, candidate, true
 		}
 	}
 	return bin, "", false
+}
+
+// probeCandidateBinaries returns the first installed candidate binary of provider
+// outside the sandbox-managed paths, falling back to a sandbox-managed one when
+// that is all the machine has.
+func probeCandidateBinaries(provider canvasacp.Provider, deps providerVersionDeps) (string, bool) {
+	sandboxFallback := ""
+	for _, candidate := range candidateBinaryPaths(provider, deps) {
+		info, err := deps.stat(candidate)
+		if err != nil || info.IsDir() {
+			continue
+		}
+		if deps.GOOS != "linux" || !isSandboxManagedPath(deps, candidate) {
+			return candidate, true
+		}
+		if sandboxFallback == "" {
+			sandboxFallback = candidate
+		}
+	}
+	return sandboxFallback, sandboxFallback != ""
 }
 
 // windowsPS1Command resolves a PowerShell script to its .cmd sibling when
@@ -846,9 +855,10 @@ func fetchLatestProviderVersion(
 		}
 		url := strings.TrimSuffix(deps.AntigravityBaseURL, "/") + "/manifests/" + key + ".json"
 		return fetchJSONVersionField(cctx, deps.HTTPClient, url)
-	default:
+	case canvasacp.ProviderACP:
 		return "", fmt.Errorf("unknown provider %q", provider)
 	}
+	return "", fmt.Errorf("unknown provider %q", provider)
 }
 
 func providerInstallPlan(
@@ -953,6 +963,9 @@ func installedProviderPlan(
 	case canvasacp.ProviderAntigravity:
 		methodLabel = "agy update"
 		manualCmd = "agy update"
+	case canvasacp.ProviderACP:
+		// A generic ACP binary is the operator's own; nothing to update here.
+		methodLabel, manualCmd = "", ""
 	}
 	return installSource, methodLabel, manualCmd, false, canUpdate
 }
@@ -981,6 +994,8 @@ func freshProviderPlan(
 		case canvasacp.ProviderAntigravity:
 			return "Official installer", "Official PowerShell installer",
 				"irm https://antigravity.google/cli/install.ps1 | iex", true, false
+		case canvasacp.ProviderACP:
+			return "", "", "", false, false
 		}
 	}
 
@@ -995,6 +1010,8 @@ func freshProviderPlan(
 	case canvasacp.ProviderAntigravity:
 		return "Official installer", "Official install script",
 			"curl -fsSL https://antigravity.google/cli/install.sh | bash", true, false
+	case canvasacp.ProviderACP:
+		return "", "", "", false, false
 	}
 	return "", "", "", false, false
 }
@@ -1299,6 +1316,8 @@ func installMissingProvider(
 			return runCommandCombined(ctx, deps.Runner, deps.GOOS,
 				"powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
 				"-Command", "irm https://antigravity.google/cli/install.ps1 | iex")
+		case canvasacp.ProviderACP:
+			return "", errors.New("a generic ACP binary is installed by the operator, not by fabrik")
 		}
 	}
 	var scriptURL string
@@ -1311,6 +1330,8 @@ func installMissingProvider(
 		scriptURL = "https://cursor.com/install"
 	case canvasacp.ProviderAntigravity:
 		scriptURL = "https://antigravity.google/cli/install.sh"
+	case canvasacp.ProviderACP:
+		return "", errors.New("a generic ACP binary is installed by the operator, not by fabrik")
 	}
 	return runCommandCombined(ctx, deps.Runner, deps.GOOS, "bash", "-c", fmt.Sprintf("curl -fsSL %s | bash", scriptURL))
 }
@@ -1421,12 +1442,22 @@ func updateOpenCodeCLI(
 		out2, rerr2 := updateViaPackageManager(ctx, deps, origin, pkg, "SST.opencode", "opencode", "opencode", false)
 		return combineOutputs(out, out2), rerr2
 	}
+	// `opencode upgrade` cannot self-update installs it does not recognize ("Could not detect the
+	// installation method") and silently no-ops on some image layouts; on POSIX fall back to the
+	// official installer script, which places a binary the runtime can resolve.
+	if origin == originNative && deps.GOOS != "windows" &&
+		(rerr != nil || probeNeedsFurtherUpdate(ctx, deps, canvasacp.ProviderOpenCode, cfg, before)) {
+		out2, rerr2 := installMissingProvider(ctx, deps, canvasacp.ProviderOpenCode)
+		return combineOutputs(out, out2), rerr2
+	}
 	return out, rerr
 }
 
 func updateClaudeCLI(
 	ctx context.Context,
 	deps providerVersionDeps,
+	cfg canvasstore.CanvasConfig,
+	before ProviderVersionInfo,
 	effectiveBin, resolvedPath string,
 ) (string, error) {
 	origin := detectInstallOrigin(resolvedPath, deps.Runner)
@@ -1438,6 +1469,29 @@ func updateClaudeCLI(
 	if hinted, ok := detectOriginFromOutput(out); ok {
 		out2, rerr2 := updateViaPackageManager(ctx, deps, hinted,
 			"@anthropic-ai/claude-code", "Anthropic.ClaudeCode", "claude-code", "claude-code", true)
+		return combineOutputs(out, out2), rerr2
+	}
+	// A launcher the native installer does not own (e.g. leftover npm shim in ~/.local/bin) makes
+	// `claude update` refuse to self-update. Remove it so the installer can write a versions/ symlink.
+	if deps.GOOS != "windows" &&
+		strings.Contains(strings.ToLower(out), "not created by the native installer") &&
+		probeNeedsFurtherUpdate(ctx, deps, canvasacp.ProviderClaude, cfg, before) &&
+		isPathWithinDir(deps.HomeDir, resolvedPath) {
+		linkTarget := ""
+		if info, lerr := deps.lstat(resolvedPath); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			if target, terr := deps.readlink(resolvedPath); terr == nil {
+				linkTarget = target
+			}
+		}
+		if rmerr := deps.remove(resolvedPath); rmerr != nil {
+			return out, fmt.Errorf("remove non-native %s launcher %s: %w", canvasacp.ProviderClaude, resolvedPath, rmerr)
+		}
+		out2, rerr2 := installMissingProvider(ctx, deps, canvasacp.ProviderClaude)
+		if linkTarget != "" && (rerr2 != nil || !hasHomeInstalledBinary(deps, canvasacp.ProviderClaude, "")) {
+			if serr := restoreSandboxSymlink(deps, linkTarget, resolvedPath); serr != nil {
+				rerr2 = errors.Join(rerr2, fmt.Errorf("restore symlink %s -> %s: %w", resolvedPath, linkTarget, serr))
+			}
+		}
 		return combineOutputs(out, out2), rerr2
 	}
 	return out, rerr
@@ -1500,14 +1554,14 @@ func replaceSandboxProviderSymlink(
 	out, installErr := installMissingProvider(ctx, deps, provider)
 	if installErr != nil {
 		if rerr := restoreSandboxSymlink(deps, target, resolvedPath); rerr != nil {
-			return out, fmt.Errorf("%w (failed to restore symlink %s -> %s: %v)", installErr, resolvedPath, target, rerr)
+			return out, fmt.Errorf("%w (failed to restore symlink %s -> %s: %w)", installErr, resolvedPath, target, rerr)
 		}
 		return out, installErr
 	}
 	if !hasHomeInstalledBinary(deps, provider, configuredBin) {
 		if rerr := restoreSandboxSymlink(deps, target, resolvedPath); rerr != nil {
 			return out, fmt.Errorf(
-				"installer completed, but no %s binary was detected in %s (failed to restore symlink %s -> %s: %v)",
+				"installer completed, but no %s binary was detected in %s (failed to restore symlink %s -> %s: %w)",
 				provider, deps.HomeDir, resolvedPath, target, rerr,
 			)
 		}
@@ -1550,7 +1604,7 @@ func runProviderInstallOrUpdate(
 		out, rerr := updateOpenCodeCLI(ctx, deps, cfg, before, effectiveBin, resolvedPath)
 		return action, out, rerr
 	case canvasacp.ProviderClaude:
-		out, rerr := updateClaudeCLI(ctx, deps, effectiveBin, resolvedPath)
+		out, rerr := updateClaudeCLI(ctx, deps, cfg, before, effectiveBin, resolvedPath)
 		return action, out, rerr
 	case canvasacp.ProviderCursor:
 		out, rerr := updateCursorCLI(ctx, deps, cfg, before, effectiveBin)
@@ -1558,9 +1612,10 @@ func runProviderInstallOrUpdate(
 	case canvasacp.ProviderAntigravity:
 		out, rerr := runCommandCombined(ctx, deps.Runner, deps.GOOS, effectiveBin, "update")
 		return action, out, rerr
-	default:
+	case canvasacp.ProviderACP:
 		return action, "", fmt.Errorf("unknown provider %q", provider)
 	}
+	return action, "", fmt.Errorf("unknown provider %q", provider)
 }
 
 // InstallOrUpdateProvider installs a missing provider CLI or updates an installed one, then re-probes status.

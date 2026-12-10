@@ -107,20 +107,20 @@ type issueNoteIn struct {
 
 type issueAssignIn struct {
 	ProjectPath  *string `json:"project_path,omitempty"`
-	ID           string  `json:"id"`
-	Assignee     string  `json:"assignee"`
 	AssigneeType *string `json:"assignee_type,omitempty"`
 	Actor        *string `json:"actor,omitempty"`
+	ID           string  `json:"id"`
+	Assignee     string  `json:"assignee"`
 }
 
 type issueCommentIn struct {
 	ProjectPath *string `json:"project_path,omitempty"`
-	IssueID     string  `json:"issue_id"`
-	Body        string  `json:"body"`
 	IsNote      *bool   `json:"is_note,omitempty"`
 	AuthorType  *string `json:"author_type,omitempty"`
 	AuthorID    *string `json:"author_id,omitempty"`
 	AuthorName  *string `json:"author_name,omitempty"`
+	IssueID     string  `json:"issue_id"`
+	Body        string  `json:"body"`
 }
 
 func handleIssueReady(ctx context.Context,

@@ -1,5 +1,5 @@
-/* oxlint-disable eslint/max-lines -- Chat composer owns draft, overlays, plus-menu, and quota chip in one cohesive module. */
-import { Show, createMemo, createSignal, createUniqueId, type JSX } from 'solid-js';
+/* oxlint-disable eslint/max-lines -- Chat composer owns draft, overlays, and plus-menu in one cohesive module. */
+import { Show, createEffect, createMemo, createSignal, createUniqueId, type JSX } from 'solid-js';
 import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
 import { Button } from '../../components/ui/button';
@@ -36,7 +36,6 @@ import {
 import { ComposerContextTray, ComposerPopupMenus, composerOptionId } from './composer-overlays';
 import { ComposerDraftHighlight } from './composer-draft-highlight';
 import { ComposerPlusMenu } from './composer-plus-menu';
-import { ComposerQuotaChip } from './composer-quota-chip';
 import { ModelThinkingPicker } from './model-thinking-picker';
 import { getComposerPrefsStore } from '../../stores/composer-prefs';
 import { useComposerController } from './use-composer-controller';
@@ -143,6 +142,21 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const [dragActive, setDragActive] = createSignal(false);
   // Mirrors the textarea's scroll offset so the mention highlight layer stays aligned.
   const [scrollTop, setScrollTop] = createSignal(0);
+  // Only typing runs onInput, so a draft refilled from elsewhere (a rewind, a starter prompt, a
+  // slash patch) reaches neither the field's height nor its scroll by itself.
+  createEffect(() => {
+    const draft = props.draft;
+    const element = textareaRef;
+    if (element === undefined) {
+      return;
+    }
+    if (element.value !== draft) {
+      element.value = draft;
+      element.scrollTop = element.scrollHeight;
+      setScrollTop(element.scrollTop);
+    }
+    autoGrow(element);
+  });
   // On a remote machine without the chat capability the composer cannot send.
   const perms = useRemotePermissions();
   const composerPrefs = getComposerPrefsStore();
@@ -403,8 +417,11 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             draftEmpty={props.draft === ''}
             onFill={fillStarter}
           />
-          <div class="flex flex-nowrap items-center gap-1">
-            <div class="flex shrink-0 items-center gap-0.5">
+          <div
+            data-testid="composer-toolbar"
+            class="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5"
+          >
+            <div class="flex min-w-0 flex-wrap items-center gap-0.5">
               <ComposerPlusMenu
                 disabled={composerBusy()}
                 discussDisabled={props.discussDisabled}
@@ -443,7 +460,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               <CompressionPopover disabled={composerBusy()} onCloseFocusInput={focusInput} />
             </div>
 
-            <div class="flex min-w-0 flex-1 items-center justify-end gap-1">
+            <div class="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
               <Show when={props.showWorktreeToggle === true}>
                 <Button
                   type="button"
@@ -492,57 +509,58 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   ~{stats().tokens} tok
                 </span>
               </Show>
-              <ComposerQuotaChip provider={props.provider} model={props.model} />
-              <ModelThinkingPicker
-                provider={props.provider}
-                onProviderChange={props.onProviderChange}
-                providerOptions={props.providerOptions}
-                providerLocked={props.providerLocked}
-                model={props.model}
-                onModelChange={props.onModelChange}
-                modelOptions={props.modelOptions}
-                modelsLoading={props.modelsLoading}
-                thinkingLevel={props.thinkingLevel}
-                onThinkingChange={props.onThinkingChange}
-                thinkingOptions={props.thinkingOptions}
-                disabled={props.allProvidersDisabled}
-                streaming={props.sending}
-                noModels={props.noModels}
-              />
-              <Show
-                when={props.sending}
-                fallback={
+              <div class="flex max-w-full min-w-0 items-center gap-1">
+                <ModelThinkingPicker
+                  provider={props.provider}
+                  onProviderChange={props.onProviderChange}
+                  providerOptions={props.providerOptions}
+                  providerLocked={props.providerLocked}
+                  model={props.model}
+                  onModelChange={props.onModelChange}
+                  modelOptions={props.modelOptions}
+                  modelsLoading={props.modelsLoading}
+                  thinkingLevel={props.thinkingLevel}
+                  onThinkingChange={props.onThinkingChange}
+                  thinkingOptions={props.thinkingOptions}
+                  disabled={props.allProvidersDisabled}
+                  streaming={props.sending}
+                  noModels={props.noModels}
+                />
+                <Show
+                  when={props.sending}
+                  fallback={
+                    <IconButton
+                      type="submit"
+                      icon="i-mdi-arrow-up"
+                      label="Send (Enter)"
+                      aria-label="Send message"
+                      disabled={!sendAllowed()}
+                      title={perms.deniedTitle(Capability.CapChat)}
+                      class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
+                    />
+                  }
+                >
                   <IconButton
                     type="submit"
-                    icon="i-mdi-arrow-up"
-                    label="Send (Enter)"
-                    aria-label="Send message"
-                    disabled={!sendAllowed()}
+                    icon="i-mdi-send-clock-outline"
+                    label="Queue message (Enter)"
+                    aria-label="Queue message"
+                    disabled={!submitAllowed()}
                     title={perms.deniedTitle(Capability.CapChat)}
                     class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
                   />
-                }
-              >
-                <IconButton
-                  type="submit"
-                  icon="i-mdi-send-clock-outline"
-                  label="Queue message (Enter)"
-                  aria-label="Queue message"
-                  disabled={!submitAllowed()}
-                  title={perms.deniedTitle(Capability.CapChat)}
-                  class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
-                />
-                <IconButton
-                  label="Cancel streaming (Esc)"
-                  aria-label="Cancel streaming"
-                  disabled={!chatAllowed()}
-                  title={perms.deniedTitle(Capability.CapChat)}
-                  onClick={() => props.onCancel()}
-                  class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-danger/30 bg-danger-bg text-danger transition-colors hover:bg-danger hover:text-on-accent"
-                >
-                  <span class="i-mdi-stop size-4" aria-hidden="true" />
-                </IconButton>
-              </Show>
+                  <IconButton
+                    label="Cancel streaming (Esc)"
+                    aria-label="Cancel streaming"
+                    disabled={!chatAllowed()}
+                    title={perms.deniedTitle(Capability.CapChat)}
+                    onClick={() => props.onCancel()}
+                    class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-danger/30 bg-danger-bg text-danger transition-colors hover:bg-danger hover:text-on-accent"
+                  >
+                    <span class="i-mdi-stop size-4" aria-hidden="true" />
+                  </IconButton>
+                </Show>
+              </div>
             </div>
           </div>
         </div>

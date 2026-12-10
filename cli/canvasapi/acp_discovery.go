@@ -3,6 +3,7 @@ package canvasapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -37,23 +38,23 @@ const (
 // acp-health shape). Missing binaries report Installed=false with the
 // static fallback list — never an error.
 type ACPDiscovery struct {
-	Version          string      `json:"version,omitempty"`
-	ThinkingLevel    string      `json:"thinking_level"`
-	ConfiguredBinary string      `json:"configured_binary,omitempty"`
-	Error            string      `json:"error,omitempty"`
-	Provider         string      `json:"provider"`
-	DefaultModel     string      `json:"default_model,omitempty"`
-	Binary           string      `json:"binary"`
-	ModelAccess      string            `json:"model_access"`
-	AvailableModels  []ModelInfo `json:"available_models"`
-	TotalModelsCount int         `json:"total_models_count"`
-	ModelsCount      int         `json:"models_count"`
+	Version          string                         `json:"version,omitempty"`
+	ThinkingLevel    string                         `json:"thinking_level"`
+	ConfiguredBinary string                         `json:"configured_binary,omitempty"`
+	Error            string                         `json:"error,omitempty"`
+	Provider         string                         `json:"provider"`
+	DefaultModel     string                         `json:"default_model,omitempty"`
+	Binary           string                         `json:"binary"`
+	ModelAccess      string                         `json:"model_access"`
+	AvailableModels  []ModelInfo                    `json:"available_models"`
+	TotalModelsCount int                            `json:"total_models_count"`
+	ModelsCount      int                            `json:"models_count"`
 	Capabilities     canvasacp.ProviderCapabilities `json:"capabilities"`
-	ThinkingEnabled  bool        `json:"thinking_enabled"`
-	Installed        bool        `json:"installed"`
-	IsDefault        bool        `json:"is_default"`
-	Fallback         bool        `json:"fallback"`
-	Enabled          bool        `json:"enabled"`
+	ThinkingEnabled  bool                           `json:"thinking_enabled"`
+	Installed        bool                           `json:"installed"`
+	IsDefault        bool                           `json:"is_default"`
+	Fallback         bool                           `json:"fallback"`
+	Enabled          bool                           `json:"enabled"`
 }
 
 type acpAdapterRegistry struct {
@@ -62,7 +63,10 @@ type acpAdapterRegistry struct {
 	antigravity *canvasacp.AntigravityAdapter
 	claude      *canvasacp.ClaudeAdapter
 	acp         *canvasacp.StdioACPAdapter
-	mu          sync.Mutex
+	// instances caches one adapter per named agent instance, keyed by the
+	// lowercased instance id.
+	instances map[string]canvasacp.ACPProvider
+	mu        sync.Mutex
 }
 
 //nolint:gochecknoglobals // provider adapters are intentionally cached process-wide.
@@ -71,6 +75,7 @@ var defaultACPRegistry = &acpAdapterRegistry{}
 func (r *acpAdapterRegistry) refresh(cfg canvasstore.CanvasConfig) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.instances = buildInstanceAdapters(cfg)
 	for _, p := range []canvasacp.Provider{
 		canvasacp.ProviderOpenCode, canvasacp.ProviderCursor,
 		canvasacp.ProviderAntigravity, canvasacp.ProviderClaude,
@@ -135,7 +140,8 @@ func (r *acpAdapterRegistry) getOrCreate(p canvasacp.Provider, cfg canvasstore.C
 	case canvasacp.ProviderAntigravity:
 		if r.antigravity == nil {
 			pc := cfg.ACP.Providers[canvasstore.ACPProviderAntigravity]
-			r.antigravity = canvasacp.NewAntigravityAdapterWithOptions(nil, acpAdapterOptions(canvasacp.ProviderAntigravity, cfg, pc))
+			r.antigravity = canvasacp.NewAntigravityAdapterWithOptions(nil,
+				acpAdapterOptions(canvasacp.ProviderAntigravity, cfg, pc))
 		}
 		return r.antigravity
 	case canvasacp.ProviderClaude:
@@ -163,6 +169,50 @@ func (r *acpAdapterRegistry) getOrCreate(p canvasacp.Provider, cfg canvasstore.C
 		}
 		return r.openCode
 	}
+}
+
+// buildInstanceAdapters constructs one adapter per enabled agent instance, so a
+// config refresh swaps the whole instance cache and drops removed instances.
+func buildInstanceAdapters(cfg canvasstore.CanvasConfig) map[string]canvasacp.ACPProvider {
+	out := map[string]canvasacp.ACPProvider{}
+	for id, inst := range agentInstances(cfg) {
+		if !inst.Enabled {
+			continue
+		}
+		prov, err := instanceAdapter(id, inst, cfg)
+		if err != nil {
+			continue
+		}
+		out[strings.ToLower(id)] = prov
+	}
+	return out
+}
+
+// getOrCreateInstance returns the cached adapter for an instance, building it on
+// first use and refreshing an exec adapter's launch config in place.
+func (r *acpAdapterRegistry) getOrCreateInstance(
+	cfg canvasstore.CanvasConfig,
+	id string,
+	inst canvasstore.ProviderInstanceConfig,
+) (canvasacp.ACPProvider, error) {
+	key := strings.ToLower(id)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if prov, ok := r.instances[key]; ok {
+		if execProv, isExec := prov.(*canvasacp.ExecAdapter); isExec {
+			execProv.SetConfig(toACPInstance(id, inst))
+		}
+		return prov, nil
+	}
+	prov, err := instanceAdapter(id, inst, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if r.instances == nil {
+		r.instances = map[string]canvasacp.ACPProvider{}
+	}
+	r.instances[key] = prov
+	return prov, nil
 }
 
 func acpAdapterOptions(
@@ -247,15 +297,23 @@ func RefreshACPFromConfigContext(ctx context.Context, cfg canvasstore.CanvasConf
 	})
 }
 
+// ensureProviderEnabled rejects disabled backends. A configured agent instance
+// counts as a provider: it is accepted when enabled and rejected when disabled.
 func ensureProviderEnabled(ctx context.Context, provider string) error {
 	cfg, err := canvasstore.GetCanvasConfig(ctx)
 	if err != nil {
 		return err
 	}
+	if id, inst, ok := resolveAgentInstance(cfg, provider); ok {
+		if !inst.Enabled {
+			return fmt.Errorf("fabrik: agent instance %q is disabled in Canvas config", id)
+		}
+		return nil
+	}
 	p := strings.ToLower(strings.TrimSpace(provider))
 	pc, ok := cfg.ACP.Providers[p]
 	if !ok {
-		return fmt.Errorf("fabrik: unknown ACP provider %q", provider)
+		return unknownProviderError(cfg, provider)
 	}
 	if !pc.Enabled {
 		return fmt.Errorf("fabrik: ACP provider %q is disabled in Canvas config", provider)
@@ -263,22 +321,51 @@ func ensureProviderEnabled(ctx context.Context, provider string) error {
 	return nil
 }
 
+// unknownProviderError explains an unresolvable provider: the valid drivers, the
+// configured instance ids, and any close instance the user may have meant.
+func unknownProviderError(cfg canvasstore.CanvasConfig, provider string) error {
+	ids := agentInstanceIDs(cfg)
+	msg := fmt.Sprintf(
+		"fabrik: unknown ACP provider %q (want opencode|cursor|antigravity|claude|acp, or an agent instance id)",
+		provider,
+	)
+	if len(ids) > 0 {
+		msg += "; instances: " + strings.Join(ids, ", ")
+	}
+	suggest := canvasacp.NewInstanceRegistry(toACPInstances(agentInstances(cfg))).Suggest(provider, 3)
+	if len(suggest) > 0 {
+		msg += "; did you mean " + strings.Join(suggest, ", ") + "?"
+	}
+	return errors.New(msg)
+}
+
 // providerFor resolves (and caches, for real CLIs) the ACPProvider for
-// provider. FABRIK_CANVAS_FAKE=1 forces a FakeProvider so tests never shell out.
+// provider. A named agent instance resolves to its driver's adapter; otherwise
+// the fixed providers apply. FABRIK_CANVAS_FAKE=1 forces a FakeProvider so
+// tests never shell out.
 func providerFor(ctx context.Context, provider, model string) (canvasacp.ACPProvider, error) {
-	p, err := canvasacp.NormalizeProvider(provider)
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if id, inst, ok := resolveAgentInstance(cfg, provider); ok {
+		if !inst.Enabled {
+			return nil, fmt.Errorf("fabrik: agent instance %q is disabled in Canvas config", id)
+		}
+		if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
+			return fakeInstanceProvider(id, inst, model), nil
+		}
+		return defaultACPRegistry.getOrCreateInstance(cfg, id, inst)
+	}
+	p, err := canvasacp.NormalizeProvider(provider)
+	if err != nil {
+		return nil, unknownProviderError(cfg, provider)
 	}
 	if ensErr := ensureProviderEnabled(ctx, string(p)); ensErr != nil {
 		return nil, ensErr
 	}
 	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
 		return canvasacp.NewFakeProvider(p, fakeModelsFor(model)...), nil
-	}
-	cfg, err := canvasstore.GetCanvasConfig(ctx)
-	if err != nil {
-		return nil, err
 	}
 	return defaultACPRegistry.getOrCreate(p, cfg), nil
 }
@@ -391,10 +478,7 @@ func discoverOne(ctx context.Context, provider canvasacp.Provider, cfg canvassto
 // model/auth/usage/MCP probe caches, reapplies the current canvas config to the
 // cached adapters, and re-runs full discovery with fresh PATH/version probes.
 func RefreshACPDiscovery(ctx context.Context) []ACPDiscovery {
-	if ctx == nil {
-		ctx = background()
-	}
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(nonNilContext(ctx), 30*time.Second)
 	defer cancel()
 	cfg, err := canvasstore.GetCanvasConfig(ctx)
 	if err != nil {

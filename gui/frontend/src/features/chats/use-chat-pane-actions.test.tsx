@@ -320,6 +320,18 @@ describe('useChatPaneActions rewind and fork', () => {
     expect(h.reloaded).toEqual(['cas-1']);
   });
 
+  it('restores the previewed text when the rewind answer carries no body', async () => {
+    spyRewind(rewindResult(''));
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+
+    await h.actions.handleRewind('m2', false, 'the prompt the dialog showed');
+    await flushMicrotasks();
+
+    expect(h.state.draft()).toBe('the prompt the dialog showed');
+  });
+
   it('retries a turn by rewinding to its user message and resending that body', async () => {
     spyRewind(rewindResult('the original prompt'));
     const send = spyOn(api, 'canvasChatSendStream').mockImplementation(

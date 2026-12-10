@@ -328,8 +328,8 @@ func TestGetACPProviderUsageNonPathAgyBinary(t *testing.T) {
 // can assert probes do not spawn the same CLI twice.
 type countingUsageRunner struct {
 	stubUsageRunner
-	mu    sync.Mutex
 	calls map[string]int
+	mu    sync.Mutex
 }
 
 func (r *countingUsageRunner) Run(ctx context.Context, bin string, args ...string) (string, error) {
@@ -437,8 +437,10 @@ type refreshTokenUsageRunner struct {
 }
 
 func (r *refreshTokenUsageRunner) Run(ctx context.Context, bin string, args ...string) (string, error) {
-	_ = os.WriteFile(r.tokenPath,
-		[]byte(`{"token":{"access_token":"fresh-token","expiry":"2099-01-01T00:00:00Z"}}`), 0o600)
+	if err := os.WriteFile(r.tokenPath,
+		[]byte(`{"token":{"access_token":"fresh-token","expiry":"2099-01-01T00:00:00Z"}}`), 0o600); err != nil {
+		return "", err
+	}
 	return "", context.DeadlineExceeded
 }
 

@@ -20,6 +20,13 @@ export interface SelectFieldOption {
   readonly label: string;
 }
 
+// Kobalte treats a `""` key as an empty selection and renders the placeholder
+// instead of the selected option's label, so `value: ''` options get a sentinel.
+const EMPTY_OPTION_KEY = '__fabrik_select_empty__';
+
+const toOptionKey = (option: SelectFieldOption): string =>
+  option.value === '' ? EMPTY_OPTION_KEY : option.value;
+
 export type SelectFieldVariant = 'default' | 'pill';
 
 export interface SelectFieldProps {
@@ -92,8 +99,9 @@ export function SelectField(props: SelectFieldProps): JSX.Element {
       disabled={local.disabled}
       allowDuplicateSelectionEvents={false}
       options={[...local.options]}
-      optionValue="value"
+      optionValue={toOptionKey}
       optionTextValue="label"
+      placeholder={local.placeholder ?? 'Select…'}
       value={local.options.find((o) => o.value === local.value) ?? null}
       onChange={(next) => {
         if (next !== null && next !== undefined && next.value !== local.value) {

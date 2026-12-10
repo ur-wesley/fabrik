@@ -27,8 +27,8 @@ func TestTriageSnoozeRoundTrip(t *testing.T) {
 	if err != nil || !snoozed {
 		t.Fatalf("expected snoozed, got %v err=%v", snoozed, err)
 	}
-	if err := ClearTriageSnooze(ctx, "test-item"); err != nil {
-		t.Fatal(err)
+	if err2 := ClearTriageSnooze(ctx, "test-item"); err2 != nil {
+		t.Fatal(err2)
 	}
 	snoozed, err = IsTriageSnoozed(ctx, "test-item", "2026-01-01T00:00:00Z")
 	if err != nil || snoozed {

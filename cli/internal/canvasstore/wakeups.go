@@ -9,32 +9,32 @@ import (
 )
 
 // IssueWakeup is one wakeup rule on an issue.
-type IssueWakeup struct {
-	ID               string `json:"id"`
-	RepoPath         string `json:"repo_path"`
-	IssueID          string `json:"issue_id"`
-	AgentID          string `json:"agent_id"`
-	SquadID          string `json:"squad_id"`
-	Kind             string `json:"kind"`
+type IssueWakeup struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
+	ID                string `json:"id"`
+	RepoPath          string `json:"repo_path"`
+	IssueID           string `json:"issue_id"`
+	AgentID           string `json:"agent_id"`
+	SquadID           string `json:"squad_id"`
+	Kind              string `json:"kind"`
 	TriggerConfigJSON string `json:"trigger_config_json"`
-	Instruction      string `json:"instruction"`
-	SystemRule       bool   `json:"system_rule"`
-	Enabled          bool   `json:"enabled"`
-	Status           string `json:"status"`
-	FireCount        int    `json:"fire_count"`
-	MaxFires         int    `json:"max_fires"`
-	NextFireAt       string `json:"next_fire_at"`
-	ExpiresAt        string `json:"expires_at"`
-	OnTimeout        string `json:"on_timeout"`
-	WorkflowStep     string `json:"workflow_step"`
-	CreatedBy        string `json:"created_by"`
-	LastFiredAt      string `json:"last_fired_at"`
-	CreatedAt        string `json:"created_at"`
-	UpdatedAt        string `json:"updated_at"`
+	Instruction       string `json:"instruction"`
+	SystemRule        bool   `json:"system_rule"`
+	Enabled           bool   `json:"enabled"`
+	Status            string `json:"status"`
+	FireCount         int    `json:"fire_count"`
+	MaxFires          int    `json:"max_fires"`
+	NextFireAt        string `json:"next_fire_at"`
+	ExpiresAt         string `json:"expires_at"`
+	OnTimeout         string `json:"on_timeout"`
+	WorkflowStep      string `json:"workflow_step"`
+	CreatedBy         string `json:"created_by"`
+	LastFiredAt       string `json:"last_fired_at"`
+	CreatedAt         string `json:"created_at"`
+	UpdatedAt         string `json:"updated_at"`
 }
 
 // IssueWakeupInput carries create fields.
-type IssueWakeupInput struct {
+type IssueWakeupInput struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	RepoPath          string
 	IssueID           string
 	AgentID           string
@@ -130,7 +130,8 @@ func GetIssueWakeup(ctx context.Context, id string) (IssueWakeup, error) {
 		return IssueWakeup{}, err
 	}
 	defer releaseDB(db)
-	w, err := scanWakeup(db.QueryRowContext(ctx, `SELECT `+wakeupSelectCols+` FROM canvas_issue_wakeups WHERE id = ?`, strings.TrimSpace(id)).Scan)
+	w, err := scanWakeup(db.QueryRowContext(ctx, `SELECT `+wakeupSelectCols+` FROM canvas_issue_wakeups WHERE id = ?`,
+		strings.TrimSpace(id)).Scan)
 	if err != nil {
 		return IssueWakeup{}, fmt.Errorf("fabrik: wakeup %s not found", id)
 	}
@@ -144,7 +145,8 @@ func ListIssueWakeups(ctx context.Context, repoPath, issueID string) ([]IssueWak
 		return nil, err
 	}
 	defer releaseDB(db)
-	rows, err := db.QueryContext(ctx, `SELECT `+wakeupSelectCols+` FROM canvas_issue_wakeups WHERE repo_path = ? AND issue_id = ? ORDER BY created_at ASC`,
+	rows, err := db.QueryContext(ctx,
+		`SELECT `+wakeupSelectCols+` FROM canvas_issue_wakeups WHERE repo_path = ? AND issue_id = ? ORDER BY created_at ASC`,
 		strings.TrimSpace(repoPath), strings.TrimSpace(issueID))
 	if err != nil {
 		return nil, err
@@ -175,7 +177,8 @@ func ToggleIssueWakeup(ctx context.Context, id string, enabled bool) (IssueWakeu
 	if enabled {
 		flag = 1
 	}
-	if _, err := execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET enabled = ?, updated_at = ? WHERE id = ?`, flag, nowRFC3339(), strings.TrimSpace(id)); err != nil {
+	if _, err := execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET enabled = ?, updated_at = ? WHERE id = ?`,
+		flag, nowRFC3339(), strings.TrimSpace(id)); err != nil {
 		return IssueWakeup{}, err
 	}
 	return GetIssueWakeup(ctx, id)
@@ -188,7 +191,8 @@ func UpdateIssueWakeupInstruction(ctx context.Context, id, instruction string) (
 		return IssueWakeup{}, err
 	}
 	defer releaseDB(db)
-	if _, err := execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET instruction = ?, updated_at = ? WHERE id = ?`, strings.TrimSpace(instruction), nowRFC3339(), strings.TrimSpace(id)); err != nil {
+	if _, err := execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET instruction = ?, updated_at = ? WHERE id = ?`,
+		strings.TrimSpace(instruction), nowRFC3339(), strings.TrimSpace(id)); err != nil {
 		return IssueWakeup{}, err
 	}
 	return GetIssueWakeup(ctx, id)
@@ -201,8 +205,9 @@ func DeleteIssueWakeup(ctx context.Context, id string) error {
 		return err
 	}
 	defer releaseDB(db)
-	if _, err := execWrite(ctx, db, `DELETE FROM canvas_issue_wakeup_runs WHERE wakeup_id = ?`, strings.TrimSpace(id)); err != nil {
-		return err
+	if _, err2 := execWrite(ctx, db, `DELETE FROM canvas_issue_wakeup_runs WHERE wakeup_id = ?`,
+		strings.TrimSpace(id)); err2 != nil {
+		return err2
 	}
 	_, err = execWrite(ctx, db, `DELETE FROM canvas_issue_wakeups WHERE id = ?`, strings.TrimSpace(id))
 	return err
@@ -215,7 +220,9 @@ func DisableWakeupsForIssue(ctx context.Context, repoPath, issueID string) error
 		return err
 	}
 	defer releaseDB(db)
-	_, err = execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET enabled = 0, status = 'disabled', updated_at = ? WHERE repo_path = ? AND issue_id = ?`,
+	_, err = execWrite(ctx, db,
+		`UPDATE canvas_issue_wakeups SET enabled = 0, status = 'disabled', updated_at = ? WHERE repo_path
+				= ? AND issue_id = ?`,
 		nowRFC3339(), strings.TrimSpace(repoPath), strings.TrimSpace(issueID))
 	return err
 }
@@ -227,7 +234,9 @@ func ListWakeupRuns(ctx context.Context, wakeupID string) ([]IssueWakeupRun, err
 		return nil, err
 	}
 	defer releaseDB(db)
-	rows, err := db.QueryContext(ctx, `SELECT id, wakeup_id, job_id, outcome, note, created_at FROM canvas_issue_wakeup_runs WHERE wakeup_id = ? ORDER BY created_at ASC`, strings.TrimSpace(wakeupID))
+	rows, err := db.QueryContext(ctx,
+		`SELECT id, wakeup_id, job_id, outcome, note, created_at FROM canvas_issue_wakeup_runs WHERE
+				wakeup_id = ? ORDER BY created_at ASC`, strings.TrimSpace(wakeupID))
 	if err != nil {
 		return nil, err
 	}
@@ -258,12 +267,18 @@ func RecordWakeupRun(ctx context.Context, wakeupID, jobID, outcome, note string)
 		return IssueWakeupRun{}, err
 	}
 	defer releaseDB(db)
-	if _, err := execWrite(ctx, db, `INSERT INTO canvas_issue_wakeup_runs (id, wakeup_id, job_id, outcome, note, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, strings.TrimSpace(wakeupID), strings.TrimSpace(jobID), strings.TrimSpace(outcome), strings.TrimSpace(note), ts); err != nil {
+	if _, err := execWrite(ctx, db,
+		`INSERT INTO canvas_issue_wakeup_runs (id, wakeup_id, job_id, outcome, note, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, strings.TrimSpace(wakeupID), strings.TrimSpace(jobID), strings.TrimSpace(outcome),
+		strings.TrimSpace(note), ts); err != nil {
 		return IssueWakeupRun{}, err
 	}
-	_, _ = execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET fire_count = fire_count + 1, last_fired_at = ?, updated_at = ? WHERE id = ?`, ts, ts, strings.TrimSpace(wakeupID))
-	return IssueWakeupRun{ID: id, WakeupID: strings.TrimSpace(wakeupID), JobID: strings.TrimSpace(jobID), Outcome: strings.TrimSpace(outcome), Note: strings.TrimSpace(note), CreatedAt: ts}, nil
+	//nolint:errcheck // best-effort counter bump; the run row above is already stored.
+	_, _ = execWrite(ctx, db,
+		`UPDATE canvas_issue_wakeups SET fire_count = fire_count + 1, last_fired_at = ?, updated_at = ? WHERE id = ?`,
+		ts, ts, strings.TrimSpace(wakeupID))
+	return IssueWakeupRun{ID: id, WakeupID: strings.TrimSpace(wakeupID), JobID: strings.TrimSpace(jobID),
+		Outcome: strings.TrimSpace(outcome), Note: strings.TrimSpace(note), CreatedAt: ts}, nil
 }
 
 // RecordWakeupCheckin logs a silent check-in (no issue comment).
@@ -310,7 +325,8 @@ func TouchWakeupNextFire(ctx context.Context, id, nextFireAt, status string) err
 	if st == "" {
 		st = "active"
 	}
-	_, err = execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET next_fire_at = ?, status = ?, updated_at = ? WHERE id = ?`,
+	_, err = execWrite(ctx, db,
+		`UPDATE canvas_issue_wakeups SET next_fire_at = ?, status = ?, updated_at = ? WHERE id = ?`,
 		strings.TrimSpace(nextFireAt), st, nowRFC3339(), strings.TrimSpace(id))
 	return err
 }
@@ -323,7 +339,8 @@ func PauseWakeup(ctx context.Context, id, reason string) error {
 	}
 	defer releaseDB(db)
 	_ = reason
-	_, err = execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET status = 'paused', updated_at = ? WHERE id = ?`, nowRFC3339(), strings.TrimSpace(id))
+	_, err = execWrite(ctx, db, `UPDATE canvas_issue_wakeups SET status = 'paused', updated_at = ? WHERE id = ?`,
+		nowRFC3339(), strings.TrimSpace(id))
 	return err
 }
 
@@ -335,7 +352,9 @@ func CountRecentWakeupRuns(ctx context.Context, wakeupID, since string) (int, er
 	}
 	defer releaseDB(db)
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM canvas_issue_wakeup_runs WHERE wakeup_id = ? AND created_at >= ?`, strings.TrimSpace(wakeupID), since).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM canvas_issue_wakeup_runs WHERE wakeup_id = ? AND created_at >= ?`,
+		strings.TrimSpace(wakeupID), since).Scan(&n); err != nil {
 		return 0, err
 	}
 	return n, nil

@@ -24,7 +24,8 @@ type ChatQueueItem struct {
 
 func chatQueueItemFromRow(row interface{ Scan(...any) error }) (ChatQueueItem, error) {
 	var it ChatQueueItem
-	err := row.Scan(&it.ID, &it.SessionID, &it.Body, &it.AttachmentsJSON, &it.Position, &it.CreatedAt, &it.Source, &it.DedupeKey)
+	err := row.Scan(&it.ID, &it.SessionID, &it.Body, &it.AttachmentsJSON, &it.Position, &it.CreatedAt,
+		&it.Source, &it.DedupeKey)
 	return it, err
 }
 
@@ -75,7 +76,9 @@ func EnqueueChatMessage(ctx context.Context, sessionID, body, attachmentsJSON st
 // source is "user" or "continuation" (defaults to "user" when blank). When
 // dedupeKey is non-empty, a repeat enqueue for the same (session_id, dedupe_key)
 // is a clean no-op returning the existing row with inserted=false.
-func EnqueueChatMessageWithOptions(ctx context.Context, sessionID, body, attachmentsJSON, source, dedupeKey string) (item ChatQueueItem, inserted bool, err error) {
+func EnqueueChatMessageWithOptions(
+	ctx context.Context, sessionID, body, attachmentsJSON, source, dedupeKey string,
+) (item ChatQueueItem, inserted bool, err error) {
 	sessionID, err = chatQueueSessionID(ctx, sessionID)
 	if err != nil {
 		return ChatQueueItem{}, false, err
@@ -135,30 +138,16 @@ func EnqueueChatMessageWithOptions(ctx context.Context, sessionID, body, attachm
 	if _, execErr := tx.ExecContext(ctx, `
 		INSERT INTO canvas_chat_queue (id, session_id, body, attachments_json, position, created_at, source, dedupe_key)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, sessionID, body, attachments, position, ts, source, dedupeKey); execErr != nil {
-		if dedupeKey != "" && strings.Contains(strings.ToLower(execErr.Error()), "unique") {
-			if rbErr := tx.Rollback(); rbErr != nil {
-				_ = rbErr
-			}
+		if isDedupeConflict(dedupeKey, execErr) {
+			rollbackQuiet(tx)
 			cleanup()
-			existing, scanErr := chatQueueItemFromRow(db.QueryRowContext(ctx, `
-				SELECT `+chatQueueSelectCols+` FROM canvas_chat_queue
-				WHERE session_id = ? AND dedupe_key = ? LIMIT 1`, sessionID, dedupeKey))
-			if scanErr != nil {
-				return ChatQueueItem{}, false, execErr
-			}
-			return existing, false, nil
+			return existingDedupedItem(ctx, db, sessionID, dedupeKey, execErr)
 		}
 		return ChatQueueItem{}, false, execErr
 	}
 	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
-		if dedupeKey != "" && strings.Contains(strings.ToLower(commitErr.Error()), "unique") {
-			existing, scanErr := chatQueueItemFromRow(db.QueryRowContext(ctx, `
-				SELECT `+chatQueueSelectCols+` FROM canvas_chat_queue
-				WHERE session_id = ? AND dedupe_key = ? LIMIT 1`, sessionID, dedupeKey))
-			if scanErr != nil {
-				return ChatQueueItem{}, false, commitErr
-			}
-			return existing, false, nil
+		if isDedupeConflict(dedupeKey, commitErr) {
+			return existingDedupedItem(ctx, db, sessionID, dedupeKey, commitErr)
 		}
 		return ChatQueueItem{}, false, commitErr
 	}
@@ -175,6 +164,25 @@ func EnqueueChatMessageWithOptions(ctx context.Context, sessionID, body, attachm
 }
 
 // ListChatQueue returns a session's queued messages in send order.
+// isDedupeConflict reports whether err is the unique-index hit for dedupeKey.
+func isDedupeConflict(dedupeKey string, cause error) bool {
+	return dedupeKey != "" && strings.Contains(strings.ToLower(cause.Error()), "unique")
+}
+
+// existingDedupedItem returns the row that already owns dedupeKey, so a repeated
+// enqueue is idempotent. It reports cause when the row cannot be re-read.
+func existingDedupedItem(
+	ctx context.Context, db *sql.DB, sessionID, dedupeKey string, cause error,
+) (ChatQueueItem, bool, error) {
+	existing, serr := chatQueueItemFromRow(db.QueryRowContext(ctx, `
+		SELECT `+chatQueueSelectCols+` FROM canvas_chat_queue
+		WHERE session_id = ? AND dedupe_key = ? LIMIT 1`, sessionID, dedupeKey))
+	if serr != nil {
+		return ChatQueueItem{}, false, cause
+	}
+	return existing, false, nil
+}
+
 func ListChatQueue(ctx context.Context, sessionID string) ([]ChatQueueItem, error) {
 	sessionID, err := chatQueueSessionID(ctx, sessionID)
 	if err != nil {

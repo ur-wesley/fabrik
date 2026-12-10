@@ -21,7 +21,10 @@ func runQuickAction(ctx context.Context, actionID, repo, issue string, dryRun bo
 
 func newQuickActionCmd() *cobra.Command {
 	root := &cobra.Command{Use: "quick-action", Aliases: []string{"quickaction"}, Short: "Saved agent prompt buttons"}
-	root.AddCommand(newQuickActionListCmd(), newQuickActionCreateCmd(), newQuickActionUpdateCmd(), newQuickActionArchiveCmd(), newQuickActionRestoreCmd(), newQuickActionRunCmd())
+	root.AddCommand(
+		newQuickActionListCmd(), newQuickActionCreateCmd(), newQuickActionUpdateCmd(),
+		newQuickActionArchiveCmd(), newQuickActionRestoreCmd(), newQuickActionRunCmd(),
+	)
 	return root
 }
 
@@ -54,7 +57,9 @@ func newQuickActionCreateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "create [name]", Short: "Create quick action", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a, err := canvasstore.CreateQuickAction(cmd.Context(), canvasstore.QuickActionInput{Name: args[0], TargetType: targetType, TargetID: targetID, Prompt: prompt})
+			a, err := canvasstore.CreateQuickAction(cmd.Context(), canvasstore.QuickActionInput{
+				Name: args[0], TargetType: targetType, TargetID: targetID, Prompt: prompt,
+			})
 			if err != nil {
 				return err
 			}
@@ -78,7 +83,9 @@ func newQuickActionUpdateCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use: "update [id]", Short: "Update quick action", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			a, err := canvasstore.UpdateQuickAction(cmd.Context(), args[0], canvasstore.QuickActionInput{Name: name, TargetType: targetType, TargetID: targetID, Prompt: prompt})
+			a, err := canvasstore.UpdateQuickAction(cmd.Context(), args[0], canvasstore.QuickActionInput{
+				Name: name, TargetType: targetType, TargetID: targetID, Prompt: prompt,
+			})
 			if err != nil {
 				return err
 			}

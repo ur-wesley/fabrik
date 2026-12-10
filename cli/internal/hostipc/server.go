@@ -1,6 +1,7 @@
 package hostipc
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,7 +18,7 @@ import (
 )
 
 // HostDescriptor is the on-disk <canvasDir>/host.json record.
-type HostDescriptor struct {
+type HostDescriptor struct { //nolint:govet // fieldalignment: keep documented record order.
 	PID       int    `json:"pid"`
 	URL       string `json:"url"`
 	SecretHex string `json:"secret_hex"`
@@ -41,7 +42,7 @@ type Handlers struct {
 }
 
 // Server is the loopback host control-plane server.
-type Server struct {
+type Server struct { //nolint:govet // fieldalignment: injectable seams grouped for readability.
 	secret   []byte
 	desc     HostDescriptor
 	descPath string
@@ -60,7 +61,7 @@ func NewServer(canvasDir string, h *Handlers) (*Server, error) {
 	if _, err := rand.Read(secret); err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, err
 	}
@@ -87,13 +88,14 @@ func NewServer(canvasDir string, h *Handlers) (*Server, error) {
 	mux.HandleFunc("/v1/ship", s.authed(h.Ship))
 	mux.HandleFunc("/v1/notify/changes", s.authed(h.NotifyChanges))
 	mux.HandleFunc("/v1/subagent/event", s.authed(h.SubagentEvent))
-	s.http = &http.Server{Handler: mux}
+	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	if err := writeDescriptorAtomic(s.descPath, s.desc); err != nil {
-		_ = ln.Close()
+		_ = ln.Close() //nolint:errcheck // closing the listener on the startup failure path.
 		return nil, err
 	}
 	go func() {
-		_ = s.http.Serve(ln)
+		// Serve returns ErrServerClosed on Close(); a loopback host has nowhere to report it.
+		_ = s.http.Serve(ln) //nolint:errcheck // serve loop errors only end the loop.
 	}()
 	return s, nil
 }
@@ -116,20 +118,23 @@ func (s *Server) MintAdmin() string { return MintAdminToken(s.secret) }
 // on-disk record still points at this server's own pid AND url (E2: a stale
 // file from a crashed host is never deleted from under a new host).
 func (s *Server) Close() error {
-	_ = s.http.Close()
-	_ = s.listener.Close()
+	// Shutdown is best-effort: the process is going away either way.
+	_ = s.http.Close()     //nolint:errcheck // best-effort shutdown.
+	_ = s.listener.Close() //nolint:errcheck // best-effort shutdown.
 	raw, err := os.ReadFile(filepath.Clean(s.descPath))
 	if err != nil {
-		return nil
+		// A missing or unreadable record means another host already owns cleanup.
+		return nil //nolint:nilerr // best-effort close: nothing to remove.
 	}
 	var cur HostDescriptor
 	if err := json.Unmarshal(raw, &cur); err != nil {
-		return nil
+		// A corrupt record is left for the next host to overwrite.
+		return nil //nolint:nilerr // best-effort close: nothing to remove.
 	}
 	if cur.PID != s.desc.PID || cur.URL != s.desc.URL {
 		return nil
 	}
-	_ = os.Remove(s.descPath)
+	_ = os.Remove(s.descPath) //nolint:errcheck // best-effort record cleanup.
 	return nil
 }
 
@@ -183,7 +188,7 @@ func bearerToken(header string) string {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
+	_ = json.NewEncoder(w).Encode(v) //nolint:errcheck // headers are already sent.
 }
 
 func writeDescriptorAtomic(path string, desc HostDescriptor) error {
@@ -203,11 +208,11 @@ func writeDescriptorAtomic(path string, desc HostDescriptor) error {
 	cleanup := true
 	defer func() {
 		if cleanup {
-			_ = os.Remove(tmpName)
+			_ = os.Remove(tmpName) //nolint:errcheck // best-effort temp cleanup.
 		}
 	}()
 	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
+		_ = tmp.Close() //nolint:errcheck // the write error is what gets reported.
 		return err
 	}
 	if err := tmp.Close(); err != nil {

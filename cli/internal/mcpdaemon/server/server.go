@@ -41,23 +41,27 @@ type Options struct {
 
 // Server is one live daemon: a loopback listener, the published discovery
 // record, and the mutex-guarded map of scoped MCP sessions it serves.
+//
+// The field order is the pointer-byte optimum govet's fieldalignment asks for;
+// the blank lines keep the original grouping readable.
 type Server struct {
-	ln       net.Listener
-	http     *http.Server
-	info     mcpdaemon.DaemonInfo
-	infoPath string
-	lockPath string
-	lockFile *os.File
-	token    string
+	// Outcome of the two long-running paths, read once each has finished.
+	closeErr error
+	serveErr error
 
+	ln        net.Listener
 	serveDone chan struct{}
-	serveErr  error
+	http      *http.Server
+	sessions  map[string]mcpsession.SessionConfig
+	lockFile  *os.File
 
-	mu       sync.Mutex
-	sessions map[string]mcpsession.SessionConfig
+	token    string
+	lockPath string
+	infoPath string
+	info     mcpdaemon.DaemonInfo
 
 	closeOnce sync.Once
-	closeErr  error
+	mu        sync.Mutex
 }
 
 // NewServer binds a loopback-only listener, claims the discovery path, and
@@ -83,8 +87,8 @@ func NewServer(opts Options) (*Server, error) {
 	if !mcpdaemon.IsLoopbackHost(host) {
 		return nil, errors.New("fabrik mcp: remote bind refused (use 127.0.0.1)")
 	}
-	if err := handOver(opts, infoPath); err != nil {
-		return nil, err
+	if herr := handOver(opts, infoPath); herr != nil {
+		return nil, herr
 	}
 
 	lockFile, err := mcpdaemon.ClaimLock(infoPath)
@@ -204,13 +208,21 @@ func (s *Server) serveLoop() {
 
 // Close drains the listener, releases pooled connector sessions, and removes
 // this daemon's own discovery file and lock. It is idempotent.
+//
+// A graceful drain that runs out of CloseGrace is not a failure: the connections
+// that ignored the grace period are dropped and the daemon is stopped either way,
+// so Close only reports the case where dropping them actually failed.
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
+		// Refuse new keep-alives first. A probe or control client that parked an
+		// idle socket would otherwise keep the drain counting down until the grace
+		// period expired.
+		s.http.SetKeepAlivesEnabled(false)
 		ctx, cancel := context.WithTimeout(context.Background(), mcpdaemon.CloseGrace)
 		defer cancel()
-		err := s.http.Shutdown(ctx)
-		if err != nil {
-			// Long-lived SSE streams ignore the grace period; drop them.
+		if err := s.http.Shutdown(ctx); err != nil {
+			// Long-lived SSE streams and Streamable HTTP sessions ignore the grace
+			// period; drop them.
 			closeErr := s.http.Close()
 			if closeErr != nil && !errors.Is(closeErr, http.ErrServerClosed) {
 				s.closeErr = closeErr
@@ -219,9 +231,6 @@ func (s *Server) Close() error {
 		connectors.ClosePooledSessions()
 		mcpdaemon.RemoveOwnInfo(s.infoPath, s.info.Token)
 		mcpdaemon.ReleaseLock(s.lockFile, s.lockPath)
-		if s.closeErr == nil {
-			s.closeErr = err
-		}
 	})
 	return s.closeErr
 }

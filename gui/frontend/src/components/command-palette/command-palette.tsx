@@ -1,6 +1,7 @@
 import { EmptyState } from '../ui/empty-state';
 import { isLocalEnv } from '../../lib/api/env-runtime';
 import { Button } from '../ui/button';
+import { Kbd } from '../ui/kbd';
 import { createEffect, createMemo, createSignal, For, Show, splitProps, type JSX } from 'solid-js';
 import { api } from '../../lib/api';
 import { createDebouncedSearchPreset } from '../../lib/decision-machine';
@@ -474,7 +475,17 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
         </CommandList>
 
         <div class="flex items-center justify-between gap-2 border-t border-pop-line bg-panel/40 px-3 py-1.5 text-meta">
-          <span>↑↓ navigate · ↵ select · Backspace back</span>
+          <span class="flex items-center gap-1.5">
+            <Kbd combo="ArrowUp" />
+            <Kbd combo="ArrowDown" />
+            <span>navigate</span>
+            <span aria-hidden="true">·</span>
+            <Kbd combo="Enter" />
+            <span>select</span>
+            <span aria-hidden="true">·</span>
+            <Kbd combo="Backspace" />
+            <span>back</span>
+          </span>
           <span class="hidden font-mono sm:inline">&gt; ~ @ # / ? modes</span>
         </div>
       </div>

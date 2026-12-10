@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -58,7 +57,8 @@ func newIssueWakeupCreateCmd() *cobra.Command {
 				return clierr.Usage("fabrik: usage: fabrik issue wakeup create <issue-id> --kind <kind> --config '{}'")
 			}
 			if strings.TrimSpace(kind) == "" {
-				return clierr.Usage("fabrik: --kind is required (at|every|cron|event|until_status|until_children_done|until_blockers_cleared)")
+				return clierr.Usage("fabrik: --kind is required " +
+					"(at|every|cron|event|until_status|until_children_done|until_blockers_cleared)")
 			}
 			cfg := strings.TrimSpace(triggerConfig)
 			if cfg == "" {
@@ -76,7 +76,7 @@ func newIssueWakeupCreateCmd() *cobra.Command {
 			if asJSON {
 				return printWakeupJSON(cmd, w)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", w.ID, w.Kind, w.IssueID)
+			writeOut(cmd, "%s %s %s\n", w.ID, w.Kind, w.IssueID)
 			return nil
 		},
 	}
@@ -112,7 +112,7 @@ func newIssueWakeupListCmd() *cobra.Command {
 				return printWakeupJSON(cmd, ws)
 			}
 			for _, w := range ws {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %s enabled=%v fires=%d next=%s\n", w.ID, w.Kind, w.Enabled, w.FireCount, w.NextFireAt)
+				writeOut(cmd, "%s %s enabled=%v fires=%d next=%s\n", w.ID, w.Kind, w.Enabled, w.FireCount, w.NextFireAt)
 			}
 			return nil
 		},
@@ -137,7 +137,7 @@ func newIssueWakeupGetCmd() *cobra.Command {
 			if asJSON {
 				return printWakeupJSON(cmd, w)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", w.ID, w.Kind, w.IssueID)
+			writeOut(cmd, "%s %s %s\n", w.ID, w.Kind, w.IssueID)
 			return nil
 		},
 	}
@@ -162,7 +162,7 @@ func newIssueWakeupRunsCmd() *cobra.Command {
 				return printWakeupJSON(cmd, runs)
 			}
 			for _, r := range runs {
-				fmt.Fprintf(cmd.OutOrStdout(), "%s %s %s\n", r.ID, r.Outcome, r.CreatedAt)
+				writeOut(cmd, "%s %s %s\n", r.ID, r.Outcome, r.CreatedAt)
 			}
 			return nil
 		},
@@ -187,7 +187,7 @@ func wakeupToggleCmd(use string, enabled bool) *cobra.Command {
 			if asJSON {
 				return printWakeupJSON(cmd, w)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s enabled=%v\n", w.ID, w.Enabled)
+			writeOut(cmd, "%s enabled=%v\n", w.ID, w.Enabled)
 			return nil
 		},
 	}
@@ -225,7 +225,7 @@ func newIssueWakeupTriggerCmd() *cobra.Command {
 			if asJSON {
 				return printWakeupJSON(cmd, evs)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "triggered %d\n", len(evs))
+			writeOut(cmd, "triggered %d\n", len(evs))
 			return nil
 		},
 	}
@@ -238,6 +238,9 @@ func triggerWakeupNow(ctx context.Context, w canvasstore.IssueWakeup) ([]schedul
 	if err != nil {
 		return nil, err
 	}
+	// Best-effort audit record: the wakeup already fired, so a missing run record
+	// must not fail the caller.
+	//nolint:errcheck // best-effort audit record
 	_, _ = canvasstore.RecordWakeupRun(ctx, w.ID, job.ID, "triggered_manual", "")
 	return []scheduler.WakeupEvent{{Wakeup: w, Job: job}}, nil
 }
@@ -273,7 +276,7 @@ func newIssueWakeupCheckinCmd() *cobra.Command {
 			if asJSON {
 				return printWakeupJSON(cmd, r)
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", r.ID, r.Outcome)
+			writeOut(cmd, "%s %s\n", r.ID, r.Outcome)
 			return nil
 		},
 	}

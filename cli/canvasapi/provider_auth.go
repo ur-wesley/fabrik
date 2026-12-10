@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log"
 	"os"
 	osexec "os/exec"
 	"runtime"
@@ -21,33 +22,33 @@ const providerAuthCacheTTL = 30 * time.Second
 
 // ProviderAuthStatus is the auth card for one ACP provider.
 type ProviderAuthStatus struct {
-	Provider          string   `json:"provider"`
+	Note              string   `json:"note,omitempty"`
 	Binary            string   `json:"binary"`
-	Installed         bool     `json:"installed"`
-	Enabled           bool     `json:"enabled"`
-	Authenticated     bool     `json:"authenticated"`
+	CheckedAt         string   `json:"checked_at"`
+	Error             string   `json:"error,omitempty"`
+	Provider          string   `json:"provider"`
 	AccountLabel      string   `json:"account_label,omitempty"`
 	DisplayName       string   `json:"display_name,omitempty"`
 	AuthMethod        string   `json:"auth_method,omitempty"`
 	PlanTier          string   `json:"plan_tier,omitempty"`
 	AuthProviders     []string `json:"auth_providers,omitempty"`
-	CanLogin          bool     `json:"can_login"`
+	Authenticated     bool     `json:"authenticated"`
 	CanLogout         bool     `json:"can_logout"`
 	LoginInteractive  bool     `json:"login_interactive"`
 	LogoutInteractive bool     `json:"logout_interactive"`
-	Note              string   `json:"note,omitempty"`
-	Error             string   `json:"error,omitempty"`
-	CheckedAt         string   `json:"checked_at"`
+	CanLogin          bool     `json:"can_login"`
+	Enabled           bool     `json:"enabled"`
+	Installed         bool     `json:"installed"`
 }
 
 // ProviderAuthActionResult is the outcome of a logout action.
 type ProviderAuthActionResult struct {
 	Provider string             `json:"provider"`
 	Action   string             `json:"action"`
-	Success  bool               `json:"success"`
 	Output   string             `json:"output,omitempty"`
 	Error    string             `json:"error,omitempty"`
 	Status   ProviderAuthStatus `json:"status"`
+	Success  bool               `json:"success"`
 }
 
 // ProviderAuthCommandSpec describes an interactive login/logout command.
@@ -124,8 +125,8 @@ func providerAuthDisplayName(p canvasacp.Provider) string {
 }
 
 // providerAuthEnv merges os.Environ() + ResolvedRTKEnv() + provider env map.
-func providerAuthEnv(pc canvasstore.ACPProviderConfig) []string {
-	extra := ResolvedRTKEnv()
+func providerAuthEnv(ctx context.Context, pc canvasstore.ACPProviderConfig) []string {
+	extra := resolvedRTKEnv(ctx)
 	for k, v := range pc.Env {
 		if strings.TrimSpace(k) == "" {
 			continue
@@ -138,9 +139,9 @@ func providerAuthEnv(pc canvasstore.ACPProviderConfig) []string {
 // providerAuthEnvForProbe returns hermetic env for scripted runners (only
 // pc.Env) while OSRunner merges host os.Environ() + pc.Env. This prevents host
 // env vars from polluting unit tests using stubUsageRunner.
-func providerAuthEnvForProbe(runner exec.Runner, pc canvasstore.ACPProviderConfig) []string {
+func providerAuthEnvForProbe(ctx context.Context, runner exec.Runner, pc canvasstore.ACPProviderConfig) []string {
 	if _, ok := runner.(exec.OSRunner); ok {
-		return providerAuthEnv(pc)
+		return providerAuthEnv(ctx, pc)
 	}
 	var out []string
 	for k, v := range pc.Env {
@@ -244,39 +245,16 @@ func checkOneProviderAuth(
 	prov canvasacp.Provider,
 ) ProviderAuthStatus {
 	key := string(prov)
-	pc, configuredBin, _ := canvasstore.ACPProviderSettings(cfg, key)
-	effectiveBin, _, installed := resolveProviderBinary(runner, prov, configuredBin, deps)
-	st := ProviderAuthStatus{
-		Provider:          key,
-		Binary:            effectiveBin,
-		Installed:         installed,
-		Enabled:           pc.Enabled,
-		DisplayName:       providerAuthDisplayName(prov),
-		LoginInteractive:  true,
-		LogoutInteractive: prov == canvasacp.ProviderOpenCode,
-		CheckedAt:         time.Now().UTC().Format(time.RFC3339),
+	pc, configuredBin, serr := canvasstore.ACPProviderSettings(cfg, key)
+	if serr != nil {
+		// Fall back to the zero-value settings: the status card still reports the
+		// binary and login capability the CLI supports.
+		log.Printf("canvasapi: provider settings for %q: %v", key, serr)
 	}
-	switch prov {
-	case canvasacp.ProviderOpenCode:
-		st.CanLogin = true
-	case canvasacp.ProviderCursor, canvasacp.ProviderAntigravity, canvasacp.ProviderClaude:
-		st.CanLogin = true
-	case canvasacp.ProviderACP:
-		st.CanLogin = false
-		st.CanLogout = false
-		st.LoginInteractive = false
-		st.Note = "Authentication is managed by the configured ACP binary or its environment."
-		st.CheckedAt = time.Now().UTC().Format(time.RFC3339)
-		if installed {
-			var u ProviderUsage
-			u.Provider = key
-			u.Enabled = pc.Enabled
-			probeACPGenericUsage(ctx, runner, effectiveBin, &u)
-			st.Authenticated = u.Authenticated
-		}
-		return st
-	default:
-		st.CanLogin = false
+	effectiveBin, _, installed := resolveProviderBinary(runner, prov, configuredBin, deps)
+	st := newProviderAuthStatus(prov, key, effectiveBin, installed, pc.Enabled)
+	if prov == canvasacp.ProviderACP {
+		return checkGenericACPAuth(ctx, runner, key, effectiveBin, installed, pc.Enabled, st)
 	}
 	if !installed {
 		st.Authenticated = false
@@ -285,19 +263,87 @@ func checkOneProviderAuth(
 		return st
 	}
 	u := ProviderUsage{Provider: key, Enabled: pc.Enabled}
-	opencodeMethod := ""
+	method := probeProviderAuth(ctx, runner, prov, effectiveBin, pc, &u)
+	applyUsageToAuthStatus(&st, u, method)
+	st.CanLogout = st.Authenticated
+	st.CheckedAt = time.Now().UTC().Format(time.RFC3339)
+	return st
+}
+
+// newProviderAuthStatus is the auth card of a provider before any probe runs. A
+// generic ACP binary manages its own auth, so it advertises no login/logout.
+func newProviderAuthStatus(
+	prov canvasacp.Provider,
+	key, effectiveBin string,
+	installed, enabled bool,
+) ProviderAuthStatus {
+	st := ProviderAuthStatus{
+		Provider:          key,
+		Binary:            effectiveBin,
+		Installed:         installed,
+		Enabled:           enabled,
+		DisplayName:       providerAuthDisplayName(prov),
+		LoginInteractive:  true,
+		LogoutInteractive: prov == canvasacp.ProviderOpenCode,
+		CheckedAt:         time.Now().UTC().Format(time.RFC3339),
+	}
+	if prov == canvasacp.ProviderACP {
+		st.CanLogin = false
+		st.CanLogout = false
+		st.LoginInteractive = false
+		st.Note = "Authentication is managed by the configured ACP binary or its environment."
+		return st
+	}
+	st.CanLogin = true
+	return st
+}
+
+// checkGenericACPAuth reports the auth state of a generic ACP binary, which only
+// exposes whether a usage probe authenticated.
+func checkGenericACPAuth(
+	ctx context.Context,
+	runner exec.Runner,
+	key, effectiveBin string,
+	installed, enabled bool,
+	st ProviderAuthStatus,
+) ProviderAuthStatus {
+	if !installed {
+		return st
+	}
+	u := ProviderUsage{Provider: key, Enabled: enabled}
+	probeACPGenericUsage(ctx, runner, effectiveBin, &u)
+	st.Authenticated = u.Authenticated
+	return st
+}
+
+// probeProviderAuth runs the provider-specific auth probe into u and returns the
+// opencode auth method when the probe reports one.
+func probeProviderAuth(
+	ctx context.Context,
+	runner exec.Runner,
+	prov canvasacp.Provider,
+	effectiveBin string,
+	pc canvasstore.ACPProviderConfig,
+	u *ProviderUsage,
+) string {
 	switch prov {
 	case canvasacp.ProviderOpenCode:
-		opencodeMethod = probeOpenCodeAuthOnly(ctx, runner, effectiveBin, &u)
+		return probeOpenCodeAuthOnly(ctx, runner, effectiveBin, u)
 	case canvasacp.ProviderCursor:
-		probeCursorUsageWithEnv(ctx, runner, effectiveBin, providerAuthEnvForProbe(runner, pc), pc.ExtraArgs, &u, false)
+		probeCursorUsageWithEnv(ctx, runner, effectiveBin, providerAuthEnvForProbe(ctx, runner, pc),
+			pc.ExtraArgs, u, false)
 	case canvasacp.ProviderAntigravity:
-		probeAntigravityUsage(ctx, runner, effectiveBin, &u)
+		probeAntigravityUsage(ctx, runner, effectiveBin, u)
 	case canvasacp.ProviderClaude:
-		probeClaudeUsage(ctx, runner, effectiveBin, &u)
-	default:
-		opencodeMethod = probeOpenCodeAuthOnly(ctx, runner, effectiveBin, &u)
+		probeClaudeUsage(ctx, runner, effectiveBin, u)
+	case canvasacp.ProviderACP:
+		return probeOpenCodeAuthOnly(ctx, runner, effectiveBin, u)
 	}
+	return ""
+}
+
+// applyUsageToAuthStatus folds a probe result into the auth card.
+func applyUsageToAuthStatus(st *ProviderAuthStatus, u ProviderUsage, method string) {
 	st.Authenticated = u.Authenticated
 	st.AccountLabel = u.AccountLabel
 	if strings.TrimSpace(u.FirstName) != "" {
@@ -309,12 +355,9 @@ func checkOneProviderAuth(
 	if len(u.AuthProviders) > 0 {
 		st.AuthMethod = u.AuthProviders[0]
 	}
-	if prov == canvasacp.ProviderOpenCode && strings.TrimSpace(opencodeMethod) != "" {
-		st.AuthMethod = opencodeMethod
+	if st.Provider == string(canvasacp.ProviderOpenCode) && strings.TrimSpace(method) != "" {
+		st.AuthMethod = method
 	}
-	st.CanLogout = st.Authenticated
-	st.CheckedAt = time.Now().UTC().Format(time.RFC3339)
-	return st
 }
 
 // probeOpenCodeAuthOnly fills Installed/Authenticated/AccountLabel from
@@ -386,9 +429,9 @@ func runProviderAuthCmd(
 		}
 		combined := strings.TrimSpace(out.String())
 		if combined != "" {
-			return combined, fmt.Errorf("%s", msg) //nolint:err113,goerr113 // runner error text passthrough.
+			return combined, fmt.Errorf("%s", msg) //nolint:err113 // runner error text passthrough.
 		}
-		return "", fmt.Errorf("%s", msg) //nolint:err113,goerr113 // runner error text passthrough.
+		return "", fmt.Errorf("%s", msg) //nolint:err113 // runner error text passthrough.
 	}
 	return strings.TrimSpace(out.String()), nil
 }
@@ -417,52 +460,16 @@ func logoutProviderWithDeps(
 	if cerr != nil {
 		cfg = canvasstore.DefaultCanvasConfig()
 	}
-	pc, configuredBin, _ := canvasstore.ACPProviderSettings(cfg, string(prov))
+	pc, configuredBin, serr := canvasstore.ACPProviderSettings(cfg, string(prov))
+	if serr != nil {
+		log.Printf("canvasapi: provider settings for %q: %v", prov, serr)
+	}
 	effectiveBin, _, installed := resolveProviderBinary(runner, prov, configuredBin, deps)
-	env := providerAuthEnv(pc)
-
-	res := ProviderAuthActionResult{Provider: string(prov), Action: "logout"}
-	var out string
-	var runErr error
-	switch prov {
-	case canvasacp.ProviderClaude:
-		if !installed {
-			return ProviderAuthActionResult{}, fmt.Errorf("fabrik: claude CLI is not installed")
-		}
-		out, runErr = runProviderAuthCmd(ctx, runner, effectiveBin, []string{"auth", "logout"}, env)
-	case canvasacp.ProviderCursor:
-		if !installed {
-			return ProviderAuthActionResult{}, fmt.Errorf("fabrik: cursor CLI is not installed")
-		}
-		out, runErr = runProviderAuthCmd(ctx, runner, effectiveBin, []string{"logout"}, env)
-	case canvasacp.ProviderAntigravity:
-		if derr := deleteSystemAntigravityKeyring(ctx); derr != nil {
-			runErr = derr
-		}
-		tokenPath := antigravityConfiguredTokenPath()
-		if tokenPath != "" {
-			//nolint:gosec // G304: logout removes the known Antigravity token file.
-			if rerr := os.Remove(tokenPath); rerr != nil && !os.IsNotExist(rerr) {
-				if runErr == nil {
-					runErr = rerr
-				} else {
-					runErr = fmt.Errorf("%v; removing token file: %w", runErr, rerr)
-				}
-			}
-		}
-	case canvasacp.ProviderOpenCode:
-		if strings.TrimSpace(target) == "" {
-			return ProviderAuthActionResult{}, fmt.Errorf(
-				"fabrik: opencode logout requires an interactive logout session or a target " +
-					"(run `opencode auth logout` interactively or pass a target like `opencode auth logout <target>`)")
-		}
-		if !installed {
-			return ProviderAuthActionResult{}, fmt.Errorf("fabrik: opencode CLI is not installed")
-		}
-		out, runErr = runProviderAuthCmd(ctx, runner, effectiveBin,
-			[]string{"auth", "logout", strings.TrimSpace(target)}, env)
-	default:
-		return ProviderAuthActionResult{}, fmt.Errorf("fabrik: invalid ACP provider %q", provider)
+	logout := providerLogout{runner: runner, deps: deps, prov: prov, bin: effectiveBin,
+		installed: installed, env: providerAuthEnv(ctx, pc), target: target}
+	out, runErr, lerr := logout.run(ctx)
+	if lerr != nil {
+		return ProviderAuthActionResult{}, lerr
 	}
 
 	InvalidateProviderAuthCaches()
@@ -471,15 +478,81 @@ func logoutProviderWithDeps(
 	if ferr != nil {
 		freshCfg = cfg
 	}
+	res := ProviderAuthActionResult{Provider: string(prov), Action: "logout"}
 	res.Status = checkOneProviderAuth(ctx, runner, deps, freshCfg, prov)
 	res.Output = capProviderOutput(out)
 	if runErr != nil {
 		res.Success = false
 		res.Error = runErr.Error()
+		//nolint:nilerr // the CLI failure is reported through res, which the auth card renders.
 		return res, nil
 	}
 	res.Success = true
 	return res, nil
+}
+
+// providerLogout carries the resolved inputs of one provider logout.
+type providerLogout struct {
+	runner    exec.Runner
+	deps      providerVersionDeps
+	prov      canvasacp.Provider
+	bin       string
+	target    string
+	env       []string
+	installed bool
+}
+
+// run performs the provider-specific logout. A returned error is a refusal that
+// the caller reports instead of a result; a non-nil logout error is recorded in
+// the result so the auth card can show it.
+func (l providerLogout) run(ctx context.Context) (out string, logoutErr, refusal error) {
+	switch l.prov {
+	case canvasacp.ProviderClaude:
+		if !l.installed {
+			return "", nil, fmt.Errorf("fabrik: claude CLI is not installed")
+		}
+		out, logoutErr = runProviderAuthCmd(ctx, l.runner, l.bin, []string{"auth", "logout"}, l.env)
+	case canvasacp.ProviderCursor:
+		if !l.installed {
+			return "", nil, fmt.Errorf("fabrik: cursor CLI is not installed")
+		}
+		out, logoutErr = runProviderAuthCmd(ctx, l.runner, l.bin, []string{"logout"}, l.env)
+	case canvasacp.ProviderAntigravity:
+		logoutErr = l.logoutAntigravity(ctx)
+	case canvasacp.ProviderOpenCode:
+		if strings.TrimSpace(l.target) == "" {
+			return "", nil, fmt.Errorf(
+				"fabrik: opencode logout requires an interactive logout session or a target " +
+					"(run `opencode auth logout` interactively or pass a target like `opencode auth logout <target>`)")
+		}
+		if !l.installed {
+			return "", nil, fmt.Errorf("fabrik: opencode CLI is not installed")
+		}
+		out, logoutErr = runProviderAuthCmd(ctx, l.runner, l.bin,
+			[]string{"auth", "logout", strings.TrimSpace(l.target)}, l.env)
+	case canvasacp.ProviderACP:
+		return "", nil, fmt.Errorf("fabrik: invalid ACP provider %q", l.prov)
+	}
+	return out, logoutErr, nil
+}
+
+// logoutAntigravity drops the keyring credential and the token file. Both steps
+// are attempted; the first failure is the reportable one.
+func (l providerLogout) logoutAntigravity(ctx context.Context) error {
+	err := deleteSystemAntigravityKeyring(ctx)
+	tokenPath := antigravityConfiguredTokenPath()
+	if tokenPath == "" {
+		return err
+	}
+	//nolint:gosec // G304: logout removes the known Antigravity token file.
+	rerr := os.Remove(tokenPath)
+	if rerr == nil || os.IsNotExist(rerr) {
+		return err
+	}
+	if err == nil {
+		return rerr
+	}
+	return fmt.Errorf("%w; removing token file: %w", err, rerr)
 }
 
 // ResolveProviderAuthCommand returns the interactive login (or opencode
@@ -492,7 +565,7 @@ func ResolveProviderAuthCommand(
 }
 
 func resolveProviderAuthCommandWithDeps(
-	_ context.Context,
+	ctx context.Context,
 	runner exec.Runner,
 	deps providerVersionDeps,
 	provider, mode string,
@@ -525,7 +598,8 @@ func resolveProviderAuthCommandWithDeps(
 		switch prov {
 		case canvasacp.ProviderOpenCode:
 			args = []string{"auth", "logout"}
-		default:
+		case canvasacp.ProviderCursor, canvasacp.ProviderAntigravity, canvasacp.ProviderClaude,
+			canvasacp.ProviderACP:
 			return ProviderAuthCommandSpec{}, fmt.Errorf(
 				"fabrik: %s logout uses LogoutProvider (non-interactive); "+
 					"only opencode exposes an interactive logout command", prov)
@@ -533,11 +607,14 @@ func resolveProviderAuthCommandWithDeps(
 	default:
 		return ProviderAuthCommandSpec{}, fmt.Errorf("fabrik: invalid auth mode %q (want login|logout)", mode)
 	}
-	cfg, cerr := canvasstore.GetCanvasConfig(background())
+	cfg, cerr := canvasstore.GetCanvasConfig(ctx)
 	if cerr != nil {
 		cfg = canvasstore.DefaultCanvasConfig()
 	}
-	pc, configuredBin, _ := canvasstore.ACPProviderSettings(cfg, string(prov))
+	pc, configuredBin, serr := canvasstore.ACPProviderSettings(cfg, string(prov))
+	if serr != nil {
+		log.Printf("canvasapi: provider settings for %q: %v", prov, serr)
+	}
 	effectiveBin, _, installed := resolveProviderBinary(runner, prov, configuredBin, deps)
 	if !installed || strings.TrimSpace(effectiveBin) == "" {
 		return ProviderAuthCommandSpec{}, fmt.Errorf("fabrik: %s CLI is not installed", prov)
@@ -549,7 +626,7 @@ func resolveProviderAuthCommandWithDeps(
 		Provider:    string(prov),
 		Binary:      effectiveBin,
 		Args:        args,
-		Env:         providerAuthEnv(pc),
+		Env:         providerAuthEnv(ctx, pc),
 		Interactive: true,
 	}, nil
 }

@@ -259,7 +259,10 @@ func TestInterruptStillInterruptsWhenSessionRowIsGone(t *testing.T) {
 	require.NoError(t, InterruptChat(sess.ID))
 
 	select {
-	case <-sendErr:
+	case err := <-sendErr:
+		// The interrupt is what the test asserts; the send's own result is
+		// logged so the turn goroutine never outlives the test.
+		t.Logf("interrupted send returned: %v", err)
 	case <-time.After(5 * time.Second):
 		t.Fatal("timed out waiting for the interrupted turn to end")
 	}
@@ -470,7 +473,7 @@ func TestCancelledTurnDoesNotPauseViaStreamError(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, startNow, "the steered turn is interrupted, not replaced")
 
-	<-sendErr
+	t.Logf("steered send returned: %v", <-sendErr)
 	require.False(t, GetActiveChatTurn(sess.ID).Active)
 
 	stored, err := canvasstore.GetACPSession(background(), sess.ID)

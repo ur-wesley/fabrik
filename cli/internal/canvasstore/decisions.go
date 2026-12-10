@@ -155,8 +155,9 @@ func UpsertDecision(ctx context.Context, thoughtID string, in DecisionInput) (De
 		return DecisionRecord{}, err
 	}
 	var boardID string
-	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`, thoughtID).Scan(&boardID); berr == nil {
-		recordChangeBestEffort(boardID, "decision", thoughtID, "upsert", "{}")
+	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`,
+		thoughtID).Scan(&boardID); berr == nil {
+		recordChangeBestEffort(ctx, boardID, "decision", thoughtID, "upsert", "{}")
 	}
 	return d, nil
 }
@@ -196,7 +197,8 @@ func DeleteDecision(ctx context.Context, thoughtID string) error {
 	defer releaseDB(db)
 
 	var boardID string
-	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`, thoughtID).Scan(&boardID); berr != nil && !errors.Is(berr, sql.ErrNoRows) {
+	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`,
+		thoughtID).Scan(&boardID); berr != nil && !errors.Is(berr, sql.ErrNoRows) {
 		return berr
 	}
 	res, err := execWrite(ctx, db, `DELETE FROM canvas_decisions WHERE thought_id = ?`, thoughtID)
@@ -210,6 +212,6 @@ func DeleteDecision(ctx context.Context, thoughtID string) error {
 	if n == 0 {
 		return fmt.Errorf("fabrik: no decision record for thought %s", thoughtID)
 	}
-	recordChangeBestEffort(boardID, "decision", thoughtID, "delete", "{}")
+	recordChangeBestEffort(ctx, boardID, "decision", thoughtID, "delete", "{}")
 	return nil
 }

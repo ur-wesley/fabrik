@@ -2,6 +2,7 @@ package canvasstore
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -29,4 +30,14 @@ func rollbackQuiet(tx *sql.Tx) {
 	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
 		log.Printf("canvasstore: rollback: %v", err)
 	}
+}
+
+// unmarshalQuiet decodes a JSON column, leaving dst at its zero value when the
+// payload is absent or legacy. A decode failure means "nothing stored", which is
+// the same answer these columns gave before, so the result is dropped on purpose.
+func unmarshalQuiet(raw string, dst any) {
+	if raw == "" {
+		return
+	}
+	_ = json.Unmarshal([]byte(raw), dst) //nolint:errcheck // absent/legacy payload keeps the zero value.
 }

@@ -25,7 +25,7 @@ func TestAgentCRUDArchiveRestoreDuplicate(t *testing.T) {
 	if err != nil || upd.Model != "m1" || upd.Slug != "builder-x" {
 		t.Fatalf("UpdateAgent: %+v %v", upd, err)
 	}
-	if _, err := UpdateAgent(ctx, a.ID, AgentInput{ConversationStarters: []string{"a", "b", "c", "d"}}); err == nil {
+	if _, err4 := UpdateAgent(ctx, a.ID, AgentInput{ConversationStarters: []string{"a", "b", "c", "d"}}); err4 == nil {
 		t.Fatal("expected starter cap error")
 	}
 	dup, err := DuplicateAgent(ctx, a.ID, "builder-y")
@@ -106,11 +106,11 @@ func TestEnsureDefaultAgentsAndSquadsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := UpdateAgent(ctx, b.ID, AgentInput{Model: "custom-model"}); err != nil {
+	if _, err3 := UpdateAgent(ctx, b.ID, AgentInput{Model: "custom-model"}); err3 != nil {
 		t.Fatal(err)
 	}
-	if err := EnsureDefaultAgentsAndSquads(ctx); err != nil {
-		t.Fatal(err)
+	if err2 := EnsureDefaultAgentsAndSquads(ctx); err2 != nil {
+		t.Fatal(err2)
 	}
 	again, err := GetAgentBySlug(ctx, "builder")
 	if err != nil || again.Model != "custom-model" {
@@ -123,13 +123,16 @@ func TestEnsureDefaultAgentsAndSquadsIdempotent(t *testing.T) {
 	}
 	defer releaseDB(db)
 	var n int
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM canvas_squads WHERE slug = 'delivery-squad'`).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM canvas_squads WHERE slug = 'delivery-squad'`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 1 {
 		t.Fatalf("delivery squad missing: %d", n)
 	}
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM canvas_squad_members WHERE squad_id = (SELECT id FROM canvas_squads WHERE slug = 'delivery-squad')`).Scan(&n); err != nil {
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM canvas_squad_members WHERE squad_id = (SELECT id FROM canvas_squads WHERE
+				slug = 'delivery-squad')`).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	if n != 5 {

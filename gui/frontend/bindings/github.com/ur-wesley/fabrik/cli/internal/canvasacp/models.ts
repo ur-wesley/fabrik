@@ -233,10 +233,10 @@ export interface ToolEditEvent {
  * ToolExecEvent carries a structured command execution.
  */
 export interface ToolExecEvent {
+    "exit_code"?: number | null;
     "command"?: string;
     "cwd"?: string;
     "output"?: string;
-    "exit_code"?: number | null;
     "duration_ms"?: number;
     "running"?: boolean;
     "truncated"?: boolean;

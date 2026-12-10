@@ -48,8 +48,8 @@ func TestPromptBridgePermissionRoundTrip(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	type result struct {
-		reply PermissionReply
 		err   error
+		reply PermissionReply
 	}
 	out := make(chan result, 1)
 	go func() {
@@ -110,7 +110,9 @@ type fakeInteractive struct {
 	permReplied      []string
 }
 
-func (f *fakeInteractive) ReplyQuestion(_ context.Context, _ canvasacp.SessionHandle, formID string, answer map[string]any) error {
+func (f *fakeInteractive) ReplyQuestion(
+	_ context.Context, _ canvasacp.SessionHandle, formID string, answer map[string]any,
+) error {
 	if f.questionAnswered == nil {
 		f.questionAnswered = map[string]map[string]any{}
 	}
@@ -121,7 +123,9 @@ func (f *fakeInteractive) RejectQuestion(_ context.Context, _ canvasacp.SessionH
 	f.questionRejected = append(f.questionRejected, formID)
 	return nil
 }
-func (f *fakeInteractive) ReplyPermission(_ context.Context, _ canvasacp.SessionHandle, requestID, decision, message string) error {
+func (f *fakeInteractive) ReplyPermission(
+	_ context.Context, _ canvasacp.SessionHandle, requestID, decision, message string,
+) error {
 	f.permReplied = append(f.permReplied, requestID+":"+decision)
 	return nil
 }

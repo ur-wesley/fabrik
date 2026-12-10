@@ -15,6 +15,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
@@ -25,9 +26,9 @@ import (
 type memEndpoint struct {
 	rd      *bufio.Reader
 	wr      *io.PipeWriter
-	wmu     sync.Mutex
 	closeFn func()
 	once    sync.Once
+	wmu     sync.Mutex
 }
 
 func (m *memEndpoint) WriteMessage(msg acpRPCMessage) error {
@@ -66,7 +67,11 @@ func (m *memEndpoint) ReadMessage() (acpRPCMessage, error) {
 }
 
 func (m *memEndpoint) Close() error {
-	m.once.Do(func() { if m.closeFn != nil { m.closeFn() } })
+	m.once.Do(func() {
+		if m.closeFn != nil {
+			m.closeFn()
+		}
+	})
 	return nil
 }
 
@@ -106,32 +111,29 @@ func mustRead(t *testing.T, tr acpTransport) acpRPCMessage {
 	return msg
 }
 
-func rawJSON(v any) json.RawMessage {
-	raw, _ := json.Marshal(v)
+// rawJSON marshals v into a JSON-RPC test payload.
+func rawJSON(t *testing.T, v any) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	require.NoError(t, err)
 	return raw
 }
 
-func rpcID(n int64) json.RawMessage { return rawJSON(n) }
+func rpcID(t *testing.T, n int64) json.RawMessage {
+	t.Helper()
+	return rawJSON(t, n)
+}
 
 func writeResult(t *testing.T, tr acpTransport, id json.RawMessage, v any) {
 	t.Helper()
-	mustWrite(t, tr, acpRPCMessage{JSONRPC: acpRPCVersion, ID: append([]byte(nil), id...), Result: rawJSON(v)})
+	mustWrite(t, tr, acpRPCMessage{JSONRPC: acpRPCVersion, ID: append([]byte(nil), id...), Result: rawJSON(t, v)})
 }
 
-func writeRPCError(t *testing.T, tr acpTransport, id json.RawMessage, code int, msg string) {
+func sessionUpdateNotif(t *testing.T, sessionID string, update any) acpRPCMessage {
 	t.Helper()
-	mustWrite(t, tr, acpRPCMessage{JSONRPC: acpRPCVersion, ID: append([]byte(nil), id...), Error: &acpRPCError{Code: code, Message: msg}})
-}
-
-func writeNotification(t *testing.T, tr acpTransport, method string, params any) {
-	t.Helper()
-	mustWrite(t, tr, acpRPCMessage{JSONRPC: acpRPCVersion, Method: method, Params: rawJSON(params)})
-}
-
-func sessionUpdateNotif(sessionID string, update any) acpRPCMessage {
 	return acpRPCMessage{
 		JSONRPC: acpRPCVersion, Method: acpMethodSessionUpdate,
-		Params: rawJSON(map[string]any{"sessionId": sessionID, "update": update}),
+		Params: rawJSON(t, map[string]any{"sessionId": sessionID, "update": update}),
 	}
 }
 
@@ -142,20 +144,21 @@ func fakeHandshake(t *testing.T, server acpTransport, loadSupported bool, newID 
 	require.Equal(t, "initialize", initMsg.Method)
 	writeResult(t, server, initMsg.ID, map[string]any{"agentCapabilities": map[string]any{"loadSession": loadSupported}})
 	next := mustRead(t, server)
-	require.True(t, next.Method == "session/new" || next.Method == "session/load", "want session/new or session/load, got %q", next.Method)
+	require.True(t, next.Method == "session/new" || next.Method == "session/load",
+		"want session/new or session/load, got %q", next.Method)
 	if next.Method == "session/new" {
 		var p struct {
 			Cwd        string `json:"cwd"`
 			MCPServers []any  `json:"mcpServers"`
 		}
-		_ = json.Unmarshal(next.Params, &p)
+		require.NoError(t, json.Unmarshal(next.Params, &p))
 		assert.NotEmpty(t, strings.TrimSpace(p.Cwd), "session/new must carry cwd")
 		writeResult(t, server, next.ID, map[string]any{"sessionId": newID})
 	} else {
 		var p struct {
 			SessionID string `json:"sessionId"`
 		}
-		_ = json.Unmarshal(next.Params, &p)
+		require.NoError(t, json.Unmarshal(next.Params, &p))
 		writeResult(t, server, next.ID, map[string]any{"sessionId": strings.TrimSpace(p.SessionID)})
 	}
 	promptMsg = mustRead(t, server)
@@ -216,46 +219,49 @@ func TestStdioACPHandshakeAndPromptStreaming(t *testing.T) {
 		require.NoError(t, json.Unmarshal(promptMsg.Params, &pp))
 		require.Equal(t, "sess-123", pp.SessionID)
 		require.NotEmpty(t, pp.Prompt)
-		require.Equal(t, "hello acp", pp.Prompt[0].Text)
+		// The ACP prompt path wraps the raw user text with the session
+		// directives + delegation contract, like OpenCode's first turn.
+		require.Contains(t, pp.Prompt[0].Text, "hello acp")
+		require.Contains(t, pp.Prompt[0].Text, "## Delegation rules")
 
 		// Stream a thought + message + plan + tool calls + mode update.
-		mustWrite(t, serverT, sessionUpdateNotif("sess-123", map[string]any{
+		mustWrite(t, serverT, sessionUpdateNotif(t, "sess-123", map[string]any{
 			"sessionUpdate": "agent_thought_chunk",
 			"content":       map[string]any{"type": "text", "text": "thinking aloud"},
 		}))
-		mustWrite(t, serverT, sessionUpdateNotif("sess-123", map[string]any{
+		mustWrite(t, serverT, sessionUpdateNotif(t, "sess-123", map[string]any{
 			"sessionUpdate": "agent_message_chunk",
 			"content":       map[string]any{"type": "text", "text": "hello back"},
 		}))
-		mustWrite(t, serverT, sessionUpdateNotif("sess-123", map[string]any{
+		mustWrite(t, serverT, sessionUpdateNotif(t, "sess-123", map[string]any{
 			"sessionUpdate": "plan",
 			"entries": []any{
 				map[string]any{"content": "first step", "priority": "high", "status": "in_progress"},
 				map[string]any{"content": "second step", "priority": "low", "status": "pending"},
 			},
 		}))
-		mustWrite(t, serverT, sessionUpdateNotif("sess-123", map[string]any{
+		mustWrite(t, serverT, sessionUpdateNotif(t, "sess-123", map[string]any{
 			"sessionUpdate": "tool_call",
 			"toolCall": map[string]any{
 				"toolCallId": "call-1", "title": "Edit foo.go", "kind": "edit", "status": "in_progress",
-				"locations":  []any{map[string]any{"path": "foo.go", "line": 10}},
+				"locations": []any{map[string]any{"path": "foo.go", "line": 10}},
 				"content": []any{
 					map[string]any{"type": "diff", "path": "foo.go", "oldText": "a := 1", "newText": "a := 2"},
 				},
 			},
 		}))
-		mustWrite(t, serverT, sessionUpdateNotif("sess-123", map[string]any{
+		mustWrite(t, serverT, sessionUpdateNotif(t, "sess-123", map[string]any{
 			"sessionUpdate": "tool_call_update",
 			"toolCall": map[string]any{
 				"toolCallId": "call-1", "title": "Edit foo.go", "kind": "edit", "status": "completed",
-				"locations":  []any{map[string]any{"path": "foo.go", "line": 10}},
+				"locations": []any{map[string]any{"path": "foo.go", "line": 10}},
 				"content": []any{
 					map[string]any{"type": "diff", "path": "foo.go", "oldText": "a := 1", "newText": "a := 2"},
 					map[string]any{"type": "content", "content": map[string]any{"text": "edited ok"}},
 				},
 			},
 		}))
-		mustWrite(t, serverT, sessionUpdateNotif("sess-123", map[string]any{
+		mustWrite(t, serverT, sessionUpdateNotif(t, "sess-123", map[string]any{
 			"sessionUpdate": "current_mode_update", "modeId": "build",
 		}))
 		writeResult(t, serverT, promptMsg.ID, map[string]any{"stopReason": "end_turn"})
@@ -354,10 +360,10 @@ func TestStdioACPPermissionRoundTrip(t *testing.T) {
 		go func() {
 			defer close(agentDone)
 			promptMsg := fakeHandshake(t, serverT, true, "sess-perm")
-			permID := rpcID(100)
+			permID := rpcID(t, 100)
 			mustWrite(t, serverT, acpRPCMessage{
 				JSONRPC: acpRPCVersion, ID: permID, Method: acpMethodRequestPermission,
-				Params: rawJSON(map[string]any{
+				Params: rawJSON(t, map[string]any{
 					"sessionId": "sess-perm",
 					"toolCall": map[string]any{
 						"toolCallId": "perm-1", "title": "Edit risky.go", "kind": "edit", "status": "pending",
@@ -428,14 +434,14 @@ func TestStdioACPPermissionRoundTrip(t *testing.T) {
 		go func() {
 			defer close(agentDone)
 			promptMsg := fakeHandshake(t, serverT, true, "sess-rej")
-			permID := rpcID(200)
+			permID := rpcID(t, 200)
 			mustWrite(t, serverT, acpRPCMessage{
 				JSONRPC: acpRPCVersion, ID: permID, Method: acpMethodRequestPermission,
-				Params: rawJSON(map[string]any{
+				Params: rawJSON(t, map[string]any{
 					"sessionId": "sess-rej",
 					"toolCall": map[string]any{
 						"toolCallId": "perm-2", "title": "Run rm", "kind": "execute", "status": "pending",
-						"rawInput":   map[string]any{"command": "rm -rf /tmp/x"},
+						"rawInput": map[string]any{"command": "rm -rf /tmp/x"},
 					},
 					"options": []any{
 						map[string]any{"optionId": "allow-once", "name": "Allow once"},
@@ -497,10 +503,10 @@ func TestStdioACPFSReadWriteAndReadOnlyGuard(t *testing.T) {
 		defer close(agentDone)
 		promptMsg := fakeHandshake(t, serverT, true, "sess-fs")
 		// Read with line/limit.
-		rid := rpcID(11)
+		rid := rpcID(t, 11)
 		mustWrite(t, serverT, acpRPCMessage{
 			JSONRPC: acpRPCVersion, ID: rid, Method: acpMethodFSRead,
-			Params: rawJSON(map[string]any{"path": "notes.txt", "line": 2, "limit": 2}),
+			Params: rawJSON(t, map[string]any{"path": "notes.txt", "line": 2, "limit": 2}),
 		})
 		resp := mustRead(t, serverT)
 		var rout struct {
@@ -509,18 +515,18 @@ func TestStdioACPFSReadWriteAndReadOnlyGuard(t *testing.T) {
 		require.NoError(t, json.Unmarshal(resp.Result, &rout))
 		assert.Equal(t, "line2\nline3", strings.TrimSpace(rout.Content))
 		// Write a new file (creates parent dirs).
-		wid := rpcID(12)
+		wid := rpcID(t, 12)
 		mustWrite(t, serverT, acpRPCMessage{
 			JSONRPC: acpRPCVersion, ID: wid, Method: acpMethodFSWrite,
-			Params: rawJSON(map[string]any{"path": "sub/out.txt", "content": "written-by-agent"}),
+			Params: rawJSON(t, map[string]any{"path": "sub/out.txt", "content": "written-by-agent"}),
 		})
 		wresp := mustRead(t, serverT)
 		assert.Nil(t, wresp.Error)
 		// Path traversal must be rejected.
-		tid := rpcID(13)
+		tid := rpcID(t, 13)
 		mustWrite(t, serverT, acpRPCMessage{
 			JSONRPC: acpRPCVersion, ID: tid, Method: acpMethodFSRead,
-			Params: rawJSON(map[string]any{"path": "../escape.txt"}),
+			Params: rawJSON(t, map[string]any{"path": "../escape.txt"}),
 		})
 		tresp := mustRead(t, serverT)
 		require.NotNil(t, tresp.Error)
@@ -540,12 +546,12 @@ func TestStdioACPFSReadWriteAndReadOnlyGuard(t *testing.T) {
 	require.NoError(t, adapter.Cancel(handle))
 
 	// Unit-level guards: traversal + read-only.
-	_, rerr := acpHandleFSRead(workspace, rawJSON(map[string]any{"path": "../escape.txt"}))
+	_, rerr := acpHandleFSRead(workspace, rawJSON(t, map[string]any{"path": "../escape.txt"}))
 	require.NotNil(t, rerr)
-	_, werr := acpHandleFSWrite(workspace, "read-only", rawJSON(map[string]any{"path": "x.txt", "content": "hi"}))
+	_, werr := acpHandleFSWrite(workspace, "read-only", rawJSON(t, map[string]any{"path": "x.txt", "content": "hi"}))
 	require.NotNil(t, werr)
 	assert.Equal(t, acpReadOnlyErrorCode, werr.Code)
-	_, werr2 := acpHandleFSWrite(workspace, "readonly", rawJSON(map[string]any{"path": "x.txt", "content": "hi"}))
+	_, werr2 := acpHandleFSWrite(workspace, "readonly", rawJSON(t, map[string]any{"path": "x.txt", "content": "hi"}))
 	require.NotNil(t, werr2)
 }
 
@@ -566,10 +572,10 @@ func TestStdioACPTerminalLifecycle(t *testing.T) {
 		defer close(agentDone)
 		promptMsg := fakeHandshake(t, serverT, true, "sess-term")
 		// Create a shell echo command.
-		cid := rpcID(21)
+		cid := rpcID(t, 21)
 		mustWrite(t, serverT, acpRPCMessage{
 			JSONRPC: acpRPCVersion, ID: cid, Method: acpMethodTerminalCreate,
-			Params: rawJSON(map[string]any{"command": "echo hello-acp-terminal"}),
+			Params: rawJSON(t, map[string]any{"command": "echo hello-acp-terminal"}),
 		})
 		cresp := mustRead(t, serverT)
 		require.Nil(t, cresp.Error)
@@ -580,10 +586,10 @@ func TestStdioACPTerminalLifecycle(t *testing.T) {
 		require.NotEmpty(t, cout.TerminalID)
 
 		// Wait for exit.
-		wid := rpcID(22)
+		wid := rpcID(t, 22)
 		mustWrite(t, serverT, acpRPCMessage{
 			JSONRPC: acpRPCVersion, ID: wid, Method: acpMethodTerminalWait,
-			Params: rawJSON(map[string]any{"terminalId": cout.TerminalID}),
+			Params: rawJSON(t, map[string]any{"terminalId": cout.TerminalID}),
 		})
 		wresp := mustRead(t, serverT)
 		require.Nil(t, wresp.Error)
@@ -594,10 +600,10 @@ func TestStdioACPTerminalLifecycle(t *testing.T) {
 		assert.Equal(t, 0, wout.ExitCode)
 
 		// Output must contain the echo.
-		oid := rpcID(23)
+		oid := rpcID(t, 23)
 		mustWrite(t, serverT, acpRPCMessage{
 			JSONRPC: acpRPCVersion, ID: oid, Method: acpMethodTerminalOutput,
-			Params: rawJSON(map[string]any{"terminalId": cout.TerminalID}),
+			Params: rawJSON(t, map[string]any{"terminalId": cout.TerminalID}),
 		})
 		oresp := mustRead(t, serverT)
 		require.Nil(t, oresp.Error)
@@ -608,7 +614,7 @@ func TestStdioACPTerminalLifecycle(t *testing.T) {
 		assert.Contains(t, oout.Output, "hello-acp-terminal")
 
 		// Surface the terminal in a completed tool call.
-		mustWrite(t, serverT, sessionUpdateNotif("sess-term", map[string]any{
+		mustWrite(t, serverT, sessionUpdateNotif(t, "sess-term", map[string]any{
 			"sessionUpdate": "tool_call_update",
 			"toolCall": map[string]any{
 				"toolCallId": "tcall-1", "title": "Run echo", "kind": "execute", "status": "completed",
@@ -619,10 +625,10 @@ func TestStdioACPTerminalLifecycle(t *testing.T) {
 		}))
 
 		// Release.
-		relID := rpcID(24)
+		relID := rpcID(t, 24)
 		mustWrite(t, serverT, acpRPCMessage{
 			JSONRPC: acpRPCVersion, ID: relID, Method: acpMethodTerminalRelease,
-			Params: rawJSON(map[string]any{"terminalId": cout.TerminalID}),
+			Params: rawJSON(t, map[string]any{"terminalId": cout.TerminalID}),
 		})
 		relResp := mustRead(t, serverT)
 		require.Nil(t, relResp.Error)
@@ -652,7 +658,7 @@ func TestStdioACPTerminalLifecycle(t *testing.T) {
 
 	// Read-only rejects terminal/create at the manager level.
 	ro := newACPTerminalManager(true)
-	_, rerr := ro.create(workspace, rawJSON(map[string]any{"command": "echo hi"}))
+	_, rerr := ro.create(context.Background(), workspace, rawJSON(t, map[string]any{"command": "echo hi"}))
 	require.NotNil(t, rerr)
 	assert.Equal(t, acpReadOnlyErrorCode, rerr.Code)
 }
@@ -824,7 +830,11 @@ func TestDefaultCanvasConfigACPDisabled(t *testing.T) {
 	_, err = NormalizeProvider("bogus")
 	require.Error(t, err)
 	// Ensure the 4 classic providers stay enabled by default.
-	for _, k := range []string{canvasstore.ACPProviderOpenCode, canvasstore.ACPProviderCursor, canvasstore.ACPProviderAntigravity, canvasstore.ACPProviderClaude} {
+	providers := []string{
+		canvasstore.ACPProviderOpenCode, canvasstore.ACPProviderCursor,
+		canvasstore.ACPProviderAntigravity, canvasstore.ACPProviderClaude,
+	}
+	for _, k := range providers {
 		assert.True(t, cfg.ACP.Providers[k].Enabled, k)
 	}
 }

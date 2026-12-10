@@ -311,7 +311,9 @@ func NormalizeCanvasAgent(agent string) (string, error) {
 	case CanvasAgentDispatch, "queue":
 		return CanvasAgentDispatch, nil
 	default:
-		return "", fmt.Errorf("fabrik: invalid canvas agent %q (want general|canvas|discuss|architect|dispatch|build|agent:<slug>|squad:<slug>)", agent)
+		return "", fmt.Errorf("fabrik: invalid canvas agent %q (want "+
+			"general|canvas|discuss|architect|dispatch|build|agent:<slug>|squad:<slug>)",
+			agent)
 	}
 }
 

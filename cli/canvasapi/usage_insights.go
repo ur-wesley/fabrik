@@ -15,15 +15,13 @@ const (
 	usageInsightsPruneInterval = time.Hour
 )
 
-// usageInsightsRanges are the supported windows in hours: 24h, 7d, 30d, 90d.
-var usageInsightsRanges = []int{24, 168, 720, 2160}
-
 // UsageInsights is the time-series usage payload returned to the GUI.
 type UsageInsights = canvasstore.UsageInsights
 
+//nolint:gochecknoglobals // prune throttle is intentionally process-wide and mutex-guarded.
 var usageInsightsPrune struct {
-	mu     sync.Mutex
 	lastAt time.Time
+	mu     sync.Mutex
 }
 
 // normalizeUsageInsightsRange maps any requested hours onto a supported range.
@@ -33,8 +31,10 @@ func normalizeUsageInsightsRange(rangeHours int) int {
 	if rangeHours <= 0 {
 		return usageInsightsDefaultHours
 	}
-	best := usageInsightsRanges[0]
-	for _, r := range usageInsightsRanges[1:] {
+	// Supported windows in hours: 24h, 7d, 30d, 90d.
+	ranges := [...]int{24, 168, 720, 2160}
+	best := ranges[0]
+	for _, r := range ranges[1:] {
 		dBest, dNew := absInt(rangeHours-best), absInt(rangeHours-r)
 		if dNew < dBest || (dNew == dBest && r > best) {
 			best = r

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -54,9 +55,9 @@ func acpResolveWorkspacePath(root, p string) (string, error) {
 }
 
 type acpFSReadParams struct {
-	Path  string `json:"path"`
 	Line  *int   `json:"line,omitempty"`
 	Limit *int   `json:"limit,omitempty"`
+	Path  string `json:"path"`
 }
 
 type acpFSWriteParams struct {
@@ -83,29 +84,25 @@ func acpHandleFSRead(root string, params json.RawMessage) (any, *acpRPCError) {
 	if err != nil {
 		return nil, &acpRPCError{Code: -32000, Message: err.Error()}
 	}
-	text := string(raw)
-	if p.Line != nil || p.Limit != nil {
-		lines := strings.Split(text, "\n")
-		start := 0
-		if p.Line != nil && *p.Line > 1 {
-			start = *p.Line - 1
-		}
-		if start < 0 {
-			start = 0
-		}
-		if start > len(lines) {
-			start = len(lines)
-		}
-		end := len(lines)
-		if p.Limit != nil && *p.Limit >= 0 {
-			end = start + *p.Limit
-			if end > len(lines) {
-				end = len(lines)
-			}
-		}
-		text = strings.Join(lines[start:end], "\n")
+	return map[string]any{"content": acpSliceLines(string(raw), p.Line, p.Limit)}, nil
+}
+
+// acpSliceLines applies the optional 1-based line window of fs/read_text_file.
+func acpSliceLines(text string, line, limit *int) string {
+	if line == nil && limit == nil {
+		return text
 	}
-	return map[string]any{"content": text}, nil
+	lines := strings.Split(text, "\n")
+	start := 0
+	if line != nil && *line > 1 {
+		start = *line - 1
+	}
+	start = min(max(start, 0), len(lines))
+	end := len(lines)
+	if limit != nil && *limit >= 0 {
+		end = min(start+*limit, len(lines))
+	}
+	return strings.Join(lines[start:end], "\n")
 }
 
 func acpHandleFSWrite(root, accessMode string, params json.RawMessage) (any, *acpRPCError) {
@@ -123,7 +120,7 @@ func acpHandleFSWrite(root, accessMode string, params json.RawMessage) (any, *ac
 	if err := os.MkdirAll(filepath.Dir(abs), 0o750); err != nil {
 		return nil, &acpRPCError{Code: -32000, Message: err.Error()}
 	}
-	if err := os.WriteFile(abs, []byte(p.Content), 0o644); err != nil {
+	if err := os.WriteFile(abs, []byte(p.Content), 0o600); err != nil {
 		return nil, &acpRPCError{Code: -32000, Message: err.Error()}
 	}
 	return map[string]any{}, nil
@@ -135,16 +132,19 @@ func acpHandleFSWrite(root, accessMode string, params json.RawMessage) (any, *ac
 
 const acpDefaultTerminalOutputLimit = 64 * 1024
 
+// acpReadOnlyTerminalMessage is returned when an agent asks for shell access in read-only mode.
+const acpReadOnlyTerminalMessage = "fabrik: terminal commands are disabled in read-only mode"
+
 type acpTerminalEntry struct {
+	cmd       *exec.Cmd
+	done      chan struct{}
+	exitCode  *int
 	id        string
 	command   string
 	cwd       string
-	cmd       *exec.Cmd
-	mu        sync.Mutex
 	buf       []byte
 	limit     int
-	done      chan struct{}
-	exitCode  *int
+	mu        sync.Mutex
 	truncated bool
 }
 
@@ -187,7 +187,11 @@ type acpTerminalManager struct {
 }
 
 func newACPTerminalManager(readOnly bool) *acpTerminalManager {
-	return &acpTerminalManager{terms: map[string]*acpTerminalEntry{}, readOnly: readOnly, outputCap: acpDefaultTerminalOutputLimit}
+	return &acpTerminalManager{
+		terms:     map[string]*acpTerminalEntry{},
+		readOnly:  readOnly,
+		outputCap: acpDefaultTerminalOutputLimit,
+	}
 }
 
 func (m *acpTerminalManager) setReadOnly(ro bool) {
@@ -203,18 +207,21 @@ func (m *acpTerminalManager) isReadOnly() bool {
 }
 
 type acpTerminalCreateParams struct {
-	Command         json.RawMessage   `json:"command,omitempty"`
-	Args            []string          `json:"args,omitempty"`
-	Cwd             string            `json:"cwd,omitempty"`
-	Env             map[string]string `json:"env,omitempty"`
-	OutputByteLimit *int              `json:"outputByteLimit,omitempty"`
-	OutputByteLimitAlt *int           `json:"output_byte_limit,omitempty"`
+	Env                map[string]string `json:"env,omitempty"`
+	OutputByteLimit    *int              `json:"outputByteLimit,omitempty"`
+	OutputByteLimitAlt *int              `json:"output_byte_limit,omitempty"`
+	Cwd                string            `json:"cwd,omitempty"`
+	Command            json.RawMessage   `json:"command,omitempty"`
+	Args               []string          `json:"args,omitempty"`
 }
 
 // create spawns a process for terminal/create params.
-func (m *acpTerminalManager) create(workspace string, params json.RawMessage) (string, *acpRPCError) {
+// create spawns a process for terminal/create params.
+func (m *acpTerminalManager) create(
+	ctx context.Context, workspace string, params json.RawMessage,
+) (string, *acpRPCError) {
 	if m.isReadOnly() {
-		return "", &acpRPCError{Code: acpReadOnlyErrorCode, Message: "fabrik: terminal commands are disabled in read-only mode"}
+		return "", &acpRPCError{Code: acpReadOnlyErrorCode, Message: acpReadOnlyTerminalMessage}
 	}
 	var p acpTerminalCreateParams
 	if err := json.Unmarshal(params, &p); err != nil {
@@ -228,6 +235,34 @@ func (m *acpTerminalManager) create(workspace string, params json.RawMessage) (s
 	if cwd == "" {
 		cwd = strings.TrimSpace(workspace)
 	}
+	entry, rerr := m.launchTerminal(ctx, acpTerminalSpec{
+		bin:       bin,
+		args:      args,
+		display:   display,
+		cwd:       cwd,
+		workspace: workspace,
+		env:       p.Env,
+		limit:     m.outputLimit(p),
+	})
+	if rerr != nil {
+		return "", rerr
+	}
+	return entry.id, nil
+}
+
+// acpTerminalSpec carries the resolved fields of one terminal/create request.
+type acpTerminalSpec struct {
+	env       map[string]string
+	bin       string
+	display   string
+	cwd       string
+	workspace string
+	args      []string
+	limit     int
+}
+
+// outputLimit resolves the effective output cap for a create request.
+func (m *acpTerminalManager) outputLimit(p acpTerminalCreateParams) int {
 	limit := m.outputCap
 	if p.OutputByteLimit != nil && *p.OutputByteLimit > 0 {
 		limit = *p.OutputByteLimit
@@ -237,100 +272,148 @@ func (m *acpTerminalManager) create(workspace string, params json.RawMessage) (s
 	if limit <= 0 {
 		limit = acpDefaultTerminalOutputLimit
 	}
-	var cmd *exec.Cmd
-	if bin == "" {
-		// Shell string.
-		if isWindowsOS() {
-			//nolint:gosec // G204: ACP agent requested shell execution inside the workspace sandbox.
-			cmd = exec.CommandContext(context.Background(), "cmd", "/C", display)
-		} else {
-			//nolint:gosec // G204: ACP agent requested shell execution inside the workspace sandbox.
-			cmd = exec.CommandContext(context.Background(), "sh", "-c", display)
-		}
-	} else {
-		//nolint:gosec // G204: ACP agent requested process execution inside the workspace sandbox.
-		cmd = exec.CommandContext(context.Background(), bin, args...)
-	}
-	iexec.ConfigureProcessTree(cmd)
-	if cwd != "" {
-		cmd.Dir = cwd
-	}
-	// Pin the resolved fabrik CLI so agent shell tools resolve `fabrik` to the
-	// same build as the app instead of a stale global install earlier on PATH.
-	extra := append([]string(nil), fabrikBinEnvOverrides(workspace)...)
-	for k, v := range p.Env {
-		if strings.TrimSpace(k) == "" {
-			continue
-		}
-		extra = append(extra, k+"="+v)
-	}
-	if len(extra) > 0 {
-		cmd.Env = iexec.MergeEnv(os.Environ(), extra)
+	return limit
+}
+
+// launchTerminal builds, registers, and starts one terminal process.
+func (m *acpTerminalManager) launchTerminal(
+	ctx context.Context, spec acpTerminalSpec,
+) (*acpTerminalEntry, *acpRPCError) {
+	cmd, rerr := acpBuildTerminalCmd(ctx, spec)
+	if rerr != nil {
+		return nil, rerr
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return "", &acpRPCError{Code: -32000, Message: err.Error()}
+		return nil, &acpRPCError{Code: -32000, Message: err.Error()}
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		//nolint:errcheck,gosec // best-effort cleanup.
 		stdout.Close()
-		return "", &acpRPCError{Code: -32000, Message: err.Error()}
+		return nil, &acpRPCError{Code: -32000, Message: err.Error()}
+	}
+	entry := &acpTerminalEntry{
+		id:      m.nextTerminalID(),
+		command: acpTerminalCommandLabel(spec.bin, spec.args, spec.display),
+		cwd:     spec.cwd,
+		cmd:     cmd,
+		limit:   spec.limit,
+		done:    make(chan struct{}),
 	}
 	m.mu.Lock()
-	m.next++
-	id := fmt.Sprintf("term-%d", m.next)
+	m.terms[entry.id] = entry
 	m.mu.Unlock()
-	entry := &acpTerminalEntry{id: id, command: display, cwd: cwd, cmd: cmd, limit: limit, done: make(chan struct{})}
-	if bin != "" && display == "" {
-		entry.command = strings.TrimSpace(bin + " " + strings.Join(args, " "))
-	}
-	if entry.command == "" {
-		entry.command = bin
-	}
-	m.mu.Lock()
-	m.terms[id] = entry
-	m.mu.Unlock()
-	copyStream := func(r io.Reader) {
-		buf := make([]byte, 8192)
-		for {
-			n, rerr := r.Read(buf)
-			if n > 0 {
-				entry.appendBytes(append([]byte(nil), buf[:n]...))
-			}
-			if rerr != nil {
-				return
-			}
-		}
-	}
 	if serr := cmd.Start(); serr != nil {
-		m.mu.Lock()
-		delete(m.terms, id)
-		m.mu.Unlock()
-		return "", &acpRPCError{Code: -32000, Message: serr.Error()}
+		m.forget(entry.id)
+		return nil, &acpRPCError{Code: -32000, Message: serr.Error()}
 	}
-	go copyStream(stdout)
-	go copyStream(stderr)
-	go func() {
-		werr := cmd.Wait()
-		code := 0
-		if werr != nil {
-			if ee, ok := werr.(*exec.ExitError); ok {
-				code = ee.ExitCode()
-			} else {
-				code = 1
-			}
-			entry.appendBytes([]byte("\n[" + werr.Error() + "]\n"))
-		}
-		entry.mu.Lock()
-		c := code
-		entry.exitCode = &c
-		entry.mu.Unlock()
-		close(entry.done)
-	}()
-	return id, nil
+	go acpCopyTerminalStream(entry, stdout)
+	go acpCopyTerminalStream(entry, stderr)
+	go acpAwaitTerminalExit(entry)
+	return entry, nil
 }
 
+// forget drops a terminal entry that never started.
+func (m *acpTerminalManager) forget(id string) {
+	m.mu.Lock()
+	delete(m.terms, id)
+	m.mu.Unlock()
+}
+
+// nextTerminalID mints the next terminal id.
+func (m *acpTerminalManager) nextTerminalID() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.next++
+	return fmt.Sprintf("term-%d", m.next)
+}
+
+// acpBuildTerminalCmd builds the process for one terminal/create request.
+// The process intentionally outlives the triggering request, so its lifetime is
+// bound to release/kill/closeAll rather than to ctx.
+func acpBuildTerminalCmd(ctx context.Context, spec acpTerminalSpec) (*exec.Cmd, *acpRPCError) {
+	var cmd *exec.Cmd
+	switch {
+	case spec.bin == "" && isWindowsOS():
+		//nolint:gosec // G204: ACP agent requested shell execution inside the workspace sandbox.
+		cmd = exec.CommandContext(ctx, "cmd", "/C", spec.display)
+	case spec.bin == "":
+		//nolint:gosec // G204: ACP agent requested shell execution inside the workspace sandbox.
+		cmd = exec.CommandContext(ctx, "sh", "-c", spec.display)
+	default:
+		//nolint:gosec // G204: ACP agent requested process execution inside the workspace sandbox.
+		cmd = exec.CommandContext(ctx, spec.bin, spec.args...)
+	}
+	//nolint:contextcheck // ConfigureProcessTree takes no ctx: it only installs cmd.Cancel.
+	iexec.ConfigureProcessTree(cmd)
+	if spec.cwd != "" {
+		cmd.Dir = spec.cwd
+	}
+	cmd.Env = acpTerminalEnv(spec.workspace, spec.env)
+	return cmd, nil
+}
+
+// acpTerminalEnv merges the fabrik pin overrides and per-request env vars.
+func acpTerminalEnv(workspace string, extra map[string]string) []string {
+	overrides := append([]string(nil), fabrikBinEnvOverrides(workspace)...)
+	for k, v := range extra {
+		if strings.TrimSpace(k) == "" {
+			continue
+		}
+		overrides = append(overrides, k+"="+v)
+	}
+	if len(overrides) == 0 {
+		return nil
+	}
+	return iexec.MergeEnv(os.Environ(), overrides)
+}
+
+// acpTerminalCommandLabel renders the command shown for a terminal entry.
+func acpTerminalCommandLabel(bin string, args []string, display string) string {
+	if label := strings.TrimSpace(display); label != "" {
+		return label
+	}
+	joined := strings.TrimSpace(strings.Join(append([]string{bin}, args...), " "))
+	if joined != "" {
+		return joined
+	}
+	return strings.TrimSpace(bin)
+}
+
+// acpCopyTerminalStream appends one output stream to the terminal buffer.
+func acpCopyTerminalStream(entry *acpTerminalEntry, r io.Reader) {
+	buf := make([]byte, 8192)
+	for {
+		n, rerr := r.Read(buf)
+		if n > 0 {
+			entry.appendBytes(append([]byte(nil), buf[:n]...))
+		}
+		if rerr != nil {
+			return
+		}
+	}
+}
+
+// acpAwaitTerminalExit records the exit code and closes the done channel.
+func acpAwaitTerminalExit(entry *acpTerminalEntry) {
+	werr := entry.cmd.Wait()
+	code := 0
+	if werr != nil {
+		var ee *exec.ExitError
+		if errors.As(werr, &ee) {
+			code = ee.ExitCode()
+		} else {
+			code = 1
+		}
+		entry.appendBytes([]byte("\n[" + werr.Error() + "]\n"))
+	}
+	entry.mu.Lock()
+	c := code
+	entry.exitCode = &c
+	entry.mu.Unlock()
+	close(entry.done)
+}
 func acpParseTerminalCommand(cmdRaw json.RawMessage, args []string) (bin string, outArgs []string, display string) {
 	if len(bytes.TrimSpace(cmdRaw)) == 0 {
 		if len(args) > 0 {
@@ -358,8 +441,6 @@ func acpParseTerminalCommand(cmdRaw json.RawMessage, args []string) (bin string,
 func isWindowsOS() bool {
 	return runtime.GOOS == "windows"
 }
-
-func runtimeIsWindows() bool { return runtime.GOOS == "windows" }
 
 func (m *acpTerminalManager) lookup(id string) (*acpTerminalEntry, bool) {
 	m.mu.Lock()
@@ -393,12 +474,18 @@ func (m *acpTerminalManager) waitForExit(ctx context.Context, id string) (map[st
 		return nil, &acpRPCError{Code: -32000, Message: ctx.Err().Error()}
 	case <-e.done:
 	}
-	_, code, _, _ := e.snapshot()
-	c := 0
-	if code != nil {
-		c = *code
-	}
+	c := e.exitCodeValue()
 	return map[string]any{"exitCode": c, "exitStatus": map[string]any{"exitCode": c}}, nil
+}
+
+// exitCodeValue reports the recorded exit code, or 0 when the process has not exited.
+func (e *acpTerminalEntry) exitCodeValue() int {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.exitCode == nil {
+		return 0
+	}
+	return *e.exitCode
 }
 
 func (m *acpTerminalManager) kill(id string) (map[string]any, *acpRPCError) {
@@ -478,7 +565,10 @@ func (m *acpTerminalManager) closeAll() {
 
 // acpDispatchClientRequest handles one incoming agent->client request.
 // Returns (result, rpcErr, handled).
-func acpDispatchClientRequest(workspace, accessMode string, terms *acpTerminalManager, method string, params json.RawMessage) (any, *acpRPCError, bool) {
+func acpDispatchClientRequest(
+	ctx context.Context, workspace, accessMode string, terms *acpTerminalManager,
+	method string, params json.RawMessage,
+) (any, *acpRPCError, bool) {
 	switch strings.TrimSpace(method) {
 	case acpMethodFSRead:
 		res, rerr := acpHandleFSRead(workspace, params)
@@ -487,14 +577,14 @@ func acpDispatchClientRequest(workspace, accessMode string, terms *acpTerminalMa
 		res, rerr := acpHandleFSWrite(workspace, accessMode, params)
 		return res, rerr, true
 	case acpMethodTerminalCreate:
-		id, rerr := terms.create(workspace, params)
+		id, rerr := terms.create(ctx, workspace, params)
 		if rerr != nil {
 			return nil, rerr, true
 		}
 		return map[string]any{"terminalId": id}, nil, true
 	case acpMethodTerminalOutput:
 		var p struct {
-			TerminalID string `json:"terminalId"`
+			TerminalID    string `json:"terminalId"`
 			TerminalIDAlt string `json:"terminal_id"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -508,7 +598,7 @@ func acpDispatchClientRequest(workspace, accessMode string, terms *acpTerminalMa
 		return res, rerr, true
 	case acpMethodTerminalWait:
 		var p struct {
-			TerminalID string `json:"terminalId"`
+			TerminalID    string `json:"terminalId"`
 			TerminalIDAlt string `json:"terminal_id"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -518,11 +608,11 @@ func acpDispatchClientRequest(workspace, accessMode string, terms *acpTerminalMa
 		if id == "" {
 			id = strings.TrimSpace(p.TerminalIDAlt)
 		}
-		res, rerr := terms.waitForExit(context.Background(), id)
+		res, rerr := terms.waitForExit(ctx, id)
 		return res, rerr, true
 	case acpMethodTerminalKill:
 		var p struct {
-			TerminalID string `json:"terminalId"`
+			TerminalID    string `json:"terminalId"`
 			TerminalIDAlt string `json:"terminal_id"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {
@@ -536,7 +626,7 @@ func acpDispatchClientRequest(workspace, accessMode string, terms *acpTerminalMa
 		return res, rerr, true
 	case acpMethodTerminalRelease:
 		var p struct {
-			TerminalID string `json:"terminalId"`
+			TerminalID    string `json:"terminalId"`
 			TerminalIDAlt string `json:"terminal_id"`
 		}
 		if err := json.Unmarshal(params, &p); err != nil {

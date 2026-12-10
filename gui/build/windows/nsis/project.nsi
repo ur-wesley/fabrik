@@ -44,6 +44,7 @@ SetCompressorDictSize 32
 ####
 !include "wails_tools.nsh"
 !include "FileFunc.nsh"
+!include "nsDialogs.nsh"
 
 # The version information for this two must consist of 4 parts
 VIProductVersion "${INFO_PRODUCTVERSION}.0"
@@ -70,7 +71,10 @@ ManifestDPIAware true
 !insertmacro MUI_PAGE_WELCOME # Welcome to the installer page.
 # !insertmacro MUI_PAGE_LICENSE "resources\eula.txt" # Adds a EULA page to the installer
 !insertmacro MUI_PAGE_DIRECTORY # In which folder install page.
+Page custom TasksPageCreate TasksPageLeave # Additional shortcuts and integrations page.
 !insertmacro MUI_PAGE_INSTFILES # Installing page.
+!define MUI_FINISHPAGE_RUN "$INSTDIR\${PRODUCT_EXECUTABLE}" # Offers to launch the app once the install is done.
+!define MUI_FINISHPAGE_RUN_TEXT "Launch ${INFO_PRODUCTNAME}"
 !insertmacro MUI_PAGE_FINISH # Finished installation page.
 
 !insertmacro MUI_UNPAGE_INSTFILES # Uninstalling page
@@ -94,6 +98,14 @@ Var IsUpdate              # "1" when launched by the in-app updater with /UPDATE
 Var CmdLineParams
 Var LegacyUninstallString # UninstallString of an old per-machine (HKLM) install
 Var LegacyInstallDir
+Var CreateStartMenuShortcut # "1" or "0" - create the Start Menu shortcut
+Var CreateDesktopShortcut   # "1" or "0" - create the Desktop shortcut
+Var RegisterProtocol        # "1" or "0" - register the fabrik:// URL protocol
+Var PrevRegisterProtocol    # "1" or "0" or "" - protocol choice remembered by a previous install
+Var TasksDialog
+Var CheckboxStartMenu
+Var CheckboxDesktop
+Var CheckboxProtocol
 
 Function .onInit
     !insertmacro wails.checkArchitecture
@@ -107,12 +119,115 @@ Function .onInit
     StrCpy $IsUpdate "1"
 wails_skip_update_flag:
 
+    Call InitInstallOptions
+
     ${If} $IsUpdate == "1"
         # Updater mode: the old GUI must be closed before its exe can be overwritten
         Call WaitForAppExit
     ${Else}
         Call MigrateLegacyMachineInstall
     ${EndIf}
+FunctionEnd
+
+# Resolves the additional-task options for this run: preferences remembered by a previous install,
+# optional CLI overrides for silent/scripted installs (/STARTMENU=0|1, /DESKTOP=0|1, /PROTOCOL=0|1)
+# and upgrade detection, so /S /UPDATE never recreates a shortcut the user deleted on purpose.
+Function InitInstallOptions
+    !insertmacro wails.setShellContext
+    SetRegView 64
+
+    StrCpy $CreateStartMenuShortcut ""
+    StrCpy $CreateDesktopShortcut ""
+    StrCpy $RegisterProtocol ""
+    StrCpy $PrevRegisterProtocol ""
+
+    ReadRegStr $CreateStartMenuShortcut SHCTX "${UNINST_KEY}" "OptCreateStartMenu"
+    ReadRegStr $CreateDesktopShortcut SHCTX "${UNINST_KEY}" "OptCreateDesktop"
+    ReadRegStr $RegisterProtocol SHCTX "${UNINST_KEY}" "OptRegisterProtocol"
+    StrCpy $PrevRegisterProtocol $RegisterProtocol
+    # An UninstallString without Opt* keys is an upgrade from an older Fabrik that saved no choices.
+    ReadRegStr $R0 SHCTX "${UNINST_KEY}" "UninstallString"
+
+    # Start Menu shortcut: on by default, on upgrade only if the shortcut is still there.
+    ${If} $CreateStartMenuShortcut == ""
+        ${If} $IsUpdate == "1"
+        ${OrIf} $R0 != ""
+            StrCpy $CreateStartMenuShortcut "0"
+            ${If} ${FileExists} "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
+                StrCpy $CreateStartMenuShortcut "1"
+            ${EndIf}
+        ${Else}
+            StrCpy $CreateStartMenuShortcut "1"
+        ${EndIf}
+    ${ElseIf} $IsUpdate == "1"
+    ${AndIf} $CreateStartMenuShortcut == "1"
+        StrCpy $CreateStartMenuShortcut "0"
+        ${If} ${FileExists} "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
+            StrCpy $CreateStartMenuShortcut "1"
+        ${EndIf}
+    ${EndIf}
+
+    # Desktop shortcut: off by default, on upgrade only if the user had it and it still exists.
+    ${If} $CreateDesktopShortcut == ""
+        ${If} $IsUpdate == "1"
+        ${OrIf} $R0 != ""
+            StrCpy $CreateDesktopShortcut "0"
+            ${If} ${FileExists} "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
+                StrCpy $CreateDesktopShortcut "1"
+            ${EndIf}
+        ${Else}
+            StrCpy $CreateDesktopShortcut "0"
+        ${EndIf}
+    ${ElseIf} $IsUpdate == "1"
+    ${AndIf} $CreateDesktopShortcut == "1"
+        StrCpy $CreateDesktopShortcut "0"
+        ${If} ${FileExists} "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
+            StrCpy $CreateDesktopShortcut "1"
+        ${EndIf}
+    ${EndIf}
+
+    # fabrik:// protocol: registered by default, on upgrade detected from the class registration.
+    ${If} $RegisterProtocol == ""
+        ${If} $IsUpdate == "1"
+        ${OrIf} $R0 != ""
+            ReadRegStr $R1 SHCTX "Software\Classes\fabrik\shell\open\command" ""
+            ${If} $R1 != ""
+                StrCpy $RegisterProtocol "1"
+            ${Else}
+                StrCpy $RegisterProtocol "0"
+            ${EndIf}
+        ${Else}
+            StrCpy $RegisterProtocol "1"
+        ${EndIf}
+    ${EndIf}
+
+    # Silent/scripted installs: only "0" and "1" are accepted, anything else is ignored.
+    ClearErrors
+    ${GetOptions} $CmdLineParams "/STARTMENU=" $R1
+    ${IfNot} ${Errors}
+        ${If} $R1 == "0"
+        ${OrIf} $R1 == "1"
+            StrCpy $CreateStartMenuShortcut $R1
+        ${EndIf}
+    ${EndIf}
+    ClearErrors
+    ${GetOptions} $CmdLineParams "/DESKTOP=" $R1
+    ${IfNot} ${Errors}
+        ${If} $R1 == "0"
+        ${OrIf} $R1 == "1"
+            StrCpy $CreateDesktopShortcut $R1
+        ${EndIf}
+    ${EndIf}
+    ClearErrors
+    ${GetOptions} $CmdLineParams "/PROTOCOL=" $R1
+    ${IfNot} ${Errors}
+        ${If} $R1 == "0"
+        ${OrIf} $R1 == "1"
+            StrCpy $RegisterProtocol $R1
+        ${EndIf}
+    ${EndIf}
+
+    SetRegView 64
 FunctionEnd
 
 # Waits until $INSTDIR\${PRODUCT_EXECUTABLE} can be opened for writing (i.e. the running GUI has exited).
@@ -187,6 +302,70 @@ Function .onInstSuccess
     ${EndIf}
 FunctionEnd
 
+# Lets the user pick the additional tasks. Skipped automatically in silent installs, where the
+# /STARTMENU=, /DESKTOP= and /PROTOCOL= switches or the remembered preferences decide instead.
+Function TasksPageCreate
+    !insertmacro MUI_HEADER_TEXT "Choose Additional Tasks" "Select which shortcuts and integrations should be set up."
+
+    nsDialogs::Create 1018
+    Pop $TasksDialog
+    ${If} $TasksDialog == error
+        Abort
+    ${EndIf}
+
+    ${NSD_CreateLabel} 0 0 100% 24u "Choose the additional tasks that ${INFO_PRODUCTNAME} should set up on this computer, then click Next."
+    Pop $0
+
+    ${NSD_CreateCheckbox} 0 34u 100% 12u "Create a &Start Menu shortcut"
+    Pop $CheckboxStartMenu
+    ${If} $CreateStartMenuShortcut == "1"
+        ${NSD_SetState} $CheckboxStartMenu ${BST_CHECKED}
+    ${Else}
+        ${NSD_SetState} $CheckboxStartMenu ${BST_UNCHECKED}
+    ${EndIf}
+
+    ${NSD_CreateCheckbox} 0 48u 100% 12u "Create a &Desktop shortcut"
+    Pop $CheckboxDesktop
+    ${If} $CreateDesktopShortcut == "1"
+        ${NSD_SetState} $CheckboxDesktop ${BST_CHECKED}
+    ${Else}
+        ${NSD_SetState} $CheckboxDesktop ${BST_UNCHECKED}
+    ${EndIf}
+
+    ${NSD_CreateCheckbox} 0 62u 100% 12u "Register &fabrik:// URL protocol"
+    Pop $CheckboxProtocol
+    ${If} $RegisterProtocol == "1"
+        ${NSD_SetState} $CheckboxProtocol ${BST_CHECKED}
+    ${Else}
+        ${NSD_SetState} $CheckboxProtocol ${BST_UNCHECKED}
+    ${EndIf}
+
+    nsDialogs::Show
+FunctionEnd
+
+Function TasksPageLeave
+    ${NSD_GetState} $CheckboxStartMenu $0
+    ${If} $0 == ${BST_CHECKED}
+        StrCpy $CreateStartMenuShortcut "1"
+    ${Else}
+        StrCpy $CreateStartMenuShortcut "0"
+    ${EndIf}
+
+    ${NSD_GetState} $CheckboxDesktop $0
+    ${If} $0 == ${BST_CHECKED}
+        StrCpy $CreateDesktopShortcut "1"
+    ${Else}
+        StrCpy $CreateDesktopShortcut "0"
+    ${EndIf}
+
+    ${NSD_GetState} $CheckboxProtocol $0
+    ${If} $0 == ${BST_CHECKED}
+        StrCpy $RegisterProtocol "1"
+    ${Else}
+        StrCpy $RegisterProtocol "0"
+    ${EndIf}
+FunctionEnd
+
 Section
     !insertmacro wails.setShellContext
 
@@ -199,14 +378,36 @@ Section
         File "/oname=rtk.exe" "${ARG_RTK_BINARY}"
     !endif
 
-    CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
-    CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    # A plain install follows the page choices exactly; /S /UPDATE only keeps what is already there.
+    ${If} $CreateStartMenuShortcut == "1"
+        CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    ${ElseIf} $IsUpdate != "1"
+        Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
+    ${EndIf}
+
+    ${If} $CreateDesktopShortcut == "1"
+        CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    ${ElseIf} $IsUpdate != "1"
+        Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
+    ${EndIf}
 
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
-    !insertmacro CUSTOM_PROTOCOL_ASSOCIATE "fabrik" "Fabrik link" "$\"$INSTDIR\${PRODUCT_EXECUTABLE},0$\"" "$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\" $\"%1$\""
+    ${If} $RegisterProtocol == "1"
+        !insertmacro CUSTOM_PROTOCOL_ASSOCIATE "fabrik" "Fabrik link" "$\"$INSTDIR\${PRODUCT_EXECUTABLE},0$\"" "$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\" $\"%1$\""
+    ${ElseIf} $IsUpdate != "1"
+        ${If} $PrevRegisterProtocol == "1"
+            !insertmacro CUSTOM_PROTOCOL_UNASSOCIATE "fabrik"
+        ${EndIf}
+    ${EndIf}
     
     !insertmacro wails.writeUninstaller
+
+    # Remember the choices so a later upgrade resolves them instead of guessing.
+    SetRegView 64
+    WriteRegStr SHCTX "${UNINST_KEY}" "OptCreateStartMenu" "$CreateStartMenuShortcut"
+    WriteRegStr SHCTX "${UNINST_KEY}" "OptCreateDesktop" "$CreateDesktopShortcut"
+    WriteRegStr SHCTX "${UNINST_KEY}" "OptRegisterProtocol" "$RegisterProtocol"
 SectionEnd
 
 Section "uninstall" 

@@ -10,11 +10,11 @@
 package canvasapi
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
 
-	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasthink"
 )
@@ -136,28 +136,19 @@ func ThinkSuggestSplit(boardID, thoughtID, provider, model, instruction string) 
 			}
 		}
 	}
-	pNorm, err := canvasacp.NormalizeProvider(provider)
+	pNorm, isInstance, err := resolveProviderOrInstanceIn(cfg, provider)
 	if err != nil {
 		return nil, err
 	}
-	pc, ok := cfg.ACP.Providers[string(pNorm)]
-	if !ok || !pc.Enabled {
-		return nil, fmt.Errorf("fabrik: ACP provider %q is disabled in Canvas config", pNorm)
+	if isInstance {
+		model, err = resolveSuggestInstanceModel(ctx, cfg, pNorm, model)
+	} else {
+		model, err = resolveSuggestProviderModel(ctx, cfg, pNorm, model)
 	}
-	if model == "" {
-		model = strings.TrimSpace(pc.DefaultModel)
+	if err != nil {
+		return nil, err
 	}
-	if model == "" {
-		models, merr := ListModels(ctx, string(pNorm))
-		if merr != nil {
-			return nil, merr
-		}
-		if len(models) == 0 {
-			return nil, fmt.Errorf("fabrik: provider %q has no enabled models", pNorm)
-		}
-		model = models[0].ID
-	}
-	prov, err := providerFor(ctx, string(pNorm), model)
+	prov, err := providerFor(ctx, pNorm, model)
 	if err != nil {
 		return nil, err
 	}
@@ -171,4 +162,52 @@ func ThinkSuggestSplit(boardID, thoughtID, provider, model, instruction string) 
 		parts = []ThinkSplitPart{}
 	}
 	return parts, nil
+}
+
+// resolveSuggestInstanceModel resolves the model a split suggestion runs on for
+// an agent instance: the explicit model, else the instance default, else its
+// first enabled model.
+func resolveSuggestInstanceModel(
+	ctx context.Context, cfg canvasstore.CanvasConfig, provider, model string,
+) (string, error) {
+	inst, _ := AgentInstance(cfg, provider)
+	if model == "" {
+		model = strings.TrimSpace(inst.DefaultModel)
+	}
+	if model == "" {
+		models, merr := listAgentInstanceModels(ctx, provider, inst, cfg)
+		if merr != nil {
+			return "", merr
+		}
+		if len(models) == 0 {
+			return "", fmt.Errorf("fabrik: provider %q has no models", provider)
+		}
+		model = models[0].ID
+	}
+	return model, nil
+}
+
+// resolveSuggestProviderModel resolves the model a split suggestion runs on for
+// a built-in ACP provider, rejecting a provider Canvas config disables.
+func resolveSuggestProviderModel(
+	ctx context.Context, cfg canvasstore.CanvasConfig, provider, model string,
+) (string, error) {
+	pc, ok := cfg.ACP.Providers[provider]
+	if !ok || !pc.Enabled {
+		return "", fmt.Errorf("fabrik: ACP provider %q is disabled in Canvas config", provider)
+	}
+	if model == "" {
+		model = strings.TrimSpace(pc.DefaultModel)
+	}
+	if model == "" {
+		models, merr := ListModels(ctx, provider)
+		if merr != nil {
+			return "", merr
+		}
+		if len(models) == 0 {
+			return "", fmt.Errorf("fabrik: provider %q has no enabled models", provider)
+		}
+		model = models[0].ID
+	}
+	return model, nil
 }

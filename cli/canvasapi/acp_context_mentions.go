@@ -2,8 +2,10 @@ package canvasapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,7 +117,9 @@ func expandIssueMention(ctx context.Context, repoPath, id, fallback string) stri
 		return fallback + " (unavailable: " + truncateRunes(firstMentionLine(err.Error()), 120) + ")"
 	}
 	defer func() {
-		_ = st.Close()
+		if cerr := st.Close(); cerr != nil {
+			log.Printf("canvasapi: close linked issue store: %v", cerr)
+		}
 	}()
 	iss, err := st.Get(ctx, id)
 	if err != nil {
@@ -149,7 +153,9 @@ func expandMemoryMention(ctx context.Context, id, fallback string) string {
 	return b.String()
 }
 
-var symbolDeclPattern = regexp.MustCompile(`(?i)^\s*(func\s+(?:\([^)]*\)\s+)?|type\s+|class\s+|const\s+(?:\([^)]*\)\s*)?|def\s+|function\s+)([A-Za-z0-9_.]+)`)
+var symbolDeclPattern = regexp.MustCompile(
+	`(?i)^\s*(func\s+(?:\([^)]*\)\s+)?|type\s+|class\s+|const\s+(?:\([^)]*\)\s*)?|def\s+|function\s+)` +
+		`([A-Za-z0-9_.]+)`)
 
 func expandSymbolMention(repoPath, name, fallback string) string {
 	name = strings.TrimSpace(name)
@@ -173,55 +179,110 @@ func expandSymbolMention(repoPath, name, fallback string) string {
 }
 
 // searchSymbolDecls walks the repo (bounded) collecting declaration lines whose
-// declared name contains the query (case-insensitive).
+// declared name contains the query (case-insensitive). The scan is best-effort:
+// unreadable entries are skipped, and a walk failure keeps what was found.
 func searchSymbolDecls(root, query string, limit int) []string {
+	rootDir := filepath.Clean(strings.TrimSpace(root))
 	query = strings.ToLower(query)
-	var out []string
-	files := 0
-	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return nil
+	// Every read is scoped to the linked repository root, so a symlinked file
+	// inside the tree cannot redirect the scan outside it.
+	rootFS, err := os.OpenRoot(rootDir)
+	if err != nil {
+		log.Printf("canvasapi: open mention scan root %s: %v", rootDir, err)
+		return nil
+	}
+	defer func() {
+		if cerr := rootFS.Close(); cerr != nil {
+			log.Printf("canvasapi: close mention scan root: %v", cerr)
 		}
-		base := d.Name()
-		if d.IsDir() {
-			if base == ".git" || base == ".fabrik" || base == "node_modules" || base == "vendor" || base == "target" {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if files >= maxMentionWalkFiles || len(out) >= limit {
-			return filepath.SkipAll
-		}
-		switch strings.ToLower(filepath.Ext(base)) {
-		case ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rs", ".java", ".c", ".cpp", ".h", ".cs", ".rb", ".php":
-		default:
-			return nil
-		}
-		files++
-		raw, err := os.ReadFile(filepath.Clean(path))
-		if err != nil || len(raw) > 1<<20 {
-			return nil
-		}
-		rel, _ := filepath.Rel(root, path)
-		for _, line := range strings.Split(string(raw), "\n") {
-			if len(out) >= limit {
-				return filepath.SkipAll
-			}
-			m := symbolDeclPattern.FindStringSubmatch(line)
-			if m == nil {
-				continue
-			}
-			if strings.Contains(strings.ToLower(m[2]), query) {
-				out = append(out, fmt.Sprintf("%s: %s", filepath.ToSlash(rel), strings.TrimSpace(line)))
-			}
+	}()
+	scan := symbolScanner{root: rootDir, rootFS: rootFS, query: query, limit: limit}
+	scan.walk()
+	sort.Strings(scan.out)
+	if len(scan.out) > limit {
+		scan.out = scan.out[:limit]
+	}
+	return scan.out
+}
+
+// symbolScanner accumulates declaration lines for one mention expansion.
+type symbolScanner struct {
+	rootFS *os.Root
+	root   string
+	query  string
+	out    []string
+	files  int
+	limit  int
+}
+
+// walk runs the bounded directory walk. Errors are logged, never returned: a
+// mention expansion degrades to the matches found so far.
+func (s *symbolScanner) walk() {
+	if err := filepath.WalkDir(s.root, s.visit); err != nil && !errors.Is(err, fs.SkipAll) {
+		log.Printf("canvasapi: scan mentions under %s: %v", s.root, err)
+	}
+}
+
+func (s *symbolScanner) visit(path string, d fs.DirEntry, err error) error {
+	if err != nil {
+		return nil //nolint:nilerr // an unreadable entry must not abort the scan.
+	}
+	base := d.Name()
+	if d.IsDir() {
+		if isMentionScanSkippedDir(base) {
+			return filepath.SkipDir
 		}
 		return nil
-	})
-	sort.Strings(out)
-	if len(out) > limit {
-		out = out[:limit]
 	}
-	return out
+	if s.files >= maxMentionWalkFiles || len(s.out) >= s.limit {
+		return filepath.SkipAll
+	}
+	if !isMentionScanSource(base) {
+		return nil
+	}
+	s.files++
+	rel, rerr := filepath.Rel(s.root, path)
+	if rerr != nil {
+		log.Printf("canvasapi: resolve mention path %s: %v", path, rerr)
+		return nil
+	}
+	raw, rferr := s.rootFS.ReadFile(rel)
+	if rferr != nil || len(raw) > 1<<20 {
+		return nil //nolint:nilerr // unreadable or oversized files are skipped, not fatal.
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if len(s.out) >= s.limit {
+			return filepath.SkipAll
+		}
+		m := symbolDeclPattern.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		if strings.Contains(strings.ToLower(m[2]), s.query) {
+			s.out = append(s.out, fmt.Sprintf("%s: %s", filepath.ToSlash(rel), strings.TrimSpace(line)))
+		}
+	}
+	return nil
+}
+
+// isMentionScanSkippedDir reports whether a directory name is never scanned.
+func isMentionScanSkippedDir(base string) bool {
+	switch base {
+	case ".git", ".fabrik", "node_modules", "vendor", "target":
+		return true
+	default:
+		return false
+	}
+}
+
+// isMentionScanSource reports whether a file extension can declare symbols.
+func isMentionScanSource(base string) bool {
+	switch strings.ToLower(filepath.Ext(base)) {
+	case ".go", ".ts", ".tsx", ".js", ".jsx", ".py", ".rs", ".java", ".c", ".cpp", ".h", ".cs", ".rb", ".php":
+		return true
+	default:
+		return false
+	}
 }
 
 func expandDiffMention(ctx context.Context, repoPath, fallback string) string {
@@ -239,7 +300,8 @@ func expandDiffMention(ctx context.Context, repoPath, fallback string) string {
 	}
 	lines := strings.Split(stat, "\n")
 	if len(lines) > maxMentionStatLines {
-		lines = append(lines[:maxMentionStatLines], fmt.Sprintf("… (%d more files)", len(strings.Split(stat, "\n"))-maxMentionStatLines))
+		more := len(strings.Split(stat, "\n")) - maxMentionStatLines
+		lines = append(lines[:maxMentionStatLines], fmt.Sprintf("… (%d more files)", more))
 		stat = strings.Join(lines, "\n")
 	}
 	diff, err := gitOutput(ctx, dir, "diff", "--", ".", ":!.fabrik")

@@ -58,28 +58,30 @@ func (e *TurnError) Error() string { return e.Err.Error() }
 // Unwrap exposes the underlying error to errors.Is and errors.As.
 func (e *TurnError) Unwrap() error { return e.Err }
 
+// inFlightChatTurn is the live turn of one session. Fields are ordered for
+// pointer-word packing; the comments below keep their meaning.
 type inFlightChatTurn struct {
-	cancel    context.CancelFunc
 	startedAt time.Time
-	turnID    string
-	events    []PatchEvent
-	lastIndex int
-	// bytesUsed tracks the serialized size of buffered events against
-	// maxActiveTurnBytes.
-	bytesUsed int
-	// emitMu serializes monotonic index allocation and emission so the
-	// provider stream and injected subagent events never race or emit
-	// out-of-order indexes.
-	emitMu sync.Mutex
+	cancel    context.CancelFunc
 	// emitFn is the turn's live emitter: artifact bookkeeping plus the
 	// caller's emit callback. It never appends to the turn buffer, so a
 	// synthetic event is recorded exactly once.
 	emitFn func(ev PatchEvent, index int)
-	// nextIndex is the index the next emitted event receives.
-	nextIndex int
+	turnID string
+	events []PatchEvent
 	// injectedActivity buffers synthetic child-subagent events so the turn's
 	// persisted activity feed keeps them at the point where they happened.
 	injectedActivity []PatchEvent
+	lastIndex        int
+	// bytesUsed tracks the serialized size of buffered events against
+	// maxActiveTurnBytes.
+	bytesUsed int
+	// nextIndex is the index the next emitted event receives.
+	nextIndex int
+	// emitMu serializes monotonic index allocation and emission so the
+	// provider stream and injected subagent events never race or emit
+	// out-of-order indexes.
+	emitMu sync.Mutex
 }
 
 // setEmitter registers the turn's live emitter. It is called once the turn has
@@ -92,22 +94,6 @@ func (t *inFlightChatTurn) setEmitter(fn func(ev PatchEvent, index int)) {
 	t.emitMu.Lock()
 	t.emitFn = fn
 	t.emitMu.Unlock()
-}
-
-// emitNext allocates the next monotonic index and emits ev through the
-// registered emitter without buffering it on the turn.
-func (t *inFlightChatTurn) emitNext(ev PatchEvent) int {
-	if t == nil {
-		return -1
-	}
-	t.emitMu.Lock()
-	defer t.emitMu.Unlock()
-	idx := t.nextIndex
-	t.nextIndex++
-	if t.emitFn != nil {
-		t.emitFn(ev, idx)
-	}
-	return idx
 }
 
 // emitRecorded buffers ev on the turn through s.appendEvent and emits it
@@ -392,27 +378,24 @@ func StartChatWithOptions(boardID, provider, model, scopeJSON string, opts Start
 	}
 	provider = strings.TrimSpace(provider)
 	model = strings.TrimSpace(model)
-	pNorm, err := canvasacp.NormalizeProvider(provider)
-	if err != nil {
-		return ACPSession{}, err
-	}
 	cfg, err := canvasstore.GetCanvasConfig(ctx)
 	if err != nil {
 		return ACPSession{}, err
 	}
-	pc, ok := cfg.ACP.Providers[string(pNorm)]
-	if !ok {
-		return ACPSession{}, fmt.Errorf("fabrik: unknown ACP provider %q", provider)
-	}
-	if !pc.Enabled {
-		return ACPSession{}, fmt.Errorf("fabrik: ACP provider %q is disabled in Canvas config", provider)
-	}
-	model, err = resolveStartModel(ctx, provider, model, pc)
+	provider, isInstance, err := resolveProviderOrInstanceIn(cfg, provider)
 	if err != nil {
 		return ACPSession{}, err
 	}
-	if !pc.IsModelEnabled(model) {
-		return ACPSession{}, fmt.Errorf("fabrik: model %q is disabled for provider %q", model, provider)
+	if isInstance {
+		// Instances carry their own model list: the built-in per-provider
+		// allowlist below does not apply to them.
+		inst, _ := AgentInstance(cfg, provider)
+		model, err = resolveStartInstanceModel(ctx, cfg, provider, model, inst)
+	} else {
+		model, err = resolveStartProviderModel(ctx, cfg, provider, model)
+	}
+	if err != nil {
+		return ACPSession{}, err
 	}
 	agent, accessMode := resolveChatDefaults(cfg, opts)
 	sess, err := canvasstore.CreateACPSessionWithOptions(ctx,
@@ -470,6 +453,52 @@ func resolveStartModel(ctx context.Context, provider, model string, pc canvassto
 	return enabled[0].ID, nil
 }
 
+// resolveStartProviderModel resolves the model a new chat starts on for a
+// built-in ACP provider, rejecting a provider or model Canvas config disables.
+func resolveStartProviderModel(
+	ctx context.Context, cfg canvasstore.CanvasConfig, provider, model string,
+) (string, error) {
+	pc, ok := cfg.ACP.Providers[provider]
+	if !ok {
+		return "", fmt.Errorf("fabrik: unknown ACP provider %q", provider)
+	}
+	if !pc.Enabled {
+		return "", fmt.Errorf("fabrik: ACP provider %q is disabled in Canvas config", provider)
+	}
+	model, err := resolveStartModel(ctx, provider, model, pc)
+	if err != nil {
+		return "", err
+	}
+	if !pc.IsModelEnabled(model) {
+		return "", fmt.Errorf("fabrik: model %q is disabled for provider %q", model, provider)
+	}
+	return model, nil
+}
+
+// resolveStartInstanceModel picks the model a new instance-backed chat starts
+// on: the explicit model, else the instance default, else its first model.
+func resolveStartInstanceModel(
+	ctx context.Context,
+	cfg canvasstore.CanvasConfig,
+	id, model string,
+	inst canvasstore.ProviderInstanceConfig,
+) (string, error) {
+	if model != "" {
+		return model, nil
+	}
+	if dm := strings.TrimSpace(inst.DefaultModel); dm != "" {
+		return dm, nil
+	}
+	enabled, err := listAgentInstanceModels(ctx, id, inst, cfg)
+	if err != nil {
+		return "", err
+	}
+	if len(enabled) == 0 {
+		return "", fmt.Errorf("fabrik: provider %q has no models", id)
+	}
+	return enabled[0].ID, nil
+}
+
 // WarmupChat asynchronously pre-initializes the OpenCode server for boardID.
 func WarmupChat(boardID, provider string) {
 	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
@@ -479,14 +508,12 @@ func WarmupChat(boardID, provider string) {
 	if bid == "" {
 		return
 	}
-	p, err := canvasacp.NormalizeProvider(provider)
-	if err != nil || p != canvasacp.ProviderOpenCode {
+	// Only the opencode adapter has a warmup; instances driven by it benefit
+	// too, everything else simply skips.
+	if _, _, err := resolveProviderOrInstance(background(), provider); err != nil {
 		return
 	}
-	if perr := ensureProviderEnabled(background(), string(p)); perr != nil {
-		return
-	}
-	prov, err := providerFor(background(), string(p), "")
+	prov, err := providerFor(background(), provider, "")
 	if err != nil {
 		return
 	}
@@ -553,7 +580,7 @@ func CloseChat(sessionID string) (ACPSession, error) {
 		return ACPSession{}, err
 	}
 	// Best-effort: the session's checkpoint refs go with it, but a cleanup failure never blocks the close.
-	dropSessionCheckpoints(ctx, sid, resolveSessionRepoPath(sess, ""))
+	dropSessionCheckpoints(ctx, sid, resolveSessionRepoPath(ctx, sess, ""))
 	if err := canvasstore.DeleteACPSession(ctx, sid); err != nil {
 		return ACPSession{}, err
 	}

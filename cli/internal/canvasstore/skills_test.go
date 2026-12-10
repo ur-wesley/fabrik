@@ -17,14 +17,14 @@ func TestSkillCRUDAndCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := UpsertSkillFile(ctx, s.ID, "helper.md", "hello"); err != nil {
-		t.Fatal(err)
+	if _, err4 := UpsertSkillFile(ctx, s.ID, "helper.md", "hello"); err4 != nil {
+		t.Fatal(err4)
 	}
-	if _, err := UpsertSkillFile(ctx, s.ID, "../evil.md", "x"); err == nil {
+	if _, err4 := UpsertSkillFile(ctx, s.ID, "../evil.md", "x"); err4 == nil {
 		t.Fatal("expected path traversal error")
 	}
 	big := strings.Repeat("x", SkillMaxFileBytes+1)
-	if _, err := UpsertSkillFile(ctx, s.ID, "big.md", big); err == nil {
+	if _, err4 := UpsertSkillFile(ctx, s.ID, "big.md", big); err4 == nil {
 		t.Fatal("expected 1MiB cap error")
 	}
 	files, err := ListSkillFiles(ctx, s.ID)
@@ -39,15 +39,15 @@ func TestSkillCRUDAndCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := SetAgentSkillEnabled(ctx, a.ID, s.ID, true); err != nil {
-		t.Fatal(err)
+	if err4 := SetAgentSkillEnabled(ctx, a.ID, s.ID, true); err4 != nil {
+		t.Fatal(err4)
 	}
 	bindings, err := ListAgentSkills(ctx, a.ID)
 	if err != nil || len(bindings) != 1 || !bindings[0].Enabled {
 		t.Fatalf("bindings: %+v %v", bindings, err)
 	}
-	if err := SetAgentSkillEnabled(ctx, a.ID, s.ID, false); err != nil {
-		t.Fatal(err)
+	if err4 := SetAgentSkillEnabled(ctx, a.ID, s.ID, false); err4 != nil {
+		t.Fatal(err4)
 	}
 	bindings, err = ListAgentSkills(ctx, a.ID)
 	if err != nil || len(bindings) != 1 || bindings[0].Enabled {
@@ -57,8 +57,8 @@ func TestSkillCRUDAndCaps(t *testing.T) {
 	if err != nil || len(agents) != 1 {
 		t.Fatalf("skill agents: %+v %v", agents, err)
 	}
-	if err := DeleteSkillFile(ctx, s.ID, "helper.md"); err != nil {
-		t.Fatal(err)
+	if err3 := DeleteSkillFile(ctx, s.ID, "helper.md"); err3 != nil {
+		t.Fatal(err3)
 	}
 	files, err = ListSkillFiles(ctx, s.ID)
 	if err != nil || len(files) != 0 {
@@ -95,8 +95,8 @@ func TestImportLocalSkillDir(t *testing.T) {
 		t.Fatalf("files: %+v %v", files, err)
 	}
 	// Re-import same slug updates rather than duplicating.
-	if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# local v2"), 0o644); err != nil {
-		t.Fatal(err)
+	if err2 := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte("# local v2"), 0o644); err2 != nil {
+		t.Fatal(err2)
 	}
 	s2, err := ImportLocalSkillDir(ctx, dir, "local-one")
 	if err != nil {

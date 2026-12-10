@@ -250,11 +250,11 @@ type canvasQueueIn struct {
 // CanvasQueueOut is the result shape for canvas_queue (list|enqueue|
 // enqueue_subtree|cancel|process|start|pause|resume|retry|status).
 type CanvasQueueOut struct {
-	Action string                 `json:"action"`
-	Job    *canvasstore.QueueJob  `json:"job,omitempty"`
-	Jobs   []canvasstore.QueueJob `json:"jobs,omitempty"`
 	State  any                    `json:"state,omitempty"`
+	Job    *canvasstore.QueueJob  `json:"job,omitempty"`
+	Action string                 `json:"action"`
 	RunID  string                 `json:"run_id,omitempty"`
+	Jobs   []canvasstore.QueueJob `json:"jobs,omitempty"`
 }
 
 // isMCPAgent reports whether this session runs as a chat agent subprocess.
@@ -320,14 +320,31 @@ func hostQueueDispatch(ctx context.Context, action string, payload map[string]an
 	if err := json.Unmarshal(respRaw, &decoded); err != nil {
 		return nil, fmt.Errorf("fabrik: host queue dispatch returned non-JSON (status %d)", status)
 	}
-	if ok, _ := decoded["ok"].(bool); !ok || status < 200 || status >= 300 {
+	okValue, isOK := decoded["ok"].(bool)
+	if !isOK || !okValue || status < 200 || status >= 300 {
 		msg := "unknown host error"
-		if e, _ := decoded["error"].(string); strings.TrimSpace(e) != "" {
+		if e, isString := decoded["error"].(string); isString && strings.TrimSpace(e) != "" {
 			msg = e
 		}
 		return nil, fmt.Errorf("fabrik: host queue dispatch failed: %s", msg)
 	}
 	return decoded, nil
+}
+
+// stringField returns m[key] as a string, or "" when the host omitted it or
+// sent another type.
+func stringField(m map[string]any, key string) string {
+	v, ok := m[key].(string)
+	if !ok {
+		return ""
+	}
+	return v
+}
+
+// boolField reports whether m[key] is the boolean true.
+func boolField(m map[string]any, key string) bool {
+	v, ok := m[key].(bool)
+	return ok && v
 }
 
 // decodeHostQueueJobs extracts jobs from a host dispatch response.
@@ -380,9 +397,13 @@ func notifyHostChanges(ctx context.Context, boardID string) {
 	if token == "" {
 		return
 	}
+	// The ping must not be cancelled with the request, so it runs on a detached
+	// context that keeps the request's values.
+	notifyCtx := context.WithoutCancel(ctx)
 	go func() {
+		//nolint:errcheck // a notification is best-effort: never surface its panic.
 		defer func() { _ = recover() }()
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(notifyCtx, 2*time.Second)
 		defer cancel()
 		c, err := hostipc.LoadClient("")
 		if err != nil {
@@ -392,7 +413,9 @@ func notifyHostChanges(ctx context.Context, boardID string) {
 		if err != nil {
 			return
 		}
-		_, _, _ = c.WithToken(token).Post(ctx, "/v1/notify/changes", raw)
+		if _, _, perr := c.WithToken(token).Post(ctx, "/v1/notify/changes", raw); perr != nil {
+			return
+		}
 	}()
 }
 
@@ -416,6 +439,7 @@ func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) 
 			}
 			return CanvasQueueOut{Action: "status", State: decoded["state"], Jobs: decodeHostQueueJobs(decoded)}, nil
 		}
+		//nolint:contextcheck // canvasapi scheduler helpers predate context plumbing.
 		st, err := canvasapi.SchedulerGetBoardQueueState(boardID)
 		if err != nil {
 			return CanvasQueueOut{}, err
@@ -449,41 +473,49 @@ func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) 
 			if err != nil {
 				return CanvasQueueOut{}, err
 			}
-			runID, _ := decoded["run_id"].(string)
-			return CanvasQueueOut{Action: "enqueue_subtree", RunID: runID, Jobs: decodeHostQueueJobs(decoded)}, nil
+			return CanvasQueueOut{
+				Action: "enqueue_subtree", RunID: stringField(decoded, "run_id"),
+				Jobs: decodeHostQueueJobs(decoded),
+			}, nil
 		}
 		return canvasQueueEnqueueSubtree(ctx, boardID, in)
 	case "start", "process", "pause", "resume", "cancel", "retry":
 		if isMCPAgent(ctx) {
-			hostAction := "queue." + action
-			if action == "process" {
-				hostAction = "queue.start"
-			}
-			payload := map[string]any{"board_id": boardID, "job_id": in.JobID, "run_id": in.RunID}
-			if action == "retry" {
-				payload["skip_self"] = in.SkipSelf
-			}
-			decoded, err := hostQueueDispatch(ctx, hostAction, payload)
-			if err != nil {
-				return CanvasQueueOut{}, err
-			}
-			out := CanvasQueueOut{Action: action, State: decoded["state"], Jobs: decodeHostQueueJobs(decoded)}
-			if job := decodeHostQueueJob(decoded); job != nil {
-				out.Job = job
-			}
-			if runID, _ := decoded["run_id"].(string); runID != "" {
-				out.RunID = runID
-			}
-			if res, ok := decoded["result"]; ok {
-				out.State = res
-			}
-			return out, nil
+			return canvasQueueHostExec(ctx, action, boardID, in)
 		}
 		return canvasQueueLocalExec(ctx, action, boardID, in)
 	default:
 		return CanvasQueueOut{}, fmt.Errorf("fabrik: invalid queue action %q "+
 			"(want list|enqueue|enqueue_subtree|start|process|pause|resume|cancel|retry|status)", in.Action)
 	}
+}
+
+// canvasQueueHostExec runs one queue control action on the live Fabrik host,
+// which owns the scheduler and the agent processes behind it.
+func canvasQueueHostExec(ctx context.Context, action, boardID string, in canvasQueueIn) (CanvasQueueOut, error) {
+	hostAction := "queue." + action
+	if action == "process" {
+		hostAction = "queue.start"
+	}
+	payload := map[string]any{"board_id": boardID, "job_id": in.JobID, "run_id": in.RunID}
+	if action == "retry" {
+		payload["skip_self"] = in.SkipSelf
+	}
+	decoded, err := hostQueueDispatch(ctx, hostAction, payload)
+	if err != nil {
+		return CanvasQueueOut{}, err
+	}
+	out := CanvasQueueOut{Action: action, State: decoded["state"], Jobs: decodeHostQueueJobs(decoded)}
+	if job := decodeHostQueueJob(decoded); job != nil {
+		out.Job = job
+	}
+	if runID := stringField(decoded, "run_id"); runID != "" {
+		out.RunID = runID
+	}
+	if res, ok := decoded["result"]; ok {
+		out.State = res
+	}
+	return out, nil
 }
 
 // canvasQueueLocalExec runs queue control actions in-process for headless CLI
@@ -515,6 +547,7 @@ func canvasQueueLocalExec(ctx context.Context, action, boardID string, in canvas
 		if boardID == "" {
 			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue pause needs board_id")
 		}
+		//nolint:contextcheck // canvasapi scheduler helpers predate context plumbing.
 		st, err := canvasapi.SchedulerPauseBoard(boardID, false)
 		if err != nil {
 			return CanvasQueueOut{}, err
@@ -524,6 +557,7 @@ func canvasQueueLocalExec(ctx context.Context, action, boardID string, in canvas
 		if boardID == "" {
 			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue resume needs board_id")
 		}
+		//nolint:contextcheck // canvasapi scheduler helpers predate context plumbing.
 		st, err := canvasapi.SchedulerResumeBoard(boardID)
 		if err != nil {
 			return CanvasQueueOut{}, err
@@ -534,6 +568,7 @@ func canvasQueueLocalExec(ctx context.Context, action, boardID string, in canvas
 			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue retry needs board_id")
 		}
 		if strings.TrimSpace(in.RunID) != "" {
+			//nolint:contextcheck // canvasapi scheduler helpers predate context plumbing.
 			res, err := canvasapi.SchedulerRetryRun(boardID, strings.TrimSpace(in.RunID))
 			if err != nil {
 				return CanvasQueueOut{}, err
@@ -543,6 +578,7 @@ func canvasQueueLocalExec(ctx context.Context, action, boardID string, in canvas
 		if strings.TrimSpace(in.JobID) == "" {
 			return CanvasQueueOut{}, fmt.Errorf("fabrik: queue retry needs run_id or job_id")
 		}
+		//nolint:contextcheck // canvasapi scheduler helpers predate context plumbing.
 		res, err := canvasapi.SchedulerRetryFromJob(boardID, strings.TrimSpace(in.JobID), in.SkipSelf)
 		if err != nil {
 			return CanvasQueueOut{}, err
@@ -563,6 +599,7 @@ func canvasQueueEnqueueSubtree(ctx context.Context, boardID string, in canvasQue
 	if thoughtID == "" {
 		return CanvasQueueOut{}, fmt.Errorf("fabrik: queue enqueue_subtree needs thought_id")
 	}
+	//nolint:contextcheck // canvasapi scheduler helpers predate context plumbing.
 	res, err := canvasapi.SchedulerEnqueueSubtreeBuild(boardID, canvasapi.SubtreeBuildInput{
 		ThoughtID: thoughtID, Provider: strings.TrimSpace(in.Provider),
 		Model: strings.TrimSpace(in.Model), Isolation: strings.TrimSpace(in.Isolation),
@@ -626,6 +663,7 @@ func canvasQueueEnqueue(ctx context.Context, boardID string, in canvasQueueIn) (
 	if strings.EqualFold(kind, canvasstore.QueueKindBuild) {
 		// Route builds through the canvas facade so agent/subagents/subagent
 		// models are resolved exactly like the desktop app's queue.
+		//nolint:contextcheck // canvasapi scheduler helpers predate context plumbing.
 		job, err = canvasapi.SchedulerEnqueue(boardID, jobIn)
 	} else {
 		job, err = scheduler.Enqueue(ctx, boardID, jobIn)

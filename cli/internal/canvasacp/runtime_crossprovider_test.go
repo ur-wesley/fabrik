@@ -146,7 +146,8 @@ func TestBuildOrchestrationPromptSplitsCrossProvider(t *testing.T) {
 	assert.Contains(t, p, "Enabled Subagents: explore\n")
 	assert.NotContains(t, p, "Enabled Subagents: explore, builder")
 	assert.Contains(t, p,
-		"Cross-Provider Subagents (MUST invoke via Fabrik MCP subagent_run, NOT native task/Agent): builder=cursor:composer-1")
+		"Cross-Provider Subagents (MUST invoke via Fabrik MCP subagent_run, "+
+			"NOT native task/Agent): builder=cursor:composer-1")
 }
 
 func TestChatPromptNotesCrossProviderSubagents(t *testing.T) {
@@ -259,14 +260,19 @@ func TestBuildResumePromptCrossProviderNote(t *testing.T) {
 	assert.Contains(t, p, "not native task/Agent")
 	assert.True(t, strings.HasSuffix(p, "next"))
 
-	// No overrides -> the resumed prompt stays bare.
+	// No overrides -> only the shared delegation contract, no cross-provider note.
 	clean := SessionHandle{ID: "s2", Provider: ProviderOpenCode, BoardID: "b1", Agent: "general"}
-	assert.Equal(t, "next", buildResumePrompt(clean, "next"))
+	cleanPrompt := buildResumePrompt(clean, "next")
+	assert.NotContains(t, cleanPrompt, "Cross-provider subagents: invoke these")
+	assert.Contains(t, cleanPrompt, "## Delegation rules")
+	assert.True(t, strings.HasSuffix(cleanPrompt, "next"))
 
 	// Same-provider overrides stay native and add no note.
 	sameProvider := SessionHandle{
 		ID: "s3", Provider: ProviderOpenCode, BoardID: "b1", Agent: "general",
 		SubagentModels: map[string]string{"builder": "opencode:anthropic/claude-sonnet-4-5"},
 	}
-	assert.Equal(t, "next", buildResumePrompt(sameProvider, "next"))
+	samePrompt := buildResumePrompt(sameProvider, "next")
+	assert.NotContains(t, samePrompt, "Cross-provider subagents: invoke these")
+	assert.True(t, strings.HasSuffix(samePrompt, "next"))
 }

@@ -3,6 +3,7 @@ package canvasapi
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
@@ -99,80 +100,109 @@ func StartDelegatedTask(ctx context.Context, in StartDelegatedTaskInput) (*canva
 	if boardID == "" || parentID == "" || task == "" {
 		return nil, fmt.Errorf("fabrik: board_id, parent_session_id and task are required")
 	}
-	parent, err := canvasstore.GetACPSession(ctx, parentID)
+	parent, hasRepo, err := loadDelegationParent(ctx, boardID, parentID)
 	if err != nil {
 		return nil, err
 	}
+	agent, isolation, err := validateDelegationRequest(ctx, parent, in, hasRepo)
+	if err != nil {
+		return nil, err
+	}
+	provider, model, err := resolveDelegationTarget(ctx, parent, agent, in)
+	if err != nil {
+		return nil, err
+	}
+	delegate, childID, err := createDelegatedChild(ctx, boardID, parentID, parent,
+		agent, isolation, provider, model, strings.TrimSpace(in.ParentTurnID))
+	if err != nil {
+		return nil, err
+	}
+	emitDelegateUpdated(boardID, parentID, *delegate)
+	startDelegatedRunner(ctx, delegate.ID, childID, parentID, boardID, task)
+	return delegate, nil
+}
+
+// loadDelegationParent reads the parent session, checks it belongs to boardID,
+// and reports whether the board has a repository to isolate children in.
+func loadDelegationParent(ctx context.Context, boardID, parentID string) (canvasstore.ACPSession, bool, error) {
+	parent, err := canvasstore.GetACPSession(ctx, parentID)
+	if err != nil {
+		return canvasstore.ACPSession{}, false, err
+	}
 	if strings.TrimSpace(parent.BoardID) != boardID {
-		return nil, fmt.Errorf("fabrik: session %s does not belong to board %s", parentID, boardID)
+		return canvasstore.ACPSession{}, false,
+			fmt.Errorf("fabrik: session %s does not belong to board %s", parentID, boardID)
 	}
 	hasRepo := true
-	if _, rerr := boardRepoPath(boardID); rerr != nil {
+	if _, rerr := boardRepoPath(ctx, boardID); rerr != nil {
 		hasRepo = false
 	}
-	agent := strings.TrimSpace(in.Agent)
+	return parent, hasRepo, nil
+}
+
+// validateDelegationRequest enforces the privilege ceiling, the isolation mode
+// and the depth limit, returning the normalized agent and isolation mode.
+func validateDelegationRequest(
+	ctx context.Context,
+	parent canvasstore.ACPSession,
+	in StartDelegatedTaskInput,
+	hasRepo bool,
+) (agent, isolation string, err error) {
+	agent = strings.TrimSpace(in.Agent)
 	if agent == "" {
 		agent = "general"
 	}
 	// Privilege ceiling: a read-only parent cannot delegate write agents
 	// (E4), and repo-less boards cannot spawn isolated worktree children.
-	if err := canvasacp.CheckDispatchAllowed(parent.AccessMode, parent.Agent, agent, hasRepo); err != nil {
-		return nil, err
+	if err = canvasacp.CheckDispatchAllowed(parent.AccessMode, parent.Agent, agent, hasRepo); err != nil {
+		return "", "", err
 	}
-	isolation := strings.TrimSpace(in.Isolation)
+	isolation = strings.TrimSpace(in.Isolation)
 	if isolation == "" {
 		isolation = canvasstore.QueueIsolationShared
 	}
-	if _, err := canvasstore.NormalizeQueueIsolation(isolation); err != nil {
-		return nil, err
+	if _, err = canvasstore.NormalizeQueueIsolation(isolation); err != nil {
+		return "", "", err
 	}
 	if isolation == canvasstore.QueueIsolationWorktree && !hasRepo {
-		return nil, fmt.Errorf("fabrik: Link a repository to this project first")
+		return "", "", fmt.Errorf("fabrik: Link a repository to this project first")
 	}
-	depth, err := delegationDepth(ctx, parentID)
-	if err != nil {
-		return nil, err
+	depth, derr := delegationDepth(ctx, strings.TrimSpace(parent.ID))
+	if derr != nil {
+		return "", "", derr
 	}
 	if depth >= MaxDelegationDepth {
-		return nil, fmt.Errorf("fabrik: delegation depth limit reached (max %d)", MaxDelegationDepth)
+		return "", "", fmt.Errorf("fabrik: delegation depth limit reached (max %d)", MaxDelegationDepth)
 	}
-	provider := strings.TrimSpace(in.Provider)
-	model := strings.TrimSpace(in.Model)
+	return agent, isolation, nil
+}
+
+// resolveDelegationTarget resolves the provider and model a child thread runs on.
+func resolveDelegationTarget(
+	ctx context.Context,
+	parent canvasstore.ACPSession,
+	agent string,
+	in StartDelegatedTaskInput,
+) (provider, model string, err error) {
+	provider = strings.TrimSpace(in.Provider)
+	model = strings.TrimSpace(in.Model)
 	// A `<provider>:<model>` model spec is more specific than a bare provider
 	// argument, so it wins on both fields.
 	if target := agentdef.ParseSubagentModelSpec(model); target.Provider != "" {
 		provider = target.Provider
 		model = target.Model
 	}
-	// With neither provider nor model given, a build subagent inherits the
-	// configured cross-provider target (Settings → subagent models).
 	if provider == "" && model == "" && agentdef.IsBuildSubagent(agent) {
-		cfg := subagentConfig(ctx)
-		defModel := ""
-		if def, derr := agentdef.Load(strings.ToLower(agent)); derr == nil {
-			defModel = def.Model
-		}
-		target, _ := agentdef.ResolveSubagentTarget(
-			defModel,
-			strings.TrimSpace(cfg.Build.SubagentModels[strings.ToLower(agent)]),
-			strings.TrimSpace(cfg.Build.FastSubagentModel),
-			strings.TrimSpace(parent.Provider),
-		)
-		if target.Provider != "" {
-			provider = target.Provider
-		}
-		if target.Model != "" {
-			model = target.Model
-		}
+		provider, model = buildSubagentTarget(ctx, parent, agent)
 	}
 	if provider == "" {
 		provider = strings.TrimSpace(parent.Provider)
 	}
-	pNorm, err := canvasacp.NormalizeProvider(provider)
-	if err != nil {
-		return nil, err
+	// A named agent instance is as valid a target as a built-in driver.
+	provider, _, perr := resolveProviderOrInstance(ctx, provider)
+	if perr != nil {
+		return "", "", perr
 	}
-	provider = string(pNorm)
 	if model == "" {
 		// The parent's model only means something on the parent's provider: a
 		// cross-provider child must resolve its own provider's default, or
@@ -184,63 +214,119 @@ func StartDelegatedTask(ctx context.Context, in StartDelegatedTaskInput) (*canva
 		}
 	}
 	if model == "" {
-		return nil, fmt.Errorf("fabrik: model is required")
+		return "", "", fmt.Errorf("fabrik: model is required")
 	}
-	child, err := canvasstore.CreateACPSessionWithOptions(ctx, boardID, provider, model, `{}`, canvasstore.CreateACPSessionOptions{
-		Agent:           delegatedChildAgent(agent, parent.Agent),
-		ParentSessionID: parentID,
-		AccessMode:      strings.TrimSpace(parent.AccessMode),
-	})
+	return provider, model, nil
+}
+
+// buildSubagentTarget resolves the configured cross-provider target of a build
+// subagent (Settings -> subagent models).
+func buildSubagentTarget(ctx context.Context, parent canvasstore.ACPSession, agent string) (provider, model string) {
+	cfg := subagentConfig(ctx)
+	defModel := ""
+	if def, derr := agentdef.Load(strings.ToLower(agent)); derr == nil {
+		defModel = def.Model
+	}
+	target, _ := agentdef.ResolveSubagentTarget(
+		defModel,
+		strings.TrimSpace(cfg.Build.SubagentModels[strings.ToLower(agent)]),
+		strings.TrimSpace(cfg.Build.FastSubagentModel),
+		strings.TrimSpace(parent.Provider),
+	)
+	return target.Provider, target.Model
+}
+
+// createDelegatedChild creates the child session (with its worktree when
+// isolated) and the tracked delegated task. A half-built child is discarded so
+// a failed delegation never leaves an orphaned thread behind.
+func createDelegatedChild(
+	ctx context.Context,
+	boardID, parentID string,
+	parent canvasstore.ACPSession,
+	agent, isolation, provider, model, parentTurnID string,
+) (*canvasstore.DelegatedTask, string, error) {
+	child, err := canvasstore.CreateACPSessionWithOptions(ctx, boardID, provider, model, `{}`,
+		canvasstore.CreateACPSessionOptions{
+			Agent:           delegatedChildAgent(agent, parent.Agent),
+			ParentSessionID: parentID,
+			AccessMode:      strings.TrimSpace(parent.AccessMode),
+		})
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	worktreePath, worktreeBranch := "", ""
 	if isolation == canvasstore.QueueIsolationWorktree {
 		info, werr := CreateThreadWorktree(ctx, boardID, child.ID, "delegate-"+shortSessionID(child.ID))
 		if werr != nil {
-			_ = canvasstore.DeleteACPSession(ctx, child.ID)
-			return nil, werr
+			discardOrphanSession(ctx, child.ID)
+			return nil, "", werr
 		}
 		worktreePath, worktreeBranch = info.Path, info.Branch
 	}
-	delegate, err := canvasstore.CreateDelegatedTask(ctx, canvasstore.DelegatedTaskInput{
-		ParentSessionID: parentID, ParentTurnID: strings.TrimSpace(in.ParentTurnID),
+	delegate, derr := canvasstore.CreateDelegatedTask(ctx, canvasstore.DelegatedTaskInput{
+		ParentSessionID: parentID, ParentTurnID: parentTurnID,
 		ChildSessionID: child.ID, BoardID: boardID, Agent: agent,
 		Provider: provider, Model: model, Isolation: isolation,
 		WorktreePath: worktreePath, WorktreeBranch: worktreeBranch,
 	})
-	if err != nil {
-		_ = canvasstore.DeleteACPSession(ctx, child.ID)
-		return nil, err
+	if derr != nil {
+		discardOrphanSession(ctx, child.ID)
+		return nil, "", derr
 	}
-	emitDelegateUpdated(boardID, parentID, delegate)
-	runner := delegatedTurnRunner
-	prompt := task
-	go func(taskID, childID, parentSID, bid, wtPath string) {
-		bctx := context.WithoutCancel(ctx)
-		summary, rerr := runner(bctx, childID, prompt)
-		if rerr != nil {
-			updated, _ := canvasstore.UpdateDelegatedTask(bctx, taskID, canvasstore.DelegatedStatusFailed, "", truncateFirstLine(rerr.Error(), 400), 0)
-			_ = updated
-			emitDelegateUpdated(bid, parentSID, updated)
-			return
-		}
-		updated, _ := canvasstore.UpdateDelegatedTask(bctx, taskID, canvasstore.DelegatedStatusDone, truncateFirstLine(summary, 2000), "", 0)
-		emitDelegateUpdated(bid, parentSID, updated)
-		_ = controlContinuation().OnDelegatedTaskFinished(bctx, bid, parentSID, taskID)
-		_ = wtPath
-	}(delegate.ID, child.ID, parentID, boardID, worktreePath)
-	return &delegate, nil
+	return &delegate, child.ID, nil
 }
 
-// GetDelegatedTask fetches one delegated task.
+// startDelegatedRunner runs the child turn asynchronously and records its result
+// against the tracked task.
+func startDelegatedRunner(ctx context.Context, taskID, childID, parentID, boardID, task string) {
+	runner := delegatedTurnRunner
+	prompt := task
+	go func() {
+		bctx := context.WithoutCancel(ctx)
+		summary, rerr := runner(bctx, childID, prompt)
+		out := delegatedTaskOutcome{
+			taskID: taskID, parentID: parentID, boardID: boardID,
+			status: canvasstore.DelegatedStatusDone, summary: truncateFirstLine(summary, 2000),
+		}
+		if rerr != nil {
+			out.status = canvasstore.DelegatedStatusFailed
+			out.summary = ""
+			out.errText = truncateFirstLine(rerr.Error(), 400)
+		}
+		finishDelegatedTask(bctx, out)
+	}()
+}
+
+// delegatedTaskOutcome is the terminal state written for a delegated task.
+type delegatedTaskOutcome struct {
+	taskID   string
+	parentID string
+	boardID  string
+	status   string
+	summary  string
+	errText  string
+}
+
+// finishDelegatedTask persists the terminal task state and wakes the parent thread.
+func finishDelegatedTask(ctx context.Context, out delegatedTaskOutcome) {
+	updated, uerr := canvasstore.UpdateDelegatedTask(ctx, out.taskID, out.status, out.summary, out.errText, 0)
+	if uerr != nil {
+		log.Printf("canvasapi: record delegated task %s as %s: %v", out.taskID, out.status, uerr)
+	}
+	emitDelegateUpdated(out.boardID, out.parentID, updated)
+	if cerr := controlContinuation().OnDelegatedTaskFinished(ctx, out.boardID, out.parentID, out.taskID); cerr != nil {
+		log.Printf("canvasapi: wake parent %s after delegated task %s: %v", out.parentID, out.taskID, cerr)
+	}
+}
+
 func GetDelegatedTask(boardID, taskID string) (canvasstore.DelegatedTask, error) {
 	task, err := canvasstore.GetDelegatedTask(background(), strings.TrimSpace(taskID))
 	if err != nil {
 		return canvasstore.DelegatedTask{}, err
 	}
 	if strings.TrimSpace(boardID) != "" && strings.TrimSpace(task.BoardID) != strings.TrimSpace(boardID) {
-		return canvasstore.DelegatedTask{}, fmt.Errorf("fabrik: delegated task %s does not belong to board %s", strings.TrimSpace(taskID), strings.TrimSpace(boardID))
+		return canvasstore.DelegatedTask{}, fmt.Errorf("fabrik: delegated task %s does not belong to board %s",
+			strings.TrimSpace(taskID), strings.TrimSpace(boardID))
 	}
 	return task, nil
 }
@@ -274,10 +360,14 @@ func CancelDelegatedTask(ctx context.Context, boardID, taskID string) (canvassto
 		return canvasstore.DelegatedTask{}, err
 	}
 	if strings.TrimSpace(boardID) != "" && strings.TrimSpace(task.BoardID) != strings.TrimSpace(boardID) {
-		return canvasstore.DelegatedTask{}, fmt.Errorf("fabrik: delegated task %s does not belong to board %s", taskID, strings.TrimSpace(boardID))
+		return canvasstore.DelegatedTask{}, fmt.Errorf("fabrik: delegated task %s does not belong to board %s",
+			taskID, strings.TrimSpace(boardID))
 	}
-	_ = interruptTurn(task.ChildSessionID)
-	updated, err := canvasstore.UpdateDelegatedTask(ctx, taskID, canvasstore.DelegatedStatusCancelled, task.Summary, task.ErrorText, task.DeliveredGeneration)
+	if terr := interruptTurn(ctx, task.ChildSessionID); terr != nil {
+		log.Printf("canvasapi: interrupt cancelled delegated task %s: %v", taskID, terr)
+	}
+	updated, err := canvasstore.UpdateDelegatedTask(ctx, taskID, canvasstore.DelegatedStatusCancelled,
+		task.Summary, task.ErrorText, task.DeliveredGeneration)
 	if err != nil {
 		return canvasstore.DelegatedTask{}, err
 	}

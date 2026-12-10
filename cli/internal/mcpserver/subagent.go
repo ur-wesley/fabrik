@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
+	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/hostipc"
 )
@@ -20,6 +21,7 @@ type subagentRunIn struct {
 	Description string `json:"description,omitempty"`
 	Provider    string `json:"provider,omitempty"`
 	Model       string `json:"model,omitempty"`
+	Target      string `json:"target,omitempty"`
 	RepoPath    string `json:"repo_path,omitempty"`
 	BoardID     string `json:"board_id,omitempty"`
 }
@@ -36,6 +38,7 @@ func withSessionSubagentEnv(ctx context.Context, in subagentRunIn) canvasapi.Sub
 		Description: in.Description,
 		Provider:    in.Provider,
 		Model:       in.Model,
+		Target:      in.Target,
 		RepoPath:    in.RepoPath,
 		BoardID:     in.BoardID,
 	}
@@ -49,11 +52,20 @@ func withSessionSubagentEnv(ctx context.Context, in subagentRunIn) canvasapi.Sub
 	if runIn.BoardID == "" {
 		runIn.BoardID = cfg.BoardID
 	}
+	allowed, hasAllowed := cfg.AllowedSubagents, cfg.HasAllowedSubagents
+	if !hasAllowed {
+		// No user allowlist: delegate to the full default build list. The build
+		// agent's role default (scouts only) shapes its native subagent config
+		// and prompt text, never this tool, so an explicit run of a builder or
+		// tester still works.
+		allowed = append([]string(nil), agentdef.DefaultBuildSubagents...)
+		hasAllowed = true
+	}
 	runIn.Env = &canvasapi.SubagentEnvOverride{
 		SubagentDepth:       cfg.SubagentDepth,
 		HasSubagentDepth:    cfg.HasSubagentDepth,
-		AllowedSubagents:    cfg.AllowedSubagents,
-		HasAllowedSubagents: cfg.HasAllowedSubagents,
+		AllowedSubagents:    allowed,
+		HasAllowedSubagents: hasAllowed,
 		AccessMode:          cfg.AccessMode,
 		SubagentModels:      cfg.SubagentModels,
 		ParentProvider:      cfg.ParentProvider,
@@ -134,7 +146,37 @@ func handleSubagentRun(ctx context.Context,
 	_ *mcp.CallToolRequest, in subagentRunIn) (*mcp.CallToolResult, canvasapi.SubagentRunOut, error) {
 	out, err := SubagentRun(ctx, in)
 	if err != nil {
-		return nil, out, err
+		return subagentErrorResult(out, err), out, nil
 	}
 	return nil, out, nil
+}
+
+// subagentErrorResult renders a rejected run as a tool error that keeps the
+// typed payload: the machine code and the "did you mean" suggestions stay in the
+// structured result, so a host can retry with a valid target instead of guessing
+// from a bare message.
+func subagentErrorResult(out canvasapi.SubagentRunOut, err error) *mcp.CallToolResult {
+	msg := err.Error()
+	if code := strings.TrimSpace(out.ErrorCode); code != "" {
+		msg = code + ": " + msg
+	}
+	if len(out.Suggestions) > 0 {
+		msg += " (suggestions: " + strings.Join(out.Suggestions, ", ") + ")"
+	}
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{&mcp.TextContent{Text: msg}},
+		IsError: true,
+	}
+}
+
+// SubagentTargets lists the targets a subagent run may address: the built-in
+// ACP providers plus the effective agent instances, with their driver, health
+// and model ids.
+func SubagentTargets(ctx context.Context) []canvasapi.SubagentTarget {
+	return canvasapi.SubagentTargets(ctx)
+}
+
+func handleSubagentTargets(ctx context.Context,
+	_ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, []canvasapi.SubagentTarget, error) {
+	return nil, SubagentTargets(ctx), nil
 }

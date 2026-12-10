@@ -449,7 +449,9 @@ export function invalidateCanvasBoard(boardId: string): void {
 export function invalidateCanvasACPQueries(): void {
   void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.acpConfig() });
   void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.acpDiscovery() });
-  void queryClient.invalidateQueries({ queryKey: fabrikKeys.canvas.acpModelsRoot() });
+  // Models are evicted rather than invalidated: a config save changes what is enabled for every
+  // provider, so the next read must come from the backend, never from a cached inactive list.
+  queryClient.removeQueries({ queryKey: fabrikKeys.canvas.acpModelsRoot() });
 }
 
 export function invalidateIssueQueries(repo?: string): void {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"sort"
 	"strings"
@@ -121,7 +122,10 @@ func buildScopedContext(ctx context.Context, boardID string, scopeIDs []string) 
 	// Builds come right after the targets: the context is cut at maxScopedContextRunes,
 	// and the newest build results matter more than neighbors, subtree detail or outcomes.
 	writeScopedTargets(&sb, scoped, posByID)
-	boardEdges, _ := canvasstore.ListEdges(ctx, boardID)
+	boardEdges, eerr := canvasstore.ListEdges(ctx, boardID)
+	if eerr != nil {
+		log.Printf("canvasapi: read board edges for session context: %v", eerr)
+	}
 	writeScopedBuilds(ctx, &sb, boardID, thoughts, scopedSet)
 	writeScopedSubtreeTasks(&sb, thoughts, boardEdges, scoped)
 	writeScopedNeighbors(ctx, &sb, boardID, byID, posByID, scopedSet)
@@ -194,7 +198,12 @@ func writeScopedTargets(sb *strings.Builder, scoped []canvasstore.Thought, posBy
 // writeScopedSubtreeTasks expands each scoped card via CollectPlanSubtreeIDs so
 // build threads see the full task breakdown with acceptance criteria,
 // constraints/context bodies and file refs clearly formatted.
-func writeScopedSubtreeTasks(sb *strings.Builder, thoughts []canvasstore.Thought, edges []canvasstore.Edge, scoped []canvasstore.Thought) {
+func writeScopedSubtreeTasks(
+	sb *strings.Builder,
+	thoughts []canvasstore.Thought,
+	edges []canvasstore.Edge,
+	scoped []canvasstore.Thought,
+) {
 	if len(scoped) == 0 {
 		return
 	}

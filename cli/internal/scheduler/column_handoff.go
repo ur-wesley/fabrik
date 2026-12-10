@@ -41,16 +41,105 @@ func CheckWorkflowStepGuard(ctx context.Context, repoPath, issueID, runWorkflowS
 }
 
 // ColumnHandoffResult is the outcome of EvaluateColumnHandoff.
-type ColumnHandoffResult struct {
-	Applied bool               `json:"applied"`
-	Rule    string             `json:"rule,omitempty"`
+type ColumnHandoffResult struct { //nolint:govet // fieldalignment: documented shape; layout churn not worth it.
+	Applied bool                 `json:"applied"`
+	Rule    string               `json:"rule,omitempty"`
 	Job     canvasstore.QueueJob `json:"job,omitempty"`
-	Note    string             `json:"note,omitempty"`
+	Note    string               `json:"note,omitempty"`
 }
 
 // EvaluateColumnHandoff applies the workflow handoff rule for newStatus.
 // cancelPreviousActive cancels prior queued/running issue jobs when true.
-func EvaluateColumnHandoff(ctx context.Context, repoPath, issueID, newStatus string, cancelPreviousActive bool) (ColumnHandoffResult, error) {
+// handoffOwner is the run owner a workflow handoff rule resolves to.
+type handoffOwner struct {
+	handlerType string
+	agentID     string
+	agentSlug   string
+	squadID     string
+	provider    string
+	model       string
+	isLeader    bool
+}
+
+// resolveHandoffOwner maps a handoff rule (or the project lead it defers to) onto
+// the agent or squad that should run the next step.
+func resolveHandoffOwner(ctx context.Context, repoPath string, rule colRule) (handoffOwner, error) {
+	switch strings.ToLower(strings.TrimSpace(rule.HandlerType)) {
+	case "project_lead":
+		return resolveProjectLeadOwner(ctx, repoPath)
+	case "agent":
+		a, ok := resolveAgentForIssue(ctx, "agent", strings.TrimSpace(rule.HandlerID))
+		if !ok {
+			return handoffOwner{}, fmt.Errorf("fabrik: unknown agent %q", rule.HandlerID)
+		}
+		return agentOwner(a), nil
+	case "squad":
+		return squadOwner(ctx, strings.TrimSpace(rule.HandlerID))
+	default:
+		return handoffOwner{}, fmt.Errorf("fabrik: unknown handler type %q", rule.HandlerType)
+	}
+}
+
+// resolveProjectLeadOwner resolves the project lead, which may itself be a squad.
+func resolveProjectLeadOwner(ctx context.Context, repoPath string) (handoffOwner, error) {
+	lead, lerr := ResolveProjectLead(repoPath)
+	if lerr != nil || strings.TrimSpace(lead.ID) == "" {
+		return handoffOwner{}, fmt.Errorf("fabrik: project_lead not configured")
+	}
+	if strings.ToLower(strings.TrimSpace(lead.Type)) == "squad" {
+		return squadOwner(ctx, strings.TrimSpace(lead.ID))
+	}
+	a, ok := resolveAgentForIssue(ctx, "agent", strings.TrimSpace(lead.ID))
+	if !ok {
+		return handoffOwner{}, fmt.Errorf("fabrik: unknown project lead %q", lead.ID)
+	}
+	return agentOwner(a), nil
+}
+
+// squadOwner resolves a squad id-or-slug and adopts its leader agent for the run.
+func squadOwner(ctx context.Context, id string) (handoffOwner, error) {
+	sq, serr := canvasstore.GetSquad(ctx, id)
+	if serr != nil {
+		bySlug, serr2 := canvasstore.GetSquadBySlug(ctx, id)
+		if serr2 != nil {
+			return handoffOwner{}, serr
+		}
+		sq = bySlug
+	}
+	owner := handoffOwner{handlerType: "squad", squadID: sq.ID, isLeader: true}
+	if leadAgent, lerr := canvasstore.GetAgent(ctx, sq.LeaderID); lerr == nil {
+		owner.provider, owner.model = leadAgent.Provider, leadAgent.Model
+		owner.agentID, owner.agentSlug = leadAgent.ID, leadAgent.Slug
+	}
+	return owner, nil
+}
+
+func agentOwner(a canvasstore.AgentProfile) handoffOwner {
+	return handoffOwner{
+		handlerType: "agent",
+		agentID:     a.ID,
+		agentSlug:   a.Slug,
+		provider:    a.Provider,
+		model:       a.Model,
+	}
+}
+
+// cancelSupersededJobs stops the queued/running jobs a new handoff replaces.
+func cancelSupersededJobs(ctx context.Context, repoPath, issueID string) {
+	jobs, jerr := canvasstore.ListQueueJobsByIssue(ctx, repoPath, issueID)
+	if jerr != nil {
+		return
+	}
+	for _, j := range jobs {
+		if j.Status == canvasstore.QueueStatusQueued || j.Status == canvasstore.QueueStatusRunning {
+			//nolint:errcheck // best-effort cancel; the caller continues either way.
+			_, _, _ = canvasstore.CancelQueueJobIfActive(ctx, j.ID, "column handoff superseded")
+		}
+	}
+}
+
+func EvaluateColumnHandoff(ctx context.Context, repoPath, issueID, newStatus string,
+	cancelPreviousActive bool) (ColumnHandoffResult, error) {
 	repoPath = strings.TrimSpace(repoPath)
 	issueID = strings.TrimSpace(issueID)
 	newStatus = strings.ToLower(strings.TrimSpace(newStatus))
@@ -65,64 +154,11 @@ func EvaluateColumnHandoff(ctx context.Context, repoPath, issueID, newStatus str
 	if ht == "" || ht == "none" || ht == "human" {
 		return ColumnHandoffResult{Applied: true, Rule: newStatus, Note: "no agent run (handler " + ht + ")"}, nil
 	}
-	agentID, squadID, agentSlug, provider, model := "", "", "", "", ""
-	isLeader := false
-	switch ht {
-	case "project_lead":
-		lead, lerr := ResolveProjectLead(repoPath)
-		if lerr != nil || strings.TrimSpace(lead.ID) == "" {
-			return ColumnHandoffResult{Applied: false}, fmt.Errorf("fabrik: project_lead not configured")
-		}
-		lt := strings.ToLower(strings.TrimSpace(lead.Type))
-		if lt == "" {
-			lt = "agent"
-		}
-		if lt == "squad" {
-			ht = "squad"
-			sq, serr := canvasstore.GetSquad(ctx, strings.TrimSpace(lead.ID))
-			if serr != nil {
-				var serr2 error
-				sq, serr2 = canvasstore.GetSquadBySlug(ctx, strings.TrimSpace(lead.ID))
-				if serr2 != nil {
-					return ColumnHandoffResult{}, serr
-				}
-			}
-			squadID = sq.ID
-			isLeader = true
-			if leadAgent, lerr := canvasstore.GetAgent(ctx, sq.LeaderID); lerr == nil {
-				provider, model, agentID, agentSlug = leadAgent.Provider, leadAgent.Model, leadAgent.ID, leadAgent.Slug
-			}
-		} else {
-			ht = "agent"
-			a, ok := resolveAgentForIssue(ctx, "agent", strings.TrimSpace(lead.ID))
-			if !ok {
-				return ColumnHandoffResult{}, fmt.Errorf("fabrik: unknown project lead %q", lead.ID)
-			}
-			agentID, agentSlug, provider, model = a.ID, a.Slug, a.Provider, a.Model
-		}
-	case "agent":
-		a, ok := resolveAgentForIssue(ctx, "agent", strings.TrimSpace(rule.HandlerID))
-		if !ok {
-			return ColumnHandoffResult{}, fmt.Errorf("fabrik: unknown agent %q", rule.HandlerID)
-		}
-		agentID, agentSlug, provider, model = a.ID, a.Slug, a.Provider, a.Model
-	case "squad":
-		sq, serr := canvasstore.GetSquad(ctx, strings.TrimSpace(rule.HandlerID))
-		if serr != nil {
-			var serr2 error
-			sq, serr2 = canvasstore.GetSquadBySlug(ctx, strings.TrimSpace(rule.HandlerID))
-			if serr2 != nil {
-				return ColumnHandoffResult{}, serr
-			}
-		}
-		squadID = sq.ID
-		isLeader = true
-		if leadAgent, lerr := canvasstore.GetAgent(ctx, sq.LeaderID); lerr == nil {
-			provider, model, agentID, agentSlug = leadAgent.Provider, leadAgent.Model, leadAgent.ID, leadAgent.Slug
-		}
-	default:
-		return ColumnHandoffResult{Applied: false}, fmt.Errorf("fabrik: unknown handler type %q", rule.HandlerType)
+	owner, err := resolveHandoffOwner(ctx, repoPath, rule)
+	if err != nil {
+		return ColumnHandoffResult{}, err
 	}
+	agentSlug := owner.agentSlug
 	if agentSlug == "" {
 		agentSlug = "builder"
 	}
@@ -132,21 +168,15 @@ func EvaluateColumnHandoff(ctx context.Context, repoPath, issueID, newStatus str
 		return ColumnHandoffResult{}, err
 	}
 	defer closeQuiet(st)
-	ownerType, ownerID := ht, agentID
-	if squadID != "" {
-		ownerType, ownerID = "squad", squadID
+	ownerType, ownerID := owner.handlerType, owner.agentID
+	if owner.squadID != "" {
+		ownerType, ownerID = "squad", owner.squadID
 	}
 	if _, aerr := st.Assign(ctx, issueID, ownerType, ownerID, "column-handoff"); aerr != nil {
 		return ColumnHandoffResult{}, aerr
 	}
 	if cancelPreviousActive {
-		if jobs, jerr := canvasstore.ListQueueJobsByIssue(ctx, repoPath, issueID); jerr == nil {
-			for _, j := range jobs {
-				if j.Status == canvasstore.QueueStatusQueued || j.Status == canvasstore.QueueStatusRunning {
-					_, _, _ = canvasstore.CancelQueueJobIfActive(ctx, j.ID, "column handoff superseded")
-				}
-			}
-		}
+		cancelSupersededJobs(ctx, repoPath, issueID)
 	}
 	boardID, err := ensureIssueBoard(ctx, repoPath)
 	if err != nil {
@@ -162,16 +192,17 @@ func EvaluateColumnHandoff(ctx context.Context, repoPath, issueID, newStatus str
 		Title: "Workflow handoff: " + issueID + " -> " + newStatus, RepoPath: repoPath,
 		Kind: canvasstore.QueueKindBuild, Status: canvasstore.QueueStatusQueued,
 		IssueID: issueID, Agent: "agent:" + agentSlug,
-		AgentProfileID: agentID, SquadID: squadID, IsLeaderRun: isLeader,
+		AgentProfileID: owner.agentID, SquadID: owner.squadID, IsLeaderRun: owner.isLeader,
 		TriggerKind: "column_handoff", TriggerRefID: newStatus, WorkflowStep: newStatus,
-		SessionID: "issue-" + issueID, Provider: provider, Model: model,
+		SessionID: "issue-" + issueID, Provider: owner.provider, Model: owner.model,
 	})
 	if err != nil {
 		return ColumnHandoffResult{}, err
 	}
 	sum := sha256.Sum256([]byte(brief))
+	//nolint:errcheck // receipt capture is best-effort.
 	_, _ = canvasstore.SaveRunContextReceipt(ctx, canvasstore.RunContextReceipt{
-		JobID: job.ID, AgentID: agentID, SquadID: squadID, BriefSHA256: hex.EncodeToString(sum[:]),
+		JobID: job.ID, AgentID: owner.agentID, SquadID: owner.squadID, BriefSHA256: hex.EncodeToString(sum[:]),
 	})
 	return ColumnHandoffResult{Applied: true, Rule: newStatus, Job: job}, nil
 }
@@ -179,7 +210,8 @@ func EvaluateColumnHandoff(ctx context.Context, repoPath, issueID, newStatus str
 func loadColumnHandoffRule(repoPath, newStatus string) (colRule, bool, error) {
 	cfg, err := store.LoadProjectConfig(strings.TrimSpace(repoPath))
 	if err != nil {
-		return colRule{}, false, nil
+		// No readable project config means no handoff rule applies.
+		return colRule{}, false, nil //nolint:nilerr // a missing config is "no rule", not a failure.
 	}
 	want := strings.ToLower(strings.TrimSpace(newStatus))
 	for _, h := range cfg.Workflow.Handoffs {

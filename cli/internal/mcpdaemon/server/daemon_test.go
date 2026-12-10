@@ -183,17 +183,35 @@ func readAll(t *testing.T, resp *http.Response) string {
 func TestNeedsUpgrade(t *testing.T) {
 	cases := []struct {
 		name   string
-		info   mcpdaemon.DaemonInfo
 		cur    string
+		info   mcpdaemon.DaemonInfo
 		schema int
 		want   bool
 	}{
-		{"current", mcpdaemon.DaemonInfo{Version: "1.2.3", SchemaVersion: 4}, "1.2.3", 4, false},
-		{"older version", mcpdaemon.DaemonInfo{Version: "1.2.2", SchemaVersion: 4}, "1.2.3", 4, true},
-		{"newer daemon", mcpdaemon.DaemonInfo{Version: "1.2.4", SchemaVersion: 4}, "1.2.3", 4, false},
-		{"older schema", mcpdaemon.DaemonInfo{Version: "1.2.3", SchemaVersion: 3}, "1.2.3", 4, true},
-		{"unknown daemon schema", mcpdaemon.DaemonInfo{Version: "1.2.3"}, "1.2.3", 4, false},
-		{"dev rebuild same version", mcpdaemon.DaemonInfo{Version: "dev", SchemaVersion: 2}, "dev", 3, true},
+		{
+			name: "current", cur: "1.2.3", schema: 4, want: false,
+			info: mcpdaemon.DaemonInfo{Version: "1.2.3", SchemaVersion: 4},
+		},
+		{
+			name: "older version", cur: "1.2.3", schema: 4, want: true,
+			info: mcpdaemon.DaemonInfo{Version: "1.2.2", SchemaVersion: 4},
+		},
+		{
+			name: "newer daemon", cur: "1.2.3", schema: 4, want: false,
+			info: mcpdaemon.DaemonInfo{Version: "1.2.4", SchemaVersion: 4},
+		},
+		{
+			name: "older schema", cur: "1.2.3", schema: 4, want: true,
+			info: mcpdaemon.DaemonInfo{Version: "1.2.3", SchemaVersion: 3},
+		},
+		{
+			name: "unknown daemon schema", cur: "1.2.3", schema: 4, want: false,
+			info: mcpdaemon.DaemonInfo{Version: "1.2.3"},
+		},
+		{
+			name: "dev rebuild same version", cur: "dev", schema: 3, want: true,
+			info: mcpdaemon.DaemonInfo{Version: "dev", SchemaVersion: 2},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -217,6 +235,7 @@ func TestUnauthorizedRequestsAreRejected(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			//nolint:bodyclose // doRaw hands the body to the caller.
 			resp := doRaw(t, tc.method, base+tc.path, "")
 			require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 			mcpdaemon.CloseBody(resp.Body)
@@ -224,6 +243,7 @@ func TestUnauthorizedRequestsAreRejected(t *testing.T) {
 	}
 
 	// A wrong token is not a valid credential either.
+	//nolint:bodyclose // doRaw hands the body to the caller.
 	resp := doRaw(t, http.MethodGet, base+mcpdaemon.HealthPath, "not-the-token")
 	require.Equal(t, http.StatusUnauthorized, resp.StatusCode)
 	mcpdaemon.CloseBody(resp.Body)
@@ -232,6 +252,7 @@ func TestUnauthorizedRequestsAreRejected(t *testing.T) {
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, base+mcpdaemon.HealthPath, nil)
 	require.NoError(t, err)
 	mcpdaemon.SetAuthHeaders(req, srv.Info())
+	//nolint:bodyclose // closed below once the health payload is read.
 	resp, err = http.DefaultClient.Do(req)
 	require.NoError(t, err)
 	defer mcpdaemon.CloseBody(resp.Body)

@@ -265,7 +265,7 @@ RUN cat > /etc/profile.d/fabrik-path.sh <<'EOF'
 case ":${PATH}:" in
 	*":/opt/fabrik/tools/bin:"*) ;;
 	*)
-		PATH="/home/fabrik/.local/bin:/home/fabrik/.bun/bin:/home/fabrik/.opencode/bin:/home/fabrik/.cursor/bin:/home/fabrik/.antigravity/bin:/opt/fabrik/providers/bin:/opt/fabrik/tools/bin:/usr/local/go/bin:/usr/local/bun/bin:${PATH}"
+		PATH="/home/fabrik/.opencode/bin:/home/fabrik/.bun/bin:/home/fabrik/.cursor/bin:/home/fabrik/.antigravity/bin:/home/fabrik/.local/bin:/opt/fabrik/providers/bin:/opt/fabrik/tools/bin:/usr/local/go/bin:/usr/local/bun/bin:${PATH}"
 		export PATH
 		;;
 esac
@@ -289,7 +289,7 @@ ENV FABRIK_SANDBOX=1 \
 	XDG_DATA_HOME=/home/fabrik/.local/share \
 	XDG_STATE_HOME=/home/fabrik/.local/state \
 	XDG_CACHE_HOME=/home/fabrik/.cache \
-	PATH=/home/fabrik/.local/bin:/home/fabrik/.bun/bin:/home/fabrik/.opencode/bin:/home/fabrik/.cursor/bin:/home/fabrik/.antigravity/bin:/opt/fabrik/providers/bin:/opt/fabrik/tools/bin:/usr/local/go/bin:/usr/local/bun/bin:/usr/local/bin:/usr/bin:/bin
+	PATH=/home/fabrik/.opencode/bin:/home/fabrik/.bun/bin:/home/fabrik/.cursor/bin:/home/fabrik/.antigravity/bin:/home/fabrik/.local/bin:/opt/fabrik/providers/bin:/opt/fabrik/tools/bin:/usr/local/go/bin:/usr/local/bun/bin:/usr/local/bin:/usr/bin:/bin
 
 USER fabrik
 WORKDIR /workspace

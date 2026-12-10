@@ -127,16 +127,3 @@ func (s registerSpec) openCodeEntry(repoRoot string) map[string]any {
 		"enabled": true,
 	}
 }
-
-func fabrikEntry() map[string]any {
-	return stdioSpec().cursorEntry("")
-}
-
-// fabrikOpenCodeEntry is the OpenCode mcp.fabrik shape per
-// https://opencode.ai/docs/mcp-servers/ (local server: type local,
-// command array, enabled flag). Cursor/Pi/Antigravity/Gemini CLI keep the
-// mcpServers shape (command string + args) via fabrikEntry. DeepSeek Harness
-// uses its own Cordis patch row (deepSeekMCPEntry).
-func fabrikOpenCodeEntry() map[string]any {
-	return stdioSpec().openCodeEntry("")
-}

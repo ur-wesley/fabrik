@@ -2,7 +2,9 @@ package canvasstore
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/store"
@@ -40,11 +42,14 @@ func CreateSupplement(ctx context.Context, jobID, sessionID, commentID, body str
 		return TaskSupplement{}, err
 	}
 	defer releaseDB(db)
-	if _, err := execWrite(ctx, db, `INSERT INTO canvas_task_supplements (id, job_id, session_id, comment_id, body, status, created_at, read_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, '')`,
+	if _, err := execWrite(ctx, db,
+		`INSERT INTO canvas_task_supplements (id, job_id, session_id, comment_id, body, status,
+				created_at, read_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, '')`,
 		id, jobID, strings.TrimSpace(sessionID), strings.TrimSpace(commentID), body, ts); err != nil {
 		return TaskSupplement{}, err
 	}
-	return TaskSupplement{ID: id, JobID: jobID, SessionID: strings.TrimSpace(sessionID), CommentID: strings.TrimSpace(commentID), Body: body, Status: "pending", CreatedAt: ts}, nil
+	return TaskSupplement{ID: id, JobID: jobID, SessionID: strings.TrimSpace(sessionID),
+		CommentID: strings.TrimSpace(commentID), Body: body, Status: "pending", CreatedAt: ts}, nil
 }
 
 // ListSupplements returns supplements for a job.
@@ -54,7 +59,9 @@ func ListSupplements(ctx context.Context, jobID string) ([]TaskSupplement, error
 		return nil, err
 	}
 	defer releaseDB(db)
-	rows, err := db.QueryContext(ctx, `SELECT id, job_id, session_id, comment_id, body, status, created_at, read_at FROM canvas_task_supplements WHERE job_id = ? ORDER BY created_at ASC`, strings.TrimSpace(jobID))
+	rows, err := db.QueryContext(ctx,
+		`SELECT id, job_id, session_id, comment_id, body, status, created_at, read_at FROM
+				canvas_task_supplements WHERE job_id = ? ORDER BY created_at ASC`, strings.TrimSpace(jobID))
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +69,8 @@ func ListSupplements(ctx context.Context, jobID string) ([]TaskSupplement, error
 	var out []TaskSupplement
 	for rows.Next() {
 		var s TaskSupplement
-		if serr := rows.Scan(&s.ID, &s.JobID, &s.SessionID, &s.CommentID, &s.Body, &s.Status, &s.CreatedAt, &s.ReadAt); serr != nil {
+		if serr := rows.Scan(&s.ID, &s.JobID, &s.SessionID, &s.CommentID, &s.Body, &s.Status, &s.CreatedAt,
+			&s.ReadAt); serr != nil {
 			return nil, serr
 		}
 		out = append(out, s)
@@ -89,9 +97,11 @@ func MarkSupplement(ctx context.Context, id, status string) error {
 		readAt = nowRFC3339()
 	}
 	if readAt != "" {
-		_, err = execWrite(ctx, db, `UPDATE canvas_task_supplements SET status = ?, read_at = ? WHERE id = ?`, status, readAt, strings.TrimSpace(id))
+		_, err = execWrite(ctx, db, `UPDATE canvas_task_supplements SET status = ?, read_at = ? WHERE id = ?`,
+			status, readAt, strings.TrimSpace(id))
 	} else {
-		_, err = execWrite(ctx, db, `UPDATE canvas_task_supplements SET status = ? WHERE id = ?`, status, strings.TrimSpace(id))
+		_, err = execWrite(ctx, db, `UPDATE canvas_task_supplements SET status = ? WHERE id = ?`,
+			status, strings.TrimSpace(id))
 	}
 	return err
 }
@@ -115,7 +125,8 @@ func ListQueueJobsByIssue(ctx context.Context, repoPath, issueID string) ([]Queu
 
 // CoalesceOrEnqueueIssueJob atomically appends commentID into a queued job for
 // (repoPath, issueID, agentProfileID), or enqueues a new job via fn when none exists.
-func CoalesceOrEnqueueIssueJob(ctx context.Context, repoPath, issueID, agentProfileID, commentID string, enqueue func() (QueueJob, error)) (QueueJob, bool, error) {
+func CoalesceOrEnqueueIssueJob(ctx context.Context, repoPath, issueID, agentProfileID,
+	commentID string, enqueue func() (QueueJob, error)) (QueueJob, bool, error) {
 	repoPath = strings.TrimSpace(repoPath)
 	issueID = strings.TrimSpace(issueID)
 	agentProfileID = strings.TrimSpace(agentProfileID)
@@ -144,26 +155,9 @@ func CoalesceOrEnqueueIssueJob(ctx context.Context, repoPath, issueID, agentProf
 			ORDER BY created_at ASC LIMIT 1`, repoPath, issueID).Scan(&targetID, &coalescedRaw)
 	}
 	if err == nil {
-		ids := decodeQueueDepsJSON(coalescedRaw)
-		if commentID != "" {
-			found := false
-			for _, v := range ids {
-				if v == commentID {
-					found = true
-					break
-				}
-			}
-			if !found {
-				ids = append(ids, commentID)
-			}
-		}
-		if _, uerr := tx.ExecContext(ctx, `UPDATE canvas_queue_jobs SET coalesced_comment_ids_json = ?, updated_at = ? WHERE id = ?`,
-			encodeQueueDepsJSON(ids), nowRFC3339(), targetID); uerr != nil {
-			return QueueJob{}, false, uerr
-		}
-		job, gerr := getQueueJobTx(ctx, tx, targetID)
-		if gerr != nil {
-			return QueueJob{}, false, gerr
+		job, cerr := coalesceIntoQueuedJob(ctx, tx, targetID, coalescedRaw, commentID)
+		if cerr != nil {
+			return QueueJob{}, false, cerr
 		}
 		if cerr := tx.Commit(); cerr != nil {
 			return QueueJob{}, false, cerr
@@ -177,4 +171,21 @@ func CoalesceOrEnqueueIssueJob(ctx context.Context, repoPath, issueID, agentProf
 		return QueueJob{}, false, err
 	}
 	return j, false, nil
+}
+
+// coalesceIntoQueuedJob folds a comment into the queued job's coalesced list and
+// re-reads the job so the caller can return it.
+func coalesceIntoQueuedJob(
+	ctx context.Context, tx *sql.Tx, targetID, coalescedRaw, commentID string,
+) (QueueJob, error) {
+	ids := decodeQueueDepsJSON(coalescedRaw)
+	if commentID != "" && !slices.Contains(ids, commentID) {
+		ids = append(ids, commentID)
+	}
+	if _, uerr := tx.ExecContext(ctx,
+		`UPDATE canvas_queue_jobs SET coalesced_comment_ids_json = ?, updated_at = ? WHERE id = ?`,
+		encodeQueueDepsJSON(ids), nowRFC3339(), targetID); uerr != nil {
+		return QueueJob{}, uerr
+	}
+	return getQueueJobTx(ctx, tx, targetID)
 }

@@ -65,22 +65,22 @@ type RuntimeProfile struct {
 	SubagentModels      map[string]string
 	SkillBodies         map[string]string
 	MCPOverrides        map[string]bool
-	Agent               string
+	RepoPath            string
+	HostToken           string
+	BoardID             string
+	TurnID              string
+	SessionID           string
 	FastModel           string
-	AllowedSubagents    []string
-	EnabledSkills       []string
-	DisabledSkills      []string
-	MCPServers          []RuntimeMCPServer
 	ParentProvider      string
 	ParentAgent         string
 	AccessMode          string
-	RepoPath            string
-	HostToken           string
-	SessionID           string
-	TurnID              string
-	BoardID             string
-	HasAllowedSubagents bool
+	Agent               string
+	MCPServers          []RuntimeMCPServer
+	DisabledSkills      []string
+	EnabledSkills       []string
+	AllowedSubagents    []string
 	SubagentDepth       int
+	HasAllowedSubagents bool
 }
 
 func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
@@ -294,65 +294,69 @@ func MaterializeRuntimeWithProfile(
 		return "", nil, err
 	}
 	root := filepath.Join(base, canvasRuntimeDirName)
-	key := profileKey(profile)
+	dir, err = materializeProviderRuntime(root, profileKey(profile), provider, boardID, repoPath, profile)
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() {}, nil
+}
+
+// materializeProviderRuntime writes the provider-specific runtime layout and
+// returns the config root for that provider.
+func materializeProviderRuntime(
+	root, key string, provider Provider, boardID, repoPath string, profile RuntimeProfile,
+) (string, error) {
 	switch provider {
 	case ProviderOpenCode:
-		dir = filepath.Join(root, "opencode")
-		if key != "" {
-			dir = filepath.Join(root, "opencode-profiles", key)
-		}
-		if err := writeOpenCodeCanvasRuntime(dir, boardID, repoPath, profile); err != nil {
-			return "", nil, err
-		}
+		dir := profileDir(root, "opencode", "opencode-profiles", key)
+		return dir, writeOpenCodeCanvasRuntime(dir, boardID, repoPath, profile)
 	case ProviderCursor:
-		dir = filepath.Join(root, "cursor-plugin")
-		if key != "" {
-			dir = filepath.Join(root, "cursor-profiles", key)
-		}
+		dir := profileDir(root, "cursor-plugin", "cursor-profiles", key)
 		if err := os.MkdirAll(filepath.Join(root, "cursor-workspace"), 0o750); err != nil {
-			return "", nil, err
+			return "", err
 		}
-		if err := writeCursorCanvasRuntime(dir, repoPath, profile); err != nil {
-			return "", nil, err
-		}
+		return dir, writeCursorCanvasRuntime(dir, repoPath, profile)
 	case ProviderAntigravity:
-		dir = filepath.Join(root, "antigravity")
-		if key != "" {
-			dir = filepath.Join(root, "antigravity-profiles", key)
-		}
+		dir := profileDir(root, "antigravity", "antigravity-profiles", key)
 		if err := os.MkdirAll(filepath.Join(root, "antigravity-workspace"), 0o750); err != nil {
-			return "", nil, err
+			return "", err
 		}
-		if err := writeAntigravityCanvasRuntime(dir, repoPath, profile); err != nil {
-			return "", nil, err
-		}
+		return dir, writeAntigravityCanvasRuntime(dir, repoPath, profile)
 	case ProviderClaude:
-		dir = filepath.Join(root, "claude")
-		if key != "" {
-			dir = filepath.Join(root, "claude-profiles", key)
-		}
+		dir := profileDir(root, "claude", "claude-profiles", key)
 		if err := os.MkdirAll(filepath.Join(root, "claude-workspace"), 0o750); err != nil {
-			return "", nil, err
+			return "", err
 		}
-		if err := writeClaudeCanvasRuntime(dir, repoPath, profile); err != nil {
-			return "", nil, err
-		}
+		return dir, writeClaudeCanvasRuntime(dir, repoPath, profile)
 	case ProviderACP:
 		// Generic ACP agents run in the caller's workspace; no isolated
 		// runtime files to materialize. Reuse the repo path (or cwd).
-		dir = strings.TrimSpace(repoPath)
-		if dir == "" {
-			if wd, werr := os.Getwd(); werr == nil {
-				dir = wd
-			}
-		}
-		if dir == "" {
-			return "", nil, fmt.Errorf("fabrik: canvas runtime needs a workspace path")
-		}
+		return acpRuntimeWorkspace(repoPath)
 	default:
-		return "", nil, fmt.Errorf("fabrik: canvas runtime unsupported provider %q", provider)
+		return "", fmt.Errorf("fabrik: canvas runtime unsupported provider %q", provider)
 	}
-	return dir, func() {}, nil
+}
+
+// profileDir resolves a provider runtime dir, namespaced by profile key.
+func profileDir(root, baseName, profilesName, key string) string {
+	if key == "" {
+		return filepath.Join(root, baseName)
+	}
+	return filepath.Join(root, profilesName, key)
+}
+
+// acpRuntimeWorkspace resolves the workspace used by the generic ACP provider.
+func acpRuntimeWorkspace(repoPath string) (string, error) {
+	dir := strings.TrimSpace(repoPath)
+	if dir == "" {
+		if wd, err := os.Getwd(); err == nil {
+			dir = wd
+		}
+	}
+	if dir == "" {
+		return "", fmt.Errorf("fabrik: canvas runtime needs a workspace path")
+	}
+	return dir, nil
 }
 
 func fabrikBinBaseName() string {

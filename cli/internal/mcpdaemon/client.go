@@ -32,9 +32,32 @@ func ResolveInfoPath(path string) (string, error) {
 	return store.MCPDaemonJSONPath()
 }
 
+// controlClient is the client for one-shot daemon control calls: health probes,
+// session register/delete, and shutdown. Keep-alives are off on purpose, because
+// a socket parked in an idle pool keeps a stopping daemon counting down its
+// graceful drain.
+//
+//nolint:gochecknoglobals // shared control-plane client, stateless and read-only
+var controlClient = &http.Client{
+	Transport: &http.Transport{DisableKeepAlives: true},
+}
+
+// orContext substitutes a background context when a caller passes nil, so the
+// exported helpers stay nil-tolerant instead of panicking in net/http.
+//
+//nolint:contextcheck // a nil context has nothing to inherit, which is the point
+func orContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	return ctx
+}
+
 // ReadInfo loads the discovery record and probes /health with the recorded
 // bearer token. A record that does not answer is treated as absent, so callers
 // never talk to a dead daemon.
+//
+//nolint:contextcheck // discovery entry points stay ctx-less; ProbeHealth bounds its own probe.
 func ReadInfo(infoPath string) (DaemonInfo, bool) {
 	path, err := ResolveInfoPath(infoPath)
 	if err != nil {
@@ -69,24 +92,31 @@ func DaemonBusy(infoPath string) bool {
 
 // ProbeHealth reports whether the daemon behind info answers /health.
 func ProbeHealth(info DaemonInfo) bool {
-	ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
+	return probeHealth(context.Background(), info)
+}
+
+// probeHealth answers /health bounded by both ctx and ProbeTimeout.
+func probeHealth(ctx context.Context, info DaemonInfo) bool {
+	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, info.BaseURL+HealthPath, nil)
 	if err != nil {
 		return false
 	}
 	SetAuthHeaders(req, info)
-	resp, err := http.DefaultClient.Do(req)
+	//nolint:bodyclose // CloseBody closes the response body below.
+	resp, err := controlClient.Do(req)
 	if err != nil {
 		return false
 	}
-	CloseBody(resp.Body)
+	defer CloseBody(resp.Body)
 	return resp.StatusCode == http.StatusOK
 }
 
 // Stop shuts the daemon down through POST /internal/shutdown and waits for it
 // to stop answering and to release its lock. A missing daemon is not an error.
 func Stop(ctx context.Context, infoPath string) error {
+	ctx = orContext(ctx)
 	path, err := ResolveInfoPath(infoPath)
 	if err != nil {
 		return err
@@ -95,16 +125,12 @@ func Stop(ctx context.Context, infoPath string) error {
 	if !ok {
 		return nil
 	}
-	//nolint:contextcheck // fall back to a bounded context when the caller has none.
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	if _, status, derr := DoJSON(ctx, info, http.MethodPost, ShutdownPath, nil); derr == nil && status == http.StatusOK {
-		return WaitDaemonDown(path, info)
+		return WaitDaemonDown(ctx, path, info)
 	}
 	// The endpoint refused us (older daemon) or the socket closed mid-flight;
 	// the probe below decides whether it actually went away.
-	if WaitDaemonDown(path, info) == nil {
+	if WaitDaemonDown(ctx, path, info) == nil {
 		return nil
 	}
 	return errors.New("fabrik mcp: daemon did not stop")
@@ -112,10 +138,11 @@ func Stop(ctx context.Context, infoPath string) error {
 
 // WaitDaemonDown waits until the daemon stops answering /health and releases
 // its lock, so a successor can claim the path immediately.
-func WaitDaemonDown(infoPath string, info DaemonInfo) error {
+func WaitDaemonDown(ctx context.Context, infoPath string, info DaemonInfo) error {
+	ctx = orContext(ctx)
 	deadline := time.Now().Add(ShutdownWait)
 	for time.Now().Before(deadline) {
-		if !ProbeHealth(info) {
+		if !probeHealth(ctx, info) {
 			if WaitLockReleased(infoPath, time.Until(deadline)) {
 				return nil
 			}
@@ -150,9 +177,7 @@ func EnsureRunning(ctx context.Context, opts EnsureOptions) (DaemonInfo, error) 
 // WaitForDaemon polls the discovery path until a spawned daemon publishes a
 // healthy record or StartupWait elapses.
 func WaitForDaemon(ctx context.Context, infoPath string) (DaemonInfo, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = orContext(ctx)
 	deadline := time.Now().Add(StartupWait)
 	for time.Now().Before(deadline) {
 		if info, ok := ReadInfo(infoPath); ok {
@@ -184,7 +209,9 @@ func spawnDaemon(infoPath string, opts EnsureOptions) error {
 	if addr := strings.TrimSpace(opts.BindAddr); addr != "" {
 		args = append(args, "--addr", addr)
 	}
-	//nolint:gosec // G204: fixed fabrik binary with fixed subcommand args.
+	// The daemon is detached on purpose: binding the command to the spawning
+	// context would kill it as soon as that context ends.
+	//nolint:gosec,noctx // G204: fixed binary and args; a detached child outlives the caller.
 	cmd := osexec.Command(bin, args...)
 	cmd.Env = append(os.Environ(), InfoPathEnv+"="+infoPath)
 	configureDetached(cmd)
@@ -230,15 +257,15 @@ func DeleteSession(ctx context.Context, info DaemonInfo, sessionToken string) {
 	if sessionToken == "" {
 		return
 	}
-	//nolint:errcheck // best-effort cleanup of a session we are done with.
-	_, _, _ = DoJSON(ctx, info, http.MethodDelete, SessionsPath+"/"+sessionToken, nil)
+	// Best-effort: the daemon also forgets every session on shutdown.
+	if _, _, err := DoJSON(ctx, info, http.MethodDelete, SessionsPath+"/"+sessionToken, nil); err != nil {
+		return
+	}
 }
 
 // DoJSON calls one internal daemon endpoint with the bearer token.
 func DoJSON(ctx context.Context, info DaemonInfo, method, path string, body []byte) ([]byte, int, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = orContext(ctx)
 	var reader io.Reader
 	if len(body) > 0 {
 		reader = bytes.NewReader(body)
@@ -249,7 +276,8 @@ func DoJSON(ctx context.Context, info DaemonInfo, method, path string, body []by
 	}
 	req.Header.Set("Content-Type", "application/json")
 	SetAuthHeaders(req, info)
-	resp, err := http.DefaultClient.Do(req)
+	//nolint:bodyclose // CloseBody closes the response body below.
+	resp, err := controlClient.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}

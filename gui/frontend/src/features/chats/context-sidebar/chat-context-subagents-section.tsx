@@ -15,6 +15,7 @@ import { SelectField, type SelectFieldOption } from '../../../components/ui/sele
 import { api } from '../../../lib/api';
 import {
   BUILD_SUBAGENTS,
+  BUILD_SUBAGENT_PHASES,
   buildSubagentModelSelectOptions,
   normalizeSubagentModels,
   qualifiedProviderModelOptions,
@@ -173,61 +174,86 @@ export function ChatContextSubagentsSection(props: ChatContextSubagentsSectionPr
     );
   });
 
+  const groupedPhases = createMemo(() =>
+    BUILD_SUBAGENT_PHASES.map((phase) => ({
+      phase,
+      entries: matched().filter((entry) => entry.phase === phase),
+    })).filter((group) => group.entries.length > 0),
+  );
+
   return (
     <div
       class={cn('flex flex-col gap-1', local.showTopDivider && 'border-t border-line-subtle pt-2')}
     >
       <div class="flex items-center justify-between gap-1 text-dense text-muted">
-        <span class="font-semibold tracking-wider uppercase">Thread subagents</span>
+        <h4 class="m-0 text-meta font-medium text-muted">Thread subagents</h4>
         <Show when={overrideCount() > 0}>
           <span class="font-mono tabular-nums">{overrideCount()} overridden</span>
         </Show>
       </div>
       <Show
-        when={matched().length > 0}
+        when={groupedPhases().length > 0}
         fallback={<EmptyState variant="compact" title="No matching subagents" />}
       >
-        <ul class="divide-y divide-line-subtle" aria-label="Thread subagent models">
-          <For each={matched()}>
-            {(entry) => {
-              const entryGlobal = (): string => globalOverride(entry.id);
-              const currentOverride = (): string => local.subagentOverrides[entry.id] ?? '';
-              const globalSummary = (): string =>
-                subagentModelSummaryLabel(entry, entryGlobal(), fastModel());
-              const options = (): readonly SelectFieldOption[] =>
-                buildSubagentModelSelectOptions({
-                  entry,
-                  currentValue: currentOverride(),
-                  fastModel: fastModel(),
-                  providerModels: providerModels(),
-                  shortLabelFn: shortModelLabel,
-                }).map((option) =>
-                  option.value === ''
-                    ? { value: '', label: `Global (${globalSummary()})` }
-                    : option,
-                );
-              return (
-                <li class="flex items-center justify-between gap-2 py-1.5">
-                  <div class="flex min-w-0 flex-1 items-center gap-1.5">
-                    <Show when={currentOverride() !== ''}>
-                      <span class="size-1.5 shrink-0 rounded-pill bg-accent" aria-hidden="true" />
-                    </Show>
-                    <AgentGlyph name={entry.id} class="size-3.5 shrink-0 text-muted" />
-                    <span class="truncate text-body text-fg">{entry.label}</span>
-                  </div>
-                  <SelectField
-                    value={currentOverride()}
-                    options={options()}
-                    disabled={local.saving}
-                    aria-label={`Thread model for ${entry.label}`}
-                    onChange={(next) => local.onChangeModel(entry.id, next, entryGlobal())}
-                    class="h-control-md w-40 shrink-0"
-                  />
-                </li>
-              );
-            }}
-          </For>
-        </ul>
+        <For each={groupedPhases()}>
+          {(group) => (
+            <div class="flex flex-col gap-0.5">
+              <p class="m-0 pt-1 text-dense font-medium text-muted">{group.phase}</p>
+              <ul
+                class="divide-y divide-line-subtle"
+                aria-label={`Thread subagent models — ${group.phase}`}
+              >
+                <For each={group.entries}>
+                  {(entry) => {
+                    const entryGlobal = (): string => globalOverride(entry.id);
+                    const currentOverride = (): string => local.subagentOverrides[entry.id] ?? '';
+                    const globalSummary = (): string =>
+                      subagentModelSummaryLabel(entry, entryGlobal(), fastModel());
+                    const options = (): readonly SelectFieldOption[] =>
+                      buildSubagentModelSelectOptions({
+                        entry,
+                        currentValue: currentOverride(),
+                        fastModel: fastModel(),
+                        providerModels: providerModels(),
+                        shortLabelFn: shortModelLabel,
+                      }).map((option) =>
+                        option.value === ''
+                          ? { value: '', label: `Global (${globalSummary()})` }
+                          : option,
+                      );
+                    const selectedLabel = (): string =>
+                      options().find((option) => option.value === currentOverride())?.label ??
+                      currentOverride();
+                    return (
+                      <li class="flex items-center justify-between gap-2 py-1.5">
+                        <div class="flex min-w-0 flex-1 items-center gap-1.5">
+                          <Show when={currentOverride() !== ''}>
+                            <span
+                              class="size-1.5 shrink-0 rounded-pill bg-accent"
+                              aria-hidden="true"
+                            />
+                          </Show>
+                          <AgentGlyph name={entry.id} class="size-3.5 shrink-0 text-muted" />
+                          <span class="truncate text-body text-fg">{entry.label}</span>
+                        </div>
+                        <SelectField
+                          size="sm"
+                          value={currentOverride()}
+                          options={options()}
+                          title={selectedLabel()}
+                          disabled={local.saving}
+                          aria-label={`Thread model for ${entry.label}`}
+                          onChange={(next) => local.onChangeModel(entry.id, next, entryGlobal())}
+                          class="w-40 shrink-0"
+                        />
+                      </li>
+                    );
+                  }}
+                </For>
+              </ul>
+            </div>
+          )}
+        </For>
       </Show>
     </div>
   );

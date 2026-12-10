@@ -14,10 +14,10 @@ import (
 )
 
 type compactTestProvider struct {
+	compactErr error
 	*scriptedChatProvider
-	compactErr   error
-	compactCalls int
 	lastHandle   SessionHandle
+	compactCalls int
 }
 
 func (p *compactTestProvider) Compact(_ context.Context, handle SessionHandle) error {

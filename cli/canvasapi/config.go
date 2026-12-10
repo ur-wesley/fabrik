@@ -68,6 +68,7 @@ func SaveCanvasConfig(req SaveCanvasConfigRequest) (CanvasConfigPublic, error) {
 	if err != nil {
 		return CanvasConfigPublic{}, err
 	}
+	markModelAccessSeededFor(saved.ACP.Providers)
 	RefreshACPFromConfig(saved)
 	return saved.ToPublic(), nil
 }

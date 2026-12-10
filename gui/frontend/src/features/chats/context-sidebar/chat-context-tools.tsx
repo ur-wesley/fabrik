@@ -9,20 +9,14 @@ import {
   type JSX,
 } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { TruncateTip } from '../../../components/ui/action-tooltip';
 import { Badge, type BadgeVariant } from '../../../components/ui/badge';
-import {
-  CollapsibleContent,
-  CollapsibleRoot,
-  CollapsibleTrigger,
-} from '../../../components/ui/collapsible';
 import { EmptyState } from '../../../components/ui/empty-state';
 import { IconButton } from '../../../components/ui/icon-button';
 import { Input } from '../../../components/ui/input';
-import { RowButton } from '../../../components/ui/row-button';
-import { SectionLabel } from '../../../components/ui/section-label';
+import { SegmentedControl } from '../../../components/ui/segmented-control';
 import { Spinner } from '../../../components/ui/spinner';
 import { Switch } from '../../../components/ui/switch';
-import { TruncateTip } from '../../../components/ui/action-tooltip';
 import { api } from '../../../lib/api';
 import { BUILD_SUBAGENTS, type BuildSubagentId } from '../../../lib/build-orchestration';
 import { createAsyncDecisionPreset } from '../../../lib/decision-machine';
@@ -40,6 +34,7 @@ import {
   parseToolsConfigJSON,
 } from './chat-context-helpers';
 import { ChatContextMCPRow } from './chat-context-mcp-row';
+import { ChatContextSection } from './chat-context-section';
 import { ChatContextSubagentsSection } from './chat-context-subagents-section';
 
 export interface ChatContextToolsProps {
@@ -68,6 +63,20 @@ function skillScopeVariant(scope: string): BadgeVariant {
     return 'info';
   }
   return 'neutral';
+}
+
+const SKILL_SCOPE_RANK: Readonly<Record<string, number>> = {
+  workspace: 0,
+  user: 1,
+  fabrik: 2,
+};
+
+function skillScopeRank(scope: string): number {
+  return SKILL_SCOPE_RANK[scope] ?? 3;
+}
+
+function isToolsFilter(value: string): value is ToolsFilter {
+  return value === 'all' || value === 'mcp' || value === 'skills' || value === 'subagents';
 }
 
 export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
@@ -131,6 +140,21 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
   });
 
   const skills = createMemo<readonly CanvasChatSkillStatus[]>(() => resolvedState()?.skills ?? []);
+
+  /**
+   * Deterministic skills order: scope priority, then title. `enabled` is
+   * deliberately not part of the key, so toggling a skill never moves its row.
+   */
+  const sortedSkills = createMemo<readonly CanvasChatSkillStatus[]>(() =>
+    skills().toSorted((a, b) => {
+      const byScope = skillScopeRank(a.scope) - skillScopeRank(b.scope);
+      if (byScope !== 0) {
+        return byScope;
+      }
+      return (a.title || a.id).localeCompare(b.title || b.id, undefined, { sensitivity: 'base' });
+    }),
+  );
+
   const mcpServers = createMemo<readonly CanvasChatMCPStatus[]>(() => resolvedState()?.mcp ?? []);
   const discoveryWarnings = createMemo<readonly string[]>(
     () => resolvedState()?.discovery_warnings ?? [],
@@ -147,6 +171,9 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
       mcpServers().filter((m) => m.overridden).length +
       Object.keys(subagentOverrides()).length,
   );
+
+  const sectionSummary = (): string =>
+    `${activeMCPCount()}/${mcpServers().length} MCP · ${activeSkillsCount()}/${skills().length} skills`;
 
   createEffect(() => {
     local.onSummaryChange?.({
@@ -178,9 +205,9 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
   const filteredSkills = createMemo(() => {
     const q = query().trim().toLowerCase();
     if (q === '') {
-      return skills();
+      return sortedSkills();
     }
-    return skills().filter(
+    return sortedSkills().filter(
       (item) =>
         item.id.toLowerCase().includes(q) ||
         item.title.toLowerCase().includes(q) ||
@@ -300,220 +327,194 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
   const totalItems = (): number => skills().length + mcpServers().length + BUILD_SUBAGENTS.length;
 
   return (
-    <section aria-label="Session skills and MCP" class="flex flex-col gap-1">
-      <CollapsibleRoot open={open()} onOpenChange={setOpen}>
-        <div class="flex items-center justify-between gap-1">
-          <CollapsibleTrigger class="min-w-0 flex-1 py-0.5">
-            <span
-              class={cn(
-                'i-mdi-chevron-right size-3.5 shrink-0 text-muted transition-transform duration-fast',
-                open() && 'rotate-90',
-              )}
-              aria-hidden="true"
-            />
-            <SectionLabel as="h4" class="truncate">
-              Skills &amp; MCP
-            </SectionLabel>
-            <span class="shrink-0 text-code tabular-nums text-muted">
-              {activeSkillsCount()}/{skills().length} · {activeMCPCount()}/{mcpServers().length}
-            </span>
-          </CollapsibleTrigger>
+    <ChatContextSection
+      title="Tools & Subagents"
+      ariaLabel="Session tools and subagents"
+      summary={sectionSummary()}
+      open={open()}
+      onOpenChange={setOpen}
+      actions={
+        <>
           <Show when={loading() || saving()}>
             <Spinner size="sm" class="text-muted" />
           </Show>
           <Show when={overrideCount() > 0}>
             <IconButton
-              label="Reset session skill and MCP overrides"
-              aria-label="Reset session skill and MCP overrides"
+              icon="i-mdi-restore"
+              label="Reset session tool and subagent overrides"
+              size="sm"
               disabled={saving()}
               onClick={handleReset}
-              class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
-            >
-              <span class="i-mdi-restore size-3.5" aria-hidden="true" />
-            </IconButton>
+            />
           </Show>
-        </div>
+        </>
+      }
+    >
+      <div class="flex flex-col gap-2 rounded-card border border-card-line bg-card px-2.5 py-2">
+        <Show when={loadError() !== null}>
+          <p role="alert" class="text-meta text-danger">
+            {loadError() ?? ''}
+          </p>
+        </Show>
 
-        <CollapsibleContent class="pt-1">
-          <div class="flex flex-col gap-2 rounded-card border border-card-line bg-card px-2.5 py-2">
-            <Show when={loadError() !== null}>
-              <p role="alert" class="text-meta text-danger">
-                {loadError() ?? ''}
-              </p>
-            </Show>
+        <Show when={discoveryWarnings().length > 0}>
+          <div
+            role="status"
+            class="flex flex-col gap-0.5 rounded-control border border-warning/30 bg-warning-bg px-2 py-1 text-dense text-warning"
+          >
+            <For each={discoveryWarnings()}>
+              {(warning) => <span class="truncate">{warning}</span>}
+            </For>
+          </div>
+        </Show>
 
-            <Show when={discoveryWarnings().length > 0}>
-              <div
-                role="status"
-                class="flex flex-col gap-0.5 rounded-control border border-warning/30 bg-warning-bg px-2 py-1 text-dense text-warning"
-              >
-                <For each={discoveryWarnings()}>
-                  {(warning) => <span class="truncate">{warning}</span>}
+        <Show when={totalItems() > 6}>
+          <div class="flex flex-col gap-1.5">
+            <Input
+              type="text"
+              size="sm"
+              value={query()}
+              onInput={(e) => setQuery(e.currentTarget.value)}
+              placeholder="Filter skills, MCP & subagents…"
+              aria-label="Filter skills, MCP servers and subagents"
+            />
+            <SegmentedControl
+              size="sm"
+              fullWidth
+              aria-label="Filter tool type"
+              value={filter()}
+              onChange={(next) => {
+                if (isToolsFilter(next)) {
+                  setFilter(next);
+                }
+              }}
+              options={[
+                { value: 'all', label: `All (${totalItems()})` },
+                { value: 'mcp', label: `MCP (${mcpServers().length})` },
+                { value: 'skills', label: `Skills (${skills().length})` },
+                { value: 'subagents', label: `Agents (${BUILD_SUBAGENTS.length})` },
+              ]}
+            />
+          </div>
+        </Show>
+
+        <Show when={filter() === 'all' || filter() === 'mcp'}>
+          <div class="flex flex-col gap-1">
+            <div class="flex items-center justify-between gap-1 text-dense text-muted">
+              <h4 class="m-0 text-meta font-medium text-muted">MCP Servers</h4>
+              <div class="flex items-center gap-1">
+                <span class="font-mono tabular-nums">
+                  {activeMCPCount()} / {mcpServers().length} on
+                </span>
+                <IconButton
+                  icon={retryingMCP() === '*' ? undefined : 'i-mdi-refresh'}
+                  label="Recheck all MCP servers"
+                  size="sm"
+                  disabled={retryingMCP() !== null}
+                  onClick={() => void handleRetryMCP(null)}
+                >
+                  <Show when={retryingMCP() === '*'}>
+                    <Spinner size="sm" class="text-muted" />
+                  </Show>
+                </IconButton>
+              </div>
+            </div>
+            <Show
+              when={filteredMCP().length > 0}
+              fallback={<EmptyState variant="compact" title="No matching MCP servers" />}
+            >
+              <ul class="divide-y divide-line-subtle" aria-label="Session MCP servers">
+                <For each={filteredMCP()}>
+                  {(item) => (
+                    <ChatContextMCPRow
+                      item={item}
+                      repoPath={(local.repoPath ?? '').trim()}
+                      saving={saving()}
+                      retrying={retryingMCP() === item.name}
+                      anyRetrying={retryingMCP() !== null}
+                      onToggle={handleToggleMCP}
+                      onRetry={(target) => void handleRetryMCP(target)}
+                    />
+                  )}
                 </For>
-              </div>
-            </Show>
-
-            <Show when={totalItems() > 6}>
-              <div class="flex flex-col gap-1.5">
-                <Input
-                  type="text"
-                  value={query()}
-                  onInput={(e) => setQuery(e.currentTarget.value)}
-                  placeholder="Filter skills, MCP & subagents…"
-                  aria-label="Filter skills, MCP servers and subagents"
-                  class="h-7 text-meta"
-                />
-                <div class="flex items-center gap-1" role="group" aria-label="Filter tool type">
-                  <For
-                    each={
-                      [
-                        { id: 'all', label: `All (${totalItems()})` },
-                        { id: 'mcp', label: `MCP (${mcpServers().length})` },
-                        { id: 'skills', label: `Skills (${skills().length})` },
-                        { id: 'subagents', label: `Subagents (${BUILD_SUBAGENTS.length})` },
-                      ] as const
-                    }
-                  >
-                    {(tabItem) => (
-                      <RowButton
-                        type="button"
-                        onClick={() => setFilter(tabItem.id)}
-                        class={cn(
-                          'h-6 flex-1 justify-center rounded-control px-1.5 text-dense font-medium',
-                          filter() === tabItem.id
-                            ? 'bg-accent/14 text-accent-text'
-                            : 'text-muted hover:bg-panel hover:text-fg',
-                        )}
-                      >
-                        {tabItem.label}
-                      </RowButton>
-                    )}
-                  </For>
-                </div>
-              </div>
-            </Show>
-
-            <Show when={filter() === 'all' || filter() === 'mcp'}>
-              <div class="flex flex-col gap-1">
-                <div class="flex items-center justify-between gap-1 text-dense text-muted">
-                  <span class="font-semibold tracking-wider uppercase">MCP Servers</span>
-                  <div class="flex items-center gap-1">
-                    <span class="font-mono tabular-nums">
-                      {activeMCPCount()} / {mcpServers().length} on
-                    </span>
-                    <IconButton
-                      icon={retryingMCP() === '*' ? undefined : 'i-mdi-refresh'}
-                      label="Recheck all MCP servers"
-                      tooltip={false}
-                      title="Recheck all MCP servers"
-                      size="sm"
-                      disabled={retryingMCP() !== null}
-                      onClick={() => void handleRetryMCP(null)}
-                    >
-                      <Show when={retryingMCP() === '*'}>
-                        <Spinner size="sm" class="text-muted" />
-                      </Show>
-                    </IconButton>
-                  </div>
-                </div>
-                <Show
-                  when={filteredMCP().length > 0}
-                  fallback={<EmptyState variant="compact" title="No matching MCP servers" />}
-                >
-                  <ul class="divide-y divide-line-subtle" aria-label="Session MCP servers">
-                    <For each={filteredMCP()}>
-                      {(item) => (
-                        <ChatContextMCPRow
-                          item={item}
-                          repoPath={(local.repoPath ?? '').trim()}
-                          saving={saving()}
-                          retrying={retryingMCP() === item.name}
-                          anyRetrying={retryingMCP() !== null}
-                          onToggle={handleToggleMCP}
-                          onRetry={(target) => void handleRetryMCP(target)}
-                        />
-                      )}
-                    </For>
-                  </ul>
-                </Show>
-              </div>
-            </Show>
-
-            <Show when={filter() === 'all' || filter() === 'skills'}>
-              <div
-                class={cn(
-                  'flex flex-col gap-1',
-                  filter() === 'all' && 'border-t border-line-subtle pt-2',
-                )}
-              >
-                <div class="flex items-center justify-between text-dense text-muted">
-                  <span class="font-semibold tracking-wider uppercase">Skills</span>
-                  <span class="font-mono tabular-nums">
-                    {activeSkillsCount()} / {skills().length} on
-                  </span>
-                </div>
-                <Show
-                  when={filteredSkills().length > 0}
-                  fallback={<EmptyState variant="compact" title="No matching skills" />}
-                >
-                  <ul
-                    class="max-h-56 divide-y divide-line-subtle overflow-y-auto pr-0.5"
-                    aria-label="Session skills"
-                  >
-                    <For each={filteredSkills()}>
-                      {(item) => (
-                        <li class="flex items-center justify-between gap-2 py-1.5">
-                          <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-                            <div class="flex items-center gap-1.5">
-                              <Show when={item.overridden}>
-                                <span
-                                  class="size-1.5 shrink-0 rounded-pill bg-accent"
-                                  aria-hidden="true"
-                                />
-                              </Show>
-                              <TruncateTip
-                                title={
-                                  item.description !== ''
-                                    ? `${item.title} — ${item.description}`
-                                    : item.id
-                                }
-                                triggerClass="min-w-0 truncate text-body text-fg"
-                              >
-                                {item.title || item.id}
-                              </TruncateTip>
-                            </div>
-                            <div class="flex flex-wrap items-center gap-1">
-                              <Badge variant={skillScopeVariant(item.scope)}>{item.scope}</Badge>
-                              <span class="truncate font-mono text-code text-muted">{item.id}</span>
-                            </div>
-                          </div>
-                          <Switch
-                            size="sm"
-                            checked={item.enabled}
-                            disabled={saving()}
-                            aria-label={`Toggle skill ${item.id}`}
-                            onChange={(next) => handleToggleSkill(item, next)}
-                          />
-                        </li>
-                      )}
-                    </For>
-                  </ul>
-                </Show>
-              </div>
-            </Show>
-
-            <Show when={filter() === 'all' || filter() === 'subagents'}>
-              <ChatContextSubagentsSection
-                subagentOverrides={subagentOverrides()}
-                query={query()}
-                saving={saving()}
-                showTopDivider={filter() === 'all'}
-                onChangeModel={handleSubagentModelChange}
-              />
+              </ul>
             </Show>
           </div>
-        </CollapsibleContent>
-      </CollapsibleRoot>
-    </section>
+        </Show>
+
+        <Show when={filter() === 'all' || filter() === 'skills'}>
+          <div
+            class={cn(
+              'flex flex-col gap-1',
+              filter() === 'all' && 'border-t border-line-subtle pt-2',
+            )}
+          >
+            <div class="flex items-center justify-between text-dense text-muted">
+              <h4 class="m-0 text-meta font-medium text-muted">Skills</h4>
+              <span class="font-mono tabular-nums">
+                {activeSkillsCount()} / {skills().length} on
+              </span>
+            </div>
+            <Show
+              when={filteredSkills().length > 0}
+              fallback={<EmptyState variant="compact" title="No matching skills" />}
+            >
+              <ul
+                class="max-h-56 divide-y divide-line-subtle overflow-y-auto pr-0.5"
+                aria-label="Session skills"
+              >
+                <For each={filteredSkills()}>
+                  {(item) => (
+                    <li class="flex items-center justify-between gap-2 py-1.5">
+                      <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <div class="flex items-center gap-1.5">
+                          <Show when={item.overridden}>
+                            <span
+                              class="size-1.5 shrink-0 rounded-pill bg-accent"
+                              aria-hidden="true"
+                            />
+                          </Show>
+                          <TruncateTip
+                            title={
+                              item.description !== ''
+                                ? `${item.title} — ${item.description}`
+                                : item.id
+                            }
+                            triggerClass="min-w-0 truncate text-body text-fg"
+                          >
+                            {item.title || item.id}
+                          </TruncateTip>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1">
+                          <Badge variant={skillScopeVariant(item.scope)}>{item.scope}</Badge>
+                          <span class="truncate font-mono text-code text-muted">{item.id}</span>
+                        </div>
+                      </div>
+                      <Switch
+                        size="sm"
+                        checked={item.enabled}
+                        disabled={saving()}
+                        aria-label={`Toggle skill ${item.id}`}
+                        onChange={(next) => handleToggleSkill(item, next)}
+                      />
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </div>
+        </Show>
+
+        <Show when={filter() === 'all' || filter() === 'subagents'}>
+          <ChatContextSubagentsSection
+            subagentOverrides={subagentOverrides()}
+            query={query()}
+            saving={saving()}
+            showTopDivider={filter() === 'all'}
+            onChangeModel={handleSubagentModelChange}
+          />
+        </Show>
+      </div>
+    </ChatContextSection>
   );
 }

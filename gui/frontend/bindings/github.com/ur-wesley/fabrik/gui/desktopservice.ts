@@ -33,7 +33,8 @@ export function CheckAppUpdate(force: boolean): $CancellablePromise<$models.AppU
 }
 
 /**
- * ClearNotifications deletes all persisted notifications from canvas.db.
+ * ClearNotifications deletes all persisted notifications from canvas.db and clears the
+ * OS dock/taskbar badge and delivered OS notifications.
  */
 export function ClearNotifications(): $CancellablePromise<void> {
     return $Call.ByID(472680982);
@@ -101,7 +102,8 @@ export function ListNotifications(limit: number): $CancellablePromise<canvasapi$
 }
 
 /**
- * MarkAllNotificationsRead marks all unread persisted notifications as read.
+ * MarkAllNotificationsRead marks all unread persisted notifications as read and clears the
+ * OS dock/taskbar badge and delivered OS notifications.
  */
 export function MarkAllNotificationsRead(): $CancellablePromise<void> {
     return $Call.ByID(3306567725);

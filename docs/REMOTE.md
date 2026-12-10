@@ -91,6 +91,19 @@ No ports are published. The container shares the Tailscale sidecar's network nam
 >
 > `fabrik-sandbox` keeps the network namespace it started in, so it only gets the tailnet address after the restart.
 
+### Updating the ACP providers
+
+Providers update two ways: from Fabrik (`fabrik-server providers install`, or the GUI) or natively inside the container with each CLI's own updater.
+
+```bash
+docker compose exec fabrik-sandbox claude update
+docker compose exec fabrik-sandbox opencode update
+docker compose exec fabrik-sandbox agy update
+docker compose exec fabrik-sandbox cursor-agent update
+```
+
+Native updates land in `/home/fabrik` — Claude's versioned binaries in `~/.local/share/claude/versions/`, OpenCode in `~/.opencode/bin/`, Antigravity in `~/.local/bin/` — so they survive image upgrades in the `fabrik-home` volume. The provider bin dirs come before `~/.local/bin` on `PATH`, and on start the sandbox only seeds a provider the volume does not already own, so an update is never replaced by the image copy.
+
 ### Host-network mode
 
 Use this when Tailscale already runs on the VPS:

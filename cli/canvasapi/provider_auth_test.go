@@ -412,7 +412,8 @@ func TestCheckOneProviderAuthCursorEnvOverrides(t *testing.T) {
 			pc.Enabled = true
 			cfg.ACP.Providers["cursor"] = pc
 
-			st := checkOneProviderAuth(ctx, cursorUnauthenticatedRunner(), defaultProviderVersionDeps(), cfg, canvasacp.ProviderCursor)
+			st := checkOneProviderAuth(ctx, cursorUnauthenticatedRunner(), defaultProviderVersionDeps(), cfg,
+				canvasacp.ProviderCursor)
 			assert.True(t, st.Installed)
 			assert.True(t, st.Authenticated, "env %s must authenticate cursor", tc.envKey)
 			assert.Equal(t, []string{tc.wantMethod}, st.AuthProviders)
@@ -425,8 +426,9 @@ func TestCheckOneProviderAuthCursorEnvOverrides(t *testing.T) {
 			staleStatusRunner := stubUsageRunner{
 				bins: map[string]bool{"cursor-agent": true},
 				outputs: map[string]string{
-					"cursor-agent status --format json": `{"status":"authenticated","isAuthenticated":true,"message":"Logged in (unable to fetch user details)"}`,
-					"cursor-agent about --format json":  `{"userEmail":null}`,
+					"cursor-agent status --format json": `{"status":"authenticated","isAuthenticated":true,` +
+						`"message":"Logged in (unable to fetch user details)"}`,
+					"cursor-agent about --format json": `{"userEmail":null}`,
 				},
 			}
 			st2 := checkOneProviderAuth(ctx, staleStatusRunner, defaultProviderVersionDeps(), cfg, canvasacp.ProviderCursor)

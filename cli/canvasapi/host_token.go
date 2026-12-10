@@ -14,8 +14,8 @@ import (
 
 //nolint:gochecknoglobals // process-wide hook is intentionally global and mutex-guarded.
 var hostTokenHook = struct {
-	sync.RWMutex
 	mint func(sessionID, boardID string) string
+	sync.RWMutex
 }{}
 
 // SetHostTokenMinter installs the host's scoped token minter. A nil fn clears it.

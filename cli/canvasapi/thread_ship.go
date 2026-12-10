@@ -3,8 +3,10 @@ package canvasapi
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,17 +27,17 @@ type (
 		URL string `json:"url"`
 	}
 	ShipMergeResult struct {
-		Merged    bool   `json:"merged"`
 		CommitSHA string `json:"commit_sha,omitempty"`
+		Merged    bool   `json:"merged"`
 	}
 	ShipCapabilities struct {
-		HasRepo    bool   `json:"has_repo"`
-		HasWorktree bool  `json:"has_worktree"`
-		GhAvailable bool  `json:"gh_available"`
-		Dirty      bool   `json:"dirty"`
-		Branch     string `json:"branch"`
-		BaseBranch string `json:"base_branch"`
-		AheadCount int    `json:"ahead_count"`
+		Branch      string `json:"branch"`
+		BaseBranch  string `json:"base_branch"`
+		AheadCount  int    `json:"ahead_count"`
+		HasRepo     bool   `json:"has_repo"`
+		HasWorktree bool   `json:"has_worktree"`
+		GhAvailable bool   `json:"gh_available"`
+		Dirty       bool   `json:"dirty"`
 	}
 )
 
@@ -47,8 +49,7 @@ func (e *GhMissingError) Error() string { return e.Msg }
 // shipRepoDir resolves the working directory for ship actions: the session
 // worktree when set (and present), else the board repo path. Home boards
 // without a repo get a typed guidance error.
-func shipRepoDir(boardID, sessionID string) (string, canvasstore.ACPSession, error) {
-	ctx := background()
+func shipRepoDir(ctx context.Context, boardID, sessionID string) (string, canvasstore.ACPSession, error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		return "", canvasstore.ACPSession{}, fmt.Errorf("fabrik: session id is required")
@@ -62,7 +63,7 @@ func shipRepoDir(boardID, sessionID string) (string, canvasstore.ACPSession, err
 			return wt, sess, nil
 		}
 	}
-	repo, err := boardRepoPath(strings.TrimSpace(boardID))
+	repo, err := boardRepoPath(ctx, strings.TrimSpace(boardID))
 	if err != nil {
 		return "", sess, err
 	}
@@ -112,7 +113,7 @@ func ShipCommit(ctx context.Context, boardID, sessionID, message string, stageAl
 	if message == "" {
 		return nil, fmt.Errorf("fabrik: commit message is required")
 	}
-	dir, sess, err := shipRepoDir(boardID, sessionID)
+	dir, sess, err := shipRepoDir(ctx, boardID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -125,28 +126,32 @@ func ShipCommit(ctx context.Context, boardID, sessionID, message string, stageAl
 		return nil, fmt.Errorf("fabrik: nothing to commit (working tree clean)")
 	}
 	if stageAll {
-		if out, err := gitRun(ctx, dir, "add", "-A", "--", ".", ":!.fabrik"); err != nil {
-			return nil, fmt.Errorf("fabrik: git add failed: %s: %w", truncateFirstLine(out, 200), err)
+		if out, serr := gitRun(ctx, dir, "add", "-A", "--", ".", ":!.fabrik"); serr != nil {
+			return nil, fmt.Errorf("fabrik: git add failed: %s: %w", truncateFirstLine(out, 200), serr)
 		}
 	}
-	if out, err := gitRun(ctx, dir, "commit", "-m", message); err != nil {
-		return nil, fmt.Errorf("fabrik: git commit failed: %s: %w", truncateFirstLine(out, 300), err)
+	if out, cerr := gitRun(ctx, dir, "commit", "-m", message); cerr != nil {
+		return nil, fmt.Errorf("fabrik: git commit failed: %s: %w", truncateFirstLine(out, 300), cerr)
 	}
 	sha, err := gitRun(ctx, dir, "rev-parse", "HEAD")
 	if err != nil {
 		return nil, fmt.Errorf("fabrik: git rev-parse HEAD failed: %w", err)
 	}
-	subject, _ := gitRun(ctx, dir, "log", "-1", "--format=%s")
-	branch, _ := gitRun(ctx, dir, "branch", "--show-current")
-	_, _ = canvasstore.AppendChatMessage(ctx, strings.TrimSpace(sessionID), "system",
-		fmt.Sprintf("Committed %s %s", truncateFirstLine(sha, 12), truncateFirstLine(subject, 120)), "", "")
-	markShippedIfBuild(sessionID)
-	return &ShipCommitResult{CommitSHA: strings.TrimSpace(sha), Subject: strings.TrimSpace(subject), Branch: strings.TrimSpace(branch)}, nil
+	subject := gitProbe(ctx, dir, "log", "-1", "--format=%s")
+	branch := gitProbe(ctx, dir, "branch", "--show-current")
+	if _, merr := canvasstore.AppendChatMessage(ctx, strings.TrimSpace(sessionID), "system",
+		fmt.Sprintf("Committed %s %s", truncateFirstLine(sha, 12), truncateFirstLine(subject, 120)), "", ""); merr != nil {
+		log.Printf("canvasapi: record commit notice for session %s: %v", sessionID, merr)
+	}
+	markShippedIfBuild(ctx, sessionID)
+	return &ShipCommitResult{
+		CommitSHA: strings.TrimSpace(sha), Subject: strings.TrimSpace(subject), Branch: strings.TrimSpace(branch),
+	}, nil
 }
 
 // ShipPush pushes the current branch.
 func ShipPush(ctx context.Context, boardID, sessionID string, setUpstream bool) (*ShipPushResult, error) {
-	dir, _, err := shipRepoDir(boardID, sessionID)
+	dir, _, err := shipRepoDir(ctx, boardID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -168,12 +173,16 @@ func ShipPush(ctx context.Context, boardID, sessionID string, setUpstream bool) 
 }
 
 // ShipCreatePR creates a PR via `gh`.
-func ShipCreatePR(ctx context.Context, boardID, sessionID, title, body, base string, draft bool) (*ShipPRResult, error) {
+func ShipCreatePR(
+	ctx context.Context,
+	boardID, sessionID, title, body, base string,
+	draft bool,
+) (*ShipPRResult, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
 		return nil, fmt.Errorf("fabrik: PR title is required")
 	}
-	dir, _, err := shipRepoDir(boardID, sessionID)
+	dir, _, err := shipRepoDir(ctx, boardID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +211,8 @@ func ShipCreatePR(ctx context.Context, boardID, sessionID, title, body, base str
 	if err != nil {
 		lower := strings.ToLower(out)
 		if strings.Contains(lower, "not logged") || strings.Contains(lower, "auth") || strings.Contains(lower, "no token") {
-			return nil, fmt.Errorf("fabrik: gh is not authenticated (run `gh auth login` first): %s", truncateFirstLine(out, 300))
+			return nil, fmt.Errorf("fabrik: gh is not authenticated (run `gh auth login` first): %s",
+				truncateFirstLine(out, 300))
 		}
 		return nil, fmt.Errorf("fabrik: gh pr create failed: %s: %w", truncateFirstLine(out, 300), err)
 	}
@@ -211,9 +221,11 @@ func ShipCreatePR(ctx context.Context, boardID, sessionID, title, body, base str
 	if lines := strings.Split(out, "\n"); len(lines) > 0 {
 		url = strings.TrimSpace(lines[len(lines)-1])
 	}
-	_, _ = canvasstore.AppendChatMessage(ctx, strings.TrimSpace(sessionID), "system",
-		"Created PR: "+url, "", "")
-	markShippedIfBuild(sessionID)
+	if _, merr := canvasstore.AppendChatMessage(ctx, strings.TrimSpace(sessionID), "system",
+		"Created PR: "+url, "", ""); merr != nil {
+		log.Printf("canvasapi: record PR notice for session %s: %v", sessionID, merr)
+	}
+	markShippedIfBuild(ctx, sessionID)
 	return &ShipPRResult{URL: url}, nil
 }
 
@@ -234,7 +246,7 @@ func ShipMergeWorktree(ctx context.Context, boardID, sessionID string, removeAft
 	if wtBranch == "" || base == "" || wtPath == "" {
 		return nil, fmt.Errorf("fabrik: session %s has no worktree to merge", sessionID)
 	}
-	repo, err := boardRepoPath(strings.TrimSpace(boardID))
+	repo, err := boardRepoPath(ctx, strings.TrimSpace(boardID))
 	if err != nil {
 		return nil, err
 	}
@@ -248,26 +260,27 @@ func ShipMergeWorktree(ctx context.Context, boardID, sessionID string, removeAft
 		return nil, fmt.Errorf("fabrik: git checkout %s failed: %s: %w", base, truncateFirstLine(out, 200), err)
 	}
 	if out, err := gitRun(ctx, repo, "merge", "--no-edit", wtBranch); err != nil {
-		return nil, fmt.Errorf("fabrik: git merge %s into %s failed (resolve conflicts first): %s: %w", wtBranch, base, truncateFirstLine(out, 300), err)
+		return nil, fmt.Errorf("fabrik: git merge %s into %s failed (resolve conflicts first): %s: %w",
+			wtBranch, base, truncateFirstLine(out, 300), err)
 	}
-	sha, _ := gitRun(ctx, repo, "rev-parse", "HEAD")
+	sha := gitProbe(ctx, repo, "rev-parse", "HEAD")
 	res := &ShipMergeResult{Merged: true, CommitSHA: strings.TrimSpace(sha)}
 	if removeAfter {
 		if err := RemoveThreadWorktree(ctx, boardID, sessionID, false); err != nil {
 			return res, fmt.Errorf("fabrik: merged %s but worktree removal failed: %w", wtBranch, err)
 		}
 	}
-	markShippedIfBuild(sessionID)
+	markShippedIfBuild(ctx, sessionID)
 	return res, nil
 }
 
 // markShippedIfBuild transitions build threads to shipped after ship actions.
-func markShippedIfBuild(sessionID string) {
+func markShippedIfBuild(ctx context.Context, sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	ctx := context.WithoutCancel(background())
+	ctx = context.WithoutCancel(ctx)
 	sess, err := canvasstore.GetACPSession(ctx, sid)
 	if err != nil {
 		return
@@ -275,7 +288,9 @@ func markShippedIfBuild(sessionID string) {
 	if !strings.EqualFold(strings.TrimSpace(sess.ThreadKind), "build") {
 		return
 	}
-	_, _ = canvasstore.UpdateACPSessionBuildStatus(ctx, sid, "shipped")
+	if _, uerr := canvasstore.UpdateACPSessionBuildStatus(ctx, sid, "shipped"); uerr != nil {
+		log.Printf("canvasapi: mark session %s shipped: %v", sid, uerr)
+	}
 }
 
 // CheckShipCapabilities reports repo/worktree/gh/dirty/branch state.
@@ -295,7 +310,7 @@ func CheckShipCapabilities(ctx context.Context, boardID, sessionID string) (*Shi
 		}
 	}
 	repo := ""
-	if r, rerr := boardRepoPath(strings.TrimSpace(boardID)); rerr == nil {
+	if r, rerr := boardRepoPath(ctx, strings.TrimSpace(boardID)); rerr == nil {
 		repo = r
 		caps.HasRepo = true
 	}
@@ -313,19 +328,30 @@ func CheckShipCapabilities(ctx context.Context, boardID, sessionID string) (*Shi
 		}
 	}
 	if dir != "" {
-		if dirty, serr := porcelainDirtyIgnoringFabrik(ctx, dir); serr == nil && dirty {
-			caps.Dirty = true
-		}
-		if caps.BaseBranch != "" && caps.BaseBranch != "HEAD" && caps.Branch != "" && repo != "" {
-			if out, err := gitRun(ctx, dir, "rev-list", "--left-right", "--count", caps.BaseBranch+"..."+caps.Branch); err == nil {
-				if parts := strings.Fields(strings.TrimSpace(out)); len(parts) == 2 {
-					var n int
-					if _, serr := fmt.Sscanf(parts[1], "%d", &n); serr == nil {
-						caps.AheadCount = n
-					}
-				}
-			}
-		}
+		fillShipWorktreeState(ctx, caps, dir, repo)
 	}
 	return caps, nil
+}
+
+// fillShipWorktreeState adds the dirty flag and the ahead count of the branch the
+// capabilities describe. Both probes are best-effort: an unreadable worktree
+// leaves the zero values in place.
+func fillShipWorktreeState(ctx context.Context, caps *ShipCapabilities, dir, repo string) {
+	if dirty, serr := porcelainDirtyIgnoringFabrik(ctx, dir); serr == nil && dirty {
+		caps.Dirty = true
+	}
+	if caps.BaseBranch == "" || caps.BaseBranch == "HEAD" || caps.Branch == "" || repo == "" {
+		return
+	}
+	out, err := gitRun(ctx, dir, "rev-list", "--left-right", "--count", caps.BaseBranch+"..."+caps.Branch)
+	if err != nil {
+		return
+	}
+	parts := strings.Fields(strings.TrimSpace(out))
+	if len(parts) != 2 {
+		return
+	}
+	if n, serr := strconv.Atoi(parts[1]); serr == nil {
+		caps.AheadCount = n
+	}
 }

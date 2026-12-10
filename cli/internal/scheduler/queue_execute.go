@@ -210,19 +210,31 @@ func (q *SequentialQueue) emitJobArtifacts(in jobOutcomeInput) {
 	}
 }
 
+// finishCancelledJob persists a cancelled outcome, reporting whether it applied.
+func (q *SequentialQueue) finishCancelledJob(ctx context.Context, in jobOutcomeInput, hasTokens bool) (bool, error) {
+	if !errors.Is(in.runErr, context.Canceled) && in.runCtx.Err() != context.Canceled {
+		return false, nil
+	}
+	cancelled, uerr := canvasstore.UpdateQueueJob(ctx, in.job.ID, canvasstore.QueueJobUpdate{
+		Status: canvasstore.QueueStatusCancelled, LogText: in.logText, DiffText: in.diffText,
+		HasTokens: hasTokens, TokensIn: in.tokIn, TokensOut: in.tokOut,
+	})
+	if uerr != nil {
+		return true, uerr
+	}
+	recordQueueJobUsage(ctx, in.job, in.tokIn, in.tokOut)
+	q.emit(jobQueueEvent(cancelled, QueueEventCancelled, "cancelled", in.idx, in.total))
+	return true, nil
+}
+
 func (q *SequentialQueue) persistJobOutcome(ctx context.Context, in jobOutcomeInput) error {
 	hasTokens := in.tokIn > 0 || in.tokOut > 0
 	if in.runErr != nil {
-		if errors.Is(in.runErr, context.Canceled) || in.runCtx.Err() == context.Canceled {
-			cancelled, uerr := canvasstore.UpdateQueueJob(ctx, in.job.ID, canvasstore.QueueJobUpdate{
-				Status: canvasstore.QueueStatusCancelled, LogText: in.logText, DiffText: in.diffText,
-				HasTokens: hasTokens, TokensIn: in.tokIn, TokensOut: in.tokOut,
-			})
-			if uerr != nil {
-				return uerr
-			}
-			recordQueueJobUsage(ctx, in.job, in.tokIn, in.tokOut)
-			q.emit(jobQueueEvent(cancelled, QueueEventCancelled, "cancelled", in.idx, in.total))
+		cancelled, cerr := q.finishCancelledJob(ctx, in, hasTokens)
+		if cerr != nil {
+			return cerr
+		}
+		if cancelled {
 			return in.runErr
 		}
 		failed, uerr := canvasstore.UpdateQueueJob(ctx, in.job.ID, canvasstore.QueueJobUpdate{
@@ -375,15 +387,15 @@ func recordQueueJobUsage(ctx context.Context, job canvasstore.QueueJob, tokIn, t
 	// Jobs may carry no explicit provider/model; record the effective ones, not "unknown".
 	provider, model := canvasstore.ResolveQueueProviderModel(ctx, job.Provider, job.Model)
 	err := canvasstore.RecordTokenUsageEvent(ctx, canvasstore.TokenUsageEvent{
-		Provider:   provider,
-		Model:      model,
-		Source:     canvasstore.TokenUsageSourceQueue,
-		SessionID:  job.OriginSessionID,
-		TokensIn:   tokIn,
-		TokensOut:  tokOut,
-		CacheRead:  job.CacheRead,
-		CacheWrite: job.CacheWrite,
-		CostUSD:    job.CostUSD,
+		Provider:       provider,
+		Model:          model,
+		Source:         canvasstore.TokenUsageSourceQueue,
+		SessionID:      job.OriginSessionID,
+		TokensIn:       tokIn,
+		TokensOut:      tokOut,
+		CacheRead:      job.CacheRead,
+		CacheWrite:     job.CacheWrite,
+		CostUSD:        job.CostUSD,
 		AgentProfileID: strings.TrimSpace(job.AgentProfileID),
 		SquadID:        strings.TrimSpace(job.SquadID),
 		IssueID:        derefStr(job.IssueID),

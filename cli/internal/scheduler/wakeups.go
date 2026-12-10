@@ -28,6 +28,81 @@ func wakeupNow() time.Time { return time.Now().UTC() }
 func wakeupNowKey() string { return wakeupNow().Format(wakeupTimeLayout) }
 
 // CreateWakeup validates trigger config and inserts a rule.
+// wakeupNextFire validates a trigger config and returns its first fire time, or ""
+// for kinds that are evaluated on lifecycle events instead of a schedule.
+func wakeupNextFire(kind, rawKind string, raw map[string]any) (string, error) {
+	switch kind {
+	case "at":
+		return atWakeupNextFire(raw)
+	case "every":
+		every := strings.TrimSpace(stringVal(raw, "every"))
+		if every == "" {
+			every = strings.TrimSpace(stringVal(raw, "interval"))
+		}
+		d, err := time.ParseDuration(every)
+		if err != nil || d < time.Minute {
+			return "", fmt.Errorf("fabrik: every wakeup needs interval >= 1m")
+		}
+		return wakeupNow().Add(d).Format(wakeupTimeLayout), nil
+	case "cron":
+		return cronWakeupNextFire(raw)
+	case "event":
+		ev := strings.TrimSpace(stringVal(raw, "event"))
+		switch ev {
+		case "comment.created", "status.changed", "run.ended":
+			return "", nil
+		default:
+			return "", fmt.Errorf("fabrik: event must be comment.created, status.changed, or run.ended")
+		}
+	case "until_status", "until_children_done", "until_blockers_cleared":
+		// Evaluated on close/status transitions; no next_fire_at needed.
+		return "", nil
+	default:
+		return "", fmt.Errorf("fabrik: unknown wakeup kind %q", rawKind)
+	}
+}
+
+// atWakeupNextFire resolves an "at" wakeup from an absolute or relative time.
+func atWakeupNextFire(raw map[string]any) (string, error) {
+	at := strings.TrimSpace(stringVal(raw, "at"))
+	after := strings.TrimSpace(stringVal(raw, "after"))
+	if at == "" && after == "" {
+		return "", fmt.Errorf("fabrik: at wakeup needs at or after")
+	}
+	if at != "" {
+		if _, err := time.Parse(time.RFC3339, at); err != nil {
+			return "", fmt.Errorf("fabrik: invalid at time %q", at)
+		}
+		return at, nil
+	}
+	d, err := time.ParseDuration(after)
+	if err != nil || d <= 0 {
+		return "", fmt.Errorf("fabrik: invalid after duration %q", after)
+	}
+	return wakeupNow().Add(d).Format(wakeupTimeLayout), nil
+}
+
+// cronWakeupNextFire validates a cron expression and timezone.
+func cronWakeupNextFire(raw map[string]any) (string, error) {
+	expr := strings.TrimSpace(stringVal(raw, "cron"))
+	tz := strings.TrimSpace(stringVal(raw, "tz"))
+	if tz == "" {
+		tz = strings.TrimSpace(stringVal(raw, "timezone"))
+	}
+	if expr == "" {
+		return "", fmt.Errorf("fabrik: cron wakeup needs cron expr")
+	}
+	if _, err := flowtrigger.ParseCron(expr); err != nil {
+		return "", err
+	}
+	if tz != "" {
+		if _, err := time.LoadLocation(tz); err != nil {
+			return "", fmt.Errorf("fabrik: invalid tz %q", tz)
+		}
+	}
+	return wakeupNow().Add(time.Minute).Format(wakeupTimeLayout), nil
+}
+
 func CreateWakeup(ctx context.Context, in canvasstore.IssueWakeupInput) (canvasstore.IssueWakeup, error) {
 	kind := strings.ToLower(strings.TrimSpace(in.Kind))
 	cfg := strings.TrimSpace(in.TriggerConfigJSON)
@@ -38,63 +113,12 @@ func CreateWakeup(ctx context.Context, in canvasstore.IssueWakeupInput) (canvass
 	if err := json.Unmarshal([]byte(cfg), &raw); err != nil {
 		return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: trigger_config must be JSON: %w", err)
 	}
-	switch kind {
-	case "at":
-		at := strings.TrimSpace(stringVal(raw, "at"))
-		after := strings.TrimSpace(stringVal(raw, "after"))
-		if at == "" && after == "" {
-			return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: at wakeup needs at or after")
-		}
-		fireAt := at
-		if fireAt == "" {
-			d, err := time.ParseDuration(after)
-			if err != nil || d <= 0 {
-				return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: invalid after duration %q", after)
-			}
-			fireAt = wakeupNow().Add(d).Format(wakeupTimeLayout)
-		} else if _, err := time.Parse(time.RFC3339, at); err != nil {
-			return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: invalid at time %q", at)
-		}
-		in.NextFireAt = fireAt
-	case "every":
-		every := strings.TrimSpace(stringVal(raw, "every"))
-		if every == "" {
-			every = strings.TrimSpace(stringVal(raw, "interval"))
-		}
-		d, err := time.ParseDuration(every)
-		if err != nil || d < time.Minute {
-			return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: every wakeup needs interval >= 1m")
-		}
-		in.NextFireAt = wakeupNow().Add(d).Format(wakeupTimeLayout)
-	case "cron":
-		expr := strings.TrimSpace(stringVal(raw, "cron"))
-		tz := strings.TrimSpace(stringVal(raw, "tz"))
-		if tz == "" {
-			tz = strings.TrimSpace(stringVal(raw, "timezone"))
-		}
-		if expr == "" {
-			return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: cron wakeup needs cron expr")
-		}
-		if _, err := flowtrigger.ParseCron(expr); err != nil {
-			return canvasstore.IssueWakeup{}, err
-		}
-		if tz != "" {
-			if _, err := time.LoadLocation(tz); err != nil {
-				return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: invalid tz %q", tz)
-			}
-		}
-		in.NextFireAt = wakeupNow().Add(time.Minute).Format(wakeupTimeLayout)
-	case "event":
-		ev := strings.TrimSpace(stringVal(raw, "event"))
-		switch ev {
-		case "comment.created", "status.changed", "run.ended":
-		default:
-			return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: event must be comment.created, status.changed, or run.ended")
-		}
-	case "until_status", "until_children_done", "until_blockers_cleared":
-		// Evaluated on close/status transitions; no next_fire_at needed.
-	default:
-		return canvasstore.IssueWakeup{}, fmt.Errorf("fabrik: unknown wakeup kind %q", in.Kind)
+	next, err := wakeupNextFire(kind, in.Kind, raw)
+	if err != nil {
+		return canvasstore.IssueWakeup{}, err
+	}
+	if next != "" {
+		in.NextFireAt = next
 	}
 	in.TriggerConfigJSON = cfg
 	return canvasstore.CreateIssueWakeup(ctx, in)
@@ -147,21 +171,26 @@ func fireTimeWakeup(ctx context.Context, w canvasstore.IssueWakeup) (WakeupEvent
 	// Breaker: >12 fires in past 60m.
 	since := wakeupNow().Add(-time.Hour).Format(wakeupTimeLayout)
 	if n, err := canvasstore.CountRecentWakeupRuns(ctx, w.ID, since); err == nil && n > 12 {
+		//nolint:errcheck // pausing is best-effort bookkeeping.
 		_ = canvasstore.PauseWakeup(ctx, w.ID, "rate")
 		return WakeupEvent{}, false, nil
 	}
 	// Breaker: max_fires reached.
 	if w.MaxFires > 0 && w.FireCount >= w.MaxFires {
+		//nolint:errcheck // expiry handling is best-effort.
 		_ = handleWakeupExpiry(ctx, w)
 		return WakeupEvent{}, false, nil
 	}
 	// Breaker: expires_at.
 	if strings.TrimSpace(w.ExpiresAt) != "" && strings.TrimSpace(w.ExpiresAt) <= wakeupNowKey() {
+		//nolint:errcheck // expiry handling is best-effort.
 		_ = handleWakeupExpiry(ctx, w)
 		return WakeupEvent{}, false, nil
 	}
 	// Breaker: 3 consecutive agent-to-agent cycles with no human input.
+	//nolint:errcheck // the cycle breaker is advisory.
 	if paused, _ := checkAgentCycleBreaker(ctx, w); paused {
+		//nolint:errcheck // pausing is best-effort bookkeeping.
 		_ = canvasstore.PauseWakeup(ctx, w.ID, "agent-cycle")
 		return WakeupEvent{}, false, nil
 	}
@@ -169,6 +198,7 @@ func fireTimeWakeup(ctx context.Context, w canvasstore.IssueWakeup) (WakeupEvent
 	if err != nil {
 		return WakeupEvent{}, false, err
 	}
+	//nolint:errcheck // the run log is best-effort.
 	_, _ = canvasstore.RecordWakeupRun(ctx, w.ID, job.ID, "triggered", "")
 	// Advance next_fire_at for repeating kinds.
 	advanceWakeupNext(ctx, w)
@@ -181,6 +211,7 @@ func handleWakeupExpiry(ctx context.Context, w canvasstore.IssueWakeup) error {
 	}
 	// on_timeout=wake: fire once then pause.
 	if job, err := enqueueWakeupJob(ctx, w, "timeout"); err == nil {
+		//nolint:errcheck // the run log is best-effort.
 		_, _ = canvasstore.RecordWakeupRun(ctx, w.ID, job.ID, "timeout_wake", "")
 	}
 	return canvasstore.PauseWakeup(ctx, w.ID, "expired")
@@ -211,6 +242,7 @@ func checkAgentCycleBreaker(ctx context.Context, w canvasstore.IssueWakeup) (boo
 func advanceWakeupNext(ctx context.Context, w canvasstore.IssueWakeup) {
 	kind := strings.ToLower(strings.TrimSpace(w.Kind))
 	var raw map[string]any
+	//nolint:errcheck // an unreadable legacy trigger config is treated as empty.
 	_ = json.Unmarshal([]byte(w.TriggerConfigJSON), &raw)
 	next := ""
 	switch kind {
@@ -224,14 +256,64 @@ func advanceWakeupNext(ctx context.Context, w canvasstore.IssueWakeup) {
 		next = wakeupNow().Add(time.Minute).Format(wakeupTimeLayout)
 	case "at":
 		// One-shot: disable after firing.
+		//nolint:errcheck // pausing is best-effort bookkeeping.
 		_ = canvasstore.PauseWakeup(ctx, w.ID, "fired")
 		return
 	default:
 		return
 	}
 	if next != "" {
+		//nolint:errcheck // next-fire bookkeeping is best-effort.
 		_ = canvasstore.TouchWakeupNextFire(ctx, w.ID, next, "active")
 	}
+}
+
+// wakeupRunTarget resolves who runs a wakeup: its squad, its agent, or the issue assignee.
+func wakeupRunTarget(ctx context.Context, w canvasstore.IssueWakeup, iss issuestore.Issue) runTarget {
+	agentRef := strings.TrimSpace(w.AgentID)
+	squadRef := strings.TrimSpace(w.SquadID)
+	fallback := runTarget{agentID: agentRef, squadID: squadRef}
+	switch {
+	case squadRef != "":
+		if sq, ok := squadLeaderTarget(ctx, squadRef); ok {
+			return sq
+		}
+		return fallback
+	case agentRef != "":
+		if a, ok := resolveAgentForIssue(ctx, "agent", agentRef); ok {
+			return agentRunTarget(a, "")
+		}
+		return fallback
+	case iss.Assignee != nil && strings.TrimSpace(*iss.Assignee) != "":
+		a, ok := resolveAgentForIssue(ctx, iss.AssigneeType, *iss.Assignee)
+		if !ok {
+			return fallback
+		}
+		target := agentRunTarget(a, "")
+		if strings.ToLower(strings.TrimSpace(iss.AssigneeType)) == "squad" {
+			target.squadID, target.isLeader = a.ID, true
+		}
+		return target
+	}
+	return fallback
+}
+
+// squadLeaderTarget resolves a squad id-or-slug to its leader-owned run target.
+func squadLeaderTarget(ctx context.Context, ref string) (runTarget, bool) {
+	sq, serr := canvasstore.GetSquad(ctx, ref)
+	if serr != nil {
+		bySlug, serr2 := canvasstore.GetSquadBySlug(ctx, ref)
+		if serr2 != nil {
+			return runTarget{}, false
+		}
+		sq = bySlug
+	}
+	target := runTarget{squadID: sq.ID, isLeader: true}
+	if lead, lerr := canvasstore.GetAgent(ctx, sq.LeaderID); lerr == nil {
+		target.provider, target.model = lead.Provider, lead.Model
+		target.agentID, target.agentSlug = lead.ID, lead.Slug
+	}
+	return target, true
 }
 
 func enqueueWakeupJob(ctx context.Context, w canvasstore.IssueWakeup, trigger string) (canvasstore.QueueJob, error) {
@@ -249,34 +331,8 @@ func enqueueWakeupJob(ctx context.Context, w canvasstore.IssueWakeup, trigger st
 	if strings.EqualFold(strings.TrimSpace(iss.Status), "backlog") {
 		return canvasstore.QueueJob{}, fmt.Errorf("fabrik: backlog issues never auto-start")
 	}
-	agentID, squadID, agentSlug, provider, model := strings.TrimSpace(w.AgentID), strings.TrimSpace(w.SquadID), "", "", ""
-	isLeader := false
-	if squadID != "" {
-		if sq, serr := canvasstore.GetSquad(ctx, squadID); serr == nil {
-			isLeader = true
-			if lead, lerr := canvasstore.GetAgent(ctx, sq.LeaderID); lerr == nil {
-				provider, model, agentID, agentSlug = lead.Provider, lead.Model, lead.ID, lead.Slug
-			}
-		} else if sq, serr := canvasstore.GetSquadBySlug(ctx, squadID); serr == nil {
-			squadID = sq.ID
-			isLeader = true
-			if lead, lerr := canvasstore.GetAgent(ctx, sq.LeaderID); lerr == nil {
-				provider, model, agentID, agentSlug = lead.Provider, lead.Model, lead.ID, lead.Slug
-			}
-		}
-	} else if agentID != "" {
-		if a, ok := resolveAgentForIssue(ctx, "agent", agentID); ok {
-			agentID, agentSlug, provider, model = a.ID, a.Slug, a.Provider, a.Model
-		}
-	} else if iss.Assignee != nil && strings.TrimSpace(*iss.Assignee) != "" {
-		if a, ok := resolveAgentForIssue(ctx, iss.AssigneeType, *iss.Assignee); ok {
-			agentID, agentSlug, provider, model = a.ID, a.Slug, a.Provider, a.Model
-		}
-		if strings.ToLower(strings.TrimSpace(iss.AssigneeType)) == "squad" {
-			squadID = agentID
-			isLeader = true
-		}
-	}
+	target := wakeupRunTarget(ctx, w, iss)
+	agentSlug := target.agentSlug
 	if agentSlug == "" {
 		agentSlug = "builder"
 	}
@@ -289,18 +345,89 @@ func enqueueWakeupJob(ctx context.Context, w canvasstore.IssueWakeup, trigger st
 		Title: "Issue " + issueID + " wakeup", RepoPath: repoPath,
 		Kind: canvasstore.QueueKindBuild, Status: canvasstore.QueueStatusQueued,
 		IssueID: issueID, Agent: "agent:" + agentSlug,
-		AgentProfileID: agentID, SquadID: squadID, IsLeaderRun: isLeader,
+		AgentProfileID: target.agentID, SquadID: target.squadID, IsLeaderRun: target.isLeader,
 		TriggerKind: "wakeup", TriggerRefID: w.ID,
-		SessionID: "issue-" + issueID, Provider: provider, Model: model,
+		SessionID: "issue-" + issueID, Provider: target.provider, Model: target.model,
 	})
 	if err != nil {
 		return canvasstore.QueueJob{}, err
 	}
 	sum := sha256.Sum256([]byte(brief))
+	//nolint:errcheck // receipt capture is best-effort.
 	_, _ = canvasstore.SaveRunContextReceipt(ctx, canvasstore.RunContextReceipt{
-		JobID: job.ID, AgentID: agentID, SquadID: squadID, BriefSHA256: hex.EncodeToString(sum[:]),
+		JobID: job.ID, AgentID: target.agentID, SquadID: target.squadID, BriefSHA256: hex.EncodeToString(sum[:]),
 	})
 	return job, nil
+}
+
+// stageChildren returns the parent's children, falling back to a filtered list.
+func stageChildren(ctx context.Context, st *issuestore.Store, parentID string,
+	children []issuestore.IssueRef,
+) ([]issuestore.IssueRef, error) {
+	if len(children) > 0 {
+		return children, nil
+	}
+	listed, lerr := st.ListFiltered(ctx, issuestoreListFilter(parentID))
+	if lerr != nil {
+		return nil, fmt.Errorf("fabrik: list children for %s: %w", parentID, lerr)
+	}
+	if len(listed) == 0 {
+		return nil, fmt.Errorf("fabrik: no children for %s", parentID)
+	}
+	out := make([]issuestore.IssueRef, 0, len(listed))
+	for _, c := range listed {
+		out = append(out, issueRefOf(c))
+	}
+	return out, nil
+}
+
+// scanChildStages reports whether the stage is finished and whether a next stage
+// is queued in the backlog.
+func scanChildStages(ctx context.Context, st *issuestore.Store, children []issuestore.IssueRef,
+	stage int,
+) (allStageDone, hasNextBacklog, allDone bool) {
+	allStageDone, allDone = true, true
+	for _, c := range children {
+		done := strings.EqualFold(strings.TrimSpace(c.Status), "done") ||
+			strings.EqualFold(strings.TrimSpace(c.Status), "cancelled")
+		if !done {
+			allDone = false
+		}
+		// Need the full child to compare stages.
+		full, ferr := st.Show(ctx, c.ID)
+		if ferr != nil {
+			allStageDone = false
+			continue
+		}
+		if full.Stage == stage && !done {
+			allStageDone = false
+		}
+		if full.Stage == stage+1 && strings.EqualFold(strings.TrimSpace(full.Status), "backlog") {
+			hasNextBacklog = true
+		}
+	}
+	return allStageDone, hasNextBacklog, allDone
+}
+
+// barrierOwner resolves who should be woken when the stage barrier clears.
+func barrierOwner(ctx context.Context, repoPath string, parent issuestore.Issue) (ownerType, ownerID string) {
+	if parent.Assignee != nil {
+		ownerType = strings.ToLower(strings.TrimSpace(parent.AssigneeType))
+		ownerID = strings.TrimSpace(*parent.Assignee)
+	}
+	if ownerType != "" {
+		return ownerType, ownerID
+	}
+	// Fall back to the project lead.
+	lead, lerr := ResolveProjectLead(repoPath)
+	if lerr != nil || strings.TrimSpace(lead.ID) == "" {
+		return "", ""
+	}
+	ownerType = strings.ToLower(strings.TrimSpace(lead.Type))
+	if ownerType == "" {
+		ownerType = "agent"
+	}
+	return ownerType, strings.TrimSpace(lead.ID)
 }
 
 // EvaluateChildStageBarrier wakes the parent assignee when a stage completes.
@@ -335,51 +462,12 @@ func EvaluateChildStageBarrier(ctx context.Context, repoPath, closedIssueID stri
 	}
 	// Re-show closed to get fresh stage in case Show normalizes.
 	stage := closed.Stage
-	children := parent.Children
-	if len(children) == 0 {
-		// Fall back: list by parent.
-		listed, lerr := st.ListFiltered(ctx, issuestoreListFilter(parentID))
-		if lerr != nil || len(listed) == 0 {
-			return nil
-		}
-		for _, c := range listed {
-			children = append(children, issueRefOf(c))
-		}
+	children, cerr := stageChildren(ctx, st, parentID, parent.Children)
+	if cerr != nil {
+		return nil
 	}
-	allStageDone := true
-	hasNextBacklog := false
-	allDone := true
-	for _, c := range children {
-		done := strings.EqualFold(strings.TrimSpace(c.Status), "done") || strings.EqualFold(strings.TrimSpace(c.Status), "cancelled")
-		if !done {
-			allDone = false
-		}
-		// Need full child to compare stage; fetch.
-		full, ferr := st.Show(ctx, c.ID)
-		if ferr != nil {
-			allStageDone = false
-			continue
-		}
-		if full.Stage == stage && !done {
-			allStageDone = false
-		}
-		if full.Stage == stage+1 && strings.EqualFold(strings.TrimSpace(full.Status), "backlog") {
-			hasNextBacklog = true
-		}
-	}
-	ownerType, ownerID := "", ""
-	if parent.Assignee != nil {
-		ownerType, ownerID = strings.ToLower(strings.TrimSpace(parent.AssigneeType)), strings.TrimSpace(*parent.Assignee)
-	}
-	if ownerType == "" {
-		// Fall back to squad lead via project lead.
-		if lead, lerr := ResolveProjectLead(repoPath); lerr == nil && strings.TrimSpace(lead.ID) != "" {
-			ownerType, ownerID = strings.ToLower(strings.TrimSpace(lead.Type)), strings.TrimSpace(lead.ID)
-			if ownerType == "" {
-				ownerType = "agent"
-			}
-		}
-	}
+	allStageDone, hasNextBacklog, allDone := scanChildStages(ctx, st, children, stage)
+	ownerType, ownerID := barrierOwner(ctx, repoPath, parent)
 	if ownerType == "" || ownerType == "human" {
 		return nil
 	}
@@ -391,14 +479,17 @@ func EvaluateChildStageBarrier(ctx context.Context, repoPath, closedIssueID stri
 	if allDone {
 		note = "All sub-issues closed; synthesize and move parent to in_review"
 	}
+	//nolint:errcheck // the wakeup note is best-effort.
 	_, _ = st.Note(ctx, parentID, "System wakeup: "+note)
 	// Enqueue a wakeup job via synthetic rule (no persistence needed for system barrier).
-	w := canvasstore.IssueWakeup{ID: "system-stage", RepoPath: repoPath, IssueID: parentID, Kind: "event", Instruction: note}
+	w := canvasstore.IssueWakeup{ID: "system-stage", RepoPath: repoPath, IssueID: parentID,
+		Kind: "event", Instruction: note}
 	if ownerType == "squad" {
 		w.SquadID = ownerID
 	} else {
 		w.AgentID = ownerID
 	}
+	//nolint:errcheck // enqueue is best-effort; the next tick retries.
 	_, _ = enqueueWakeupJob(ctx, w, "stage_barrier")
 	return nil
 }
@@ -420,7 +511,8 @@ func EvaluateBlockerCleared(ctx context.Context, repoPath, closedIssueID string)
 		return nil
 	}
 	for _, iss := range issues {
-		if strings.EqualFold(strings.TrimSpace(iss.Status), "backlog") || strings.EqualFold(strings.TrimSpace(iss.Status), "done") || strings.EqualFold(strings.TrimSpace(iss.Status), "cancelled") {
+		if strings.EqualFold(strings.TrimSpace(iss.Status), "backlog") || strings.EqualFold(strings.TrimSpace(iss.Status),
+			"done") || strings.EqualFold(strings.TrimSpace(iss.Status), "cancelled") {
 			continue
 		}
 		full, ferr := st.Show(ctx, iss.ID)
@@ -433,7 +525,8 @@ func EvaluateBlockerCleared(ctx context.Context, repoPath, closedIssueID string)
 			if strings.TrimSpace(b.ID) == closedIssueID {
 				mentionsClosed = true
 			}
-			if !strings.EqualFold(strings.TrimSpace(b.Status), "done") && !strings.EqualFold(strings.TrimSpace(b.Status), "cancelled") {
+			if !strings.EqualFold(strings.TrimSpace(b.Status), "done") && !strings.EqualFold(strings.TrimSpace(b.Status),
+				"cancelled") {
 				allClosed = false
 			}
 		}
@@ -447,13 +540,16 @@ func EvaluateBlockerCleared(ctx context.Context, repoPath, closedIssueID string)
 		if full.Assignee == nil || strings.TrimSpace(*full.Assignee) == "" {
 			continue
 		}
+		//nolint:errcheck // the wakeup note is best-effort.
 		_, _ = st.Note(ctx, full.ID, "System wakeup: all blockers cleared")
-		w := canvasstore.IssueWakeup{ID: "system-blocker", RepoPath: repoPath, IssueID: full.ID, Kind: "event", Instruction: "All blockers cleared; resume work"}
+		w := canvasstore.IssueWakeup{ID: "system-blocker", RepoPath: repoPath, IssueID: full.ID,
+			Kind: "event", Instruction: "All blockers cleared; resume work"}
 		if at == "squad" {
 			w.SquadID = strings.TrimSpace(*full.Assignee)
 		} else {
 			w.AgentID = strings.TrimSpace(*full.Assignee)
 		}
+		//nolint:errcheck // enqueue is best-effort; the next tick retries.
 		_, _ = enqueueWakeupJob(ctx, w, "blocker_cleared")
 	}
 	return nil

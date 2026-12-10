@@ -84,12 +84,15 @@ func TestSpawnBuildChatVerifyBrief(t *testing.T) {
 func TestSpawnBuildChatValidation(t *testing.T) {
 	_, err := SpawnBuildChat(context.Background(), SpawnBuildChatInput{})
 	require.Error(t, err)
-	_, err = SpawnBuildChat(context.Background(), SpawnBuildChatInput{BoardID: "cb-missing", ScopeThoughtIDs: []string{"x"}})
+	_, err = SpawnBuildChat(context.Background(),
+		SpawnBuildChatInput{BoardID: "cb-missing", ScopeThoughtIDs: []string{"x"}})
 	require.Error(t, err)
 	boardID, task, _ := setupBuildSpawnBoard(t, "")
-	_, err = SpawnBuildChat(context.Background(), SpawnBuildChatInput{BoardID: boardID, ScopeThoughtIDs: []string{task.ID}, ThreadKind: "nope"})
+	_, err = SpawnBuildChat(context.Background(),
+		SpawnBuildChatInput{BoardID: boardID, ScopeThoughtIDs: []string{task.ID}, ThreadKind: "nope"})
 	require.Error(t, err)
-	_, err = SpawnBuildChat(context.Background(), SpawnBuildChatInput{BoardID: boardID, ScopeThoughtIDs: []string{task.ID}, Isolation: "nope"})
+	_, err = SpawnBuildChat(context.Background(),
+		SpawnBuildChatInput{BoardID: boardID, ScopeThoughtIDs: []string{task.ID}, Isolation: "nope"})
 	require.Error(t, err)
 }
 

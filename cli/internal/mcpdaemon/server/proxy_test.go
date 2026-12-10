@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	osexec "os/exec"
@@ -23,9 +24,12 @@ import (
 )
 
 const (
-	initializeFrame     = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"proxy-test","version":"1"}}}`
+	initializeFrame = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{` +
+		`"protocolVersion":"2025-06-18","capabilities":{},` +
+		`"clientInfo":{"name":"proxy-test","version":"1"}}}`
 	initializedFrame    = `{"jsonrpc":"2.0","method":"notifications/initialized"}`
-	memProjectCallFrame = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mem_current_project","arguments":{}}}`
+	memProjectCallFrame = `{"jsonrpc":"2.0","id":2,"method":"tools/call",` +
+		`"params":{"name":"mem_current_project","arguments":{}}}`
 )
 
 // initTestRepo creates a temp git repo with a Fabrik issue store holding one
@@ -79,7 +83,8 @@ func TestStreamableHTTPIsolatesConcurrentClients(t *testing.T) {
 // assertRemoteSession drives one Streamable HTTP MCP client against /mcp and
 // checks that its ?cwd= session resolves that repository's issues.
 func assertRemoteSession(ctx context.Context, info mcpdaemon.DaemonInfo, repo, title, other string) error {
-	endpoint := info.BaseURL + mcpdaemon.MCPPath + "?cwd=" + url.QueryEscape(repo) + "&token=" + url.QueryEscape(info.Token)
+	endpoint := info.BaseURL + mcpdaemon.MCPPath +
+		"?cwd=" + url.QueryEscape(repo) + "&token=" + url.QueryEscape(info.Token)
 	client := mcp.NewClient(&mcp.Implementation{Name: "daemon-e2e", Version: "1"}, nil)
 	cs, err := client.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: endpoint}, nil)
 	if err != nil {
@@ -207,7 +212,8 @@ func TestStopWithoutDaemonIsNoop(t *testing.T) {
 	require.NoError(t, mcpdaemon.Stop(t.Context(), infoPath))
 
 	// A record whose owner is gone is not a daemon: probes fail, mcpdaemon.Stop is quiet.
-	require.NoError(t, mcpdaemon.WriteInfo(infoPath, mcpdaemon.DaemonInfo{PID: 2147483646, BaseURL: "http://127.0.0.1:1", Token: "stale"}))
+	stale := mcpdaemon.DaemonInfo{PID: 2147483646, BaseURL: "http://127.0.0.1:1", Token: "stale"}
+	require.NoError(t, mcpdaemon.WriteInfo(infoPath, stale))
 	_, ok := mcpdaemon.ReadInfo(infoPath)
 	assert.False(t, ok)
 	require.NoError(t, mcpdaemon.Stop(t.Context(), infoPath))
@@ -217,10 +223,12 @@ func TestStaleLockIsReclaimed(t *testing.T) {
 	isolateEnv(t)
 	infoPath := filepath.Join(t.TempDir(), mcpdaemon.InfoFileName)
 	require.NoError(t, os.WriteFile(mcpdaemon.LockPathFor(infoPath), []byte("2147483646"), 0o600))
-	require.NoError(t, mcpdaemon.WriteInfo(infoPath, mcpdaemon.DaemonInfo{PID: 2147483646, BaseURL: "http://127.0.0.1:1", Token: "stale"}))
+	stale := mcpdaemon.DaemonInfo{PID: 2147483646, BaseURL: "http://127.0.0.1:1", Token: "stale"}
+	require.NoError(t, mcpdaemon.WriteInfo(infoPath, stale))
 
 	_, path := startTestDaemon(t, Options{InfoPath: infoPath})
-	assert.Equal(t, os.Getpid(), mcpdaemon.ReadLockPID(mcpdaemon.LockPathFor(path)), "stale lock is reclaimed by the new owner")
+	owner := mcpdaemon.ReadLockPID(mcpdaemon.LockPathFor(path))
+	assert.Equal(t, os.Getpid(), owner, "stale lock is reclaimed by the new owner")
 	live, ok := mcpdaemon.ReadInfo(path)
 	require.True(t, ok)
 	assert.NotEqual(t, "stale", live.Token)
@@ -286,6 +294,42 @@ func collectStrings(v any, out *[]string) {
 	}
 }
 
+// normPath canonicalizes a path so the daemon's resolved value compares equal to
+// the temp dir this test created: EvalSymlinks resolves /var to /private/var on
+// macOS and 8.3 short names (RUNNER~1) to their long form on Windows, then the
+// separators and drive casing git reports are normalized.
 func normPath(p string) string {
-	return strings.ToLower(filepath.ToSlash(p))
+	return strings.ToLower(filepath.ToSlash(canonicalPath(p)))
+}
+
+// canonicalPath resolves p through the filesystem, falling back to p itself for
+// values that are not paths (tool names, issue titles, ...).
+func canonicalPath(p string) string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(p)
+}
+
+// TestCloseSurvivesExpiredGracePeriod holds an SSE stream open past
+// mcpdaemon.CloseGrace and checks Close still reports success. A drain that runs
+// out of grace is deliberate teardown, not a failure: returning the shutdown
+// deadline here is what broke Close on Windows CI.
+func TestCloseSurvivesExpiredGracePeriod(t *testing.T) {
+	isolateEnv(t)
+	srv, _ := startTestDaemon(t, Options{})
+	info := srv.Info()
+
+	endpoint := info.BaseURL + mcpdaemon.SSEPath + "?token=" + url.QueryEscape(info.Token)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, nil)
+	require.NoError(t, err)
+	//nolint:bodyclose // the body is the live SSE stream, closed once the daemon stops.
+	stream, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer mcpdaemon.CloseBody(stream.Body)
+	require.Equal(t, http.StatusOK, stream.StatusCode, "the SSE stream is open")
+
+	// Close blocks for the whole grace period, then drops the stream.
+	require.NoError(t, srv.Close())
+	assert.Equal(t, 0, srv.sessionCount())
 }

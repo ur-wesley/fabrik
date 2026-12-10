@@ -802,3 +802,130 @@ func TestResolveProviderBinaryHomeCandidatesAndNonSandboxUntouched(t *testing.T)
 	_, isSandboxDarwin := sandboxProviderSymlinkTarget(darwinDeps, "/home/fabrik/.local/bin/agy")
 	assert.False(t, isSandboxDarwin)
 }
+
+func TestUpdateOpenCodeNativeFallbackToInstallerOnLinux(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	canvasstore.ResetSharedPoolForTest()
+	clearProviderVersionCache()
+	t.Cleanup(clearProviderVersionCache)
+
+	srv := newSandboxVersionTestServer(t)
+	defer srv.Close()
+
+	fs := newStubProviderFS()
+	fs.files["/home/fabrik/.local/bin/opencode"] = true
+
+	installCmd := "bash -c curl -fsSL https://opencode.ai/v2/install | bash"
+	runner := &stubVersionRunner{
+		outputs: map[string]string{
+			"opencode --version": "opencode v2.4.1",
+			"opencode upgrade":   "Could not detect the installation method",
+			installCmd:           "installed opencode 2.4.2",
+		},
+		errs: map[string]error{
+			"opencode upgrade": errors.New("exit status 1"),
+		},
+	}
+	runner.lookPathFn = func(bin string) (string, error) {
+		if bin != "opencode" {
+			return "", errors.New("not found")
+		}
+		if fs.hasFile("/home/fabrik/.local/bin/opencode") {
+			return "/home/fabrik/.local/bin/opencode", nil
+		}
+		if fs.hasFile("/home/fabrik/.opencode/bin/opencode") {
+			return "/home/fabrik/.opencode/bin/opencode", nil
+		}
+		return "", errors.New("not found")
+	}
+	runner.onRun = func(key string) {
+		if key != installCmd {
+			return
+		}
+		fs.mu.Lock()
+		fs.files["/home/fabrik/.local/bin/opencode"] = true
+		fs.mu.Unlock()
+		runner.mu.Lock()
+		runner.outputs["opencode --version"] = "opencode v2.4.2"
+		runner.mu.Unlock()
+	}
+
+	res, err := installOrUpdateProviderWithDeps(t.Context(), "opencode", sandboxTestDeps(srv, runner, fs))
+	require.NoError(t, err)
+	assert.True(t, res.Success)
+	assert.Equal(t, "update", res.Action)
+	assert.Equal(t, "2.4.1", res.PreviousVersion)
+	assert.Equal(t, "2.4.2", res.CurrentVersion)
+	assert.Equal(t, "up_to_date", res.Status.Status)
+	assert.Contains(t, runner.calls, "opencode upgrade")
+	assert.Contains(t, runner.calls, installCmd)
+	assert.Contains(t, res.Output, "Could not detect the installation method")
+	assert.Contains(t, res.Output, "installed opencode 2.4.2")
+}
+
+func TestUpdateClaudeNativeSelfHealsNonNativeLauncher(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	canvasstore.ResetSharedPoolForTest()
+	clearProviderVersionCache()
+	t.Cleanup(clearProviderVersionCache)
+
+	srv := newSandboxVersionTestServer(t)
+	defer srv.Close()
+
+	fs := newStubProviderFS()
+	fs.files["/home/fabrik/.local/bin/claude"] = true
+
+	installCmd := "bash -c curl -fsSL https://claude.ai/install.sh | bash"
+	updateOut := "⚠ /home/fabrik/.local/bin/claude was not created by the native installer\n" +
+		"Run the installer to migrate: curl -fsSL https://claude.ai/install.sh | bash"
+	runner := &stubVersionRunner{
+		outputs: map[string]string{
+			"claude --version": "2.1.63 (Claude Code)",
+			"claude update":    updateOut,
+			installCmd:         "installer: wrote claude 2.1.332",
+		},
+	}
+	runner.lookPathFn = func(bin string) (string, error) {
+		if bin != "claude" {
+			return "", errors.New("not found")
+		}
+		if fs.hasFile("/home/fabrik/.local/bin/claude") {
+			return "/home/fabrik/.local/bin/claude", nil
+		}
+		if _, ok := fs.hasSymlink("/home/fabrik/.local/bin/claude"); ok {
+			return "/home/fabrik/.local/bin/claude", nil
+		}
+		return "", errors.New("not found")
+	}
+	launcherRemovedBeforeInstall := false
+	runner.onRun = func(key string) {
+		if key != installCmd {
+			return
+		}
+		launcherRemovedBeforeInstall = !fs.hasFile("/home/fabrik/.local/bin/claude")
+		fs.mu.Lock()
+		fs.files["/home/fabrik/.claude/versions/2.1.332"] = true
+		fs.symlinks["/home/fabrik/.local/bin/claude"] = "/home/fabrik/.claude/versions/2.1.332"
+		fs.mu.Unlock()
+		runner.mu.Lock()
+		runner.outputs["claude --version"] = "2.1.332 (Claude Code)"
+		runner.mu.Unlock()
+	}
+
+	res, err := installOrUpdateProviderWithDeps(t.Context(), "claude", sandboxTestDeps(srv, runner, fs))
+	require.NoError(t, err)
+	assert.True(t, launcherRemovedBeforeInstall)
+	assert.True(t, res.Success)
+	assert.Equal(t, "update", res.Action)
+	assert.Equal(t, "2.1.63", res.PreviousVersion)
+	assert.Equal(t, "2.1.332", res.CurrentVersion)
+	assert.Equal(t, "up_to_date", res.Status.Status)
+	assert.Contains(t, runner.calls, "claude update")
+	assert.Contains(t, runner.calls, installCmd)
+	assert.Contains(t, fs.removed, "/home/fabrik/.local/bin/claude")
+	assert.Contains(t, res.Output, "was not created by the native installer")
+	assert.Contains(t, res.Output, "installer: wrote claude 2.1.332")
+	linkTarget, hasLink := fs.hasSymlink("/home/fabrik/.local/bin/claude")
+	assert.True(t, hasLink)
+	assert.Equal(t, "/home/fabrik/.claude/versions/2.1.332", linkTarget)
+}

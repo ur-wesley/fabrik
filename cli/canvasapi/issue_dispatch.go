@@ -12,7 +12,11 @@ import (
 type IssueTriggerPreview = scheduler.TriggerPreview
 
 // PreviewIssueCommentTriggers dry-runs comment routing.
-func PreviewIssueCommentTriggers(ctx context.Context, repoPath, issueID, body string, isNote bool) (scheduler.TriggerPreview, error) {
+func PreviewIssueCommentTriggers(
+	ctx context.Context,
+	repoPath, issueID, body string,
+	isNote bool,
+) (scheduler.TriggerPreview, error) {
 	return scheduler.PreviewCommentTriggers(ctx, repoPath, issueID, body, isNote)
 }
 
@@ -22,7 +26,12 @@ func DispatchIssueAssigned(ctx context.Context, repoPath, issueID string) (canva
 }
 
 // DispatchIssueComment routes a comment to runs.
-func DispatchIssueComment(ctx context.Context, repoPath, issueID string, comment issuestore.Comment, opts scheduler.DispatchCommentOptions) ([]canvasstore.QueueJob, error) {
+func DispatchIssueComment(
+	ctx context.Context,
+	repoPath, issueID string,
+	comment issuestore.Comment,
+	opts scheduler.DispatchCommentOptions,
+) ([]canvasstore.QueueJob, error) {
 	return scheduler.DispatchIssueComment(ctx, repoPath, issueID, comment, opts)
 }
 
@@ -37,7 +46,11 @@ func SteerIssueRun(ctx context.Context, jobID, text string) error {
 }
 
 // RunIssueQuickAction runs a quick action.
-func RunIssueQuickAction(ctx context.Context, actionID, repoPath, issueID string, dryRun bool) (canvasstore.QueueJob, error) {
+func RunIssueQuickAction(
+	ctx context.Context,
+	actionID, repoPath, issueID string,
+	dryRun bool,
+) (canvasstore.QueueJob, error) {
 	return scheduler.RunQuickAction(ctx, actionID, repoPath, issueID, dryRun)
 }
 

@@ -54,6 +54,7 @@ func combineToolDetail(inputSummary, durationSuffix, outputStr string) string {
 }
 
 type completedToolSpec struct {
+	exitCode     *int
 	tool         string
 	rawName      string
 	title        string
@@ -61,14 +62,16 @@ type completedToolSpec struct {
 	agent        string
 	detail       string
 	inputSummary string
-	inputRaw     json.RawMessage
-	durationMS   int
 	metaDiff     string
 	output       string
-	exitCode     *int
+	inputRaw     json.RawMessage
+	durationMS   int
 }
 
-func todosFocusEvents(tool string, inputMap map[string]json.RawMessage, withSession func(PatchEvent) PatchEvent, taskID string) []PatchEvent {
+func todosFocusEvents(
+	tool string, inputMap map[string]json.RawMessage,
+	withSession func(PatchEvent) PatchEvent, taskID string,
+) []PatchEvent {
 	var out []PatchEvent
 	if todos, ok := extractTodosFromTool(tool, inputMap); ok {
 		out = append(out, withSession(PatchEvent{
@@ -176,8 +179,10 @@ func decodeOpenCodeToolUse(raw []byte, withSession func(PatchEvent) PatchEvent) 
 	outputStr = outputSnippetString(outputStr)
 	inputSummary := inputSummaryForDetail(inputMap)
 	detail := combineToolDetail(inputSummary, durationSuffix, outputStr)
-	metaDiff := extractOpenCodeMetaDiff(raw, wire.Part.State.Metadata.Diff, wire.Part.State.Metadata.FileDiff, wire.Part.State.Metadata.FileDiffAlt)
-	exitCode := extractOpenCodeExitCode(raw, wire.Part.State.Metadata.Exit, wire.Part.State.Metadata.ExitCode, wire.Part.State.Metadata.ExitCodeSn)
+	metaDiff := extractOpenCodeMetaDiff(raw,
+		wire.Part.State.Metadata.Diff, wire.Part.State.Metadata.FileDiff, wire.Part.State.Metadata.FileDiffAlt)
+	exitCode := extractOpenCodeExitCode(raw,
+		wire.Part.State.Metadata.Exit, wire.Part.State.Metadata.ExitCode, wire.Part.State.Metadata.ExitCodeSn)
 
 	switch status {
 	case "completed", "complete", "done", "success":
@@ -529,10 +534,10 @@ func decodeGenericToolResult(raw []byte, withSession func(PatchEvent) PatchEvent
 // call id, the raw result payload and the failure reason the result carries.
 type cursorNestedCall struct {
 	tool    string
-	input   json.RawMessage
 	callID  string
-	result  json.RawMessage
 	failure string
+	input   json.RawMessage
+	result  json.RawMessage
 	// mcp marks mcpToolCall/getMcpToolsToolCall wrappers, whose tool name lives
 	// in args instead of the wrapper key.
 	mcp bool
@@ -541,6 +546,8 @@ type cursorNestedCall struct {
 // cursorNestedWrapperKeys lists Cursor nested tool-call wrapper keys. Most are
 // "<base>ToolCall" (editToolCall -> edit); the MCP wrappers carry the tool name
 // inside args.
+//
+//nolint:gochecknoglobals // static read-only key table.
 var cursorNestedWrapperKeys = []string{
 	"editToolCall", "writeToolCall", "shellToolCall", "readToolCall", "grepToolCall",
 	"mcpToolCall", "getMcpToolsToolCall",
@@ -713,24 +720,31 @@ func cursorNestedResultText(result json.RawMessage) string {
 	if len(result) == 0 {
 		return ""
 	}
-	var obj map[string]json.RawMessage
-	if err := json.Unmarshal(result, &obj); err == nil {
-		if rv, ok := obj["success"]; ok {
-			var success map[string]json.RawMessage
-			if err := json.Unmarshal(rv, &success); err == nil {
-				if text := strings.TrimSpace(rawToDisplayString(success["content"])); text != "" {
-					return text
-				}
-			}
-			if text := strings.TrimSpace(rawToDisplayString(rv)); text != "" {
-				return text
-			}
-		}
-		if failure := cursorNestedResultFailure(result); failure != "" {
-			return failure
-		}
+	obj, ok := decodeRawObject(result)
+	if !ok {
+		return strings.TrimSpace(rawToDisplayString(result))
+	}
+	if text := cursorNestedSuccessText(obj); text != "" {
+		return text
+	}
+	if failure := cursorNestedResultFailure(result); failure != "" {
+		return failure
 	}
 	return strings.TrimSpace(rawToDisplayString(result))
+}
+
+// cursorNestedSuccessText returns the display text of a nested success payload.
+func cursorNestedSuccessText(obj map[string]json.RawMessage) string {
+	rv, ok := obj["success"]
+	if !ok {
+		return ""
+	}
+	if success, sok := decodeRawObject(rv); sok {
+		if text := strings.TrimSpace(rawToDisplayString(success["content"])); text != "" {
+			return text
+		}
+	}
+	return strings.TrimSpace(rawToDisplayString(rv))
 }
 
 // cursorJSONString reads a display string from a JSON string or from the first

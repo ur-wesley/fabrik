@@ -442,7 +442,8 @@ export type IssueWakeup = canvasstore$0.IssueWakeup;
 export type IssueWakeupRun = canvasstore$0.IssueWakeupRun;
 
 /**
- * MCPHostRegistration reports whether the local `fabrik mcp` stdio server is
+ * MCPHostRegistration reports whether the Fabrik MCP server — the local
+ * `fabrik mcp` stdio server or the shared daemon's HTTP endpoint — is
  * registered in a supported IDE or agent harness configuration file.
  */
 export interface MCPHostRegistration {
@@ -571,43 +572,42 @@ export interface ProviderActionResult {
 export interface ProviderAuthActionResult {
     "provider": string;
     "action": string;
-    "success": boolean;
     "output"?: string;
     "error"?: string;
     "status": ProviderAuthStatus;
+    "success": boolean;
 }
 
 /**
  * ProviderAuthStatus is the auth card for one ACP provider.
  */
 export interface ProviderAuthStatus {
-    "provider": string;
+    "note"?: string;
     "binary": string;
-    "installed": boolean;
-    "enabled": boolean;
-    "authenticated": boolean;
+    "checked_at": string;
+    "error"?: string;
+    "provider": string;
     "account_label"?: string;
     "display_name"?: string;
     "auth_method"?: string;
     "plan_tier"?: string;
     "auth_providers"?: string[] | null;
-    "can_login": boolean;
+    "authenticated": boolean;
     "can_logout": boolean;
     "login_interactive": boolean;
     "logout_interactive": boolean;
-    "note"?: string;
-    "error"?: string;
-    "checked_at": string;
+    "can_login": boolean;
+    "enabled": boolean;
+    "installed": boolean;
 }
 
 /**
  * ProviderUsage describes live auth, tier, CLI stats, and Fabrik-local token
  * totals for one configured ACP provider.
+ * ProviderUsage is the usage/auth card for one provider. Fields are ordered for
+ * pointer-word packing.
  */
 export interface ProviderUsage {
-    /**
-     * Identity & auth state
-     */
     "error"?: string;
     "plan_display_message"?: string;
     "billing_cycle_end"?: string;
@@ -615,23 +615,23 @@ export interface ProviderUsage {
     "account_label"?: string;
     "plan_tier"?: string;
     "active_model"?: string;
+    "first_name"?: string;
     "top_models"?: ModelUsageStat[] | null;
     "auth_providers"?: string[] | null;
-    "first_name"?: string;
-    "fabrik_chat_sessions": number;
-    "fabrik_queue_tokens_in": number;
+    "today_tokens_in": number;
+    "today_tokens_out": number;
     "today_cost_usd": number;
     "week_tokens_in": number;
     "week_tokens_out": number;
     "week_cost_usd": number;
     "sessions_today": number;
     "sessions_week": number;
-    "today_tokens_in": number;
+    "fabrik_chat_sessions": number;
     "on_demand_remaining_cents"?: number;
     "fabrik_chat_tokens_in": number;
     "fabrik_chat_tokens_out": number;
     "fabrik_queue_jobs": number;
-    "today_tokens_out": number;
+    "fabrik_queue_tokens_in": number;
     "fabrik_queue_tokens_out": number;
     "plan_included_limit_cents"?: number;
     "plan_included_used_cents"?: number;
@@ -846,13 +846,13 @@ export interface SessionDiffStat {
  * Ship results and capabilities (E5).
  */
 export interface ShipCapabilities {
+    "branch": string;
+    "base_branch": string;
+    "ahead_count": number;
     "has_repo": boolean;
     "has_worktree": boolean;
     "gh_available": boolean;
     "dirty": boolean;
-    "branch": string;
-    "base_branch": string;
-    "ahead_count": number;
 }
 
 /**
@@ -868,8 +868,8 @@ export interface ShipCommitResult {
  * Ship results and capabilities (E5).
  */
 export interface ShipMergeResult {
-    "merged": boolean;
     "commit_sha"?: string;
+    "merged": boolean;
 }
 
 /**
@@ -890,28 +890,28 @@ export interface ShipPushResult {
  * SpawnBuildChatInput carries create-time fields for an inline build/verify thread.
  */
 export interface SpawnBuildChatInput {
-    "board_id": string;
-    "scope_thought_ids"?: string[] | null;
+    "provider"?: string;
     "parent_session_id"?: string;
     "title"?: string;
     "prompt"?: string;
     "plan_markdown"?: string;
-    "provider"?: string;
+    "board_id": string;
     "model"?: string;
     "thinking_level"?: string;
     "access_mode"?: string;
     "isolation"?: string;
-    "auto_start"?: boolean;
     "thread_kind"?: string;
+    "scope_thought_ids"?: string[] | null;
+    "auto_start"?: boolean;
 }
 
 /**
  * SpawnBuildChatResult is the spawned session plus its initial brief.
  */
 export interface SpawnBuildChatResult {
+    "initial_prompt": string;
     "session": ACPSession;
     "worktree_created": boolean;
-    "initial_prompt": string;
 }
 
 /**

@@ -15,6 +15,7 @@ delegates: [explore, researcher]
 OpenCode-style plan step. Explore and propose. No code, no Fabrik issues until APPROVE.
 
 ## Rules
+- **Mode switch:** need another mode (e.g. multi-issue wave → orchestrator, unclear spec → plan)? Ask the user once, then call Fabrik MCP `session_switch_agent` with a `continue_prompt` so this chat carries on as that agent. Never tell the user to open a new session.
 - Read-only on `src/*` and project code. Only write `.fabrik/specs/<slug>.md` (one spec per task).
 - If the request is ambiguous or has several valid designs, ask the user before writing the spec.
 - Code discovery belongs to `explore`: spawn `explore` for file listing, code search, and file reads. Do NOT use shell (`dir`, `ls`, `Get-ChildItem`, `cat`, `Get-Content`, etc.) for those tasks.

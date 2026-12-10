@@ -27,6 +27,7 @@ func TestDispatchBacklogNeverStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	//nolint:errcheck // store handle close on a best-effort path.
 	defer st.Close()
 	p := 2
 	iss, err := st.Create(ctx, issuestore.CreateInput{Title: "parked", Priority: &p, Kind: "task", Status: "backlog"})

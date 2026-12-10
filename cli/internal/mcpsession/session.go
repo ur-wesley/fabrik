@@ -21,13 +21,12 @@ import (
 // The zero value means "fall back to the process environment": handlers only
 // pin a value when one is set here.
 type SessionConfig struct {
+	SubagentModels      map[string]string
 	Cwd                 string
-	Tools               []string
 	RawTools            string
 	Trim2Mode           string
 	MemoryDir           string
 	CanvasDir           string
-	IsMCPAgent          bool
 	HostToken           string
 	BoardID             string
 	SessionID           string
@@ -36,11 +35,12 @@ type SessionConfig struct {
 	ParentProvider      string
 	ParentAgent         string
 	AccessMode          string
-	AllowedSubagents    []string
-	HasAllowedSubagents bool
-	SubagentModels      map[string]string
 	FastModel           string
+	Tools               []string
+	AllowedSubagents    []string
 	SubagentDepth       int
+	IsMCPAgent          bool
+	HasAllowedSubagents bool
 	HasSubagentDepth    bool
 }
 

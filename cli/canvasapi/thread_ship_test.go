@@ -1,6 +1,7 @@
 package canvasapi
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,7 +43,7 @@ func TestShipCommitAndCapabilities(t *testing.T) {
 	ctx := background()
 	_, err := ShipCommit(ctx, boardID, sess.ID, "msg", false)
 	require.Error(t, err, "clean tree must refuse commit")
-	repo, _, err := shipRepoDir(boardID, sess.ID)
+	repo, _, err := shipRepoDir(context.Background(), boardID, sess.ID)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("b\n"), 0o644))
 	res, err := ShipCommit(ctx, boardID, sess.ID, "second commit", true)
@@ -61,7 +62,7 @@ func TestShipCommitAndCapabilities(t *testing.T) {
 func TestShipPush(t *testing.T) {
 	boardID, sess := setupShipRepo(t)
 	ctx := background()
-	repo, _, err := shipRepoDir(boardID, sess.ID)
+	repo, _, err := shipRepoDir(context.Background(), boardID, sess.ID)
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("pushme\n"), 0o644))
 	_, err = ShipCommit(ctx, boardID, sess.ID, "push commit", true)

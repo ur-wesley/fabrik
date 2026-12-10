@@ -318,6 +318,26 @@ func ListNotifications(ctx context.Context, limit int) ([]Notification, error) {
 	return out, nil
 }
 
+// CountUnreadNotifications returns the number of persisted notifications that are still unread.
+func CountUnreadNotifications(ctx context.Context) (int, error) {
+	db, err := OpenReadOnly(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if db == nil {
+		return 0, nil
+	}
+	defer releaseDB(db)
+
+	var count int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM canvas_notifications WHERE read_at = ''`,
+	).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 // MarkNotificationRead marks a single notification read.
 func MarkNotificationRead(ctx context.Context, id string) error {
 	id, err := requireID(id, "notification")

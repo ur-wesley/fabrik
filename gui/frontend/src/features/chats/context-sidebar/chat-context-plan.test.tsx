@@ -72,6 +72,13 @@ describe('ChatContextPlan component', () => {
       host,
     );
     try {
+      // Empty plan starts collapsed; the trigger reveals the empty state.
+      const trigger = host.querySelector('button[aria-expanded]');
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+      expect(host.textContent).not.toContain('No plan yet');
+      (trigger as HTMLButtonElement).click();
+      expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+
       expect(host.textContent).toContain('No plan yet. Type /plan or ask the agent to draft one.');
       const buttons = Array.from(host.querySelectorAll('button'));
       const canvasBtn = buttons.find((b) => b.textContent?.includes('Show on Canvas'));

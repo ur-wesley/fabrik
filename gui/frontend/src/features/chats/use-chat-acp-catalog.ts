@@ -139,7 +139,9 @@ export function createChatAcpCatalog(
       return;
     }
     if (list === null) {
-      state.setModelsForProvider(next, []);
+      // A failed read must never blank a provider or mark it as "loaded with zero models":
+      // keep what it showed before, leave loadedProviders untouched, and let the next provider
+      // switch or config change retry.
       return;
     }
     state.setModelsForProvider(next, mapCanvasModelsToChatModels(list));

@@ -58,7 +58,9 @@ func TestServerHealthAndAuth(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	defer func() { _ = srv.Close() }()
+	defer func() {
+		_ = srv.Close() //nolint:errcheck // test teardown.
+	}()
 
 	// host.json written atomically with 0600 (Unix; Windows ACLs don't carry mode bits).
 	fi, err := os.Stat(filepath.Join(dir, "host.json"))
@@ -120,7 +122,9 @@ func TestServerSubagentEventEndpoint(t *testing.T) {
 		},
 	})
 	require.NoError(t, err)
-	defer func() { _ = srv.Close() }()
+	defer func() {
+		_ = srv.Close() //nolint:errcheck // test teardown.
+	}()
 
 	ctx := context.Background()
 	c, err := LoadClient(dir)
@@ -165,7 +169,9 @@ func TestServerCloseOnlyRemovesOwnDescriptor(t *testing.T) {
 	// Another host overwrites host.json: Close must not delete it.
 	srv2, err := NewServer(dir, nil)
 	require.NoError(t, err)
-	defer func() { _ = srv2.Close() }()
+	defer func() {
+		_ = srv2.Close() //nolint:errcheck // test teardown.
+	}()
 	require.NotEqual(t, ownURL, srv2.URL())
 
 	require.NoError(t, srv.Close())
@@ -181,7 +187,9 @@ func TestAvailableHonorsCanvasDir(t *testing.T) {
 	live := t.TempDir()
 	srv, err := NewServer(live, nil)
 	require.NoError(t, err)
-	defer func() { _ = srv.Close() }()
+	defer func() {
+		_ = srv.Close() //nolint:errcheck // test teardown.
+	}()
 	assert.True(t, Available(context.Background(), live))
 	assert.False(t, Available(context.Background(), empty))
 }

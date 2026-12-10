@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"context"
+	"log"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
@@ -10,11 +11,11 @@ import (
 
 // Wakeup aliases.
 type (
-	IssueWakeup       = canvasstore.IssueWakeup
-	IssueWakeupInput  = canvasstore.IssueWakeupInput
-	IssueWakeupRun    = canvasstore.IssueWakeupRun
-	WakeupEvent       = scheduler.WakeupEvent
-	TriageSnooze      = canvasstore.TriageSnooze
+	IssueWakeup      = canvasstore.IssueWakeup
+	IssueWakeupInput = canvasstore.IssueWakeupInput
+	IssueWakeupRun   = canvasstore.IssueWakeupRun
+	WakeupEvent      = scheduler.WakeupEvent
+	TriageSnooze     = canvasstore.TriageSnooze
 )
 
 // CreateIssueWakeup creates a wakeup rule.
@@ -83,7 +84,11 @@ func EvaluateBlockerCleared(ctx context.Context, repoPath, closedIssueID string)
 }
 
 // EvaluateColumnHandoff applies a workflow handoff rule.
-func EvaluateColumnHandoff(ctx context.Context, repoPath, issueID, newStatus string, cancelPrevious bool) (scheduler.ColumnHandoffResult, error) {
+func EvaluateColumnHandoff(
+	ctx context.Context,
+	repoPath, issueID, newStatus string,
+	cancelPrevious bool,
+) (scheduler.ColumnHandoffResult, error) {
 	return scheduler.EvaluateColumnHandoff(ctx, repoPath, issueID, newStatus, cancelPrevious)
 }
 
@@ -94,27 +99,34 @@ type (
 )
 
 // QueryUsageAndErrorAnalytics aggregates usage + errors.
-func QueryUsageAndErrorAnalytics(ctx context.Context, filter canvasstore.UsageAnalyticsFilter) (canvasstore.UsageAndErrorAnalytics, error) {
+func QueryUsageAndErrorAnalytics(
+	ctx context.Context,
+	filter canvasstore.UsageAnalyticsFilter,
+) (canvasstore.UsageAndErrorAnalytics, error) {
 	return canvasstore.QueryUsageAndErrorAnalytics(ctx, filter)
 }
 
 // NextAlert is one Next inbox item (failed run or squad escalation).
 type NextAlert struct {
-	Kind        string `json:"kind"`
-	Key         string `json:"key"`
-	Title       string `json:"title"`
-	RepoPath    string `json:"repo_path"`
-	IssueID     string `json:"issue_id"`
-	JobID       string `json:"job_id"`
-	FailureCode string `json:"failure_code"`
+	Kind         string `json:"kind"`
+	Key          string `json:"key"`
+	Title        string `json:"title"`
+	RepoPath     string `json:"repo_path"`
+	IssueID      string `json:"issue_id"`
+	JobID        string `json:"job_id"`
+	FailureCode  string `json:"failure_code"`
 	FailureClass string `json:"failure_class"`
-	CreatedAt   string `json:"created_at"`
+	CreatedAt    string `json:"created_at"`
 }
 
 // ListNextAlerts returns non-retryable failed runs + squad escalations, minus snoozed.
 func ListNextAlerts(ctx context.Context, repoPath string) ([]NextAlert, error) {
 	now := canvasstore.NowKey()
-	snoozed, _ := canvasstore.ListActiveTriageSnoozes(ctx, now)
+	snoozed, serr := canvasstore.ListActiveTriageSnoozes(ctx, now)
+	if serr != nil {
+		// An unreadable snooze list only means nothing is filtered out.
+		log.Printf("canvasapi: read active triage snoozes: %v", serr)
+	}
 	snoozedSet := map[string]bool{}
 	for _, s := range snoozed {
 		snoozedSet[s.ItemKey] = true

@@ -1,11 +1,14 @@
 package canvasapi
 
 import (
+	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
 
@@ -303,7 +306,8 @@ func TestStartChatWithOptionsAndSetChatAccessMode(t *testing.T) {
 
 func TestListModelsSeedsAllowlistOnce(t *testing.T) {
 	useFakeCanvas(t)
-	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	_, err := canvasstore.SaveCanvasConfig(t.Context(),
+		canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
 	require.NoError(t, err)
 
 	models, err := ListModels(t.Context(), "opencode")
@@ -338,7 +342,8 @@ func TestListModelsSeedUsesDefaultModel(t *testing.T) {
 
 func TestListModelsSeedDoesNotRerunAfterEnableAll(t *testing.T) {
 	useFakeCanvas(t)
-	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	_, err := canvasstore.SaveCanvasConfig(t.Context(),
+		canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
 	require.NoError(t, err)
 	models, err := ListModels(t.Context(), "opencode")
 	require.NoError(t, err)
@@ -390,7 +395,8 @@ func TestListModelsSeedSkipsCuratedDisabledModels(t *testing.T) {
 
 func TestResetCanvasConfigClearsModelAccessSeed(t *testing.T) {
 	useFakeCanvas(t)
-	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
+	_, err := canvasstore.SaveCanvasConfig(t.Context(),
+		canvasstore.SaveCanvasConfigInput{Config: canvasstore.DefaultCanvasConfig()})
 	require.NoError(t, err)
 	models, err := ListModels(t.Context(), "opencode")
 	require.NoError(t, err)
@@ -409,4 +415,111 @@ func TestResetCanvasConfigClearsModelAccessSeed(t *testing.T) {
 	cfg, err := canvasstore.GetCanvasConfig(t.Context())
 	require.NoError(t, err)
 	assert.Equal(t, "allowlist", cfg.ACP.Providers[canvasstore.ACPProviderOpenCode].ModelAccess)
+}
+
+// Settings "Enable all" must survive the next ListModels call, even for a
+// provider that never had a model list probed before the save.
+func TestSaveCanvasConfigKeepsEnableAllForUnseededProvider(t *testing.T) {
+	useFakeCanvas(t)
+	cfg := canvasstore.DefaultCanvasConfig()
+	cur := cfg.ACP.Providers[canvasstore.ACPProviderCursor]
+	cur.ModelAccess = "all"
+	cur.EnabledModels = []string{}
+	cur.DisabledModels = []string{}
+	cfg.ACP.Providers[canvasstore.ACPProviderCursor] = cur
+	_, err := SaveCanvasConfig(SaveCanvasConfigRequest{Config: cfg})
+	require.NoError(t, err)
+
+	seeded, err := canvasstore.ModelAccessSeeded(t.Context(), canvasstore.ACPProviderCursor)
+	require.NoError(t, err)
+	assert.True(t, seeded, "a config save must mark every provider as seeded")
+
+	models, err := ListModels(t.Context(), "cursor")
+	require.NoError(t, err)
+	assert.Len(t, models, len(canvasacp.DefaultFakeModels))
+
+	got, err := canvasstore.GetCanvasConfig(t.Context())
+	require.NoError(t, err)
+	pc := got.ACP.Providers[canvasstore.ACPProviderCursor]
+	assert.Equal(t, "all", pc.ModelAccess)
+	assert.Empty(t, pc.EnabledModels)
+	assert.Empty(t, pc.DisabledModels)
+}
+
+// stubListModelsProbe replaces the provider probe for one test.
+func stubListModelsProbe(
+	t *testing.T,
+	probe func(context.Context, canvasacp.Provider, canvasstore.ACPProviderConfig) ([]ModelInfo, error),
+) {
+	t.Helper()
+	previous := listModelsProbe
+	listModelsProbe = probe
+	t.Cleanup(func() { listModelsProbe = previous })
+}
+
+func TestListModelsKeepsProbeModelsOnProbeError(t *testing.T) {
+	useFakeCanvas(t)
+	_, err := SaveCanvasConfig(SaveCanvasConfigRequest{Config: canvasstore.DefaultCanvasConfig()})
+	require.NoError(t, err)
+	cached := []ModelInfo{
+		{ID: "stale-a", Label: "Stale A"},
+		{ID: "stale-b", Label: "Stale B"},
+	}
+	stubListModelsProbe(t, func(
+		context.Context, canvasacp.Provider, canvasstore.ACPProviderConfig,
+	) ([]ModelInfo, error) {
+		return cached, errors.New("probe timed out")
+	})
+
+	models, err := ListModels(t.Context(), "opencode")
+	require.NoError(t, err, "a probe failure with models behind it must not fail the picker")
+	assert.Equal(t, []string{"stale-a", "stale-b"}, modelIDs(models))
+}
+
+func TestListModelsFallsBackToStaticCatalogWhenProbeIsEmpty(t *testing.T) {
+	useFakeCanvas(t)
+	_, err := SaveCanvasConfig(SaveCanvasConfigRequest{Config: canvasstore.DefaultCanvasConfig()})
+	require.NoError(t, err)
+	stubListModelsProbe(t, func(
+		context.Context, canvasacp.Provider, canvasstore.ACPProviderConfig,
+	) ([]ModelInfo, error) {
+		return nil, nil
+	})
+
+	models, err := ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	assert.Equal(t, modelIDs(canvasacp.DefaultOpenCodeModels), modelIDs(models))
+}
+
+func TestListModelsDeduplicatesModelIDs(t *testing.T) {
+	useFakeCanvas(t)
+	_, err := SaveCanvasConfig(SaveCanvasConfigRequest{Config: canvasstore.DefaultCanvasConfig()})
+	require.NoError(t, err)
+	stubListModelsProbe(t, func(
+		context.Context, canvasacp.Provider, canvasstore.ACPProviderConfig,
+	) ([]ModelInfo, error) {
+		return []ModelInfo{
+			{ID: "model-a", Label: "Model A"},
+			{ID: "MODEL-A"},
+			{ID: " model-a "},
+			{ID: "model-b", Label: "Model B"},
+			{ID: "model-c"},
+			{ID: ""},
+		}, nil
+	})
+
+	models, err := ListModels(t.Context(), "opencode")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"model-a", "model-b", "model-c"}, modelIDs(models))
+	assert.Equal(t, "Model A", models[0].Label)
+	assert.Equal(t, "Model B", models[1].Label)
+	assert.Equal(t, "model-c", models[2].Label, "a model without a label falls back to its id")
+}
+
+func modelIDs(models []ModelInfo) []string {
+	out := make([]string, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.ID)
+	}
+	return out
 }

@@ -128,7 +128,8 @@ func CreateSkill(ctx context.Context, in SkillInput) (Skill, error) {
 	}
 	defer releaseDB(db)
 	if _, err := execWrite(ctx, db, `
-		INSERT INTO canvas_skills (id, slug, name, description, content, source_kind, source_url, revision, created_at, updated_at)
+		INSERT INTO canvas_skills (id, slug, name, description, content, source_kind, source_url,
+			revision, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, slug, strings.TrimSpace(in.Name), strings.TrimSpace(in.Description), in.Content,
 		kind, strings.TrimSpace(in.SourceURL), strings.TrimSpace(in.Revision), ts, ts); err != nil {
@@ -313,7 +314,8 @@ func UpsertSkillFile(ctx context.Context, skillID, relPath, content string) (Ski
 	defer releaseDB(db)
 	var count int
 	var total int
-	rows, err := db.QueryContext(ctx, `SELECT rel_path, LENGTH(content) FROM canvas_skill_files WHERE skill_id = ?`, skillID)
+	rows, err := db.QueryContext(ctx, `SELECT rel_path, LENGTH(content) FROM canvas_skill_files WHERE skill_id = ?`,
+		skillID)
 	if err != nil {
 		return SkillFile{}, err
 	}
@@ -321,9 +323,9 @@ func UpsertSkillFile(ctx context.Context, skillID, relPath, content string) (Ski
 	for rows.Next() {
 		var rp string
 		var ln int
-		if err := rows.Scan(&rp, &ln); err != nil {
+		if err3 := rows.Scan(&rp, &ln); err3 != nil {
 			closeQuiet(rows)
-			return SkillFile{}, err
+			return SkillFile{}, err3
 		}
 		if rp == rel {
 			exists = true
@@ -331,6 +333,9 @@ func UpsertSkillFile(ctx context.Context, skillID, relPath, content string) (Ski
 		}
 		count++
 		total += ln
+	}
+	if rerr := rows.Err(); rerr != nil {
+		return SkillFile{}, rerr
 	}
 	closeQuiet(rows)
 	if !exists {
@@ -347,12 +352,13 @@ func UpsertSkillFile(ctx context.Context, skillID, relPath, content string) (Ski
 		return SkillFile{}, err
 	}
 	ts := nowRFC3339()
-	if _, err := execWrite(ctx, db, `
+	if _, err2 := execWrite(ctx, db, `
 		INSERT INTO canvas_skill_files (id, skill_id, rel_path, content, sha256, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT(skill_id, rel_path) DO UPDATE SET content = excluded.content, sha256 = excluded.sha256, updated_at = excluded.updated_at`,
-		id, skillID, rel, content, sha256Hex(content), ts); err != nil {
-		return SkillFile{}, err
+		ON CONFLICT(skill_id,
+			rel_path) DO UPDATE SET content = excluded.content, sha256 = excluded.sha256, updated_at = excluded.updated_at`,
+		id, skillID, rel, content, sha256Hex(content), ts); err2 != nil {
+		return SkillFile{}, err2
 	}
 	var out SkillFile
 	err = db.QueryRowContext(ctx, `
@@ -487,6 +493,30 @@ func ListSkillAgents(ctx context.Context, skillID string) ([]AgentSkillBinding, 
 	return out, rows.Err()
 }
 
+// getWithContext issues a GET bound to ctx, so an import or refresh never outlives
+// the caller's request.
+func getWithContext(ctx context.Context, client *http.Client, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req) //nolint:gosec // G107: URL comes from an explicit user import request.
+}
+
+// refreshImportedLocalSkill handles the "slug is already imported" case: reuse the
+// stored skill and refresh its content instead of failing the import.
+func refreshImportedLocalSkill(ctx context.Context, slug, dir, content string, createErr error) (Skill, error) {
+	existing, gerr := GetSkillBySlug(ctx, slug)
+	if gerr != nil {
+		return Skill{}, createErr
+	}
+	in := SkillInput{Content: content, SourceKind: "local", SourceURL: dir}
+	if _, uerr := UpdateSkill(ctx, existing.ID, in); uerr != nil {
+		return Skill{}, uerr
+	}
+	return GetSkill(ctx, existing.ID)
+}
+
 // ImportLocalSkillDir imports a directory containing SKILL.md + supporting files.
 func ImportLocalSkillDir(ctx context.Context, dir, slug string) (Skill, error) {
 	dir = strings.TrimSpace(dir)
@@ -497,23 +527,15 @@ func ImportLocalSkillDir(ctx context.Context, dir, slug string) (Skill, error) {
 	if err != nil {
 		return Skill{}, err
 	}
-	raw, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+	raw, err := os.ReadFile(filepath.Join(dir, "SKILL.md")) //nolint:gosec // G304: caller-supplied skill dir.
 	if err != nil {
 		return Skill{}, fmt.Errorf("fabrik: skill dir needs SKILL.md: %w", err)
 	}
-	s, err := CreateSkill(ctx, SkillInput{Slug: slug, Name: slug, Content: string(raw), SourceKind: "local", SourceURL: dir})
+	s, err := CreateSkill(ctx, SkillInput{Slug: slug, Name: slug, Content: string(raw), SourceKind: "local",
+		SourceURL: dir})
 	if err != nil {
-		// If slug exists, reuse it.
-		if ex, gerr := GetSkillBySlug(ctx, slug); gerr == nil {
-			s = ex
-			if _, uerr := UpdateSkill(ctx, s.ID, SkillInput{Content: string(raw), SourceKind: "local", SourceURL: dir}); uerr != nil {
-				return Skill{}, uerr
-			}
-			s, err = GetSkill(ctx, s.ID)
-			if err != nil {
-				return Skill{}, err
-			}
-		} else {
+		s, err = refreshImportedLocalSkill(ctx, slug, dir, string(raw), err)
+		if err != nil {
 			return Skill{}, err
 		}
 	}
@@ -521,7 +543,7 @@ func ImportLocalSkillDir(ctx context.Context, dir, slug string) (Skill, error) {
 		if e.IsDir() || e.Name() == "SKILL.md" {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		b, err := os.ReadFile(filepath.Join(dir, e.Name())) //nolint:gosec // G304: entry of the skill dir.
 		if err != nil {
 			return Skill{}, err
 		}
@@ -543,7 +565,7 @@ func ImportLocalSkillDir(ctx context.Context, dir, slug string) (Skill, error) {
 			if se.IsDir() {
 				continue
 			}
-			b, err := os.ReadFile(filepath.Join(sub, se.Name()))
+			b, err := os.ReadFile(filepath.Join(sub, se.Name())) //nolint:gosec // G304: entry of the skill dir.
 			if err != nil {
 				continue
 			}
@@ -568,14 +590,14 @@ func ImportSkillZip(ctx context.Context, zipPath, slug string) (Skill, error) {
 		if f.FileInfo().IsDir() {
 			continue
 		}
-		rc, err := f.Open()
-		if err != nil {
-			return Skill{}, err
+		rc, err4 := f.Open()
+		if err4 != nil {
+			return Skill{}, err4
 		}
-		b, err := io.ReadAll(io.LimitReader(rc, SkillMaxTotal+1))
+		b, err4 := io.ReadAll(io.LimitReader(rc, SkillMaxTotal+1))
 		closeQuiet(rc)
-		if err != nil {
-			return Skill{}, err
+		if err4 != nil {
+			return Skill{}, err4
 		}
 		name := strings.TrimPrefix(filepath.ToSlash(f.Name), "./")
 		if name == "SKILL.md" || strings.HasSuffix(name, "/SKILL.md") {
@@ -606,7 +628,7 @@ func ImportSkillURL(ctx context.Context, url, slug string) (Skill, error) {
 		return Skill{}, errors.New("fabrik: skill url is required")
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
-	resp, err := client.Get(url) //nolint:gosec // G107: URL comes from explicit user import request.
+	resp, err := getWithContext(ctx, client, url)
 	if err != nil {
 		return Skill{}, err
 	}
@@ -640,9 +662,9 @@ func RefreshSkillFromSource(ctx context.Context, skillID string) (Skill, error) 
 			return Skill{}, err
 		}
 		if info.IsDir() {
-			raw, err := os.ReadFile(filepath.Join(s.SourceURL, "SKILL.md"))
-			if err != nil {
-				return Skill{}, err
+			raw, err4 := os.ReadFile(filepath.Join(s.SourceURL, "SKILL.md"))
+			if err4 != nil {
+				return Skill{}, err4
 			}
 			return UpdateSkill(ctx, s.ID, SkillInput{Content: string(raw), Revision: time.Now().UTC().Format(time.RFC3339)})
 		}
@@ -653,7 +675,7 @@ func RefreshSkillFromSource(ctx context.Context, skillID string) (Skill, error) 
 		return UpdateSkill(ctx, s.ID, SkillInput{Content: string(raw), Revision: time.Now().UTC().Format(time.RFC3339)})
 	case "url":
 		client := &http.Client{Timeout: 30 * time.Second}
-		resp, err := client.Get(s.SourceURL) //nolint:gosec // G107: URL stored from explicit user import.
+		resp, err := getWithContext(ctx, client, s.SourceURL)
 		if err != nil {
 			return Skill{}, err
 		}

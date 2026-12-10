@@ -1,4 +1,4 @@
-import { Show, createEffect, createMemo, createSignal, on, type JSX } from 'solid-js';
+import { Show, createEffect, createMemo, createSignal, on, onMount, type JSX } from 'solid-js';
 import { Command, CommandInput } from '../../components/ui/command';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/ui/popover';
 import type { SelectFieldOption } from '../../components/ui/select';
@@ -12,7 +12,6 @@ import { useActionBarContext } from '../../components/ui/action-bar';
 import {
   MAX_MODEL_RECENTS,
   MODEL_FAVORITES_CONFIG,
-  MODEL_PICKER_COLLAPSED_COUNT,
   MODEL_RECENTS_CONFIG,
   MODEL_THINKING_MAP_CONFIG,
   buildPickerRows,
@@ -27,10 +26,8 @@ import {
   pickerShortcutBinding,
   providerIconClass,
   providerIconColorClass,
-  providerShortLabel,
   reasoningLevelLabel,
   resolveRowThinkingLevel,
-  splitCollapsedModels,
   stepReasoningLevel,
   variantMemberId,
   writeModelThinkingLevel,
@@ -39,6 +36,11 @@ import {
 } from './model-picker-data';
 import { ModelPickerList } from './model-picker-list';
 import { ModelPickerProviderTabs, type ModelPickerRailTab } from './model-picker-provider-tabs';
+import { ModelPickerQuota, QUOTA_DOT_CLASS } from './model-picker-quota';
+import { formatModelPickerTitle, modelPickerTriggerClass } from './model-picker-trigger';
+import { selectComposerQuota, type ComposerQuotaLevel } from './composer-quota-model';
+import { quotaProviderIdsFor } from '../../stores/quota-provider-map';
+import { useProviderUsageStore } from '../../stores/provider-usage-store';
 
 export type { ModelPickerOption };
 
@@ -64,6 +66,8 @@ export interface ModelPickerPopoverProps {
   readonly size?: 'sm' | 'md';
   readonly class?: string;
   readonly onCloseFocusInput?: () => void;
+  /** Shows the provider quota panel and the trigger status dot. Defaults to on. */
+  readonly showQuota?: boolean;
 }
 
 /** True when the event comes from inside an open menu (the reasoning dropdown), not the picker body. */
@@ -79,7 +83,6 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
   const [open, setOpen] = createSignal(false);
   const [query, setQuery] = createSignal('');
   const [railTab, setRailTab] = createSignal<ModelPickerRailTab>('provider');
-  const [listExpanded, setListExpanded] = createSignal(false);
   const [highlightedKey, setHighlightedKey] = createSignal('');
 
   const [favorites, setFavorites] = createSignal<readonly string[]>(
@@ -134,18 +137,19 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
     }),
   );
 
-  const collapsed = createMemo(() =>
-    splitCollapsedModels(orderedList(), {
-      expanded: listExpanded(),
-      query: query(),
-    }),
-  );
+  const visibleItems = orderedList;
 
-  const visibleItems = createMemo(() => collapsed().visible);
+  /** Totals shown in the search bar so the user can verify every enabled model is listed. */
+  const totalCount = createMemo(() => baseList().length);
 
-  const showExpandToggle = createMemo(
-    () => query().trim() === '' && orderedList().length > MODEL_PICKER_COLLAPSED_COUNT,
-  );
+  const countLabel = createMemo(() => {
+    const shown = orderedList().length;
+    const total = totalCount();
+    if (shown === total) {
+      return `${total} ${total === 1 ? 'model' : 'models'}`;
+    }
+    return `${shown} / ${total}`;
+  });
 
   const isFavorite = (rowKey: string): boolean =>
     favorites().includes(favoriteKey(props.provider, rowKey));
@@ -170,7 +174,6 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
     setOpen(next);
     if (!next) {
       setQuery('');
-      setListExpanded(false);
       setRailTab('provider');
     }
   };
@@ -188,16 +191,32 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
     ),
   );
 
-  // A provider switch must not leak the previous provider's expand/highlight into cmdk.
+  // A provider switch must not leak the previous provider's highlight into cmdk.
   createEffect(
     on(
       () => props.provider,
       () => {
-        setListExpanded(false);
         setHighlightedKey(currentRow()?.value ?? '');
       },
       { defer: true },
     ),
+  );
+
+  /**
+   * Keeps the cmdk highlight on a row that actually exists. Models arrive asynchronously and
+   * change with the provider, the favorites rail and the query: without this the keyboard would
+   * stay on a stale key (or none), so ArrowUp/ArrowDown/Enter/ArrowLeft/ArrowRight would do nothing.
+   */
+  createEffect(
+    on(visibleItems, (list) => {
+      const highlighted = highlightedKey();
+      if (list.some((item) => item.value === highlighted)) {
+        return;
+      }
+      const current = currentRow()?.value ?? '';
+      const target = list.some((item) => item.value === current) ? current : (list[0]?.value ?? '');
+      setHighlightedKey(target);
+    }),
   );
 
   /** The level a row currently shows; read before any model change so it reflects the old model. */
@@ -299,6 +318,37 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
 
   const hotkeyStore = useHotkeyPrefs();
 
+  const usage = useProviderUsageStore();
+
+  /**
+   * Quota state for the current provider and model, read from the cached usage report:
+   * drives the trigger dot and the panel at the bottom of the picker.
+   */
+  const quotaModel = createMemo(() =>
+    props.showQuota === false
+      ? null
+      : selectComposerQuota(
+          usage.report()?.quota_providers ?? [],
+          quotaProviderIdsFor(props.provider, props.model),
+        ),
+  );
+
+  /** Levels worth a dot on the trigger; `ok` and unknown quota stay quiet. */
+  const quotaAlertLevel = createMemo<ComposerQuotaLevel | null>(() => {
+    const current = quotaModel();
+    if (current === null || current.level === 'ok') {
+      return null;
+    }
+    return current.level;
+  });
+
+  // One quota fetch per app session, never on keystrokes or on every open.
+  onMount(() => {
+    if (props.showQuota !== false && !usage.quotaLoaded() && !usage.loading()) {
+      void usage.refresh(false, true);
+    }
+  });
+
   createAppHotkey(
     'workspace.switchModel',
     () => {
@@ -325,18 +375,15 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
     return isDefaultReasoningLevel(level) ? '' : reasoningLevelLabel(level);
   };
 
-  const triggerTitle = (): string => {
-    const modelText = props.model !== '' ? props.model : 'Select model';
-    if (props.streaming === true) {
-      return `${providerShortLabel(props.provider)} · ${modelText} (wait for response to finish)`;
-    }
-    const kbd = hotkeyStore.format('workspace.switchModel', { emptyAsBlank: true });
-    const suffix = kbd !== '' ? ` (${kbd})` : '';
-    if (props.providerLocked) {
-      return `${providerShortLabel(props.provider)} locked for this thread · ${modelText}${suffix}`;
-    }
-    return `${providerShortLabel(props.provider)} · ${modelText}${suffix}`;
-  };
+  const triggerTitle = (): string =>
+    formatModelPickerTitle({
+      provider: props.provider,
+      model: props.model,
+      streaming: props.streaming === true,
+      providerLocked: props.providerLocked,
+      hotkeyLabel: hotkeyStore.format('workspace.switchModel', { emptyAsBlank: true }),
+      quota: quotaModel(),
+    });
 
   const actionBarCtx = useActionBarContext();
   const resolvedSize = (): 'sm' | 'md' => props.size ?? actionBarCtx.density();
@@ -344,31 +391,30 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
     resolvedSize() === 'sm' ? 'h-control-sm' : 'h-control-md';
   const attached = (): boolean => actionBarCtx.inAttachedGroup() && props.bare !== true;
 
-  const triggerClass = (): string => {
-    if (props.bare === true) {
-      return 'flex h-control-md max-w-40 min-w-0 cursor-pointer items-center gap-1.5 rounded-control border border-transparent px-2 text-meta text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50 @lg/composer:max-w-56';
-    }
-    if (attached()) {
-      return cn(
-        'flex w-full min-w-0 cursor-pointer items-center justify-between gap-1.5 rounded-none border-0 bg-transparent px-2 text-meta text-fg transition-fast hover:bg-fg/8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50',
-        densityHeightClass(),
-      );
-    }
-    if (props.fullWidth === true) {
-      return cn(
-        'surface-toolbar flex w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-control px-2.5 text-meta text-fg transition-colors hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50',
-        densityHeightClass(),
-      );
-    }
-    return cn(
-      'surface-toolbar flex min-w-0 cursor-pointer items-center gap-1.5 rounded-control px-2 text-meta text-fg transition-colors hover:bg-panel disabled:cursor-not-allowed disabled:opacity-50',
-      densityHeightClass(),
-      props.class !== undefined ? 'w-full max-w-full' : 'max-w-56',
-    );
-  };
+  const triggerClass = (): string =>
+    modelPickerTriggerClass({
+      bare: props.bare === true,
+      attached: attached(),
+      fullWidth: props.fullWidth === true,
+      hasCustomClass: props.class !== undefined,
+      densityHeightClass: densityHeightClass(),
+    });
+
+  const bareWidthCap = (): string | false =>
+    props.bare === true &&
+    props.fullWidth !== true &&
+    props.class === undefined &&
+    'max-w-40 @lg/composer:max-w-56';
 
   return (
-    <div class={cn('relative min-w-0', props.fullWidth === true && 'w-full', props.class)}>
+    <div
+      class={cn(
+        'relative min-w-0',
+        bareWidthCap(),
+        props.fullWidth === true && 'w-full',
+        props.class,
+      )}
+    >
       <PopoverRoot
         open={open()}
         onOpenChange={handleOpenChange}
@@ -383,7 +429,7 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
           triggerClass={
             props.fullWidth === true || attached()
               ? 'flex w-full min-w-0'
-              : 'inline-flex min-w-0 max-w-full'
+              : 'inline-flex min-w-0 max-w-full shrink'
           }
         >
           <PopoverTrigger
@@ -414,6 +460,16 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
                   class="i-mdi-lock-outline size-3 shrink-0 text-muted"
                   aria-label="Provider locked"
                 />
+              </Show>
+              <Show when={quotaAlertLevel()}>
+                {(level) => (
+                  <span
+                    data-testid="model-picker-quota-dot"
+                    data-level={level()}
+                    class={cn('size-1.5 shrink-0 rounded-pill', QUOTA_DOT_CLASS[level()])}
+                    aria-hidden="true"
+                  />
+                )}
               </Show>
               <span class="i-mdi-chevron-down size-3.5 shrink-0 text-muted" aria-hidden="true" />
             </span>
@@ -462,7 +518,15 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
                 placeholder="Search models…"
                 aria-label="Search models"
                 rightSlot={
-                  showReasoning() ? <span class="text-code text-muted">Reasoning</span> : undefined
+                  <div
+                    data-testid="model-picker-count"
+                    class="flex items-center gap-2 whitespace-nowrap text-code text-muted"
+                  >
+                    <span class="tabular-nums">{countLabel()}</span>
+                    <Show when={showReasoning()}>
+                      <span class="text-muted/70">Reasoning</span>
+                    </Show>
+                  </div>
                 }
               />
               <Show when={props.providerLocked && railTab() === 'provider'}>
@@ -474,12 +538,10 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
                 query={query()}
                 loading={props.loading === true}
                 railTab={railTab()}
+                provider={props.provider}
                 currentKey={currentRow()?.value ?? ''}
                 highlightedKey={highlightedKey()}
                 visibleItems={visibleItems()}
-                showExpandToggle={showExpandToggle()}
-                expanded={listExpanded()}
-                onToggleExpanded={() => setListExpanded((prev) => !prev)}
                 isFavorite={isFavorite}
                 onSelectRow={selectRow}
                 onToggleFavorite={toggleFavorite}
@@ -489,6 +551,13 @@ export function ModelPickerPopover(props: ModelPickerPopoverProps): JSX.Element 
                 onStepLevel={stepRowLevel}
               />
             </Command>
+            <Show when={props.showQuota !== false}>
+              <ModelPickerQuota
+                provider={props.provider}
+                model={props.model}
+                onClosePopover={() => handleOpenChange(false)}
+              />
+            </Show>
           </div>
         </PopoverContent>
       </PopoverRoot>

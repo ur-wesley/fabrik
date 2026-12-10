@@ -66,15 +66,15 @@ var swapFn = swap
 
 // Config mirrors the CLI flags.
 type Config struct {
-	WantVersion       string // --version: pin tag; set means direct download (no API call). Default: latest
-	CheckOnly         bool   // --check: report only
-	ExactVersion      bool   // with WantVersion: install whenever current != wanted (allows downgrade)
+	WantVersion string // --version: pin tag; set means direct download (no API call). Default: latest
+	// ExpectedSHA256 optionally pins the binary's sha256 (hex, case-insensitive) on top of
+	// the release .sha256 file. Callers that hold a signed manifest pass its hash here.
+	ExpectedSHA256    string
+	CheckOnly         bool // --check: report only
+	ExactVersion      bool // with WantVersion: install whenever current != wanted (allows downgrade)
 	Yes               bool
 	DryRun            bool
 	AllowFreshInstall bool // allow installing when Deps.ExecPath does not exist yet
-	// ExpectedSHA256 optionally pins the binary's sha256 (hex, case-insensitive) on top of
-	// the release .sha256 file. Callers that hold a signed manifest pass its hash here.
-	ExpectedSHA256 string
 }
 
 // Deps are injectable seams.

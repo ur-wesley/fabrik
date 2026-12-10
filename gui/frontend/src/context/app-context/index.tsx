@@ -259,3 +259,12 @@ export function useAppContext(): AppContextValue {
   }
   return context;
 }
+
+/**
+ * The app context when a provider is above this component, otherwise null. Use it in
+ * components that are mounted both inside and outside `<AppProvider>` (tests, isolated
+ * previews) and only need the actions when they are available.
+ */
+export function useOptionalAppContext(): AppContextValue | null {
+  return useContext(AppContext) ?? null;
+}

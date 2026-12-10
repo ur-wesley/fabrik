@@ -114,14 +114,7 @@ func (s *Store) AddComment(ctx context.Context, issueID string, in CommentInput)
 		body, isNote, strings.TrimSpace(in.SourceRunID), encodeMentions(in.Mentions), ts); err != nil {
 		// Table may not exist on old DBs (pre-005): fall back to legacy notes for compat.
 		if strings.Contains(err.Error(), "no such table") {
-			nid, nerr := s.insertNoteTx(ctx, issueID, body, ts)
-			if nerr != nil {
-				return Comment{}, nerr
-			}
-			if cerr := s.Commit(ctx, fmt.Sprintf("issue comment %s", issueID)); cerr != nil {
-				return Comment{}, cerr
-			}
-			return Comment{ID: nid, IssueID: issueID, Body: body, IsNote: in.IsNote, CreatedAt: ts, Mentions: in.Mentions}, nil
+			return s.insertLegacyNote(ctx, issueID, body, ts, in)
 		}
 		return Comment{}, err
 	}
@@ -137,13 +130,33 @@ func (s *Store) AddComment(ctx context.Context, issueID string, in CommentInput)
 		SourceRunID: strings.TrimSpace(in.SourceRunID), Mentions: in.Mentions, CreatedAt: ts}, nil
 }
 
+// insertLegacyNote stores a comment as a note on a pre-005 database that has no
+// issue_comments table yet.
+func (s *Store) insertLegacyNote(
+	ctx context.Context, issueID, body, ts string, in CommentInput,
+) (Comment, error) {
+	nid, err := s.insertNoteTx(ctx, issueID, body, ts)
+	if err != nil {
+		return Comment{}, err
+	}
+	if cerr := s.Commit(ctx, fmt.Sprintf("issue comment %s", issueID)); cerr != nil {
+		return Comment{}, cerr
+	}
+	return Comment{
+		ID: nid, IssueID: issueID, Body: body, IsNote: in.IsNote,
+		CreatedAt: ts, Mentions: in.Mentions,
+	}, nil
+}
+
 // UpdateCommentSteerStatus sets steer_status on a comment.
 func (s *Store) UpdateCommentSteerStatus(ctx context.Context, commentID, status string) error {
 	status = strings.TrimSpace(status)
 	if strings.TrimSpace(commentID) == "" {
 		return fmt.Errorf("fabrik: comment id is required")
 	}
-	_, err := s.DB.ExecContext(ctx, `UPDATE issue_comments SET steer_status = ? WHERE id = ?`, status, strings.TrimSpace(commentID))
+	_, err := s.DB.ExecContext(ctx,
+		`UPDATE issue_comments SET steer_status = ? WHERE id = ?`,
+		status, strings.TrimSpace(commentID))
 	return err
 }
 
@@ -174,7 +187,8 @@ func (s *Store) ListComments(ctx context.Context, issueID string) ([]Comment, er
 		var isNote int
 		var mentionsRaw string
 		if serr := rows.Scan(&c.ID, &c.IssueID, &c.ThreadID, &c.AuthorType, &c.AuthorID,
-			&c.AuthorName, &c.Body, &isNote, &c.SourceRunID, &mentionsRaw, &c.DeliveryMode, &c.SteerStatus, &c.CreatedAt); serr != nil {
+			&c.AuthorName, &c.Body, &isNote, &c.SourceRunID, &mentionsRaw,
+			&c.DeliveryMode, &c.SteerStatus, &c.CreatedAt); serr != nil {
 			return nil, serr
 		}
 		c.IsNote = isNote != 0

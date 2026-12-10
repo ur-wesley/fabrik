@@ -108,6 +108,7 @@ type SessionHandle struct {
 	MCPServers          []RuntimeMCPServer `json:"-"`
 	MaxRetries          int                `json:"max_retries,omitempty"`
 	SubagentDepth       int                `json:"subagent_depth,omitempty"`
+	Headless            bool               `json:"headless,omitempty"`
 	HasAllowedSubagents bool               `json:"-"`
 	HasSubagentModels   bool               `json:"-"`
 	HasFastModel        bool               `json:"-"`
@@ -372,10 +373,10 @@ type ToolEditEvent struct {
 
 // ToolExecEvent carries a structured command execution.
 type ToolExecEvent struct {
+	ExitCode   *int   `json:"exit_code,omitempty"`
 	Command    string `json:"command,omitempty"`
 	Cwd        string `json:"cwd,omitempty"`
 	Output     string `json:"output,omitempty"`
-	ExitCode   *int   `json:"exit_code,omitempty"`
 	DurationMS int    `json:"duration_ms,omitempty"`
 	Running    bool   `json:"running,omitempty"`
 	Truncated  bool   `json:"truncated,omitempty"`

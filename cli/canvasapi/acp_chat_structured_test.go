@@ -20,9 +20,10 @@ func TestDrainChatEventsOmitsFocusFromActivity(t *testing.T) {
 	close(ch)
 
 	var emitted []PatchEvent
-	events, activity, _, err := drainChatEvents(context.Background(), "sid-focus", ch, startEv, func(ev PatchEvent, _ int) {
-		emitted = append(emitted, ev)
-	})
+	events, activity, _, err := drainChatEvents(context.Background(), "sid-focus", ch, startEv,
+		func(ev PatchEvent, _ int) {
+			emitted = append(emitted, ev)
+		})
 	require.NoError(t, err)
 
 	// Focus is emitted live and kept in events...
@@ -136,7 +137,9 @@ func TestStructuredToolEventsSurviveActivityJSONRoundTrip(t *testing.T) {
 		},
 	}
 
-	_, _, _, activityJSON := collectRepliesAndPatches(nil, activity)
+	replies, body, _, activityJSON := collectRepliesAndPatches(nil, activity)
+	require.Empty(t, replies, "no text events means no replies")
+	require.Empty(t, body, "no text events means no body")
 	require.NotEmpty(t, activityJSON)
 
 	var decoded []PatchEvent

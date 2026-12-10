@@ -7,8 +7,10 @@
 set -eu
 
 HOME_DIR="${HOME:-/home/fabrik}"
-PROVIDERS_BIN="${PROVIDERS_BIN:-/opt/fabrik/providers/bin}"
+PROVIDERS_ROOT="${PROVIDERS_ROOT:-/opt/fabrik/providers}"
+PROVIDERS_BIN="${PROVIDERS_BIN:-${PROVIDERS_ROOT}/bin}"
 LOCAL_BIN="${HOME_DIR}/.local/bin"
+DATA_HOME="${XDG_DATA_HOME:-${HOME_DIR}/.local/share}"
 
 # Nested Docker endpoint. compose.yml no longer forwards the host shell's
 # DOCKER_HOST (a rootless VPS would leak unix:///run/user/...): .env provides it
@@ -27,10 +29,12 @@ ensure_dirs() {
 		"${data_dir}" \
 		"${HOME_DIR}/.config" \
 		"${HOME_DIR}/.local/share" \
+		"${DATA_HOME}/claude/versions" \
 		"${HOME_DIR}/.local/state" \
 		"${HOME_DIR}/.cache" \
 		"${HOME_DIR}/.claude" \
 		"${HOME_DIR}/.opencode" \
+		"${HOME_DIR}/.opencode/bin" \
 		"${HOME_DIR}/.config/opencode" \
 		"${HOME_DIR}/.local/share/opencode" \
 		"${HOME_DIR}/.local/state/opencode" \
@@ -73,8 +77,27 @@ ensure_writable() {
 	done
 }
 
-# True when the user already owns a working (non-image) binary for BIN: an
-# upgrade installed inside the persistent volume must win over the image copy.
+# True when PATH is a symlink into the image provider tree. Those links belong to
+# the image: providers seeded them, so the sandbox may repair or drop them, and
+# they are never mistaken for a user install.
+is_sandbox_link() {
+	[ -L "$1" ] || return 1
+	raw="$(readlink "$1" 2>/dev/null || true)"
+	case "${raw}" in
+		"${PROVIDERS_ROOT}"/* | /opt/fabrik/providers/*) return 0 ;;
+	esac
+	resolved="$(readlink -f "$1" 2>/dev/null || true)"
+	case "${resolved}" in
+		"${PROVIDERS_ROOT}"/* | /opt/fabrik/providers/*) return 0 ;;
+	esac
+	return 1
+}
+
+# True when the user already owns a working provider binary for BIN: an upgrade
+# installed inside the persistent volume must win over the image copy. Native
+# installs are symlinks (`claude` into ~/.local/share/claude/versions/<ver>,
+# `cursor-agent` into ~/.local/share/cursor-agent/...), so only links into the
+# image provider tree are rejected here.
 user_owns_bin() {
 	for dir in \
 		"${HOME_DIR}/.opencode/bin" \
@@ -83,48 +106,124 @@ user_owns_bin() {
 		"${HOME_DIR}/.bun/bin" \
 		"${LOCAL_BIN}"; do
 		candidate="${dir}/$1"
-		if [ -f "${candidate}" ] && [ ! -L "${candidate}" ] && [ -x "${candidate}" ]; then
+		if [ -e "${candidate}" ] && [ -x "${candidate}" ] && ! is_sandbox_link "${candidate}"; then
 			return 0
 		fi
 	done
 	return 1
 }
 
-# Seed provider binaries as symlinks only when missing, so startup is instant, the
-# persistent volume never duplicates the image's ~1 GB of binaries, and a binary the
-# user upgraded inside the volume is never overwritten by the image copy. Symlinks
-# also keep realpath intact for wrappers like cursor-agent.
+# Install one file without ever leaving a half-written executable behind: the
+# server may start a provider mid-copy.
+copy_atomic() {
+	cp -Lf "$1" "${2}.tmp.$$" && chmod 0755 "${2}.tmp.$$" && mv -f "${2}.tmp.$$" "$2"
+}
+
+# Claude's updater keeps versioned binaries in ~/.local/share/claude/versions/<ver>
+# and repoints ~/.local/bin/claude at the newest one, so `claude update` only works
+# inside the volume with that layout in place. Seed the image version when it is
+# missing, then link the highest version present: both a user update (2.1.341 over
+# 2.1.336) and an image update (2.1.350 over 2.1.330) win over what they replace.
+seed_claude() {
+	dst="${LOCAL_BIN}/claude"
+	versions="${DATA_HOME}/claude/versions"
+	if user_owns_bin claude; then
+		return 0
+	fi
+	mkdir -p "${versions}" 2>/dev/null || true
+	img_ver="$(awk 'NR==1 {print $1}' "${PROVIDERS_ROOT}/claude.version" 2>/dev/null || true)"
+	if [ -z "${img_ver}" ] && [ -x "${PROVIDERS_BIN}/claude" ]; then
+		img_ver="$("${PROVIDERS_BIN}/claude" --version 2>/dev/null | awk 'NR==1 {print $1}' || true)"
+	fi
+	img_ver="${img_ver:-0.0.0-image}"
+	if [ -x "${PROVIDERS_BIN}/claude" ] && [ ! -e "${versions}/${img_ver}" ]; then
+		copy_atomic "${PROVIDERS_BIN}/claude" "${versions}/${img_ver}" || true
+	fi
+	best=""
+	for candidate in "${versions}"/*; do
+		[ -f "${candidate}" ] || continue
+		[ -x "${candidate}" ] || continue
+		best="$(printf '%s\n%s\n' "${best}" "$(basename "${candidate}")" | sort -V | tail -n 1)"
+	done
+	[ -n "${best}" ] || best="${img_ver}"
+	if [ -x "${versions}/${best}" ]; then
+		ln -sfn "${versions}/${best}" "${dst}" 2>/dev/null || true
+	fi
+	return 0
+}
+
+# OpenCode's `opencode update` probes its own install location and refuses to
+# self-update a binary it did not install. ~/.local/bin/opencode must therefore
+# never be a link into the image on a fresh volume: seed a real file under
+# ~/.opencode/bin (first on PATH) and drop a stale image link that would shadow it.
+seed_opencode() {
+	dst="${LOCAL_BIN}/opencode"
+	if is_sandbox_link "${dst}"; then
+		rm -f "${dst}" 2>/dev/null || true
+	fi
+	if ! user_owns_bin opencode && [ -x "${PROVIDERS_BIN}/opencode" ]; then
+		mkdir -p "${HOME_DIR}/.opencode/bin" 2>/dev/null || true
+		copy_atomic "${PROVIDERS_BIN}/opencode" "${HOME_DIR}/.opencode/bin/opencode" || true
+	fi
+}
+
+# `agy update` writes next to the binary it runs, so the seeded copy must live in
+# the volume (~/.local/bin) rather than be a symlink into the read-only image.
+seed_agy() {
+	dst="${LOCAL_BIN}/agy"
+	if user_owns_bin agy; then
+		if is_sandbox_link "${dst}"; then
+			rm -f "${dst}" 2>/dev/null || true
+		fi
+		return 0
+	fi
+	if [ -x "${PROVIDERS_BIN}/agy" ]; then
+		if is_sandbox_link "${dst}"; then
+			rm -f "${dst}" 2>/dev/null || true
+		fi
+		copy_atomic "${PROVIDERS_BIN}/agy" "${dst}" || true
+	fi
+	return 0
+}
+
+# cursor-agent is a wrapper that runs "$SCRIPT_DIR/node" "$SCRIPT_DIR/index.js", so
+# it stays a symlink into the image package (data, not a copy) unless the user
+# installed one in the volume.
+seed_cursor() {
+	dst="${LOCAL_BIN}/cursor-agent"
+	src="${PROVIDERS_BIN}/cursor-agent"
+	[ -x "${src}" ] || return 0
+	# A copy seeded by an older image (the wrapper without its node/index.js
+	# companions) cannot run: repoint it at the image package.
+	if [ -f "${dst}" ] && [ ! -L "${dst}" ] && ! "${dst}" --version >/dev/null 2>&1; then
+		ln -sf "${src}" "${dst}" 2>/dev/null || true
+		return 0
+	fi
+	if user_owns_bin cursor-agent; then
+		# The volume copy wins; an image link at the same path would shadow it.
+		if is_sandbox_link "${dst}"; then
+			rm -f "${dst}" 2>/dev/null || true
+		fi
+		return 0
+	fi
+	# A dangling link (image rebuilt elsewhere) needs repair, a missing one seeding.
+	if [ -L "${dst}" ] && [ ! -e "${dst}" ]; then
+		ln -sf "${src}" "${dst}" 2>/dev/null || true
+	elif [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
+		ln -s "${src}" "${dst}" 2>/dev/null || true
+	fi
+	return 0
+}
+
+# Seed the image's provider CLIs into the persistent home so the native updaters
+# (`claude update`, `opencode update`, `agy update`) can run and persist there.
 seed_providers() {
 	[ -d "${PROVIDERS_BIN}" ] || return 0
-	for bin in claude opencode cursor-agent agy; do
-		src="${PROVIDERS_BIN}/${bin}"
-		dst="${LOCAL_BIN}/${bin}"
-		[ -x "${src}" ] || continue
-		# A copy seeded by an older image (the cursor-agent wrapper without its
-		# node/index.js companions) cannot run: repoint it at the image package.
-		if [ "${bin}" = "cursor-agent" ] && [ -f "${dst}" ] && [ ! -L "${dst}" ] &&
-			! "${dst}" --version >/dev/null 2>&1; then
-			ln -sf "${src}" "${dst}" 2>/dev/null || true
-			continue
-		fi
-		# A dangling symlink (the image rebuilt with a new provider path) needs
-		# repair, unless the user owns a real binary elsewhere in the volume.
-		if [ -L "${dst}" ] && [ ! -e "${dst}" ]; then
-			if user_owns_bin "${bin}"; then
-				rm -f "${dst}" 2>/dev/null || true
-			else
-				ln -sf "${src}" "${dst}" 2>/dev/null || true
-			fi
-			continue
-		fi
-		# Never re-link over an upgraded binary the user installed in the volume.
-		if user_owns_bin "${bin}"; then
-			continue
-		fi
-		if [ ! -e "${dst}" ] && [ ! -L "${dst}" ]; then
-			ln -s "${src}" "${dst}" 2>/dev/null || true
-		fi
-	done
+	seed_claude
+	seed_opencode
+	seed_agy
+	seed_cursor
+	return 0
 }
 
 # Seed the t3 CLI as a symlink only when missing, so a user-run `t3 update`

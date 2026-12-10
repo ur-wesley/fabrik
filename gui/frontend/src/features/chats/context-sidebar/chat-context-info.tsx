@@ -1,5 +1,4 @@
 import { splitProps, type JSX } from 'solid-js';
-import { SectionLabel } from '../../../components/ui/section-label';
 import type {
   CanvasACPSession,
   CanvasChatMessage,
@@ -65,9 +64,10 @@ export interface ChatContextInfoProps {
 }
 
 /**
- * Single flat scrollable `Info` inspector (Wave 4): window, artifacts, tools,
- * scope, links, plan and outline stacked with `SectionLabel` dividers.
- * Max 1 container level — no nested cards.
+ * Single flat scrollable `Info` inspector in three tiers: the always-visible
+ * session window, the thread's own state (outline, plan, artifacts), then
+ * scope, links and tools. Every child owns exactly one header, so no section
+ * label is repeated here.
  */
 export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
   const [local] = splitProps(props, [
@@ -112,46 +112,29 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
   ]);
   return (
     <div class="flex flex-col gap-4" data-testid="chat-context-info">
-      <section aria-label="Context window" class="flex flex-col gap-1.5">
-        <SectionLabel as="h4">Context</SectionLabel>
-        <ChatContextWindow
-          session={local.session}
-          messages={local.messages}
-          scopedThoughts={local.scopedThoughts}
-          constraints={local.constraints}
-          models={local.models}
-          liveUsage={local.liveUsage}
-          filesCount={local.filesCount}
-          toolEventsCount={local.toolEventsCount}
-          activeSkillsCount={local.activeSkillsCount}
-          activeMCPCount={local.activeMCPCount}
-          estimatedPromptTokens={local.estimatedPromptTokens}
-          messageCount={local.messageCount}
-          onCompact={local.onCompact}
-          compacting={local.compacting}
+      <ChatContextWindow
+        session={local.session}
+        messages={local.messages}
+        scopedThoughts={local.scopedThoughts}
+        constraints={local.constraints}
+        models={local.models}
+        liveUsage={local.liveUsage}
+        filesCount={local.filesCount}
+        toolEventsCount={local.toolEventsCount}
+        activeSkillsCount={local.activeSkillsCount}
+        activeMCPCount={local.activeMCPCount}
+        estimatedPromptTokens={local.estimatedPromptTokens}
+        messageCount={local.messageCount}
+        onCompact={local.onCompact}
+        compacting={local.compacting}
+      />
+
+      <div class="flex flex-col gap-3" data-testid="chat-context-active-group">
+        <ChatContextOutline
+          turns={local.outlineTurns}
+          activeAnchorId={local.activeOutlineAnchorId}
+          onJump={(anchorId) => local.onJumpToOutline?.(anchorId)}
         />
-      </section>
-      <section aria-label="Scope" class="flex flex-col gap-1.5">
-        <SectionLabel as="h4">Scope</SectionLabel>
-        <ChatContextScope
-          scopedThoughts={local.scopedThoughts}
-          allThoughts={local.allThoughts}
-          constraints={local.constraints}
-          canEditScope={local.canEditScope}
-          onUpdateScope={local.onUpdateScope}
-          onOpenThought={local.onOpenThought}
-        />
-      </section>
-      <section aria-label="Linked context" class="flex flex-col gap-1.5">
-        <SectionLabel as="h4">Links</SectionLabel>
-        <ChatContextLinks
-          scopedThoughts={local.scopedThoughts}
-          seedQuery={local.seedQuery}
-          repoPath={local.repoPath}
-        />
-      </section>
-      <section aria-label="Plan" class="flex flex-col gap-1.5">
-        <SectionLabel as="h4">Plan</SectionLabel>
         <ChatContextPlan
           state={local.buildState}
           onOpenThought={local.onOpenThought}
@@ -161,21 +144,26 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
           agentTodos={local.agentTodos}
           streaming={local.streaming}
         />
-      </section>
-      <section aria-label="Outline" class="flex flex-col gap-1.5">
-        <SectionLabel as="h4">Outline</SectionLabel>
-        <ChatContextOutline
-          turns={local.outlineTurns}
-          activeAnchorId={local.activeOutlineAnchorId}
-          onJump={(anchorId) => local.onJumpToOutline?.(anchorId)}
-        />
-      </section>
-      <section aria-label="Artifacts" class="flex flex-col gap-1.5">
-        <SectionLabel as="h4">Artifacts</SectionLabel>
         <ChatContextArtifacts artifacts={local.artifacts} onOpenArtifact={local.onOpenArtifact} />
-      </section>
-      <section aria-label="Tools" class="flex flex-col gap-1.5">
-        <SectionLabel as="h4">Tools</SectionLabel>
+      </div>
+
+      <div
+        class="flex flex-col gap-3 border-t border-line-subtle pt-3"
+        data-testid="chat-context-config-group"
+      >
+        <ChatContextScope
+          scopedThoughts={local.scopedThoughts}
+          allThoughts={local.allThoughts}
+          constraints={local.constraints}
+          canEditScope={local.canEditScope}
+          onUpdateScope={local.onUpdateScope}
+          onOpenThought={local.onOpenThought}
+        />
+        <ChatContextLinks
+          scopedThoughts={local.scopedThoughts}
+          seedQuery={local.seedQuery}
+          repoPath={local.repoPath}
+        />
         <ChatContextTools
           sessionId={local.sessionId}
           repoPath={local.repoPath}
@@ -187,7 +175,7 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
           onMcpServersChange={local.onMcpServersChange}
           onSummaryChange={local.onSummaryChange}
         />
-      </section>
+      </div>
     </div>
   );
 }

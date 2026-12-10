@@ -57,7 +57,8 @@ func TestActivityCancelDetailWallClockIncludesEffectiveDuration(t *testing.T) {
 	parent := context.Background()
 	timed, cancel := context.WithTimeout(parent, time.Millisecond)
 	defer cancel()
-	time.Sleep(2 * time.Millisecond)
+	// Wait for the deadline instead of sleeping: a fixed sleep races the timer.
+	<-timed.Done()
 
 	detail := activityCancelDetail(parent, timed, timed.Err(), queueAgentSendTimeout)
 	if !strings.Contains(detail, "2h0m0s") {
@@ -137,7 +138,8 @@ func TestIdleTimeoutResetKeepsRunAlive(t *testing.T) {
 	if !errors.Is(context.Cause(timed), errAgentIdleTimeout) {
 		t.Fatalf("cause = %v, want errAgentIdleTimeout", context.Cause(timed))
 	}
-	if detail := activityCancelDetail(context.Background(), timed, timed.Err(), window); !strings.Contains(detail, "no activity for 50ms") {
+	detail := activityCancelDetail(context.Background(), timed, timed.Err(), window)
+	if !strings.Contains(detail, "no activity for 50ms") {
 		t.Fatalf("detail %q missing idle window", detail)
 	}
 }

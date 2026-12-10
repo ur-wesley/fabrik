@@ -110,7 +110,7 @@ export function ChatContextMCPRow(props: ChatContextMCPRowProps): JSX.Element {
               variant="outline"
               disabled={local.anyRetrying}
               onClick={() => local.onRetry(local.item)}
-              class="h-6 px-1.5 text-dense"
+              class="h-control-sm px-1.5 text-dense"
             >
               <Show when={local.retrying} fallback="Trust & Connect">
                 <Spinner size="xs" />
@@ -128,8 +128,6 @@ export function ChatContextMCPRow(props: ChatContextMCPRowProps): JSX.Element {
           <IconButton
             icon={local.retrying ? undefined : 'i-mdi-refresh'}
             label={`Retry MCP server ${local.item.name}`}
-            tooltip={false}
-            title="Recheck MCP server"
             size="sm"
             disabled={local.anyRetrying}
             onClick={() => local.onRetry(local.item)}

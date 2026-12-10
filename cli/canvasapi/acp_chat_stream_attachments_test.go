@@ -90,7 +90,7 @@ func TestParseAndCompactDropsNonImageData(t *testing.T) {
 	in, err := json.Marshal([]canvasacp.Attachment{{
 		ID: "a3", Name: "notes.bin", MimeType: "application/octet-stream", Kind: "file",
 		DataBase64: base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1, 2, 3}, 1000)),
-		Size: 3000,
+		Size:       3000,
 	}})
 	require.NoError(t, err)
 

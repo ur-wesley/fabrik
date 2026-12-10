@@ -4,6 +4,8 @@
 package canvasapi
 
 import (
+	"context"
+
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/scheduler"
 )
@@ -155,7 +157,11 @@ func GetQueueJob(id string) (QueueJob, error) {
 
 // ListQueueJobs returns all jobs of a board (position order), enriching blank titles.
 func ListQueueJobs(boardID string) ([]QueueJob, error) {
-	ctx := background()
+	return listQueueJobs(background(), boardID)
+}
+
+// listQueueJobs is the context-aware form for callers that already hold a ctx.
+func listQueueJobs(ctx context.Context, boardID string) ([]QueueJob, error) {
 	jobs, err := canvasstore.ListQueueJobs(ctx, boardID)
 	if err != nil {
 		return nil, err

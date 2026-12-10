@@ -61,7 +61,8 @@ func ListQuickActions(ctx context.Context, includeArchived bool) ([]QuickAction,
 	var out []QuickAction
 	for rows.Next() {
 		var a QuickAction
-		if serr := rows.Scan(&a.ID, &a.Name, &a.TargetType, &a.TargetID, &a.Prompt, &a.ArchivedAt, &a.CreatedAt, &a.UpdatedAt); serr != nil {
+		if serr := rows.Scan(&a.ID, &a.Name, &a.TargetType, &a.TargetID, &a.Prompt, &a.ArchivedAt,
+			&a.CreatedAt, &a.UpdatedAt); serr != nil {
 			return nil, serr
 		}
 		out = append(out, a)
@@ -89,11 +90,14 @@ func CreateQuickAction(ctx context.Context, in QuickActionInput) (QuickAction, e
 	}
 	defer releaseDB(db)
 	tt := normalizeQuickTarget(in.TargetType)
-	if _, err := execWrite(ctx, db, `INSERT INTO canvas_quick_actions (id, name, target_type, target_id, prompt, archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
+	if _, err := execWrite(ctx, db,
+		`INSERT INTO canvas_quick_actions (id, name, target_type, target_id, prompt, archived_at,
+				created_at, updated_at) VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
 		id, name, tt, strings.TrimSpace(in.TargetID), in.Prompt, ts, ts); err != nil {
 		return QuickAction{}, err
 	}
-	return QuickAction{ID: id, Name: name, TargetType: tt, TargetID: strings.TrimSpace(in.TargetID), Prompt: in.Prompt, CreatedAt: ts, UpdatedAt: ts}, nil
+	return QuickAction{ID: id, Name: name, TargetType: tt, TargetID: strings.TrimSpace(in.TargetID),
+		Prompt: in.Prompt, CreatedAt: ts, UpdatedAt: ts}, nil
 }
 
 // UpdateQuickAction patches name/target/prompt.
@@ -108,8 +112,11 @@ func UpdateQuickAction(ctx context.Context, id string, in QuickActionInput) (Qui
 	}
 	defer releaseDB(db)
 	var cur QuickAction
-	if err := db.QueryRowContext(ctx, `SELECT id, name, target_type, target_id, prompt, archived_at, created_at, updated_at FROM canvas_quick_actions WHERE id = ?`, id).Scan(
-		&cur.ID, &cur.Name, &cur.TargetType, &cur.TargetID, &cur.Prompt, &cur.ArchivedAt, &cur.CreatedAt, &cur.UpdatedAt); err != nil {
+	if err := db.QueryRowContext(ctx,
+		`SELECT id, name, target_type, target_id, prompt, archived_at, created_at, updated_at FROM
+				canvas_quick_actions WHERE id = ?`, id).Scan(
+		&cur.ID, &cur.Name, &cur.TargetType, &cur.TargetID, &cur.Prompt, &cur.ArchivedAt,
+		&cur.CreatedAt, &cur.UpdatedAt); err != nil {
 		return QuickAction{}, err
 	}
 	if strings.TrimSpace(in.Name) != "" {
@@ -125,7 +132,8 @@ func UpdateQuickAction(ctx context.Context, id string, in QuickActionInput) (Qui
 		cur.Prompt = in.Prompt
 	}
 	cur.UpdatedAt = nowRFC3339()
-	if _, err := execWrite(ctx, db, `UPDATE canvas_quick_actions SET name = ?, target_type = ?, target_id = ?, prompt = ?, updated_at = ? WHERE id = ?`,
+	if _, err := execWrite(ctx, db,
+		`UPDATE canvas_quick_actions SET name = ?, target_type = ?, target_id = ?, prompt = ?, updated_at = ? WHERE id = ?`,
 		cur.Name, cur.TargetType, cur.TargetID, cur.Prompt, cur.UpdatedAt, id); err != nil {
 		return QuickAction{}, err
 	}
@@ -149,12 +157,16 @@ func setQuickArchived(ctx context.Context, id, val string) (QuickAction, error) 
 	}
 	defer releaseDB(db)
 	ts := nowRFC3339()
-	if _, err := execWrite(ctx, db, `UPDATE canvas_quick_actions SET archived_at = ?, updated_at = ? WHERE id = ?`, val, ts, strings.TrimSpace(id)); err != nil {
+	if _, err := execWrite(ctx, db, `UPDATE canvas_quick_actions SET archived_at = ?, updated_at = ? WHERE id = ?`,
+		val, ts, strings.TrimSpace(id)); err != nil {
 		return QuickAction{}, err
 	}
 	var cur QuickAction
-	if err := db.QueryRowContext(ctx, `SELECT id, name, target_type, target_id, prompt, archived_at, created_at, updated_at FROM canvas_quick_actions WHERE id = ?`, strings.TrimSpace(id)).Scan(
-		&cur.ID, &cur.Name, &cur.TargetType, &cur.TargetID, &cur.Prompt, &cur.ArchivedAt, &cur.CreatedAt, &cur.UpdatedAt); err != nil {
+	if err := db.QueryRowContext(ctx,
+		`SELECT id, name, target_type, target_id, prompt, archived_at, created_at, updated_at FROM
+				canvas_quick_actions WHERE id = ?`, strings.TrimSpace(id)).Scan(
+		&cur.ID, &cur.Name, &cur.TargetType, &cur.TargetID, &cur.Prompt, &cur.ArchivedAt,
+		&cur.CreatedAt, &cur.UpdatedAt); err != nil {
 		return QuickAction{}, err
 	}
 	return cur, nil
@@ -168,10 +180,12 @@ func GetQuickAction(ctx context.Context, id string) (QuickAction, error) {
 	}
 	defer releaseDB(db)
 	var cur QuickAction
-	if err := db.QueryRowContext(ctx, `SELECT id, name, target_type, target_id, prompt, archived_at, created_at, updated_at FROM canvas_quick_actions WHERE id = ?`, strings.TrimSpace(id)).Scan(
-		&cur.ID, &cur.Name, &cur.TargetType, &cur.TargetID, &cur.Prompt, &cur.ArchivedAt, &cur.CreatedAt, &cur.UpdatedAt); err != nil {
+	if err := db.QueryRowContext(ctx,
+		`SELECT id, name, target_type, target_id, prompt, archived_at, created_at, updated_at FROM
+				canvas_quick_actions WHERE id = ?`, strings.TrimSpace(id)).Scan(
+		&cur.ID, &cur.Name, &cur.TargetType, &cur.TargetID, &cur.Prompt, &cur.ArchivedAt,
+		&cur.CreatedAt, &cur.UpdatedAt); err != nil {
 		return QuickAction{}, err
 	}
 	return cur, nil
 }
-

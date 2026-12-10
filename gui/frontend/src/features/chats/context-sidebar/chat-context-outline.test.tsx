@@ -72,4 +72,25 @@ describe('ChatContextOutline', () => {
       host.remove();
     }
   });
+
+  test('starts collapsed when there are no turns and reveals the empty state on expand', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ChatContextOutline turns={[]} onJump={() => {}} />, host);
+    try {
+      const trigger = host.querySelector('button[aria-expanded]');
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+      expect(host.textContent).toContain('Outline');
+      expect(host.textContent).toContain('0');
+      expect(host.textContent).not.toContain('No messages yet');
+
+      (trigger as HTMLButtonElement).click();
+      expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent).toContain('No messages yet');
+      expect(host.querySelector('#chat-outline-filter')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });

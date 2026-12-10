@@ -122,7 +122,9 @@ func ParseSubagentModelSpec(spec string) SubagentTarget {
 
 // ResolveSubagentTarget resolves a subagent's effective model and reports whether
 // it targets a provider different from parentProvider.
-func ResolveSubagentTarget(defModel, override, fastModel, parentProvider string) (target SubagentTarget, crossProvider bool) {
+func ResolveSubagentTarget(
+	defModel, override, fastModel, parentProvider string,
+) (target SubagentTarget, crossProvider bool) {
 	resolved := ResolveSubagentModel(defModel, override, fastModel)
 	if strings.TrimSpace(resolved) == "" {
 		return SubagentTarget{}, false

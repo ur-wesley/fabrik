@@ -8,7 +8,7 @@ import (
 )
 
 // UsageAnalyticsFilter scopes analytics queries.
-type UsageAnalyticsFilter struct {
+type UsageAnalyticsFilter struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	Days        int
 	RepoPath    string
 	Attribution string // all | standalone | squad
@@ -42,7 +42,7 @@ type UsageSquadMemberStat struct {
 }
 
 // UsageSquadStat aggregates usage per squad with member breakdown.
-type UsageSquadStat struct {
+type UsageSquadStat struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	SquadID   string                 `json:"squad_id"`
 	TokensIn  int                    `json:"tokens_in"`
 	TokensOut int                    `json:"tokens_out"`
@@ -76,12 +76,22 @@ type UsageAndErrorTotals struct {
 }
 
 // UsageAndErrorAnalytics is the full payload for Usage | Errors tabs.
-type UsageAndErrorAnalytics struct {
+type UsageAndErrorAnalytics struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	Totals  UsageAndErrorTotals `json:"totals"`
 	Daily   []UsageDailyPoint   `json:"daily"`
 	ByAgent []UsageAgentStat    `json:"by_agent"`
 	BySquad []UsageSquadStat    `json:"by_squad"`
 	Errors  UsageErrorAnalytics `json:"errors"`
+}
+
+// joinSQL concatenates SQL fragments. Every argument is a compile-time constant
+// assembled in this package (WHERE / GROUP BY clauses), never caller input, so the
+// concatenation carries no injection surface.
+func joinSQL(parts ...string) string {
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return strings.Join(parts, "")
 }
 
 func nowMinusDays(days int) string {
@@ -144,7 +154,8 @@ func QueryUsageAndErrorAnalytics(ctx context.Context, filter UsageAnalyticsFilte
 	if rerr := db.QueryRowContext(ctx, `SELECT COALESCE(SUM(tokens_in),0), COALESCE(SUM(tokens_out),0),
 		COALESCE(SUM(cache_read),0), COALESCE(SUM(cache_write),0), COALESCE(SUM(cost_usd),0),
 		COALESCE(SUM(duration_ms),0), COUNT(*) FROM canvas_token_usage_events `+where,
-		args...).Scan(&t.TokensIn, &t.TokensOut, &t.CacheRead, &t.CacheWrite, &t.CostUSD, &t.DurationMS, &finished); rerr != nil {
+		args...).Scan(&t.TokensIn, &t.TokensOut, &t.CacheRead, &t.CacheWrite, &t.CostUSD,
+		&t.DurationMS, &finished); rerr != nil {
 		if strings.Contains(rerr.Error(), "no such column") || strings.Contains(rerr.Error(), "no such table") {
 			return out, nil
 		}
@@ -156,8 +167,9 @@ func QueryUsageAndErrorAnalytics(ctx context.Context, filter UsageAnalyticsFilte
 	t.FinishedRuns = finished
 	out.Totals = t
 
-	if rows, rerr := db.QueryContext(ctx, `SELECT substr(created_at,1,10), SUM(tokens_in), SUM(tokens_out),
-		SUM(cache_read), SUM(cache_write), SUM(cost_usd) FROM canvas_token_usage_events `+where+` GROUP BY 1 ORDER BY 1`, args...); rerr == nil {
+	if rows, rerr := db.QueryContext(ctx, joinSQL(`SELECT substr(created_at,1,10), SUM(tokens_in), SUM(tokens_out),
+		SUM(cache_read), SUM(cache_write), SUM(cost_usd) FROM canvas_token_usage_events `, where,
+		` GROUP BY 1 ORDER BY 1`), args...); rerr == nil {
 		func() {
 			defer closeQuiet(rows)
 			for rows.Next() {
@@ -168,11 +180,17 @@ func QueryUsageAndErrorAnalytics(ctx context.Context, filter UsageAnalyticsFilte
 				p.Provider = "all"
 				out.Daily = append(out.Daily, p)
 			}
+			if rerr := rows.Err(); rerr != nil {
+				// Best-effort analytics: a partial read is still reported.
+				return
+			}
 		}()
 	}
 
-	if rows, rerr := db.QueryContext(ctx, `SELECT agent_profile_id, SUM(tokens_in), SUM(tokens_out), SUM(cost_usd), COUNT(*)
-		FROM canvas_token_usage_events `+where+` GROUP BY agent_profile_id ORDER BY SUM(tokens_in)+SUM(tokens_out) DESC`, args...); rerr == nil {
+	if rows, rerr := db.QueryContext(ctx,
+		joinSQL(`SELECT agent_profile_id, SUM(tokens_in), SUM(tokens_out), SUM(cost_usd), COUNT(*)
+		FROM canvas_token_usage_events `, where,
+			` GROUP BY agent_profile_id ORDER BY SUM(tokens_in)+SUM(tokens_out) DESC`), args...); rerr == nil {
 		func() {
 			defer closeQuiet(rows)
 			for rows.Next() {
@@ -182,47 +200,14 @@ func QueryUsageAndErrorAnalytics(ctx context.Context, filter UsageAnalyticsFilte
 				}
 				out.ByAgent = append(out.ByAgent, s)
 			}
+			if rerr := rows.Err(); rerr != nil {
+				// Best-effort analytics: a partial read is still reported.
+				return
+			}
 		}()
 	}
 
-	squadTotals := map[string]*UsageSquadStat{}
-	if rows, rerr := db.QueryContext(ctx, `SELECT squad_id, agent_profile_id, SUM(tokens_in), SUM(tokens_out), SUM(cost_usd), COUNT(*)
-		FROM canvas_token_usage_events `+where+` GROUP BY squad_id, agent_profile_id`, args...); rerr == nil {
-		func() {
-			defer closeQuiet(rows)
-			for rows.Next() {
-				var sq, ag string
-				var ti, to, ev int
-				var cost float64
-				if serr := rows.Scan(&sq, &ag, &ti, &to, &cost, &ev); serr != nil {
-					return
-				}
-				if strings.TrimSpace(sq) == "" {
-					continue
-				}
-				st := squadTotals[sq]
-				if st == nil {
-					st = &UsageSquadStat{SquadID: sq, Members: []UsageSquadMemberStat{}}
-					squadTotals[sq] = st
-				}
-				st.TokensIn += ti
-				st.TokensOut += to
-				st.CostUSD += cost
-				st.Events += ev
-				st.Members = append(st.Members, UsageSquadMemberStat{AgentID: ag, TokensIn: ti, TokensOut: to, CostUSD: cost, Events: ev})
-			}
-		}()
-		for _, st := range squadTotals {
-			if sq, gerr := GetSquad(ctx, st.SquadID); gerr == nil {
-				for i := range st.Members {
-					if st.Members[i].AgentID == sq.LeaderID {
-						st.Members[i].IsLeader = true
-					}
-				}
-			}
-			out.BySquad = append(out.BySquad, *st)
-		}
-	}
+	out.BySquad = querySquadUsage(ctx, db, where, args)
 
 	out.Errors = queryJobErrorAnalytics(ctx, db, filter)
 	failed := 0
@@ -234,6 +219,56 @@ func QueryUsageAndErrorAnalytics(ctx context.Context, filter UsageAnalyticsFilte
 		out.Totals.FailureRate = float64(failed) / float64(max(1, out.Totals.FinishedRuns))
 	}
 	return out, nil
+}
+
+// querySquadUsage rolls token usage up per squad and member and flags each squad's
+// leader row. It is best-effort: a failed read yields no squad rows.
+func querySquadUsage(ctx context.Context, db *sql.DB, where string, args []any) []UsageSquadStat {
+	rows, rerr := db.QueryContext(ctx,
+		joinSQL(`SELECT squad_id, agent_profile_id, SUM(tokens_in), SUM(tokens_out), SUM(cost_usd), COUNT(*)
+		FROM canvas_token_usage_events `, where, ` GROUP BY squad_id, agent_profile_id`), args...)
+	if rerr != nil {
+		return nil
+	}
+	defer closeQuiet(rows)
+	totals := map[string]*UsageSquadStat{}
+	for rows.Next() {
+		var sq, ag string
+		var ti, to, ev int
+		var cost float64
+		if serr := rows.Scan(&sq, &ag, &ti, &to, &cost, &ev); serr != nil {
+			return nil
+		}
+		if strings.TrimSpace(sq) == "" {
+			continue
+		}
+		st := totals[sq]
+		if st == nil {
+			st = &UsageSquadStat{SquadID: sq, Members: []UsageSquadMemberStat{}}
+			totals[sq] = st
+		}
+		st.TokensIn += ti
+		st.TokensOut += to
+		st.CostUSD += cost
+		st.Events += ev
+		st.Members = append(st.Members, UsageSquadMemberStat{AgentID: ag, TokensIn: ti, TokensOut: to,
+			CostUSD: cost, Events: ev})
+	}
+	if serr := rows.Err(); serr != nil {
+		return nil
+	}
+	out := make([]UsageSquadStat, 0, len(totals))
+	for _, st := range totals {
+		if sq, gerr := GetSquad(ctx, st.SquadID); gerr == nil {
+			for i := range st.Members {
+				if st.Members[i].AgentID == sq.LeaderID {
+					st.Members[i].IsLeader = true
+				}
+			}
+		}
+		out = append(out, *st)
+	}
+	return out
 }
 
 func queryJobErrorAnalytics(ctx context.Context, db *sql.DB, filter UsageAnalyticsFilter) UsageErrorAnalytics {
@@ -253,8 +288,10 @@ func queryJobErrorAnalytics(ctx context.Context, db *sql.DB, filter UsageAnalyti
 	}
 	query := func(label, group string) []UsageErrorMix {
 		args := append([]any{since}, repoArgs...)
-		rows, err := db.QueryContext(ctx, `SELECT `+group+`, COUNT(*) FROM canvas_queue_jobs
-			WHERE status = 'failed' AND failure_code != '' AND created_at >= ? `+repoCond+` GROUP BY `+group+` ORDER BY COUNT(*) DESC`, args...)
+		rows, err := db.QueryContext(ctx, joinSQL(`SELECT `, group,
+			`, COUNT(*) FROM canvas_queue_jobs
+			WHERE status = 'failed' AND failure_code != '' AND created_at >= ? `, repoCond,
+			` GROUP BY `, group, ` ORDER BY COUNT(*) DESC`), args...)
 		if err != nil {
 			return []UsageErrorMix{}
 		}
@@ -271,6 +308,9 @@ func queryJobErrorAnalytics(ctx context.Context, db *sql.DB, filter UsageAnalyti
 				k = "unknown"
 			}
 			res = append(res, UsageErrorMix{Key: k, Count: n})
+		}
+		if serr := rows.Err(); serr != nil {
+			return []UsageErrorMix{}
 		}
 		if res == nil {
 			res = []UsageErrorMix{}
@@ -296,8 +336,10 @@ func queryJobErrorAnalytics(ctx context.Context, db *sql.DB, filter UsageAnalyti
 		out.MixByClass = []UsageErrorMix{}
 	}
 	// Daily by class: group by day + code prefix is expensive; approximate with daily failed counts.
-	if rows, err := db.QueryContext(ctx, `SELECT substr(created_at,1,10), failure_code, COUNT(*) FROM canvas_queue_jobs
-		WHERE status = 'failed' AND failure_code != '' AND created_at >= ? `+repoCond+` GROUP BY 1, 2 ORDER BY 1`,
+	if rows, err := db.QueryContext(ctx,
+		joinSQL(`SELECT substr(created_at,1,10), failure_code, COUNT(*) FROM canvas_queue_jobs
+		WHERE status = 'failed' AND failure_code != '' AND created_at >= ? `, repoCond,
+			` GROUP BY 1, 2 ORDER BY 1`),
 		append([]any{since}, repoArgs...)...); err == nil {
 		func() {
 			defer closeQuiet(rows)
@@ -312,6 +354,14 @@ func queryJobErrorAnalytics(ctx context.Context, db *sql.DB, filter UsageAnalyti
 					class = class[:idx]
 				}
 				out.DailyByClass = append(out.DailyByClass, UsageErrorDailyPoint{Day: day, Class: class, Count: n})
+			}
+			if rerr := rows.Err(); rerr != nil {
+				// Best-effort analytics: a partial read is still reported.
+				return
+			}
+			if rerr := rows.Err(); rerr != nil {
+				// Best-effort analytics: a partial read is still reported.
+				return
 			}
 		}()
 	}

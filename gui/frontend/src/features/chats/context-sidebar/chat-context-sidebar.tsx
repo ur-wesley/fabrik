@@ -542,8 +542,9 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
               <Spinner size="sm" class="text-muted" />
             </Show>
             <IconButton
+              icon="i-mdi-refresh"
               label="Refresh context"
-              aria-label="Refresh context"
+              size="sm"
               onClick={() => {
                 const bid = boardId();
                 const sid = sessionId();
@@ -556,10 +557,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
                 }
                 setToolsRecheckNonce((n) => n + 1);
               }}
-              class="inline-flex size-7 cursor-pointer items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
-            >
-              <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
-            </IconButton>
+            />
             <Show when={local.onToggleCollapse !== undefined}>
               <ChatSidebarToggle
                 collapsed={false}
@@ -608,13 +606,12 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
                         <span class="min-w-0 flex-1 truncate font-medium">{task.agent}</span>
                       </RowButton>
                       <IconButton
+                        icon="i-mdi-close"
                         label={`Close delegate tab ${task.agent}`}
-                        aria-label={`Close delegate tab ${task.agent}`}
+                        size="sm"
                         onClick={() => local.onClosePeerTab?.(task.id)}
-                        class="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-pill text-muted transition-colors hover:bg-panel hover:text-fg"
-                      >
-                        <span class="i-mdi-close size-3" aria-hidden="true" />
-                      </IconButton>
+                        class="size-5 shrink-0 rounded-pill"
+                      />
                     </span>
                   );
                 }}

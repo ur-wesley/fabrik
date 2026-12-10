@@ -58,7 +58,7 @@ func ParseMentions(body string) []Mention {
 }
 
 // SquadCommentRouteInput drives EvaluateSquadCommentRouting.
-type SquadCommentRouteInput struct {
+type SquadCommentRouteInput struct { //nolint:govet // fieldalignment: documented shape; layout churn not worth it.
 	SquadID          string
 	RepoPath         string
 	IssueID          string
@@ -77,15 +77,15 @@ type SquadRouteTarget struct {
 }
 
 // SquadRouteDecision is the deterministic routing outcome.
-type SquadRouteDecision struct {
-	Suppress        bool               `json:"suppress"`
-	SuppressReason  string             `json:"suppress_reason,omitempty"`
-	WakeLead        bool               `json:"wake_lead"`
-	WakeLeadID      string             `json:"wake_lead_id,omitempty"`
-	Targets         []SquadRouteTarget `json:"targets"`
-	Escalated       bool               `json:"escalated"`
-	EscalateReason  string             `json:"escalate_reason,omitempty"`
-	Reason          string             `json:"reason,omitempty"`
+type SquadRouteDecision struct { //nolint:govet // fieldalignment: documented shape; layout churn not worth it.
+	Suppress       bool               `json:"suppress"`
+	SuppressReason string             `json:"suppress_reason,omitempty"`
+	WakeLead       bool               `json:"wake_lead"`
+	WakeLeadID     string             `json:"wake_lead_id,omitempty"`
+	Targets        []SquadRouteTarget `json:"targets"`
+	Escalated      bool               `json:"escalated"`
+	EscalateReason string             `json:"escalate_reason,omitempty"`
+	Reason         string             `json:"reason,omitempty"`
 }
 
 func isNoteBody(body string) bool {
@@ -97,15 +97,171 @@ func isNoteBody(body string) bool {
 	return false
 }
 
-func memberIDs(members []canvasstore.SquadMember) map[string]canvasstore.SquadMember {
-	out := map[string]canvasstore.SquadMember{}
-	for _, m := range members {
-		out[m.MemberID] = m
+// EvaluateSquadCommentRouting applies the deterministic squad router.
+// resolveSquadRouteTargets resolves parsed mentions to live agents and squads,
+// reporting whether a human was mentioned (which must suppress agent routing).
+func resolveSquadRouteTargets(ctx context.Context, mentions []Mention) (
+	agentTargets, squadTargets []SquadRouteTarget, humanMentioned bool,
+) {
+	for _, mn := range mentions {
+		switch mn.Kind {
+		case "agent":
+			if a, ok := liveAgentForMention(ctx, mn.Slug); ok {
+				agentTargets = append(agentTargets, SquadRouteTarget{Kind: "agent", ID: a.ID, Slug: a.Slug})
+			}
+		case "squad":
+			if sq, ok := liveSquadForMention(ctx, mn.Slug); ok {
+				squadTargets = append(squadTargets, SquadRouteTarget{Kind: "squad", ID: sq.ID, Slug: sq.Slug})
+			}
+		case "human":
+			humanMentioned = true
+		case "":
+			// Bare @slug fallback: resolve against agents then squads.
+			if a, ok := liveAgentForMention(ctx, mn.Slug); ok {
+				agentTargets = append(agentTargets, SquadRouteTarget{Kind: "agent", ID: a.ID, Slug: a.Slug})
+				continue
+			}
+			if sq, ok := liveSquadForMention(ctx, mn.Slug); ok {
+				squadTargets = append(squadTargets, SquadRouteTarget{Kind: "squad", ID: sq.ID, Slug: sq.Slug})
+			}
+		}
 	}
-	return out
+	return agentTargets, squadTargets, humanMentioned
 }
 
-// EvaluateSquadCommentRouting applies the deterministic squad router.
+// liveAgentForMention resolves a non-archived agent by slug, then by id.
+func liveAgentForMention(ctx context.Context, ref string) (canvasstore.AgentProfile, bool) {
+	a, aerr := canvasstore.GetAgentBySlug(ctx, ref)
+	if aerr != nil {
+		byID, gerr := canvasstore.GetAgent(ctx, ref)
+		if gerr != nil {
+			return canvasstore.AgentProfile{}, false
+		}
+		a = byID
+	}
+	if strings.TrimSpace(a.ArchivedAt) != "" {
+		return canvasstore.AgentProfile{}, false
+	}
+	return a, true
+}
+
+// liveSquadForMention resolves a non-archived squad by slug.
+func liveSquadForMention(ctx context.Context, ref string) (canvasstore.Squad, bool) {
+	sq, serr := canvasstore.GetSquadBySlug(ctx, ref)
+	if serr != nil || strings.TrimSpace(sq.ArchivedAt) != "" {
+		return canvasstore.Squad{}, false
+	}
+	return sq, true
+}
+
+// directPeerDecision applies the direct-handoff guardrails. handled is false when
+// the caller's author is unknown, so the plain direct route stands.
+func directPeerDecision(ctx context.Context, sq canvasstore.Squad, in SquadCommentRouteInput,
+	peer SquadRouteTarget, targets []SquadRouteTarget,
+) (SquadRouteDecision, bool, error) {
+	from := strings.TrimSpace(in.AuthorMemberID)
+	if from == "" {
+		from = strings.TrimSpace(in.SourceRunAgentID)
+	}
+	if from == "" {
+		return SquadRouteDecision{Targets: targets, Reason: "direct_peer"}, true, nil
+	}
+	rounds, rerr := canvasstore.CountPairRounds(ctx, in.RepoPath, in.IssueID, from, peer.ID)
+	if rerr != nil {
+		return SquadRouteDecision{}, false, rerr
+	}
+	if rounds >= SquadHandoffRoundLimit {
+		return escalateRouting(ctx, sq, in, from, peer.ID, rounds,
+			fmt.Sprintf("pair round limit reached (%d rounds)", rounds), "round_limit"), true, nil
+	}
+	daily, derr := canvasstore.CountRecentDirectHandoffs(ctx, in.RepoPath, in.IssueID, time.Now().Add(-24*time.Hour))
+	if derr != nil {
+		return SquadRouteDecision{}, false, derr
+	}
+	if daily >= SquadHandoffDailyLimit {
+		return escalateRouting(ctx, sq, in, from, peer.ID, rounds,
+			fmt.Sprintf("daily handoff cap reached (%d/24h)", daily), "daily_cap"), true, nil
+	}
+	//nolint:errcheck // activity logging is best-effort.
+	_, _ = canvasstore.RecordSquadActivity(ctx, canvasstore.SquadActivityInput{
+		SquadID: sq.ID, IssueID: in.IssueID, RepoPath: in.RepoPath,
+		Verdict: canvasstore.SquadActivityHandoff, Reason: "direct peer handoff",
+		FromMemberID: from, ToMemberID: peer.ID, Round: rounds + 1,
+	})
+	return SquadRouteDecision{Targets: targets, Reason: "direct_peer"}, true, nil
+}
+
+// escalateRouting records an escalated activity row and returns the lead wake.
+func escalateRouting(ctx context.Context, sq canvasstore.Squad, in SquadCommentRouteInput,
+	from, to string, round int, reason, code string,
+) SquadRouteDecision {
+	//nolint:errcheck // activity logging is best-effort.
+	_, _ = canvasstore.RecordSquadActivity(ctx, canvasstore.SquadActivityInput{
+		SquadID: sq.ID, IssueID: in.IssueID, RepoPath: in.RepoPath,
+		Verdict: canvasstore.SquadActivityEscalated, Reason: reason,
+		FromMemberID: from, ToMemberID: to, Round: round,
+	})
+	return SquadRouteDecision{WakeLead: true, WakeLeadID: sq.LeaderID, Escalated: true,
+		EscalateReason: reason, Reason: code}
+}
+
+// noOwnerDecision escalates to the lead and reports the deepest pair round seen.
+func noOwnerDecision(ctx context.Context, sq canvasstore.Squad, in SquadCommentRouteInput,
+	members []canvasstore.SquadMember, from string,
+) SquadRouteDecision {
+	reason := "no valid next owner; escalating to lead"
+	round := 0
+	if from != "" {
+		// Best-effort round for diagnostics: max pair count with any member.
+		for _, m := range members {
+			if m.MemberID == from {
+				continue
+			}
+			if c, cerr := canvasstore.CountPairRounds(ctx, in.RepoPath, in.IssueID, from, m.MemberID); cerr == nil && c > round {
+				round = c
+			}
+		}
+	}
+	return escalateRouting(ctx, sq, in, from, sq.LeaderID, round, reason, "no_owner")
+}
+
+// explicitTargetsDecision routes to the named mentions only, applying the direct
+// handoff guardrails first when the squad is in direct mode.
+func explicitTargetsDecision(ctx context.Context, sq canvasstore.Squad, in SquadCommentRouteInput,
+	agentTargets, squadTargets []SquadRouteTarget, humanMentioned bool,
+) (SquadRouteDecision, error) {
+	mode := strings.ToLower(strings.TrimSpace(sq.HandoffMode))
+	targets := append(append([]SquadRouteTarget{}, agentTargets...), squadTargets...)
+	if mode == canvasstore.SquadHandoffDirect && len(agentTargets) > 0 && !humanMentioned {
+		decision, handled, derr := directPeerDecision(ctx, sq, in, agentTargets[0], targets)
+		if derr != nil {
+			return SquadRouteDecision{}, derr
+		}
+		if handled {
+			return decision, nil
+		}
+	}
+	if humanMentioned {
+		return SquadRouteDecision{Suppress: true, SuppressReason: "human_wait", Reason: "human_wait"}, nil
+	}
+	wakeLead := leadAmongTargets(targets, sq.LeaderID)
+	leadID := ""
+	if wakeLead {
+		leadID = sq.LeaderID
+	}
+	return SquadRouteDecision{Targets: targets, WakeLead: wakeLead, WakeLeadID: leadID, Reason: "explicit"}, nil
+}
+
+// leadAmongTargets reports whether the squad lead is one of the named targets.
+func leadAmongTargets(targets []SquadRouteTarget, leaderID string) bool {
+	for _, t := range targets {
+		if t.Kind == "agent" && t.ID == leaderID {
+			return true
+		}
+	}
+	return false
+}
+
 func EvaluateSquadCommentRouting(ctx context.Context, in SquadCommentRouteInput) (SquadRouteDecision, error) {
 	squadID := strings.TrimSpace(in.SquadID)
 	if squadID == "" {
@@ -124,113 +280,19 @@ func EvaluateSquadCommentRouting(ctx context.Context, in SquadCommentRouteInput)
 		return SquadRouteDecision{Suppress: true, SuppressReason: "note", Reason: "note"}, nil
 	}
 	// Lead self-trigger suppression.
-	if strings.TrimSpace(in.SourceRunAgentID) != "" && strings.TrimSpace(in.SourceRunAgentID) == strings.TrimSpace(sq.LeaderID) {
+	if strings.TrimSpace(in.SourceRunAgentID) != "" &&
+		strings.TrimSpace(in.SourceRunAgentID) == strings.TrimSpace(sq.LeaderID) {
 		return SquadRouteDecision{Suppress: true, SuppressReason: "lead_self_trigger", Reason: "lead_self_trigger"}, nil
 	}
 	members, err := canvasstore.ListSquadMembers(ctx, sq.ID)
 	if err != nil {
 		return SquadRouteDecision{}, err
 	}
-	byMember := memberIDs(members)
 	mentions := ParseMentions(in.CommentBody)
-	var agentTargets []SquadRouteTarget
-	var squadTargets []SquadRouteTarget
-	humanMentioned := false
-	for _, mn := range mentions {
-		switch mn.Kind {
-		case "agent":
-			a, aerr := canvasstore.GetAgentBySlug(ctx, mn.Slug)
-			if aerr != nil {
-				if byID, gerr := canvasstore.GetAgent(ctx, mn.Slug); gerr == nil {
-					a = byID
-				} else {
-					continue
-				}
-			}
-			if strings.TrimSpace(a.ArchivedAt) != "" {
-				continue
-			}
-			agentTargets = append(agentTargets, SquadRouteTarget{Kind: "agent", ID: a.ID, Slug: a.Slug})
-		case "squad":
-			s, serr := canvasstore.GetSquadBySlug(ctx, mn.Slug)
-			if serr != nil {
-				continue
-			}
-			if strings.TrimSpace(s.ArchivedAt) != "" {
-				continue
-			}
-			squadTargets = append(squadTargets, SquadRouteTarget{Kind: "squad", ID: s.ID, Slug: s.Slug})
-		case "human":
-			humanMentioned = true
-		case "":
-			// Bare @slug fallback: resolve against agents then squads.
-			if a, aerr := canvasstore.GetAgentBySlug(ctx, mn.Slug); aerr == nil && strings.TrimSpace(a.ArchivedAt) == "" {
-				agentTargets = append(agentTargets, SquadRouteTarget{Kind: "agent", ID: a.ID, Slug: a.Slug})
-				continue
-			}
-			if s, serr := canvasstore.GetSquadBySlug(ctx, mn.Slug); serr == nil && strings.TrimSpace(s.ArchivedAt) == "" {
-				squadTargets = append(squadTargets, SquadRouteTarget{Kind: "squad", ID: s.ID, Slug: s.Slug})
-			}
-		}
-	}
+	agentTargets, squadTargets, humanMentioned := resolveSquadRouteTargets(ctx, mentions)
 	// Explicit routes go ONLY to named targets (no duplicate implicit leader fallback).
 	if len(agentTargets) > 0 || len(squadTargets) > 0 {
-		mode := strings.ToLower(strings.TrimSpace(sq.HandoffMode))
-		targets := append(append([]SquadRouteTarget{}, agentTargets...), squadTargets...)
-		if mode == canvasstore.SquadHandoffDirect && len(agentTargets) > 0 && !humanMentioned {
-			// Direct peer routing with guardrails on the first agent target.
-			peer := agentTargets[0]
-			from := strings.TrimSpace(in.AuthorMemberID)
-			if from == "" {
-				from = strings.TrimSpace(in.SourceRunAgentID)
-			}
-			if from != "" {
-				rounds, rerr := canvasstore.CountPairRounds(ctx, in.RepoPath, in.IssueID, from, peer.ID)
-				if rerr != nil {
-					return SquadRouteDecision{}, rerr
-				}
-				if rounds >= SquadHandoffRoundLimit {
-					reason := fmt.Sprintf("pair round limit reached (%d rounds)", rounds)
-					_, _ = canvasstore.RecordSquadActivity(ctx, canvasstore.SquadActivityInput{
-						SquadID: sq.ID, IssueID: in.IssueID, RepoPath: in.RepoPath,
-						Verdict: canvasstore.SquadActivityEscalated, Reason: reason,
-						FromMemberID: from, ToMemberID: peer.ID, Round: rounds,
-					})
-					return SquadRouteDecision{WakeLead: true, WakeLeadID: sq.LeaderID, Escalated: true, EscalateReason: reason, Reason: "round_limit"}, nil
-				}
-				daily, derr := canvasstore.CountRecentDirectHandoffs(ctx, in.RepoPath, in.IssueID, time.Now().Add(-24*time.Hour))
-				if derr != nil {
-					return SquadRouteDecision{}, derr
-				}
-				if daily >= SquadHandoffDailyLimit {
-					reason := fmt.Sprintf("daily handoff cap reached (%d/24h)", daily)
-					_, _ = canvasstore.RecordSquadActivity(ctx, canvasstore.SquadActivityInput{
-						SquadID: sq.ID, IssueID: in.IssueID, RepoPath: in.RepoPath,
-						Verdict: canvasstore.SquadActivityEscalated, Reason: reason,
-						FromMemberID: from, ToMemberID: peer.ID, Round: rounds,
-					})
-					return SquadRouteDecision{WakeLead: true, WakeLeadID: sq.LeaderID, Escalated: true, EscalateReason: reason, Reason: "daily_cap"}, nil
-				}
-				_, _ = canvasstore.RecordSquadActivity(ctx, canvasstore.SquadActivityInput{
-					SquadID: sq.ID, IssueID: in.IssueID, RepoPath: in.RepoPath,
-					Verdict: canvasstore.SquadActivityHandoff, Reason: "direct peer handoff",
-					FromMemberID: from, ToMemberID: peer.ID, Round: rounds + 1,
-				})
-			}
-			return SquadRouteDecision{Targets: targets, Reason: "direct_peer"}, nil
-		}
-		if humanMentioned {
-			return SquadRouteDecision{Suppress: true, SuppressReason: "human_wait", Reason: "human_wait"}, nil
-		}
-		wakeLead := false
-		leadID := ""
-		for _, t := range targets {
-			if t.Kind == "agent" && t.ID == sq.LeaderID {
-				wakeLead = true
-				leadID = sq.LeaderID
-			}
-		}
-		return SquadRouteDecision{Targets: targets, WakeLead: wakeLead, WakeLeadID: leadID, Reason: "explicit"}, nil
+		return explicitTargetsDecision(ctx, sq, in, agentTargets, squadTargets, humanMentioned)
 	}
 	if humanMentioned {
 		return SquadRouteDecision{Suppress: true, SuppressReason: "human_wait", Reason: "human_wait"}, nil
@@ -242,26 +304,7 @@ func EvaluateSquadCommentRouting(ctx context.Context, in SquadCommentRouteInput)
 		if from == "" {
 			from = strings.TrimSpace(in.SourceRunAgentID)
 		}
-		reason := "no valid next owner; escalating to lead"
-		round := 0
-		if from != "" {
-			// Best-effort round for diagnostics: max pair count with any member.
-			for _, m := range members {
-				if m.MemberID == from {
-					continue
-				}
-				if c, cerr := canvasstore.CountPairRounds(ctx, in.RepoPath, in.IssueID, from, m.MemberID); cerr == nil && c > round {
-					round = c
-				}
-			}
-		}
-		_, _ = canvasstore.RecordSquadActivity(ctx, canvasstore.SquadActivityInput{
-			SquadID: sq.ID, IssueID: in.IssueID, RepoPath: in.RepoPath,
-			Verdict: canvasstore.SquadActivityEscalated, Reason: reason,
-			FromMemberID: from, ToMemberID: sq.LeaderID, Round: round,
-		})
-		_ = byMember
-		return SquadRouteDecision{WakeLead: true, WakeLeadID: sq.LeaderID, Escalated: true, EscalateReason: reason, Reason: "no_owner"}, nil
+		return noOwnerDecision(ctx, sq, in, members, from), nil
 	}
 	// Leader mode: non-leader reply re-wakes the lead.
 	return SquadRouteDecision{WakeLead: true, WakeLeadID: sq.LeaderID, Reason: "leader_fallback"}, nil
@@ -278,7 +321,8 @@ type SquadLeadWake struct {
 }
 
 // EscalateSquadRunFailure records an escalated activity and returns a Lead wake.
-func EscalateSquadRunFailure(ctx context.Context, squadID, repoPath, issueID, failedAgentID, runID, errSummary string) (SquadLeadWake, error) {
+func EscalateSquadRunFailure(ctx context.Context, squadID, repoPath, issueID, failedAgentID,
+	runID, errSummary string) (SquadLeadWake, error) {
 	squadID = strings.TrimSpace(squadID)
 	if squadID == "" {
 		return SquadLeadWake{}, errors.New("fabrik: squad id is required")
@@ -295,6 +339,7 @@ func EscalateSquadRunFailure(ctx context.Context, squadID, repoPath, issueID, fa
 	if strings.TrimSpace(errSummary) == "" {
 		reason = "member run failed"
 	}
+	//nolint:errcheck // activity logging is best-effort.
 	_, _ = canvasstore.RecordSquadActivity(ctx, canvasstore.SquadActivityInput{
 		SquadID: sq.ID, IssueID: strings.TrimSpace(issueID), RepoPath: strings.TrimSpace(repoPath),
 		RunID: strings.TrimSpace(runID), Verdict: canvasstore.SquadActivityEscalated, Reason: reason,

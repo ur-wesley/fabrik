@@ -88,6 +88,32 @@ func PlanAndEnqueueSubtreeBuild(ctx context.Context, boardID string, in SubtreeB
 	return SubtreeBuildResult{RunID: runID, Jobs: out}, nil
 }
 
+// loadBoardLayout reads the board layout for DAG planning; it is best-effort.
+func loadBoardLayout(ctx context.Context, boardID string) map[string]canvasstore.Position {
+	rows, lerr := canvasstore.ListLayout(ctx, boardID)
+	if lerr != nil {
+		return map[string]canvasstore.Position{}
+	}
+	layout := map[string]canvasstore.Position{}
+	for _, p := range rows {
+		layout[p.ThoughtID] = p
+	}
+	return layout
+}
+
+// pendingSubtreeThoughts keeps the thoughts that are neither active nor done.
+func pendingSubtreeThoughts(buildable []canvasstore.Thought, activeJobByThought map[string]string,
+	doneThoughts map[string]bool,
+) []canvasstore.Thought {
+	var filtered []canvasstore.Thought
+	for _, th := range buildable {
+		if activeJobByThought[th.ID] == "" && !doneThoughts[th.ID] {
+			filtered = append(filtered, th)
+		}
+	}
+	return filtered
+}
+
 func prepareSubtreeEnqueue(ctx context.Context, boardID string, in SubtreeBuildInput) (preparedSubtree, error) {
 	boardID = strings.TrimSpace(boardID)
 	thoughtID := strings.TrimSpace(in.ThoughtID)
@@ -129,24 +155,11 @@ func prepareSubtreeEnqueue(ctx context.Context, boardID string, in SubtreeBuildI
 		// Home/Scratch boards have no repo: never plan a repo verify job.
 		needsVerify = false
 	}
-	var filtered []canvasstore.Thought
-	for _, th := range buildable {
-		if activeJobByThought[th.ID] == "" && !doneThoughts[th.ID] {
-			filtered = append(filtered, th)
-		}
-	}
+	filtered := pendingSubtreeThoughts(buildable, activeJobByThought, doneThoughts)
 	if len(filtered) == 0 && !needsVerify {
 		return preparedSubtree{}, fmt.Errorf("fabrik: all subtree tasks are already done or active")
 	}
-	layoutRows, lerr := canvasstore.ListLayout(ctx, boardID)
-	if lerr != nil {
-		// Best-effort enrichment; an empty layout is usable.
-		layoutRows = nil
-	}
-	layout := map[string]canvasstore.Position{}
-	for _, p := range layoutRows {
-		layout[p.ThoughtID] = p
-	}
+	layout := loadBoardLayout(ctx, boardID)
 	fullPlan, err := planBuildableDAG(buildable, edges, issueDeps, layout)
 	if err != nil {
 		return preparedSubtree{}, err

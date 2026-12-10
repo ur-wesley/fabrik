@@ -246,6 +246,49 @@ describe('use-acp-model-selection shared cache contract', () => {
     expect(stored?.model).not.toBe('opencode-model-1');
   });
 
+  test('a failed model read is retried instead of being cached as empty', async () => {
+    const storageKey = uniqueStorageKey('retry');
+    let failOpencode = true;
+    spies.push(
+      spyOn(api, 'canvasACPDiscovery').mockImplementation(() =>
+        okResult([
+          makeDiscoveryEntry('opencode', {
+            is_default: true,
+            default_model: 'opencode-a',
+          }),
+          makeDiscoveryEntry('claude', { default_model: 'claude-a' }),
+        ]),
+      ),
+      spyOn(api, 'canvasListModels').mockImplementation((provider: string) => {
+        if (provider === 'claude') {
+          return okResult([makeModel('claude-a')]);
+        }
+        return failOpencode
+          ? fromPromise(Promise.reject(new Error('probe failed')), (err) =>
+              err instanceof Error ? err : new Error(String(err)),
+            )
+          : okResult([makeModel('opencode-a')]);
+      }),
+    );
+
+    const acp = mountSelection(storageKey);
+    await waitFor(() => (!acp.isProviderLoading('opencode') ? true : null));
+    await waitFor(() => (acp.providerOptions().length === 2 ? true : null));
+    expect(acp.modelOptions()).toEqual([]);
+
+    // The failure left the provider empty but not "loaded": switching to it later refetches.
+    acp.setProvider('claude');
+    const claude = await waitFor(() => (acp.modelOptions().length > 0 ? acp.modelOptions() : null));
+    expect(claude[0]?.value).toBe('claude-a');
+
+    failOpencode = false;
+    acp.setProvider('opencode');
+    const opencode = await waitFor(() =>
+      acp.modelOptions().length > 0 ? acp.modelOptions() : null,
+    );
+    expect(opencode[0]?.value).toBe('opencode-a');
+  });
+
   test('config-changed event invalidates cached models and reloads fresh models', async () => {
     const storageKey = uniqueStorageKey('config');
     let version: 'v1' | 'v2' = 'v1';

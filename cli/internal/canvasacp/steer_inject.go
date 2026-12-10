@@ -77,7 +77,13 @@ func (a *StdioACPAdapter) InjectSupplement(ctx context.Context, handle SessionHa
 	if st.transport == nil {
 		return fmt.Errorf("fabrik: no live acp transport for session %q", handle.ID)
 	}
-	params, _ := json.Marshal(map[string]any{"sessionId": handle.ProviderSessionID, "prompt": []any{map[string]any{"type": "text", "text": text}}})
+	params, err := json.Marshal(map[string]any{
+		"sessionId": handle.ProviderSessionID,
+		"prompt":    []any{map[string]any{"type": "text", "text": text}},
+	})
+	if err != nil {
+		return err
+	}
 	msg := acpRPCMessage{
 		JSONRPC: acpRPCVersion,
 		Method:  "session/prompt",

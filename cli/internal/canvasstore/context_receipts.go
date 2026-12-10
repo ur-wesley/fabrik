@@ -9,7 +9,7 @@ import (
 )
 
 // RunContextReceipt records which brief + skills were materialized for a run.
-type RunContextReceipt struct {
+type RunContextReceipt struct { //nolint:govet // fieldalignment: persisted row shape; order is documented.
 	JobID             string   `json:"job_id"`
 	AgentID           string   `json:"agent_id"`
 	SquadID           string   `json:"squad_id"`
@@ -46,7 +46,8 @@ func SaveRunContextReceipt(ctx context.Context, r RunContextReceipt) (RunContext
 	defer releaseDB(db)
 	ts := nowRFC3339()
 	if _, err := execWrite(ctx, db, `
-		INSERT INTO canvas_run_context_receipts (job_id, agent_id, squad_id, brief_sha256, skills_json, materialized_paths_json, created_at)
+		INSERT INTO canvas_run_context_receipts (job_id, agent_id, squad_id, brief_sha256, skills_json,
+			materialized_paths_json, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(job_id) DO UPDATE SET agent_id = excluded.agent_id, squad_id = excluded.squad_id,
 		  brief_sha256 = excluded.brief_sha256, skills_json = excluded.skills_json,
@@ -81,8 +82,8 @@ func GetRunContextReceipt(ctx context.Context, jobID string) (RunContextReceipt,
 	if err != nil {
 		return RunContextReceipt{}, err
 	}
-	_ = json.Unmarshal([]byte(skillsJSON), &r.Skills)
-	_ = json.Unmarshal([]byte(pathsJSON), &r.MaterializedPaths)
+	unmarshalQuiet(skillsJSON, &r.Skills)
+	unmarshalQuiet(pathsJSON, &r.MaterializedPaths)
 	if r.Skills == nil {
 		r.Skills = []string{}
 	}

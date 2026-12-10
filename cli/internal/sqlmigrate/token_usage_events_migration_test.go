@@ -34,7 +34,9 @@ func TestApplySQLiteCanvasMigration031TokenUsageEvents(t *testing.T) {
 		}
 	}
 
-	for _, index := range []string{"canvas_token_usage_events_created_at", "canvas_token_usage_events_provider_created_at"} {
+	for _, index := range []string{
+		"canvas_token_usage_events_created_at", "canvas_token_usage_events_provider_created_at",
+	} {
 		var n int
 		if scanErr := db.QueryRowContext(ctx,
 			`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = ?`, index,
@@ -47,7 +49,8 @@ func TestApplySQLiteCanvasMigration031TokenUsageEvents(t *testing.T) {
 	}
 
 	if _, insErr := db.ExecContext(ctx, `
-		INSERT INTO canvas_token_usage_events (provider, source, created_at) VALUES ('claude', 'other', '2026-12-06T00:00:00.000Z')`,
+		INSERT INTO canvas_token_usage_events (provider, source, created_at)
+		VALUES ('claude', 'other', '2026-12-06T00:00:00.000Z')`,
 	); insErr == nil {
 		t.Fatal("expected source CHECK constraint to reject unknown source")
 	}

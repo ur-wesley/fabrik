@@ -38,14 +38,15 @@ export function ListRemote(envID: string): $CancellablePromise<$models.RemoteLis
 }
 
 /**
- * OpenInBrowser opens an active forward's local URL. Only loopback HTTP URLs are ever opened.
+ * OpenInBrowser opens an active forward's local URL. Only a loopback URL on the forward's own local port is ever
+ * opened, so a forwarded service can never point the browser anywhere else.
  */
 export function OpenInBrowser(envID: string, remotePort: number): $CancellablePromise<void> {
     return $Call.ByID(471387870, envID, remotePort);
 }
 
 /**
- * Stop tears down one forward and refreshes the Ports UI.
+ * Stop tears down one forward. The manager reports the change through changed, which refreshes the Ports UI.
  */
 export function Stop(envID: string, remotePort: number): $CancellablePromise<void> {
     return $Call.ByID(792424277, envID, remotePort);

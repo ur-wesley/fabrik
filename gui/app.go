@@ -21,6 +21,7 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/workspace"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wailsevents "github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/wailsapp/wails/v3/pkg/services/dock"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -236,11 +237,12 @@ func (a *App) Services() []application.Service {
 	}
 }
 
-// BindRuntime wires Wails runtime hooks (event emitter, browser opener, window/notifications) after application.New.
+// BindRuntime wires Wails runtime hooks (event emitter, browser opener, window/notifications/dock badge) after application.New.
 func (a *App) BindRuntime(
 	wailsApp *application.App,
 	win *application.WebviewWindow,
 	ns *notifications.NotificationService,
+	dockSvc *dock.DockService,
 	appIconPNG []byte,
 ) {
 	a.bindWailsServices(wailsApp, win)
@@ -284,12 +286,25 @@ func (a *App) BindRuntime(
 			}
 		})
 	}
-	a.notifier.AttachRuntime(ns, focusWin, desktop.DefaultAppName, appIconPNG)
+	a.notifier.AttachRuntime(ns, dockSvc, focusWin, desktop.DefaultAppName, appIconPNG)
 	a.runtimeAttached.Store(wailsApp != nil)
 	if ns != nil {
 		ns.OnNotificationResponse(a.notifier.HandleResponse)
 	}
+	a.syncNotificationBadgeInBackground()
 	a.ensureRTKInBackground()
+}
+
+// syncNotificationBadgeInBackground mirrors the persisted unread count onto the OS badge at startup
+// without blocking the first window paint.
+func (a *App) syncNotificationBadgeInBackground() {
+	go func() {
+		count, err := canvasapi.CountUnreadNotifications()
+		if err != nil {
+			return
+		}
+		a.notifier.SyncBadgeCount(count)
+	}()
 }
 
 // confirmAppUpdateStartup promotes a just-applied GUI update and cleans staging.

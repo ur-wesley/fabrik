@@ -91,7 +91,9 @@ jobs:
       - name: test
         env:
           CGO_ENABLED: "0"
-        run: go test ./...
+        # 20m: two-core macOS/Windows runners push cli/canvasapi (TestHostDispatchDelegateLifecycle)
+        # past Go's default 10m per-package timeout even though the package passes.
+        run: go test -timeout 20m ./...
 
   gui-frontend:
     runs-on: ubuntu-latest

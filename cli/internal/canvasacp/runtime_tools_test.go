@@ -101,9 +101,12 @@ func TestAppendSessionToolsDirectiveSkipsFabrikFabrikAndSorts(t *testing.T) {
 		"zeta": false, "alpha": false, "FABRIK_FABRIK": false, "fabrik": true,
 	}})
 	out := sb.String()
-	assert.Contains(t, out, "Disabled third-party MCP servers for this session (do not invoke; built-in fabrik MCP remains enabled): alpha, zeta")
+	assert.Contains(t, out,
+		"Disabled MCP servers for this session (do not invoke): alpha, zeta.")
+	assert.Contains(t, out, "subagent_run for cross-provider subagents")
 	assert.NotContains(t, out, "fabrik_fabrik")
 	assert.NotContains(t, out, "FABRIK_FABRIK")
+	assert.NotContains(t, out, "third-party")
 	assert.Less(t, strings.Index(out, "alpha"), strings.Index(out, "zeta"))
 
 	// A lone fabrik_fabrik override emits nothing.
@@ -111,9 +114,10 @@ func TestAppendSessionToolsDirectiveSkipsFabrikFabrikAndSorts(t *testing.T) {
 	appendSessionToolsDirective(&lone, SessionHandle{MCPOverrides: map[string]bool{"fabrik_fabrik": false}})
 	assert.Empty(t, lone.String())
 
-	// Disabling fabrik itself keeps the legacy wording.
+	// Disabling fabrik itself keeps the plain wording and drops the carve-out.
 	var legacy strings.Builder
 	appendSessionToolsDirective(&legacy, SessionHandle{MCPOverrides: map[string]bool{"fabrik": false}})
-	assert.Contains(t, legacy.String(), "Disabled MCP servers for this session (do not invoke): fabrik")
+	assert.Contains(t, legacy.String(), "Disabled MCP servers for this session (do not invoke): fabrik.")
+	assert.NotContains(t, legacy.String(), "subagent_run")
 	assert.NotContains(t, legacy.String(), "third-party")
 }

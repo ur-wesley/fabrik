@@ -184,12 +184,12 @@ func InterruptChat(sessionID string) error {
 	pauseErr := pauseQueueIfNonEmpty(background(), sid)
 	// The interrupt runs even when the pause write failed: a user pressing Stop must never be left with a running
 	// turn because the database was locked or the row just went away. The pause error is still reported.
-	return errors.Join(pauseErr, interruptTurn(sid))
+	return errors.Join(pauseErr, interruptTurn(background(), sid))
 }
 
 // interruptTurn aborts the in-flight turn and leaves the queue pause state untouched, so a steer can restart the
 // queue while a user interrupt holds it back.
-func interruptTurn(sessionID string) error {
+func interruptTurn(ctx context.Context, sessionID string) error {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return fmt.Errorf("fabrik: session id is required")
@@ -210,7 +210,7 @@ func interruptTurn(sessionID string) error {
 	if cancelledTurn {
 		return nil
 	}
-	if _, err := canvasstore.GetACPSession(background(), sid); err != nil {
+	if _, err := canvasstore.GetACPSession(ctx, sid); err != nil {
 		return fmt.Errorf("fabrik: unknown session %q", sid)
 	}
 	return nil
@@ -258,7 +258,7 @@ func ReplyChatQuestion(sessionID, formID string, answer map[string]any) error {
 	}
 	rerr := ip.ReplyQuestion(background(), entry.handle, formID, answer)
 	if rerr == nil {
-		markBuildStatusRunning(sessionID)
+		markBuildStatusRunning(background(), sessionID)
 	}
 	return rerr
 }
@@ -274,7 +274,7 @@ func RejectChatQuestion(sessionID, formID string) error {
 	}
 	rerr := ip.RejectQuestion(background(), entry.handle, formID)
 	if rerr == nil {
-		markBuildStatusRunning(sessionID)
+		markBuildStatusRunning(background(), sessionID)
 	}
 	return rerr
 }
@@ -293,7 +293,7 @@ func ReplyChatPermission(sessionID, requestID, decision, message string) error {
 	}
 	rerr := ip.ReplyPermission(background(), entry.handle, requestID, decision, message)
 	if rerr == nil {
-		markBuildStatusRunning(sessionID)
+		markBuildStatusRunning(background(), sessionID)
 	}
 	return rerr
 }

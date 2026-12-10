@@ -39,10 +39,17 @@ type Deps struct {
 }
 
 // ResolveFlowProvider picks the ACP provider for a run: explicit flag first,
-// then the canvas default provider, falling back to "opencode".
+// then the canvas default provider, falling back to "opencode". An explicit
+// name that is not a built-in driver is passed through unchanged — a named agent
+// instance (e.g. "vibe") is resolved by the ACP layer, which reports an unknown
+// name with its "did you mean" suggestions instead of silently substituting the
+// default provider.
 func ResolveFlowProvider(ctx context.Context, explicit string) string {
-	if p, err := canvasacp.NormalizeProvider(explicit); err == nil {
-		return string(p)
+	if clean := strings.TrimSpace(explicit); clean != "" {
+		if p, err := canvasacp.NormalizeProvider(clean); err == nil {
+			return string(p)
+		}
+		return clean
 	}
 	if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil {
 		if p, perr := canvasacp.NormalizeProvider(cfg.ACP.DefaultProvider); perr == nil {
@@ -83,33 +90,23 @@ func (d *Deps) defaults() {
 type RunConfig struct {
 	RepoPath string
 	Prompt   string
-	Auto     bool
-	// Agent selects an AgentProfile ("agent:<slug>") or builtin agent.
-	Agent string
-	// Squad selects a squad ("squad:<slug>").
-	Squad string
-	// Provider overrides the canvas default ACP provider.
+	Agent    string
+	Squad    string
 	Provider string
-	// Model overrides the provider default model.
-	Model string
+	Model    string
+	Auto     bool
 }
 
 // LoopConfig mirrors the loop.sh args.
 type LoopConfig struct {
 	RepoPath string
-	Mode     string // plan|build
-	Max      int    // 0 = until no open/ready issues
-	// AutoPush enables `git push` after each iteration. Default false:
-	// never push without explicit user approval (--push).
-	AutoPush bool
-	// Agent selects an AgentProfile ("agent:<slug>") or builtin agent.
-	Agent string
-	// Squad selects a squad ("squad:<slug>").
-	Squad string
-	// Provider overrides the canvas default ACP provider.
+	Mode     string
+	Agent    string
+	Squad    string
 	Provider string
-	// Model overrides the provider default model.
-	Model string
+	Model    string
+	Max      int
+	AutoPush bool
 }
 
 func resolveRepo(repo string) (string, error) {

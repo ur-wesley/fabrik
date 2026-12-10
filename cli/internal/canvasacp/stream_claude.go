@@ -8,13 +8,13 @@ import (
 )
 
 type claudeTrackedTool struct {
+	startedAt    time.Time
 	name         string
 	inputSummary string
 	title        string
 	agent        string
 	parentTaskID string
 	inputRaw     json.RawMessage
-	startedAt    time.Time
 }
 
 // claudePermissionDenial is one entry of a result line's permission_denials: a
@@ -39,8 +39,8 @@ type claudeWireLine struct {
 		Message *struct {
 			Usage json.RawMessage `json:"usage"`
 		} `json:"message"`
-		Usage json.RawMessage `json:"usage"`
 		Type  string          `json:"type"`
+		Usage json.RawMessage `json:"usage"`
 	} `json:"event"`
 	Message *struct {
 		Content []claudeContentBlock `json:"content"`
@@ -55,23 +55,20 @@ type claudeWireLine struct {
 		DecisionReason        string            `json:"decision_reason"`
 		PermissionSuggestions []json.RawMessage `json:"permission_suggestions"`
 	} `json:"request"`
-	TimestampMS     *int64          `json:"timestamp_ms"`
-	Result          string          `json:"result"`
-	SessionID       string          `json:"session_id"`
-	Subtype         string          `json:"subtype"`
-	RequestID       string          `json:"request_id"`
-	Type            string          `json:"type"`
-	ParentToolUseID string          `json:"parent_tool_use_id"`
-	Errors          []string        `json:"errors"`
-	Usage           json.RawMessage `json:"usage"`
-	Tokens          json.RawMessage `json:"tokens"`
-	TotalCostUSD    float64         `json:"total_cost_usd"`
-	Cost            float64         `json:"cost"`
-	IsError         bool            `json:"is_error"`
-	// PermissionDenials lists tool calls Claude refused to run, for example
-	// "Cannot call mcp__fabrik__issue_ready while in plan mode". A denied turn
-	// can end with is_error false and an empty result.
+	TimestampMS       *int64                   `json:"timestamp_ms"`
+	Type              string                   `json:"type"`
+	SessionID         string                   `json:"session_id"`
+	Subtype           string                   `json:"subtype"`
+	RequestID         string                   `json:"request_id"`
+	Result            string                   `json:"result"`
+	ParentToolUseID   string                   `json:"parent_tool_use_id"`
+	Errors            []string                 `json:"errors"`
+	Usage             json.RawMessage          `json:"usage"`
+	Tokens            json.RawMessage          `json:"tokens"`
 	PermissionDenials []claudePermissionDenial `json:"permission_denials"`
+	TotalCostUSD      float64                  `json:"total_cost_usd"`
+	Cost              float64                  `json:"cost"`
+	IsError           bool                     `json:"is_error"`
 }
 
 type claudeContentBlock struct {
@@ -202,116 +199,135 @@ func (d *LineDecoder) decodeClaudeStreamEvent(
 	if wire.Event == nil {
 		return nil
 	}
-	evType := strings.ToLower(strings.TrimSpace(wire.Event.Type))
-	switch evType {
+	switch strings.ToLower(strings.TrimSpace(wire.Event.Type)) {
 	case "content_block_start":
-		cb := wire.Event.ContentBlock
-		if cb == nil || !strings.EqualFold(strings.TrimSpace(cb.Type), "tool_use") {
-			return nil
-		}
-		name := strings.TrimSpace(cb.Name)
-		if name == "" {
-			return nil
-		}
-		tool := strings.ToLower(name)
-		inputMap := parseInputMap(cb.Input)
-		title := buildToolTitle(tool, "", "", inputMap)
-		if title == "" {
-			title = name
-		}
-		taskID := strings.TrimSpace(cb.ID)
-		if taskID != "" {
-			if d.claudeTools == nil {
-				d.claudeTools = make(map[string]claudeTrackedTool)
-			}
-			if _, ok := d.claudeTools[taskID]; !ok {
-				d.claudeTools[taskID] = claudeTrackedTool{
-					name:         name,
-					inputRaw:     cb.Input,
-					inputSummary: inputSummaryForDetail(inputMap),
-					title:        title,
-					agent:        detectAgent(tool, inputMap),
-					parentTaskID: strings.TrimSpace(wire.ParentToolUseID),
-					startedAt:    time.Now(),
-				}
-			}
-		}
-		return []PatchEvent{withSession(PatchEvent{
-			Kind:         EventKindToolStart,
-			Tool:         tool,
-			ToolKind:     classifyToolKind(tool),
-			Title:        title,
-			Status:       "running",
-			TaskID:       taskID,
-			ParentTaskID: strings.TrimSpace(wire.ParentToolUseID),
-			Agent:        detectAgent(tool, inputMap),
-			Detail:       inputSummaryForDetail(inputMap),
-			Edit:         extractToolEdit(tool, inputMap, ""),
-			Exec:         extractToolExec(tool, inputMap, "", nil, 0, true),
-			Locations:    extractToolLocations(tool, inputMap),
-		})}
+		return d.claudeContentBlockStart(wire, withSession)
 	case "message_start", "message_delta":
-		tokRaw := pickFirstNonEmptyRaw(wire.Event.Usage, wire.Usage, wire.Tokens)
-		if len(tokRaw) == 0 && wire.Event.Message != nil {
-			tokRaw = wire.Event.Message.Usage
-		}
-		if wire.Message != nil && len(wire.Message.Usage) > 0 {
-			tokRaw = wire.Message.Usage
-		}
-		if len(tokRaw) == 0 {
-			return nil
-		}
-		var usageEv PatchEvent
-		if !applyUsageToPatchEvent(&usageEv, tokRaw, 0) {
-			return nil
-		}
-		if usageEv.TokensIn == 0 && usageEv.TokensOut == 0 && usageEv.ContextTokens == 0 {
-			return nil
-		}
-		return []PatchEvent{withSession(PatchEvent{
-			Kind:             EventKindActivity,
-			Status:           "progress",
-			Title:            "Context update",
-			Detail:           formatTokensDetail(tokRaw),
-			TokensIn:         usageEv.TokensIn,
-			TokensOut:        usageEv.TokensOut,
-			ContextTokens:    usageEv.ContextTokens,
-			ReasoningTokens:  usageEv.ReasoningTokens,
-			CacheReadTokens:  usageEv.CacheReadTokens,
-			CacheWriteTokens: usageEv.CacheWriteTokens,
-			CostUSD:          usageEv.CostUSD,
-		})}
+		return claudeUsageEvent(wire, withSession)
 	case "content_block_delta":
-		if wire.Event.Delta == nil {
+		return d.claudeBlockDeltaEvent(wire, withSession)
+	default:
+		return nil
+	}
+}
+
+// claudeContentBlockStart emits the tool-start event of a tool_use block.
+func (d *LineDecoder) claudeContentBlockStart(
+	wire *claudeWireLine, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	cb := wire.Event.ContentBlock
+	if cb == nil || !strings.EqualFold(strings.TrimSpace(cb.Type), "tool_use") {
+		return nil
+	}
+	name := strings.TrimSpace(cb.Name)
+	if name == "" {
+		return nil
+	}
+	tool := strings.ToLower(name)
+	inputMap := parseInputMap(cb.Input)
+	title := buildToolTitle(tool, "", "", inputMap)
+	if title == "" {
+		title = name
+	}
+	parentTaskID := strings.TrimSpace(wire.ParentToolUseID)
+	taskID := strings.TrimSpace(cb.ID)
+	d.trackClaudeToolStart(taskID, claudeTrackedTool{
+		name:         name,
+		inputRaw:     cb.Input,
+		inputSummary: inputSummaryForDetail(inputMap),
+		title:        title,
+		agent:        detectAgent(tool, inputMap),
+		parentTaskID: parentTaskID,
+		startedAt:    time.Now(),
+	})
+	return []PatchEvent{withSession(PatchEvent{
+		Kind:         EventKindToolStart,
+		Tool:         tool,
+		ToolKind:     classifyToolKind(tool),
+		Title:        title,
+		Status:       "running",
+		TaskID:       taskID,
+		ParentTaskID: parentTaskID,
+		Agent:        detectAgent(tool, inputMap),
+		Detail:       inputSummaryForDetail(inputMap),
+		Edit:         extractToolEdit(tool, inputMap, ""),
+		Exec:         extractToolExec(tool, inputMap, "", nil, 0, true),
+		Locations:    extractToolLocations(tool, inputMap),
+	})}
+}
+
+// trackClaudeToolStart records a tool_use block for its later result event.
+func (d *LineDecoder) trackClaudeToolStart(taskID string, tool claudeTrackedTool) {
+	if taskID == "" {
+		return
+	}
+	if d.claudeTools == nil {
+		d.claudeTools = make(map[string]claudeTrackedTool)
+	}
+	if _, ok := d.claudeTools[taskID]; ok {
+		return
+	}
+	d.claudeTools[taskID] = tool
+}
+
+// claudeUsageEvent emits the context-update event of a usage-bearing line.
+func claudeUsageEvent(wire *claudeWireLine, withSession func(PatchEvent) PatchEvent) []PatchEvent {
+	tokRaw := pickFirstNonEmptyRaw(wire.Event.Usage, wire.Usage, wire.Tokens)
+	if len(tokRaw) == 0 && wire.Event.Message != nil {
+		tokRaw = wire.Event.Message.Usage
+	}
+	if wire.Message != nil && len(wire.Message.Usage) > 0 {
+		tokRaw = wire.Message.Usage
+	}
+	if len(tokRaw) == 0 {
+		return nil
+	}
+	var usageEv PatchEvent
+	if !applyUsageToPatchEvent(&usageEv, tokRaw, 0) {
+		return nil
+	}
+	if usageEv.TokensIn == 0 && usageEv.TokensOut == 0 && usageEv.ContextTokens == 0 {
+		return nil
+	}
+	return []PatchEvent{withSession(PatchEvent{
+		Kind:             EventKindActivity,
+		Status:           "progress",
+		Title:            "Context update",
+		Detail:           formatTokensDetail(tokRaw),
+		TokensIn:         usageEv.TokensIn,
+		TokensOut:        usageEv.TokensOut,
+		ContextTokens:    usageEv.ContextTokens,
+		ReasoningTokens:  usageEv.ReasoningTokens,
+		CacheReadTokens:  usageEv.CacheReadTokens,
+		CacheWriteTokens: usageEv.CacheWriteTokens,
+		CostUSD:          usageEv.CostUSD,
+	})}
+}
+
+// claudeBlockDeltaEvent emits the event of one content_block_delta.
+func (d *LineDecoder) claudeBlockDeltaEvent(
+	wire *claudeWireLine, withSession func(PatchEvent) PatchEvent,
+) []PatchEvent {
+	if wire.Event.Delta == nil {
+		return nil
+	}
+	delta := wire.Event.Delta
+	switch strings.ToLower(strings.TrimSpace(delta.Type)) {
+	case "text_delta":
+		if delta.Text == "" {
 			return nil
 		}
-		delta := wire.Event.Delta
-		switch strings.ToLower(strings.TrimSpace(delta.Type)) {
-		case "text_delta":
-			if delta.Text == "" {
-				return nil
-			}
-			d.sawClaudeStreamText = true
-			out := textOrNestedPatches(delta.Text)
-			for i := range out {
-				if out[i].Kind == "" {
-					out[i].Kind = EventKindText
-				}
-				out[i] = withSession(out[i])
-			}
-			return out
-		case "thinking_delta":
-			if strings.TrimSpace(delta.Thinking) == "" {
-				return nil
-			}
-			d.sawClaudeStreamThink = true
-			return []PatchEvent{withSession(PatchEvent{
-				Kind:   EventKindThinking,
-				Detail: delta.Thinking,
-			})}
-		default:
+		d.sawClaudeStreamText = true
+		return d.textPatches(delta.Text, withSession)
+	case "thinking_delta":
+		if strings.TrimSpace(delta.Thinking) == "" {
 			return nil
 		}
+		d.sawClaudeStreamThink = true
+		return []PatchEvent{withSession(PatchEvent{
+			Kind:   EventKindThinking,
+			Detail: delta.Thinking,
+		})}
 	default:
 		return nil
 	}
@@ -334,7 +350,8 @@ func (d *LineDecoder) decodeClaudeAssistantMessage(
 		case "text":
 			out = append(out, d.decodeClaudeTextBlock(wire, block, withSession)...)
 		case "tool_use":
-			out = append(out, d.decodeClaudeToolUseBlockWithParent(block, strings.TrimSpace(wire.ParentToolUseID), withSession)...)
+			parentTaskID := strings.TrimSpace(wire.ParentToolUseID)
+			out = append(out, d.decodeClaudeToolUseBlockWithParent(block, parentTaskID, withSession)...)
 		}
 	}
 	return out
@@ -414,12 +431,6 @@ func (d *LineDecoder) textPatches(text string, withSession func(PatchEvent) Patc
 		out = append(out, withSession(ev))
 	}
 	return out
-}
-
-func (d *LineDecoder) decodeClaudeToolUseBlock(
-	block claudeContentBlock, withSession func(PatchEvent) PatchEvent,
-) []PatchEvent {
-	return d.decodeClaudeToolUseBlockWithParent(block, "", withSession)
 }
 
 func (d *LineDecoder) decodeClaudeToolUseBlockWithParent(
@@ -597,7 +608,8 @@ func decodeClaudeControlRequest(
 		command = strings.TrimSpace(execEv.Command)
 	}
 	if command == "" {
-		command = strings.TrimSpace(getFirstStringCaseVaried(inputMap, "command", "cmd", "CommandLine", "command_line", "script"))
+		command = strings.TrimSpace(getFirstStringCaseVaried(inputMap,
+			"command", "cmd", "CommandLine", "command_line", "script"))
 	}
 	perm := &PermissionRequest{
 		Edit:      editEv,

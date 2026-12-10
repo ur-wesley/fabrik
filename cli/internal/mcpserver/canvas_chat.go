@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
@@ -120,11 +121,16 @@ func modelKnown(models []canvasacp.ModelInfo, id string) bool {
 	return false
 }
 
-func (r *mcpChatRegistry) providerFor(provider, model string) (canvasacp.ACPProvider, error) {
-	p, err := canvasacp.NormalizeProvider(provider)
+func (r *mcpChatRegistry) providerFor(ctx context.Context, provider, model string) (canvasacp.ACPProvider, error) {
+	id, isInstance, err := canvasapi.ResolveProviderOrInstance(ctx, provider)
 	if err != nil {
 		return nil, err
 	}
+	if isInstance {
+		// Named instances resolve through canvasapi, which owns their adapters.
+		return canvasapi.ACPProviderFor(ctx, id, model)
+	}
+	p := canvasacp.Provider(id)
 	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
 		return canvasacp.NewFakeProvider(p, fakeModelsFor(model)...), nil
 	}
@@ -207,7 +213,9 @@ func canvasChatStart(ctx context.Context, in canvasChatIn) (CanvasChatOut, error
 	if err != nil {
 		return CanvasChatOut{}, err
 	}
-	prov, err := defaultMCPChat.providerFor(strings.TrimSpace(strVal(in.Provider)), strings.TrimSpace(strVal(in.Model)))
+	prov, err := defaultMCPChat.providerFor(
+		ctx, strings.TrimSpace(strVal(in.Provider)), strings.TrimSpace(strVal(in.Model)),
+	)
 	if err != nil {
 		return CanvasChatOut{}, err
 	}
@@ -224,7 +232,7 @@ func resolveChatEntry(ctx context.Context, sid string, sess canvasstore.ACPSessi
 	if entry, ok := defaultMCPChat.getSession(sid); ok {
 		return entry, nil
 	}
-	prov, err := defaultMCPChat.providerFor(sess.Provider, sess.Model)
+	prov, err := defaultMCPChat.providerFor(ctx, sess.Provider, sess.Model)
 	if err != nil {
 		return chatEntry{}, err
 	}

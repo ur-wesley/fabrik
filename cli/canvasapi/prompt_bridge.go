@@ -24,7 +24,7 @@ type PermissionReply struct {
 type ForwardedPromptRequest struct {
 	Question   *canvasacp.QuestionRequest   `json:"question,omitempty"`
 	Permission *canvasacp.PermissionRequest `json:"permission,omitempty"`
-	BoardID    string `json:"board_id"`
+	BoardID    string                       `json:"board_id"`
 	// OriginSessionID is the parent chat thread that renders the card.
 	OriginSessionID string `json:"origin_session_id"`
 	// SourceKind is "job" or "delegate"; SourceID is the job or task id.
@@ -37,14 +37,14 @@ type ForwardedPromptRequest struct {
 }
 
 type forwardedEntry struct {
-	req      ForwardedPromptRequest
 	created  time.Time
 	done     chan struct{}
 	qReply   QuestionReply
+	req      ForwardedPromptRequest
 	pReply   PermissionReply
+	reason   string
 	resolved bool
 	rejected bool
-	reason   string
 }
 
 // ForwardedPrompt is the public view of a pending forwarded prompt.
@@ -58,9 +58,9 @@ type ForwardedPrompt struct {
 // user replies, ctx is done, or the timeout fires (E13).
 type PromptBridge struct {
 	emit    EmitFunc
+	pending map[string]*forwardedEntry
 	timeout time.Duration
 	mu      sync.Mutex
-	pending map[string]*forwardedEntry
 }
 
 // NewPromptBridge builds a bridge with an explicit timeout.
@@ -120,7 +120,7 @@ func (b *PromptBridge) emitForwarded(entry *forwardedEntry) {
 		return
 	}
 	b.emit(CanvasEventChatPromptForwarded, entry.req.BoardID, entry.req.OriginSessionID, map[string]any{
-		"request_id": entry.req.RequestID,
+		"request_id":  entry.req.RequestID,
 		"source_kind": entry.req.SourceKind,
 		"source_id":   entry.req.SourceID,
 		"kind":        entry.req.Kind,
@@ -327,7 +327,8 @@ func (b *PromptBridge) ListForwardedPrompts(boardID, sessionID string) []Forward
 		if strings.TrimSpace(boardID) != "" && strings.TrimSpace(entry.req.BoardID) != strings.TrimSpace(boardID) {
 			continue
 		}
-		if strings.TrimSpace(sessionID) != "" && strings.TrimSpace(entry.req.OriginSessionID) != strings.TrimSpace(sessionID) {
+		if strings.TrimSpace(sessionID) != "" &&
+			strings.TrimSpace(entry.req.OriginSessionID) != strings.TrimSpace(sessionID) {
 			continue
 		}
 		out = append(out, ForwardedPrompt{

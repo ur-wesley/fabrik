@@ -122,7 +122,7 @@ func CreateThought(ctx context.Context, boardID string, in ThoughtInput) (Though
 		Title: strings.TrimSpace(in.Title), Body: in.Body,
 		FileRefsJSON: fileRefs, MetaJSON: meta, CreatedAt: ts, UpdatedAt: ts,
 	}
-	recordChangeBestEffort(boardID, "thought", id, "create", "{}")
+	recordChangeBestEffort(ctx, boardID, "thought", id, "create", "{}")
 	return t, nil
 }
 
@@ -263,19 +263,19 @@ func UpdateThought(ctx context.Context, id string, in ThoughtInput) (Thought, er
 			return Thought{}, err
 		}
 	}
-	if _, err := execWrite(ctx, db, `
+	if _, err3 := execWrite(ctx, db, `
 		UPDATE canvas_thoughts
 		SET branch_id = ?, kind = ?, title = ?, body = ?,
 		    file_refs_json = ?, meta_json = ?, updated_at = ?
 		WHERE id = ?`,
-		branch, kind, strings.TrimSpace(in.Title), in.Body, fileRefs, meta, nowRFC3339(), id); err != nil {
-		return Thought{}, err
+		branch, kind, strings.TrimSpace(in.Title), in.Body, fileRefs, meta, nowRFC3339(), id); err3 != nil {
+		return Thought{}, err3
 	}
 	updated, err := getThoughtQ(ctx, db, id)
 	if err != nil {
 		return Thought{}, err
 	}
-	recordChangeBestEffort(updated.BoardID, "thought", id, "update", "{}")
+	recordChangeBestEffort(ctx, updated.BoardID, "thought", id, "update", "{}")
 	return updated, nil
 }
 
@@ -303,16 +303,16 @@ func MoveThoughtToBranch(ctx context.Context, id, branchID string) (Thought, err
 	if err != nil {
 		return Thought{}, err
 	}
-	if _, err := execWrite(ctx, db, `
+	if _, err2 := execWrite(ctx, db, `
 		UPDATE canvas_thoughts SET branch_id = ?, updated_at = ? WHERE id = ?`,
-		branch, nowRFC3339(), id); err != nil {
-		return Thought{}, err
+		branch, nowRFC3339(), id); err2 != nil {
+		return Thought{}, err2
 	}
 	moved, err := getThoughtQ(ctx, db, id)
 	if err != nil {
 		return Thought{}, err
 	}
-	recordChangeBestEffort(moved.BoardID, "thought", id, "move", "{}")
+	recordChangeBestEffort(ctx, moved.BoardID, "thought", id, "move", "{}")
 	return moved, nil
 }
 
@@ -349,7 +349,7 @@ func LinkThoughtIssue(ctx context.Context, id, issueID, issueRepo string) (Thoug
 	if err != nil {
 		return Thought{}, err
 	}
-	recordChangeBestEffort(linked.BoardID, "thought", id, "link", "{}")
+	recordChangeBestEffort(ctx, linked.BoardID, "thought", id, "link", "{}")
 	return linked, nil
 }
 
@@ -366,7 +366,8 @@ func DeleteThought(ctx context.Context, id string) error {
 	defer releaseDB(db)
 
 	var boardID string
-	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`, id).Scan(&boardID); berr != nil && !errors.Is(berr, sql.ErrNoRows) {
+	if berr := db.QueryRowContext(ctx, `SELECT board_id FROM canvas_thoughts WHERE id = ?`,
+		id).Scan(&boardID); berr != nil && !errors.Is(berr, sql.ErrNoRows) {
 		return berr
 	}
 	res, err := execWrite(ctx, db, `DELETE FROM canvas_thoughts WHERE id = ?`, id)
@@ -380,6 +381,6 @@ func DeleteThought(ctx context.Context, id string) error {
 	if n == 0 {
 		return fmt.Errorf("fabrik: canvas thought %s not found", id)
 	}
-	recordChangeBestEffort(boardID, "thought", id, "delete", "{}")
+	recordChangeBestEffort(ctx, boardID, "thought", id, "delete", "{}")
 	return nil
 }

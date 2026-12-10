@@ -155,11 +155,11 @@ export function createNotificationCenterRoot(): NotificationCenterStore {
   };
 
   const markAllRead = (): void => {
-    const hasUnread = items().some((item) => !item.read);
-    if (!hasUnread) {
-      return;
+    // Always tell the backend: unread rows can live beyond the in-memory slice, and the desktop
+    // shell clears the OS dock/taskbar badge and delivered OS notifications on this call.
+    if (items().some((item) => !item.read)) {
+      setItems((prev) => prev.map((item) => (item.read ? item : { ...item, read: true })));
     }
-    setItems((prev) => prev.map((item) => (item.read ? item : { ...item, read: true })));
     void api.markAllNotificationsRead();
   };
 

@@ -244,11 +244,11 @@ func ExecuteHandoff(ctx context.Context, thoughtID, provider, model string, dryR
 	if dryRun {
 		return res, nil
 	}
-	prov, err := canvasacp.NormalizeProvider(provider)
+	prov, inst, err := resolveHandoffProvider(ctx, provider)
 	if err != nil {
 		return ExecuteResult{}, err
 	}
-	acp := handoffACPProvider(ctx, prov, model)
+	acp := handoffACPProvider(ctx, prov, model, inst)
 	if closer, ok := acp.(interface{ Close() }); ok {
 		defer closer.Close()
 	}
@@ -289,12 +289,110 @@ func ExecuteHandoff(ctx context.Context, thoughtID, provider, model string, dryR
 	return res, nil
 }
 
-func handoffACPProvider(ctx context.Context, prov canvasacp.Provider, model string) canvasacp.ACPProvider {
+// resolveHandoffProvider accepts a built-in ACP driver or a configured agent
+// instance id. Instances resolve through the stored Canvas config, so a handoff
+// can drive any registered agent instead of only the fixed five drivers.
+func resolveHandoffProvider(
+	ctx context.Context,
+	provider string,
+) (canvasacp.Provider, *canvasstore.ProviderInstanceConfig, error) {
+	if p, err := canvasacp.NormalizeProvider(provider); err == nil {
+		return p, nil, nil
+	}
+	clean := strings.TrimSpace(provider)
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	for id, inst := range cfg.ACP.Instances {
+		if !strings.EqualFold(strings.TrimSpace(id), clean) {
+			continue
+		}
+		if !inst.Enabled {
+			return "", nil, fmt.Errorf("fabrik: agent instance %q is disabled in Canvas config", id)
+		}
+		resolved := inst
+		resolved.ID = strings.TrimSpace(id)
+		return canvasacp.Provider(resolved.ID), &resolved, nil
+	}
+	return "", nil, fmt.Errorf(
+		"fabrik: invalid ACP provider %q (want opencode|cursor|antigravity|claude|acp or an agent instance id)",
+		provider,
+	)
+}
+
+// instanceACPProvider builds the adapter of one named agent instance: the exec
+// driver runs its headless command per turn, every other driver reuses its
+// adapter with the instance binary, args and env.
+func instanceACPProvider(inst canvasstore.ProviderInstanceConfig, timeoutSec int) canvasacp.ACPProvider {
+	binary := strings.TrimSpace(inst.BinaryPath)
+	extra := append([]string(nil), inst.ExtraArgs...)
+	if len(inst.Command) > 0 {
+		if head := strings.TrimSpace(inst.Command[0]); head != "" {
+			binary = head
+		}
+		extra = append(append([]string(nil), inst.Command[1:]...), extra...)
+	}
+	driver, err := canvasacp.NormalizeInstanceDriver(inst.Driver)
+	if err != nil {
+		driver = canvasacp.ProviderACP
+	}
+	if driver == canvasacp.DriverExec {
+		return canvasacp.NewExecAdapter(inst.ID, canvasacp.ProviderInstanceConfig{
+			ID:           inst.ID,
+			Driver:       inst.Driver,
+			DisplayName:  inst.DisplayName,
+			AccentColor:  inst.AccentColor,
+			BinaryPath:   inst.BinaryPath,
+			Command:      append([]string(nil), inst.Command...),
+			ExtraArgs:    extra,
+			Env:          inst.Env,
+			Models:       append([]string(nil), inst.Models...),
+			AccessArgs:   canvasacp.CopyAccessArgs(inst.AccessArgs),
+			DefaultModel: inst.DefaultModel,
+			Output:       inst.Output,
+			PromptMode:   inst.PromptMode,
+			TimeoutSec:   inst.TimeoutSec,
+			Enabled:      inst.Enabled,
+		})
+	}
+	opts := canvasacp.AdapterOptions{
+		Binary:         binary,
+		ExtraArgs:      extra,
+		Env:            inst.Env,
+		TimeoutSeconds: timeoutSec,
+	}
+	switch driver {
+	case canvasacp.ProviderCursor:
+		return canvasacp.NewCursorAdapterWithOptions(nil, opts)
+	case canvasacp.ProviderAntigravity:
+		return canvasacp.NewAntigravityAdapterWithOptions(nil, opts)
+	case canvasacp.ProviderClaude:
+		return canvasacp.NewClaudeAdapterWithOptions(nil, opts)
+	case canvasacp.ProviderOpenCode:
+		return canvasacp.NewOpenCodeAdapterWithOptions(nil, opts)
+	case canvasacp.ProviderACP:
+		return canvasacp.NewStdioACPAdapter(opts)
+	default:
+		return canvasacp.NewStdioACPAdapter(opts)
+	}
+}
+
+func handoffACPProvider(
+	ctx context.Context,
+	prov canvasacp.Provider,
+	model string,
+	inst *canvasstore.ProviderInstanceConfig,
+) canvasacp.ACPProvider {
 	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
 		return canvasacp.NewFakeProvider(prov, canvasacp.ModelInfo{ID: model, Label: model})
 	}
 	var opts canvasacp.AdapterOptions
-	if cfg, err := canvasstore.GetCanvasConfig(ctx); err == nil {
+	cfg, cfgErr := canvasstore.GetCanvasConfig(ctx)
+	if cfgErr == nil {
+		if inst != nil {
+			return instanceACPProvider(*inst, cfg.ACP.TimeoutSeconds)
+		}
 		pc := cfg.ACP.Providers[string(prov)]
 		te := pc.ThinkingEnabled
 		opts = canvasacp.AdapterOptions{
@@ -305,6 +403,9 @@ func handoffACPProvider(ctx context.Context, prov canvasacp.Provider, model stri
 			ThinkingLevel:   pc.ThinkingLevel,
 			TimeoutSeconds:  cfg.ACP.TimeoutSeconds,
 		}
+	}
+	if inst != nil {
+		return instanceACPProvider(*inst, 0)
 	}
 	switch prov {
 	case canvasacp.ProviderCursor:

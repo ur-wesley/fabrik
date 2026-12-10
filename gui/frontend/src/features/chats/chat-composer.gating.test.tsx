@@ -126,3 +126,20 @@ describe('chat composer send on a remote machine', () => {
     invoke.mockRestore();
   });
 });
+
+describe('chat composer toolbar layout', () => {
+  it('renders no standalone quota chip in the toolbar', () => {
+    mount(composerProps());
+    const toolbar = container.querySelector('[data-testid="composer-toolbar"]');
+    expect(toolbar).not.toBeNull();
+    expect(toolbar?.querySelector('[data-testid="composer-quota-chip"]')).toBeNull();
+    expect(container.querySelector('[data-testid="composer-quota-chip"]')).toBeNull();
+  });
+
+  it('wraps toolbar groups instead of forcing a single row', () => {
+    mount(composerProps());
+    const toolbar = container.querySelector('[data-testid="composer-toolbar"]');
+    expect(toolbar?.classList.contains('flex-wrap')).toBe(true);
+    expect(toolbar?.classList.contains('flex-nowrap')).toBe(false);
+  });
+});

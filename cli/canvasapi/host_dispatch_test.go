@@ -52,13 +52,26 @@ func startHostDispatchServer(t *testing.T, notified *string) (*hostipc.Server, *
 	dir := t.TempDir()
 	srv, err := hostipc.NewServer(dir, &h)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { require.NoError(t, srv.Close()) })
 	c, err := hostipc.LoadClient(dir)
 	require.NoError(t, err)
 	return srv, c
 }
 
-func postHostAction(t *testing.T, c *hostipc.Client, token, path, action string, payload map[string]any) (int, map[string]any) {
+// errorField returns the error message of a decoded host response.
+func errorField(t *testing.T, decoded map[string]any) string {
+	t.Helper()
+	msg, ok := decoded["error"].(string)
+	require.True(t, ok, "expected an error field, got %v", decoded)
+	return msg
+}
+
+func postHostAction(
+	t *testing.T,
+	c *hostipc.Client,
+	token, path, action string,
+	payload map[string]any,
+) (int, map[string]any) {
 	t.Helper()
 	if payload == nil {
 		payload = map[string]any{}
@@ -125,7 +138,8 @@ func TestHostDispatchDelegateLifecycle(t *testing.T) {
 	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
 	task, ok := decoded["task"].(map[string]any)
 	require.True(t, ok, "expected task, got %v", decoded)
-	taskID, _ := task["id"].(string)
+	taskID, isString := task["id"].(string)
+	require.True(t, isString, "task id must be a string: %v", task)
 	require.NotEmpty(t, taskID)
 
 	status, decoded = postHostAction(t, c, token, "/v1/delegate", "thread.status", map[string]any{
@@ -146,7 +160,9 @@ func TestHostDispatchDelegateLifecycle(t *testing.T) {
 func TestHostDispatchDelegateRead(t *testing.T) {
 	boardID, sessionID, _ := setupHostDispatchBoard(t, "", "")
 	restore := SetDelegatedTurnRunnerForTest(func(ctx context.Context, childID, prompt string) (string, error) {
-		_, _ = canvasstore.AppendChatMessage(ctx, childID, "assistant", "child said hi", "", "")
+		if _, aerr := canvasstore.AppendChatMessage(ctx, childID, "assistant", "child said hi", "", ""); aerr != nil {
+			return "", aerr
+		}
 		return "child said hi", nil
 	})
 	defer restore()
@@ -157,8 +173,10 @@ func TestHostDispatchDelegateRead(t *testing.T) {
 		"prompt": "read me",
 	})
 	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
-	task, _ := decoded["task"].(map[string]any)
-	taskID, _ := task["id"].(string)
+	task, ok := decoded["task"].(map[string]any)
+	require.True(t, ok, "expected task, got %v", decoded)
+	taskID, isString := task["id"].(string)
+	require.True(t, isString, "task id must be a string: %v", task)
 	require.NotEmpty(t, taskID)
 
 	status, decoded = postHostAction(t, c, token, "/v1/delegate", "thread.read", map[string]any{
@@ -178,14 +196,14 @@ func TestHostDispatchReadOnlyDenial(t *testing.T) {
 	status, decoded := postHostAction(t, c, token, "/v1/queue/dispatch", "queue.start", nil)
 	require.Equal(t, http.StatusForbidden, status)
 	assert.Equal(t, false, decoded["ok"])
-	assert.Contains(t, decoded["error"].(string), "read-only")
+	assert.Contains(t, errorField(t, decoded), "read-only")
 
 	status, decoded = postHostAction(t, c, token, "/v1/delegate", "thread.delegate", map[string]any{
 		"prompt": "build it",
 		"agent":  "builder",
 	})
 	require.Equal(t, http.StatusForbidden, status, "body: %v", decoded)
-	assert.Contains(t, decoded["error"].(string), "read-only")
+	assert.Contains(t, errorField(t, decoded), "read-only")
 }
 
 func TestHostDispatchHomeBoardDenial(t *testing.T) {
@@ -197,13 +215,13 @@ func TestHostDispatchHomeBoardDenial(t *testing.T) {
 		"branch_slug": "x",
 	})
 	require.Equal(t, http.StatusForbidden, status, "body: %v", decoded)
-	assert.Contains(t, strings.ToLower(decoded["error"].(string)), "linked repository")
+	assert.Contains(t, strings.ToLower(errorField(t, decoded)), "linked repository")
 
 	status, decoded = postHostAction(t, c, token, "/v1/ship", "ship.commit", map[string]any{
 		"message": "hello",
 	})
 	require.Equal(t, http.StatusForbidden, status, "body: %v", decoded)
-	assert.Contains(t, strings.ToLower(decoded["error"].(string)), "linked repository")
+	assert.Contains(t, strings.ToLower(errorField(t, decoded)), "linked repository")
 }
 
 func TestHostDispatchCanvasNotify(t *testing.T) {
@@ -333,7 +351,7 @@ func TestHostDispatchSubagentEventInjectsIntoActiveTurn(t *testing.T) {
 	})
 	require.Equal(t, http.StatusBadRequest, status)
 	assert.Equal(t, false, decoded["ok"])
-	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+	status, _ = postSubagentEvent(t, c, token, map[string]any{
 		"turn_id": turn.TurnID,
 		"event":   map[string]any{"kind": "patch", "op": "create"},
 	})

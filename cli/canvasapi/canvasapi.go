@@ -90,6 +90,16 @@ func background() context.Context {
 	return context.Background()
 }
 
+// nonNilContext normalizes a nil context from a binding-layer caller to the
+// package background context, so every context-aware entry point can derive its
+// own deadline from it.
+func nonNilContext(ctx context.Context) context.Context {
+	if ctx == nil {
+		return background()
+	}
+	return ctx
+}
+
 // ---------------------------------------------------------------------------
 // Projects
 // ---------------------------------------------------------------------------
@@ -111,7 +121,12 @@ func GetChangeSet(id string) (homeapi.ChangeSet, error) {
 
 // ListProjects returns all projects ordered by last_opened_at DESC.
 func ListProjects() ([]Project, error) {
-	return canvasstore.ListProjects(background())
+	return listProjects(background())
+}
+
+// listProjects is the context-aware form for callers that already hold a ctx.
+func listProjects(ctx context.Context) ([]Project, error) {
+	return canvasstore.ListProjects(ctx)
 }
 
 // MostRecentProject returns the most recently opened project, if any.
@@ -165,7 +180,12 @@ func GetBoard(id string) (Board, error) {
 
 // ListBoards returns all boards of a project ordered by creation time.
 func ListBoards(projectID string) ([]Board, error) {
-	return canvasstore.ListBoards(background(), projectID)
+	return listBoards(background(), projectID)
+}
+
+// listBoards is the context-aware form for callers that already hold a ctx.
+func listBoards(ctx context.Context, projectID string) ([]Board, error) {
+	return canvasstore.ListBoards(ctx, projectID)
 }
 
 // RenameBoard updates a board title (and bumps updated_at).

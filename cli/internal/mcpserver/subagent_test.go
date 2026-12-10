@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -79,22 +80,28 @@ func TestNewHostSubagentEventSinkDeliversToLiveHost(t *testing.T) {
 	t.Setenv("FABRIK_HOST_TOKEN", "")
 
 	type received struct {
+		payload   map[string]any
 		sessionID string
 		boardID   string
-		payload   map[string]any
 	}
 	got := make(chan received, 4)
 	handlers := hostipc.Handlers{
 		SubagentEvent: func(sessionID, boardID string, _ bool, body []byte) (int, any) {
 			var payload map[string]any
-			_ = json.Unmarshal(body, &payload)
+			if uerr := json.Unmarshal(body, &payload); uerr != nil {
+				t.Errorf("decode subagent event: %v", uerr)
+			}
 			got <- received{sessionID: sessionID, boardID: boardID, payload: payload}
 			return 200, map[string]any{"ok": true}
 		},
 	}
 	srv, err := hostipc.NewServer(os.Getenv("FABRIK_CANVAS_DIR"), &handlers)
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() {
+		if cerr := srv.Close(); cerr != nil {
+			t.Logf("close host server: %v", cerr)
+		}
+	})
 
 	ctx := WithSessionConfig(context.Background(), SessionConfig{
 		HostToken: srv.MintSession("cas-1", "brd-1"),
@@ -120,4 +127,93 @@ func TestNewHostSubagentEventSinkDeliversToLiveHost(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("live host never received the subagent event")
 	}
+}
+
+// TestSubagentTargetsToolRegistered: the read-only target listing is part of
+// the tool table, and subagent_run documents the target argument in its schema.
+func TestSubagentTargetsToolRegistered(t *testing.T) {
+	t.Setenv("FABRIK_MCP_TOOLS", "all")
+	srv := NewServer()
+	cs := connectTestClient(t, srv)
+
+	names := listToolNames(t, cs)
+	assert.Contains(t, names, "subagent_targets")
+
+	res, err := cs.ListTools(t.Context(), nil)
+	require.NoError(t, err)
+	var runSchema string
+	for _, tool := range res.Tools {
+		if tool.Name != "subagent_run" {
+			continue
+		}
+		assert.Contains(t, tool.Description, "target", "the description teaches the target syntax")
+		raw, merr := json.Marshal(tool.InputSchema)
+		require.NoError(t, merr)
+		runSchema = string(raw)
+	}
+	require.NotEmpty(t, runSchema, "subagent_run is registered")
+	assert.Contains(t, runSchema, `"target"`, "the input schema carries target: %s", runSchema)
+}
+
+// TestSubagentTargetsToolListsInstances: the tool reports the configured
+// instances an agent may address.
+func TestSubagentTargetsToolListsInstances(t *testing.T) {
+	setupSubagentMCPTest(t)
+	t.Setenv("FABRIK_MCP_TOOLS", "all")
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.ACP.Instances = map[string]canvasstore.ProviderInstanceConfig{
+		"vibe": {
+			ID: "vibe", Driver: "exec", Output: "jsonl", PromptMode: "file",
+			Command:      []string{"vibe", "--model", "{model}"},
+			DefaultModel: "deepseek-v4-1-flash-1017", Enabled: true,
+		},
+	}
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	srv := NewServer()
+	cs := connectTestClient(t, srv)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      "subagent_targets",
+		Arguments: map[string]any{},
+	})
+	require.NoError(t, err)
+	require.False(t, res.IsError, toolResultJSON(t, res))
+	body := toolResultJSON(t, res)
+	assert.Contains(t, body, `"vibe"`)
+	assert.Contains(t, body, "deepseek-v4-1-flash-1017")
+	assert.Contains(t, body, `"healthy"`)
+}
+
+// TestSubagentRunToolReturnsTypedTargetError: a bad target comes back as a tool
+// error carrying the machine code and the suggestions, not just a message.
+func TestSubagentRunToolReturnsTypedTargetError(t *testing.T) {
+	setupSubagentMCPTest(t)
+	t.Setenv("FABRIK_MCP_TOOLS", "all")
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.ACP.Instances = map[string]canvasstore.ProviderInstanceConfig{
+		"vibe": {
+			ID: "vibe", Driver: "exec", Output: "jsonl", PromptMode: "file",
+			Command:      []string{"vibe", "--model", "{model}"},
+			DefaultModel: "deepseek-v4-1-flash-1017", Enabled: true,
+		},
+	}
+	_, err := canvasstore.SaveCanvasConfig(t.Context(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	srv := NewServer()
+	cs := connectTestClient(t, srv)
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: "subagent_run",
+		Arguments: map[string]any{
+			"agent":  "explore",
+			"prompt": "scan",
+			"target": "vibee",
+		},
+	})
+	require.NoError(t, err)
+	require.True(t, res.IsError, "an unknown target is a tool error: %s", toolResultJSON(t, res))
+	body := toolResultJSON(t, res)
+	assert.Contains(t, body, `"error_code":"not_found"`, body)
+	assert.Contains(t, body, `"suggestions":["vibe"]`, body)
 }

@@ -70,6 +70,23 @@ func MarkModelAccessSeeded(ctx context.Context, provider string) error {
 	if err != nil {
 		return err
 	}
+	return MarkAllModelAccessSeeded(ctx, []string{key})
+}
+
+// MarkAllModelAccessSeeded records the seed marker for every provider in one
+// transaction. A config write from the GUI marks all providers at once, so a
+// later ListModels call can never rewrite the user's model access choices.
+// Unknown and blank provider keys are ignored.
+func MarkAllModelAccessSeeded(ctx context.Context, providers []string) error {
+	keys := make([]string, 0, len(providers))
+	for _, provider := range providers {
+		if key, err := normalizeSeedProvider(provider); err == nil {
+			keys = append(keys, key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
 	db, err := ensureDB(ctx)
 	if err != nil {
 		return err
@@ -84,7 +101,9 @@ func MarkModelAccessSeeded(ctx context.Context, provider string) error {
 	if err != nil {
 		return err
 	}
-	seeded[key] = true
+	for _, key := range keys {
+		seeded[key] = true
+	}
 	raw, err := json.Marshal(seeded)
 	if err != nil {
 		return err

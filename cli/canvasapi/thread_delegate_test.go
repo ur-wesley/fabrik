@@ -97,12 +97,14 @@ func TestDelegateDepthLimit(t *testing.T) {
 	waitForTaskStatus(t, l1.ID, canvasstore.DelegatedStatusDone)
 	l1task, err := canvasstore.GetDelegatedTask(ctx, l1.ID)
 	require.NoError(t, err)
-	l2, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{BoardID: boardID, ParentSessionID: l1task.ChildSessionID, Task: "l2"})
+	l2, err := StartDelegatedTask(ctx,
+		StartDelegatedTaskInput{BoardID: boardID, ParentSessionID: l1task.ChildSessionID, Task: "l2"})
 	require.NoError(t, err)
 	waitForTaskStatus(t, l2.ID, canvasstore.DelegatedStatusDone)
 	l2task, err := canvasstore.GetDelegatedTask(ctx, l2.ID)
 	require.NoError(t, err)
-	_, err = StartDelegatedTask(ctx, StartDelegatedTaskInput{BoardID: boardID, ParentSessionID: l2task.ChildSessionID, Task: "l3"})
+	_, err = StartDelegatedTask(ctx,
+		StartDelegatedTaskInput{BoardID: boardID, ParentSessionID: l2task.ChildSessionID, Task: "l3"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "depth limit")
 }
@@ -129,7 +131,8 @@ func TestDelegateCancel(t *testing.T) {
 	})
 	defer restore()
 	defer close(release)
-	task, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{BoardID: boardID, ParentSessionID: parent.ID, Task: "slow"})
+	task, err := StartDelegatedTask(ctx,
+		StartDelegatedTaskInput{BoardID: boardID, ParentSessionID: parent.ID, Task: "slow"})
 	require.NoError(t, err)
 	cancelled, err := CancelDelegatedTask(ctx, boardID, task.ID)
 	require.NoError(t, err)

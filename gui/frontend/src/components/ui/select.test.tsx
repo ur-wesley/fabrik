@@ -4,6 +4,26 @@ import { render } from 'solid-js/web';
 import { ComboboxField } from './combobox';
 import { SelectField, type SelectFieldOption } from './select';
 
+const triggerText = (host: HTMLElement): string => host.querySelector('button')?.textContent ?? '';
+
+// Kobalte's select trigger opens on pointerdown, which happy-dom cannot synthesize
+// with a pointerType, so open it through the keyboard path instead.
+const openSelect = async (host: HTMLElement): Promise<void> => {
+  (host.querySelector('button') as HTMLButtonElement).dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+  );
+  await new Promise((r) => setTimeout(r, 30));
+};
+
+const clickOption = async (label: string): Promise<void> => {
+  const option = [...document.querySelectorAll('[role="option"]')].find((el) =>
+    (el.textContent ?? '').includes(label),
+  );
+  expect(option).toBeDefined();
+  (option as HTMLElement).click();
+  await new Promise((r) => setTimeout(r, 30));
+};
+
 describe('SelectField and ComboboxField stability', () => {
   test('SelectField does not emit spurious onChange when options array updates', async () => {
     const host = document.createElement('div');
@@ -140,6 +160,124 @@ describe('SelectField and ComboboxField stability', () => {
       (clearBtn as HTMLButtonElement).click();
       expect(latest).toBe('');
       expect(host.querySelector('button[aria-label="Clear selection"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+});
+
+describe('SelectField empty-string option value', () => {
+  const EMPTY_LABEL = 'Global (inherit)';
+  const OPTIONS: readonly SelectFieldOption[] = [
+    { value: '', label: EMPTY_LABEL },
+    { value: 'agent', label: 'Agent' },
+  ];
+
+  test('renders the label of an option whose value is an empty string', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <SelectField value="" options={OPTIONS} onChange={() => {}} aria-label="Subagent select" />
+      ),
+      host,
+    );
+
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      expect(triggerText(host)).toContain(EMPTY_LABEL);
+      expect(triggerText(host)).not.toContain('Select…');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('selecting a non-empty option and back to the empty one round-trips to ""', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [value, setValue] = createSignal('');
+    const changes: string[] = [];
+    const dispose = render(
+      () => (
+        <SelectField
+          value={value()}
+          options={OPTIONS}
+          onChange={(next) => {
+            changes.push(next);
+            setValue(next);
+          }}
+          aria-label="Subagent select"
+        />
+      ),
+      host,
+    );
+
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      expect(triggerText(host)).toContain(EMPTY_LABEL);
+
+      await openSelect(host);
+      await clickOption('Agent');
+      expect(changes).toEqual(['agent']);
+      expect(triggerText(host)).toContain('Agent');
+
+      await openSelect(host);
+      await clickOption(EMPTY_LABEL);
+      expect(changes).toEqual(['agent', '']);
+      expect(triggerText(host)).toContain(EMPTY_LABEL);
+      expect(triggerText(host)).not.toContain('Select…');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders the placeholder when the value matches no option', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <SelectField
+          value="missing"
+          options={OPTIONS}
+          onChange={() => {}}
+          placeholder="Pick a model"
+          aria-label="Subagent select"
+        />
+      ),
+      host,
+    );
+
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      expect(triggerText(host)).toContain('Pick a model');
+      expect(triggerText(host)).not.toContain(EMPTY_LABEL);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('falls back to the default placeholder text when none is given', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <SelectField
+          value="missing"
+          options={OPTIONS}
+          onChange={() => {}}
+          aria-label="Subagent select"
+        />
+      ),
+      host,
+    );
+
+    try {
+      await new Promise((r) => setTimeout(r, 20));
+      expect(triggerText(host)).toContain('Select…');
     } finally {
       dispose();
       host.remove();

@@ -181,8 +181,8 @@ func CanvasPromote(ctx context.Context, in canvasPromoteIn) (canvaspromote.Promo
 		if spec.Features == nil {
 			spec.Features = []canvaspromote.FeatureSpec{}
 		}
-	} else if err := populateDefaultPromoteSpec(ctx, board, winner, &spec); err != nil {
-		return canvaspromote.PromoteResult{}, err
+	} else if perr := populateDefaultPromoteSpec(ctx, board, winner, &spec); perr != nil {
+		return canvaspromote.PromoteResult{}, perr
 	}
 	out, err := canvaspromote.PromoteBranch(ctx, boardID, winner, spec)
 	if err != nil {

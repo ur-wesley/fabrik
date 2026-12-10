@@ -15,7 +15,7 @@ func extractTodosFromTool(tool string, input map[string]json.RawMessage) ([]Todo
 		// recognized below
 	default:
 		ln := strings.ToLower(n)
-		if !(strings.Contains(ln, "todo") || strings.Contains(ln, "update_steps")) {
+		if !strings.Contains(ln, "todo") && !strings.Contains(ln, "update_steps") {
 			return nil, false
 		}
 	}
@@ -116,7 +116,7 @@ func normalizeTodoStatus(s string) (string, bool) {
 func extractFocusFromTool(tool string, input map[string]json.RawMessage) (string, bool) {
 	n := normalizeForEditMatch(tool)
 	ln := strings.ToLower(n)
-	if !(ln == "update_focus" || ln == "updatefocus" || ln == "focus" || strings.Contains(ln, "update_focus")) {
+	if ln != "update_focus" && ln != "updatefocus" && ln != "focus" && !strings.Contains(ln, "update_focus") {
 		return "", false
 	}
 	if len(input) == 0 {
@@ -129,6 +129,34 @@ func extractFocusFromTool(tool string, input map[string]json.RawMessage) (string
 	return strings.TrimSpace(focus), true
 }
 
+// decodeTodoKeys finds the first todo array among the known key aliases.
+func decodeTodoKeys(obj map[string]json.RawMessage) ([]TodoItem, bool) {
+	for _, key := range []string{"todos", "Todos", "todo", "items", "tasks"} {
+		raw := obj[key]
+		if len(raw) == 0 {
+			continue
+		}
+		if todos, ok := decodeTodoArray(raw); ok {
+			return todos, true
+		}
+	}
+	return nil, false
+}
+
+// decodeTodoEnvelope decodes a nested todo envelope, which is either an object
+// holding a todo array or a bare todo array encoding.
+func decodeTodoEnvelope(raw json.RawMessage) ([]TodoItem, bool) {
+	var inner map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &inner); err != nil {
+		return decodeTodoArray(raw)
+	}
+	if todos, ok := decodeTodoKeys(inner); ok {
+		return todos, true
+	}
+	// properties may itself be a todo array encoding.
+	return decodeTodoArray(raw)
+}
+
 // decodeOpenCodeTodoUpdated decodes OpenCode SSE todo.updated payloads.
 func decodeOpenCodeTodoUpdated(data json.RawMessage) ([]TodoItem, bool) {
 	if len(data) == 0 {
@@ -139,32 +167,13 @@ func decodeOpenCodeTodoUpdated(data json.RawMessage) ([]TodoItem, bool) {
 		return nil, false
 	}
 	// Top-level todos array, or under properties/data.
-	for _, key := range []string{"todos", "Todos", "todo", "items", "tasks"} {
-		if raw, ok := obj[key]; ok && len(raw) > 0 {
-			if todos, ok := decodeTodoArray(raw); ok {
-				return todos, true
-			}
-		}
+	if todos, ok := decodeTodoKeys(obj); ok {
+		return todos, true
 	}
 	for _, key := range []string{"properties", "data", "payload", "todo"} {
-		if raw, ok := obj[key]; ok && len(raw) > 0 {
-			var inner map[string]json.RawMessage
-			if err := json.Unmarshal(raw, &inner); err == nil {
-				for _, ik := range []string{"todos", "Todos", "todo", "items", "tasks"} {
-					if iraw, ok := inner[ik]; ok && len(iraw) > 0 {
-						if todos, ok := decodeTodoArray(iraw); ok {
-							return todos, true
-						}
-					}
-				}
-				// properties may itself be a todo array encoding.
-				if todos, ok := decodeTodoArray(raw); ok {
-					return todos, true
-				}
-			} else {
-				if todos, ok := decodeTodoArray(raw); ok {
-					return todos, true
-				}
+		if raw := obj[key]; len(raw) > 0 {
+			if todos, ok := decodeTodoEnvelope(raw); ok {
+				return todos, true
 			}
 		}
 	}

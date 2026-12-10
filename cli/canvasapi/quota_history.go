@@ -19,9 +19,10 @@ const (
 // CanvasQuotaSnapshot is one persisted quota window observation.
 type CanvasQuotaSnapshot = canvasstore.QuotaSnapshot
 
+//nolint:gochecknoglobals // prune throttle is intentionally process-wide and mutex-guarded.
 var quotaHistoryPrune struct {
-	mu     sync.Mutex
 	lastAt time.Time
+	mu     sync.Mutex
 }
 
 // recordQuotaHistory persists the live quota windows of a fresh probe. It is best-effort:

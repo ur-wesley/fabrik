@@ -78,6 +78,18 @@ run_installer() {
 				chmod 0755 "${PROVIDERS_BIN}/${bin}"
 				printf 'ok       %s (binary)\n' "${PROVIDERS_BIN}/${bin}"
 			fi
+			# Claude's native updater keeps versioned binaries under
+			# ~/.local/share/claude/versions/<ver>; entrypoint.sh seeds this image
+			# version there so `claude update` has a well-formed base to upgrade.
+			if [ "${name}" = "claude" ]; then
+				ver="$(basename "${real}")"
+				if [ -z "${ver}" ] || [ "${ver}" = "claude" ]; then
+					ver="$("${PROVIDERS_BIN}/${bin}" --version 2>/dev/null | awk 'NR==1 {print $1}' || true)"
+				fi
+				if [ -n "${ver}" ]; then
+					printf '%s\n' "${ver}" >"${PROVIDERS_ROOT}/claude.version"
+				fi
+			fi
 			rm -f "${log}"
 			return 0
 		fi

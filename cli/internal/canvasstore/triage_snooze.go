@@ -49,7 +49,9 @@ func ListActiveTriageSnoozes(ctx context.Context, now string) ([]TriageSnooze, e
 		return nil, err
 	}
 	defer releaseDB(db)
-	rows, err := db.QueryContext(ctx, `SELECT item_key, snoozed_until, updated_at FROM canvas_triage_snoozes WHERE snoozed_until > ? ORDER BY snoozed_until ASC`, now)
+	rows, err := db.QueryContext(ctx,
+		`SELECT item_key, snoozed_until, updated_at FROM canvas_triage_snoozes WHERE snoozed_until > ?
+				ORDER BY snoozed_until ASC`, now)
 	if err != nil {
 		// Table may not exist pre-034: return empty.
 		if strings.Contains(err.Error(), "no such table") {

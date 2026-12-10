@@ -148,7 +148,8 @@ func TestStaleStreamErrorAutoReplay(t *testing.T) {
 	}
 	defaultChatStore.set(sess.ID, chatEntry{
 		provider: prov,
-		handle:   SessionHandle{ID: "h-stale-stream", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default"},
+		handle: SessionHandle{ID: "h-stale-stream", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID,
+			Model: "fake-default"},
 	})
 	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
 
@@ -179,7 +180,8 @@ func TestStaleSessionNoRetryAfterSubstantiveOutput(t *testing.T) {
 	}
 	defaultChatStore.set(sess.ID, chatEntry{
 		provider: prov,
-		handle:   SessionHandle{ID: "h-stale-partial", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default"},
+		handle: SessionHandle{ID: "h-stale-partial", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID,
+			Model: "fake-default"},
 	})
 	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
 
@@ -193,6 +195,7 @@ func TestStaleSessionNoRetryAfterSubstantiveOutput(t *testing.T) {
 		"a non-retried turn keeps its native binding")
 	assert.False(t, stored.ReplayPending)
 }
+
 // in front of the typed message, stores the typed message unchanged, and clears the flag so the next turn sends only
 // what the user typed.
 // TestReplayPendingPrefixesProviderMessageOnce: a turn of a session that needs a replay sends the bounded transcript

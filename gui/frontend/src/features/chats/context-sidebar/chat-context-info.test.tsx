@@ -56,14 +56,100 @@ function mount(): { host: HTMLElement; dispose: () => void } {
   };
 }
 
+function sectionLabels(container: Element | null): string[] {
+  if (container === null) {
+    return [];
+  }
+  return [...container.querySelectorAll(':scope > section')].map(
+    (node) => node.getAttribute('aria-label') ?? '',
+  );
+}
+
+function triggerOf(host: HTMLElement, ariaLabel: string): HTMLButtonElement | null {
+  return host.querySelector<HTMLButtonElement>(
+    `section[aria-label="${ariaLabel}"] button[aria-expanded]`,
+  );
+}
+
 describe('ChatContextInfo', () => {
-  test('renders the five-tab Info inspector as one flat section stack', () => {
+  test('renders three tiers in hierarchy order', () => {
     const { host, dispose } = mount();
     try {
       const info = host.querySelector('[data-testid="chat-context-info"]');
       expect(info).not.toBeNull();
-      for (const label of ['Context', 'Scope', 'Links', 'Plan', 'Outline', 'Artifacts', 'Tools']) {
-        expect(host.textContent).toContain(label);
+
+      const headings = [...host.querySelectorAll('h3')].map((node) =>
+        (node.textContent ?? '').trim(),
+      );
+      // The Tools section owns its own header (see chat-context-tools.tsx), so
+      // only the six headers this module controls are pinned here.
+      expect(headings.slice(0, 6)).toEqual([
+        'Session & Context',
+        'Outline',
+        'Plan',
+        'Artifacts',
+        'Scope',
+        'Links',
+      ]);
+
+      const activeGroup = host.querySelector('[data-testid="chat-context-active-group"]');
+      expect(sectionLabels(activeGroup)).toEqual([
+        'Chat content outline',
+        'Plan',
+        'Session artifacts',
+      ]);
+
+      const configGroup = host.querySelector('[data-testid="chat-context-config-group"]');
+      const configLabels = sectionLabels(configGroup);
+      expect(configLabels.slice(0, 2)).toEqual(['Thread scope', 'Linked context']);
+      // Scope, Links, and the Tools section sit in the configuration band.
+      expect(configLabels.length).toBe(3);
+    } finally {
+      dispose();
+    }
+  });
+
+  test('never stacks two headings with the same title', () => {
+    const { host, dispose } = mount();
+    try {
+      const headings = [...host.querySelectorAll('[data-testid="chat-context-info"] h3')].map(
+        (node) => (node.textContent ?? '').trim(),
+      );
+      expect(new Set(headings).size).toBe(headings.length);
+
+      const labels = [
+        ...host.querySelectorAll(
+          '[data-testid="chat-context-info"] h3, [data-testid="chat-context-info"] h4',
+        ),
+      ].map((node) => (node.textContent ?? '').trim().replace(/ · .*$/, ''));
+      expect(labels).not.toContain('Context');
+      expect(labels.filter((label) => label === 'Outline').length).toBe(1);
+      expect(labels.filter((label) => label === 'Artifacts').length).toBe(1);
+      expect(labels.filter((label) => label === 'Scope').length).toBe(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  test('keeps empty collapsible sections closed until clicked', () => {
+    const { host, dispose } = mount();
+    try {
+      const cases: readonly { readonly ariaLabel: string; readonly emptyText: string }[] = [
+        { ariaLabel: 'Chat content outline', emptyText: 'No messages yet' },
+        { ariaLabel: 'Plan', emptyText: 'No plan yet' },
+        { ariaLabel: 'Session artifacts', emptyText: 'No artifacts yet' },
+        { ariaLabel: 'Thread scope', emptyText: 'Board-wide thread' },
+        { ariaLabel: 'Linked context', emptyText: 'No Fabrik issues linked' },
+      ];
+      for (const entry of cases) {
+        const trigger = triggerOf(host, entry.ariaLabel);
+        expect(trigger).not.toBeNull();
+        expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+        expect(host.textContent).not.toContain(entry.emptyText);
+
+        trigger?.click();
+        expect(trigger?.getAttribute('aria-expanded')).toBe('true');
+        expect(host.textContent).toContain(entry.emptyText);
       }
     } finally {
       dispose();

@@ -81,10 +81,14 @@ func TestListQuotaSnapshotsFiltersByProviderAndSinceInAscendingOrder(t *testing.
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 10}, now.Add(-3*time.Hour))
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "claude", WindowLabel: "5h", PercentLeft: 50}, now.Add(-2*time.Hour))
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "Weekly", PercentLeft: 60, WindowSeconds: 7 * 86400}, now.Add(-time.Hour))
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 40}, now.Add(-30*time.Minute))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 10},
+		now.Add(-3*time.Hour))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "claude", WindowLabel: "5h", PercentLeft: 50},
+		now.Add(-2*time.Hour))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "Weekly",
+		PercentLeft: 60, WindowSeconds: 7 * 86400}, now.Add(-time.Hour))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 40},
+		now.Add(-30*time.Minute))
 
 	since := now.Add(-150 * time.Minute)
 
@@ -113,8 +117,10 @@ func TestPruneQuotaSnapshotsDeletesOnlyOlderRows(t *testing.T) {
 	ctx := context.Background()
 	now := time.Now().UTC()
 
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 10}, now.Add(-100*24*time.Hour))
-	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 20}, now.Add(-time.Hour))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 10},
+		now.Add(-100*24*time.Hour))
+	insertQuotaSnapshotAt(t, ctx, QuotaSnapshot{ProviderID: "openai", WindowLabel: "5h", PercentLeft: 20},
+		now.Add(-time.Hour))
 
 	removed, err := PruneQuotaSnapshots(ctx, now.Add(-92*24*time.Hour))
 	require.NoError(t, err)

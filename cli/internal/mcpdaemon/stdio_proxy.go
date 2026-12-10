@@ -46,9 +46,7 @@ func ConnectStdioProxy(
 	if stdin == nil || stdout == nil {
 		return errors.New("fabrik mcp: stdin and stdout are required")
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
+	ctx = orContext(ctx)
 	endpoint, sessionToken, err := proxyEndpoint(ctx, info, cfg)
 	if err != nil {
 		return err
@@ -61,7 +59,10 @@ func ConnectStdioProxy(
 		tracker:      newPendingTracker(),
 	}
 	if sessionToken != "" {
-		defer p.releaseSession()
+		// The deferred release runs after ctx is done, so it needs a context that
+		// keeps the caller's values but not its cancellation.
+		releaseCtx := context.WithoutCancel(ctx)
+		defer p.releaseSession(releaseCtx)
 	}
 	return p.run(ctx, stdin)
 }
@@ -125,15 +126,14 @@ func proxyToolsSpec(cfg mcpsession.SessionConfig) string {
 
 // proxy forwards stdio frames to one endpoint for the life of a session.
 type proxy struct {
-	info         DaemonInfo
-	endpoint     string
-	sessionToken string
 	out          io.Writer
 	tracker      *pendingTracker
-
-	outMu sync.Mutex
-	idMu  sync.Mutex
-	sid   string
+	endpoint     string
+	sessionToken string
+	sid          string
+	info         DaemonInfo
+	outMu        sync.Mutex
+	idMu         sync.Mutex
 }
 
 // run pumps stdin frames until EOF, then waits for outstanding responses.
@@ -170,6 +170,7 @@ func (p *proxy) forward(ctx context.Context, frame []byte) error {
 	if err != nil {
 		return err
 	}
+	//nolint:bodyclose // CloseBody closes the response body below.
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		return err
@@ -282,11 +283,9 @@ func (p *proxy) setSessionID(sid string) {
 	p.sid = sid
 }
 
-// releaseSession drops the scoped session; it runs after the parent context is
-// done, so it uses a fresh bounded context.
-func (p *proxy) releaseSession() {
-	//nolint:contextcheck // cleanup after ctx cancellation needs an uncancelled context.
-	ctx, cancel := context.WithTimeout(context.Background(), ProbeTimeout)
+// releaseSession drops the scoped session on a context that outlives the run.
+func (p *proxy) releaseSession(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, ProbeTimeout)
 	defer cancel()
 	DeleteSession(ctx, p.info, p.sessionToken)
 }

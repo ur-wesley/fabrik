@@ -19,7 +19,7 @@ const (
 )
 
 // quotaBlock is one quota window that currently holds a job back.
-type quotaBlock struct {
+type quotaBlock struct { //nolint:govet // fieldalignment: documented shape; layout churn not worth it.
 	quotaProvider string
 	window        string
 	percentLeft   int
@@ -29,7 +29,7 @@ type quotaBlock struct {
 
 // quotaGuard decides whether queued jobs may be claimed given persisted quota snapshots.
 // All external reads are injected so the policy can be tested without a database.
-type quotaGuard struct {
+type quotaGuard struct { //nolint:govet // fieldalignment: documented shape; layout churn not worth it.
 	now        func() time.Time
 	resolve    func(ctx context.Context, provider, model string) (string, string)
 	minPercent func(ctx context.Context, acpProvider string) int
