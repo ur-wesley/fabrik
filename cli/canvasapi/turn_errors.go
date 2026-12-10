@@ -80,8 +80,9 @@ var providerDownPatterns = [...]string{
 }
 
 // classifyTurnError maps a turn failure to its TurnErrClass. ErrTurnInFlight
-// wins via errors.Is (so wrapped TurnErrors count), then lowercase substring
-// tables decide. Anything unrecognized is TurnErrUnknown.
+// wins via errors.Is (so wrapped TurnErrors count), then stale patterns win
+// over the broader rate/quota/auth/down tables (legacy stale-retry semantics),
+// then lowercase substring tables decide. Anything unrecognized is TurnErrUnknown.
 func classifyTurnError(err error) TurnErrClass {
 	if err == nil {
 		return TurnErrUnknown
@@ -90,6 +91,12 @@ func classifyTurnError(err error) TurnErrClass {
 		return TurnErrInFlight
 	}
 	msg := strings.ToLower(err.Error())
+	// Stale first: preserves the legacy isStaleProviderSessionError semantics
+	// (true for any stale substring), so a message overlapping a broad rate /
+	// auth pattern (e.g. "invalid session (401)") still counts as stale.
+	if containsAny(msg, staleSessionPatterns[:]) {
+		return TurnErrStale
+	}
 	if containsAny(msg, rateLimitedPatterns[:]) {
 		return TurnErrRateLimited
 	}
@@ -101,9 +108,6 @@ func classifyTurnError(err error) TurnErrClass {
 	}
 	if isBareExitStatus(msg) || containsAny(msg, providerDownPatterns[:]) {
 		return TurnErrProviderDown
-	}
-	if containsAny(msg, staleSessionPatterns[:]) {
-		return TurnErrStale
 	}
 	return TurnErrUnknown
 }

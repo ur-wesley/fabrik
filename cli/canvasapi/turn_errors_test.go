@@ -34,6 +34,7 @@ func TestClassifyTurnError(t *testing.T) {
 		{name: "econnreset", err: errors.New("read: ECONNRESET"), want: TurnErrProviderDown},
 		{name: "stale session", err: errors.New("session not found"), want: TurnErrStale},
 		{name: "stale conversation", err: errors.New("Conversation not found for resume"), want: TurnErrStale},
+		{name: "stale overlap auth code", err: errors.New("invalid session (401)"), want: TurnErrStale},
 		{name: "in flight", err: ErrTurnInFlight, want: TurnErrInFlight},
 		{name: "wrapped in flight", err: &TurnError{TurnID: "t1", Err: ErrTurnInFlight}, want: TurnErrInFlight},
 		{name: "unknown", err: errors.New("disk full"), want: TurnErrUnknown},
