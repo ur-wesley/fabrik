@@ -330,27 +330,10 @@ func staleStreamRetryable(sess canvasstore.ACPSession, streamErr error, events [
 }
 
 // isStaleProviderSessionError reports whether err looks like an expired native
-// provider session that a clear-and-replay retry can heal. The patterns are
-// provider-native "unknown conversation" errors that mean the resume ID expired
-// (E12), matched case-insensitively against the turn's error.
+// provider session that a clear-and-replay retry can heal. It delegates to the
+// turn-error classifier so the patterns live in one place (turn_errors.go).
 func isStaleProviderSessionError(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	staleSessionPatterns := [...]string{
-		"session not found",
-		"no conversation found",
-		"invalid session",
-		"unknown session",
-		"conversation not found",
-	}
-	for _, pattern := range staleSessionPatterns {
-		if strings.Contains(msg, pattern) {
-			return true
-		}
-	}
-	return false
+	return classifyTurnError(err) == TurnErrStale
 }
 
 // hasNonErrorSubstantiveOutput reports whether events carry anything beyond
@@ -404,7 +387,11 @@ func finishChatTurn(
 ) {
 	var turnErr *TurnError
 	if *err != nil && !errors.As(*err, &turnErr) {
-		*err = &TurnError{TurnID: activeTurn.turnID, Err: *err}
+		code := string(classifyTurnError(*err))
+		if code == string(TurnErrUnknown) {
+			code = ""
+		}
+		*err = &TurnError{TurnID: activeTurn.turnID, Err: *err, Code: code}
 	}
 	if *turnFailed && turnCtx.Err() == nil {
 		pauseQueueAfterFailedTurn(ctx, sid)

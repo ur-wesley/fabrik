@@ -44,16 +44,25 @@ const maxActiveTurnBytes = 2 * 1024 * 1024
 
 // ErrTurnInFlight is what a send returns when its session already has an active turn. Such a send began no turn,
 // so its error belongs to no turn and must not end the running one.
-var ErrTurnInFlight = errors.New("fabrik: session already has an active turn")
+var ErrTurnInFlight = errors.New("[turn_in_flight] fabrik: session already has an active turn")
 
 // TurnError is a send error that happened after the send began its turn. TurnID names that turn, so a window
-// that is following it can end the turn when the send fails.
+// that is following it can end the turn when the send fails. Code is the classifyTurnError class of the failure
+// ("unknown" stays empty so the message renders bare, as before).
 type TurnError struct {
 	Err    error
 	TurnID string
+	Code   string
 }
 
-func (e *TurnError) Error() string { return e.Err.Error() }
+// Error renders "[<code>] <msg>" for a known non-unknown code, else the bare
+// message as before so user-visible text and string assertions stay unchanged.
+func (e *TurnError) Error() string {
+	if e.Code != "" && e.Code != string(TurnErrUnknown) {
+		return "[" + e.Code + "] " + e.Err.Error()
+	}
+	return e.Err.Error()
+}
 
 // Unwrap exposes the underlying error to errors.Is and errors.As.
 func (e *TurnError) Unwrap() error { return e.Err }

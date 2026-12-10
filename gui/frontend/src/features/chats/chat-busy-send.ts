@@ -5,7 +5,8 @@ import type { ChatCenterStateStore } from './use-chat-center-state';
 
 /** A send that lost the turn to a drain is refused by the backend with this message. */
 export function isTurnInFlightMessage(message: string): boolean {
-  return message.toLowerCase().includes('session already has an active turn');
+  const lower = message.toLowerCase();
+  return lower.includes('[turn_in_flight]') || lower.includes('session already has an active turn');
 }
 
 /** One rejected send: the text the user typed, the bubble it added, and the backend's complaint. */
