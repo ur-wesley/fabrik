@@ -125,6 +125,9 @@ type SubagentRunOut struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	Status   string `json:"status"`
+	// Routed is "pool" when the cross-provider pool picked the target; empty
+	// when the run used an explicit target or the parent provider.
+	Routed   string `json:"routed,omitempty"`
 	Output   string `json:"output,omitempty"`
 	DiffStat string `json:"diff_stat,omitempty"`
 	Error    string `json:"error,omitempty"`
@@ -635,11 +638,14 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 		})
 	}
 
-	provider, model, serr := resolveSubagentRunTarget(ctx, env, hasEnv, agent, in)
+	provider, model, routed, serr := resolveSubagentRunTarget(ctx, env, hasEnv, agent, in)
 	if serr != nil {
 		return subagentFailureTyped(out, serr)
 	}
 	out.Provider, out.Model = provider, model
+	if routed {
+		out.Routed = "pool"
+	}
 	repoPath := resolveSubagentRepoPath(ctx, in)
 	runID := strconv.FormatUint(subagentRunSeq.Add(1), 10)
 
@@ -660,7 +666,7 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 		prov.Cancel(handle)
 	}()
 
-	emitSubagentStart(in.OnEvent, agent, runID, provider, model)
+	emitSubagentStart(in.OnEvent, agent, runID, provider, model, routed)
 	stopHeartbeat := startSubagentHeartbeat(in.OnEvent, agent)
 	defer stopHeartbeat()
 	ch, sendErr := prov.Send(ctx, handle, withSubagentRolePrompt(agent, in.Prompt))
@@ -709,40 +715,71 @@ func checkSubagentPolicy(agent string, depth int, env SubagentEnvOverride, hasEn
 // resolveSubagentRunTarget resolves the provider and model of one run. An
 // explicit Target wins over Provider/Model; an explicitly chosen provider or
 // model is validated against the target's health and known model list before a
-// session starts and is never replaced by a different one.
+// session starts and is never replaced by a different one. Without any
+// explicit addressing the cross-provider pool picks the target when the
+// per-agent policy resolved no provider; otherwise the parent provider serves
+// the run as before. routed reports a pool pick for the outcome and the start
+// activity.
 func resolveSubagentRunTarget(
 	ctx context.Context,
 	env SubagentEnvOverride,
 	hasEnv bool,
 	agent string,
 	in SubagentRunInput,
-) (string, string, *SubagentError) {
+) (string, string, bool, *SubagentError) {
 	if target := strings.TrimSpace(in.Target); target != "" {
-		return resolveSubagentTargetTarget(ctx, target)
+		provider, model, serr := resolveSubagentTargetTarget(ctx, target)
+		return provider, model, false, serr
+	}
+	if strings.TrimSpace(in.Provider) == "" && strings.TrimSpace(in.Model) == "" &&
+		!subagentPolicyResolvedProvider(ctx, env, hasEnv, agent) {
+		cfg := subagentConfig(ctx)
+		if target, ok := pickPoolTarget(ctx, cfg, subagentParentProviderFor(env, hasEnv), nil); ok {
+			if provider, model, serr := resolveSubagentPoolTarget(ctx, cfg, target); serr == nil {
+				return provider, model, true, nil
+			}
+		}
 	}
 	provider, model := resolveSubagentProviderModelFor(ctx, env, hasEnv, agent, in.Provider, in.Model)
 	explicitProvider := strings.TrimSpace(in.Provider) != ""
 	explicitModel := strings.TrimSpace(in.Model) != ""
 	if !explicitProvider && !explicitModel {
-		return provider, model, nil
+		return provider, model, false, nil
 	}
 	cfg := subagentConfig(ctx)
 	spec, ok := subagentSpecForProvider(cfg, provider)
 	if !ok {
 		specs := subagentTargetSpecs(cfg)
-		return "", "", subagentTargetNotFound(subagentTargetRegistry(specs), provider)
+		return "", "", false, subagentTargetNotFound(subagentTargetRegistry(specs), provider)
 	}
 	if explicitProvider {
 		if serr := subagentTargetUsable(spec); serr != nil {
-			return "", "", serr
+			return "", "", false, serr
 		}
 	}
 	if explicitModel {
 		if serr := validateSubagentModel(ctx, cfg, spec, model); serr != nil {
-			return "", "", serr
+			return "", "", false, serr
 		}
 	}
-	return provider, model, nil
+	return provider, model, false, nil
+}
+
+// subagentPolicyResolvedProvider reports whether the per-agent target policy
+// (env override, canvas config, agent definition, fast model) resolves a
+// provider for agent. Only then does the cross-provider pool stay out of the
+// way; an explicit target/provider/model is handled before this is consulted.
+func subagentPolicyResolvedProvider(
+	ctx context.Context,
+	env SubagentEnvOverride,
+	hasEnv bool,
+	agent string,
+) bool {
+	provider, _ := applySubagentTargetPolicy(ctx, subagentTargetQuery{
+		agent: agent, env: env, hasEnv: hasEnv,
+		parentProvider: subagentParentProviderFor(env, hasEnv),
+	}, "", "")
+	return strings.TrimSpace(provider) != ""
 }
 
 // subagentSessionStart carries the resolved inputs of one child session start.
@@ -784,16 +821,21 @@ func startSubagentSession(
 }
 
 // emitSubagentStart tells the parent turn which provider/model runs the child,
-// before the first provider event arrives.
-func emitSubagentStart(onEvent func(canvasacp.PatchEvent), agent, runID, provider, model string) {
+// before the first provider event arrives. A pool pick carries a " (pool)"
+// suffix so the routing shows in chat.
+func emitSubagentStart(onEvent func(canvasacp.PatchEvent), agent, runID, provider, model string, pooled bool) {
 	if onEvent == nil {
 		return
+	}
+	title := fmt.Sprintf("%s · %s", provider, model)
+	if pooled {
+		title += " (pool)"
 	}
 	onEvent(canvasacp.PatchEvent{
 		Kind:   canvasacp.EventKindActivity,
 		Agent:  agent,
 		TaskID: "sub:" + runID + ":start",
-		Title:  fmt.Sprintf("%s · %s", provider, model),
+		Title:  title,
 		Status: "running",
 		TS:     time.Now().UnixMilli(),
 	})

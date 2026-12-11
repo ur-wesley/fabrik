@@ -94,6 +94,45 @@ func TestAutoFailoverDefaultTrueWhenMissing(t *testing.T) {
 	assert.True(t, loaded.ACP.AutoFailover)
 }
 
+func TestPreferCrossProviderDefaultTrueWhenMissing(t *testing.T) {
+	assert.True(t, DefaultCanvasConfig().Build.PreferCrossProvider, "factory default prefers other providers")
+
+	useTempCanvas(t)
+	ctx := context.Background()
+	writeRaw := func(raw string) CanvasConfig {
+		t.Helper()
+		db, err := ensureDB(ctx)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+		releaseDB(db)
+		require.NoError(t, err)
+		loaded, err := GetCanvasConfig(ctx)
+		require.NoError(t, err)
+		return loaded
+	}
+	withBuild := func(build string) string {
+		return `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{}},"build":{` +
+			build + `},"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}}` + legacyClassifierJSON
+	}
+	assert.True(t, writeRaw(withBuild(`"max_retries":2`)).Build.PreferCrossProvider,
+		"stored configs without the key load as true")
+	assert.False(t, writeRaw(withBuild(`"max_retries":2,"prefer_cross_provider":false`)).Build.PreferCrossProvider,
+		"explicit false is honored")
+
+	// A saved pool round-trips through load + normalize.
+	cfg := DefaultCanvasConfig()
+	cfg.Build.SubagentPool = []string{" claude:sonnet ", "", "opencode:x", "CLAUDE:sonnet"}
+	cfg.Build.PreferCrossProvider = false
+	saved, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"claude:sonnet", "opencode:x"}, saved.Build.SubagentPool)
+	assert.False(t, saved.Build.PreferCrossProvider)
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"claude:sonnet", "opencode:x"}, loaded.Build.SubagentPool)
+	assert.False(t, loaded.Build.PreferCrossProvider)
+}
+
 func TestDefaultCanvasConfigThinkingDefaults(t *testing.T) {
 	cfg := DefaultCanvasConfig()
 	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude} {

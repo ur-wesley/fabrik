@@ -76,6 +76,8 @@ export function createDefaultCanvasConfig(): CanvasConfigPublic {
       default_subagents: [...DEFAULT_BUILD_ORCHESTRATION.allowedSubagents],
       fast_subagent_model: '',
       subagent_models: {},
+      subagent_pool: [],
+      prefer_cross_provider: true,
       max_retries: 2,
     },
     decision: {
@@ -144,6 +146,8 @@ export interface SaveRequestShape {
       readonly default_subagents: string[];
       readonly fast_subagent_model: string;
       readonly subagent_models: Record<string, string>;
+      readonly subagent_pool: string[];
+      readonly prefer_cross_provider: boolean;
       readonly max_retries: number;
     };
     readonly decision: {
@@ -238,6 +242,8 @@ export function toSaveRequest(config: CanvasConfigPublic): SaveRequestShape {
               typeof pair[1] === 'string' && pair[1].trim() !== '',
           ),
         ),
+        subagent_pool: [...(config.build?.subagent_pool ?? [])],
+        prefer_cross_provider: config.build?.prefer_cross_provider ?? true,
         max_retries:
           typeof config.build?.max_retries === 'number' && Number.isFinite(config.build.max_retries)
             ? config.build.max_retries

@@ -136,6 +136,9 @@ func normalizeBuildConfig(b *BuildOrchestrationConfig, def BuildOrchestrationCon
 	}
 	b.FastSubagentModel = strings.TrimSpace(b.FastSubagentModel)
 	b.SubagentModels = SanitizeSubagentModels(b.SubagentModels)
+	// normalizeModelList keeps pool entries trimmed, non-empty and unique
+	// (case-insensitive), like the failover chain.
+	b.SubagentPool = normalizeModelList(b.SubagentPool)
 	if b.MaxRetries < 0 {
 		b.MaxRetries = 0
 	} else if b.MaxRetries > 5 {
@@ -340,6 +343,11 @@ func preserveLegacyBuild(raw json.RawMessage, cfg *CanvasConfig) {
 	}
 	if _, has := buildFields["max_retries"]; !has {
 		cfg.Build.MaxRetries = DefaultCanvasConfig().Build.MaxRetries
+	}
+	// Stored configs that predate the pool setting (no prefer_cross_provider
+	// key) default to cross-provider routing. An explicit false stays off.
+	if _, has := buildFields["prefer_cross_provider"]; !has {
+		cfg.Build.PreferCrossProvider = true
 	}
 }
 

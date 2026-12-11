@@ -122,6 +122,8 @@ function makeConfig(): CanvasConfigPublic {
       default_subagents: ['explore', 'builder', 'tester', 'reviewer'],
       fast_subagent_model: '',
       subagent_models: {},
+      subagent_pool: [],
+      prefer_cross_provider: true,
       max_retries: 2,
     },
     decision: {

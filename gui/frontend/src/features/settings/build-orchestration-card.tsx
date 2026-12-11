@@ -28,12 +28,15 @@ import { shortModelLabel } from '../../lib/format-metrics';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, SettingCard, SettingRow } from './settings-ui';
+import { SubagentPoolCard } from './subagent-pool-card';
 
 export interface BuildOrchestrationSavePatch {
   readonly default_orchestrator: BuildOrchestratorId;
   readonly default_subagents: readonly BuildSubagentId[];
   readonly fast_subagent_model: string;
   readonly subagent_models: Readonly<Record<string, string>>;
+  readonly subagent_pool: readonly string[];
+  readonly prefer_cross_provider: boolean;
   readonly max_retries: number;
 }
 
@@ -98,6 +101,12 @@ export function BuildOrchestrationCard(props: BuildOrchestrationCardProps): JSX.
     const raw = local.config.build?.max_retries;
     return typeof raw === 'number' && Number.isFinite(raw) ? raw : 2;
   });
+  const currentPool = createMemo<readonly string[]>(() => [
+    ...(local.config.build?.subagent_pool ?? []),
+  ]);
+  const currentPreferCross = createMemo<boolean>(
+    () => local.config.build?.prefer_cross_provider ?? true,
+  );
   const activePreset = createMemo(() =>
     currentOrch() === 'orchestrator' ? matchOrchestrationPreset(currentSubagents()) : null,
   );
@@ -150,6 +159,8 @@ export function BuildOrchestrationCard(props: BuildOrchestrationCardProps): JSX.
       default_subagents: partial.default_subagents ?? currentSubagents(),
       fast_subagent_model: partial.fast_subagent_model ?? currentFastModel(),
       subagent_models: partial.subagent_models ?? currentSubagentModels(),
+      subagent_pool: partial.subagent_pool ?? currentPool(),
+      prefer_cross_provider: partial.prefer_cross_provider ?? currentPreferCross(),
       max_retries: partial.max_retries ?? currentMaxRetries(),
     });
   };
@@ -176,6 +187,35 @@ export function BuildOrchestrationCard(props: BuildOrchestrationCardProps): JSX.
     const next = active.includes(id) ? active.filter((item) => item !== id) : [...active, id];
     emitSave({ default_subagents: normalizeBuildSubagents(next) });
   };
+
+  const knownPoolTargets = createMemo<readonly string[]>(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    const push = (id: string): void => {
+      const clean = id.trim();
+      if (clean === '' || seen.has(clean.toLowerCase())) {
+        return;
+      }
+      seen.add(clean.toLowerCase());
+      out.push(clean);
+    };
+    for (const card of local.discovery ?? []) {
+      if (card.enabled) {
+        push(card.provider ?? '');
+      }
+    }
+    for (const [id, pc] of Object.entries(local.config.acp?.providers ?? {})) {
+      if (pc?.enabled) {
+        push(id);
+      }
+    }
+    push('vibe');
+    push('vibe-acp');
+    for (const entry of currentPool()) {
+      push(entry);
+    }
+    return out;
+  });
 
   return (
     <div>
@@ -372,6 +412,19 @@ export function BuildOrchestrationCard(props: BuildOrchestrationCardProps): JSX.
             </For>
           </div>
         </div>
+
+        <SubagentPoolCard
+          pool={currentPool()}
+          preferCrossProvider={currentPreferCross()}
+          knownTargets={knownPoolTargets()}
+          saving={local.saving}
+          onSave={(patch) =>
+            emitSave({
+              subagent_pool: patch.subagent_pool,
+              prefer_cross_provider: patch.prefer_cross_provider,
+            })
+          }
+        />
 
         <SettingRow
           label="Max wave retries"

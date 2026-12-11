@@ -240,6 +240,8 @@ function createSettingsConfigStore(): SettingsConfigStore {
             default_subagents: [...patch.default_subagents],
             fast_subagent_model: patch.fast_subagent_model,
             subagent_models: { ...patch.subagent_models },
+            subagent_pool: [...patch.subagent_pool],
+            prefer_cross_provider: patch.prefer_cross_provider,
             max_retries: patch.max_retries,
           },
         },

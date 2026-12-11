@@ -193,6 +193,8 @@ export interface Branch {
  */
 export interface BuildOrchestrationConfig {
     "subagent_models"?: { [_ in string]?: string } | null;
+    "subagent_pool"?: string[] | null;
+    "prefer_cross_provider": boolean;
     "default_orchestrator": string;
     "fast_subagent_model"?: string;
     "default_subagents": string[] | null;

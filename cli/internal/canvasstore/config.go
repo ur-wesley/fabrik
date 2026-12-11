@@ -47,11 +47,18 @@ type CompressionConfig struct {
 
 // BuildOrchestrationConfig holds default build orchestrator and subagent settings.
 type BuildOrchestrationConfig struct {
-	SubagentModels      map[string]string `json:"subagent_models,omitempty"`
-	DefaultOrchestrator string            `json:"default_orchestrator"`
-	FastSubagentModel   string            `json:"fast_subagent_model,omitempty"`
-	DefaultSubagents    []string          `json:"default_subagents"`
-	MaxRetries          int               `json:"max_retries"`
+	SubagentModels map[string]string `json:"subagent_models,omitempty"`
+	// SubagentPool lists ordered `"<id>[:<model>]"` targets a `subagent_run`
+	// without an explicit target rotates over before falling back to the
+	// parent provider.
+	SubagentPool []string `json:"subagent_pool,omitempty"`
+	// PreferCrossProvider skips pool entries whose driver equals the parent
+	// provider, so delegated work lands on another provider. On by default.
+	PreferCrossProvider bool     `json:"prefer_cross_provider"`
+	DefaultOrchestrator string   `json:"default_orchestrator"`
+	FastSubagentModel   string   `json:"fast_subagent_model,omitempty"`
+	DefaultSubagents    []string `json:"default_subagents"`
+	MaxRetries          int      `json:"max_retries"`
 }
 
 // ACPConfig holds agent provider defaults and per-provider overrides.
@@ -370,6 +377,8 @@ func DefaultCanvasConfig() CanvasConfig {
 			DefaultSubagents:    []string{"explore", "builder", "tester", "reviewer"},
 			FastSubagentModel:   "",
 			SubagentModels:      map[string]string{},
+			SubagentPool:        []string{},
+			PreferCrossProvider: true,
 			MaxRetries:          2,
 		},
 		Decision: DecisionConfig{
