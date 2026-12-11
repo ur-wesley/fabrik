@@ -1,15 +1,17 @@
 package mcpserver
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// TestSessionSwitchAgentDescriptionNoAsk guards Task 7: the
+// TestSessionSwitchAgentDescriptionNoAsk guards Task 7 (F6): the
 // session_switch_agent tool description must not tell the agent to stop and
-// ask before switching.
+// ask before switching. Case-insensitive and covers confirm / ask-the-user
+// stems so reworded stops still fail.
 func TestSessionSwitchAgentDescriptionNoAsk(t *testing.T) {
 	t.Setenv("FABRIK_MCP_TOOLS", "all")
 	srv := NewServer()
@@ -24,5 +26,7 @@ func TestSessionSwitchAgentDescriptionNoAsk(t *testing.T) {
 		}
 	}
 	require.NotEmpty(t, desc, "session_switch_agent is registered")
-	assert.NotContains(t, desc, "Ask the user")
+	lowered := strings.ToLower(desc)
+	assert.NotContains(t, lowered, "ask the user")
+	assert.NotContains(t, lowered, "confirm")
 }

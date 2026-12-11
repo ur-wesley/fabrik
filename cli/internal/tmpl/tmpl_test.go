@@ -3,6 +3,7 @@ package tmpl
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -100,6 +101,35 @@ func TestPromptBacklogGate(t *testing.T) {
 		assert.Contains(t, body, "APPROVE", p)
 		assert.Contains(t, body, "p3/p4", p)
 		assert.Contains(t, body, "epic", p)
+	}
+}
+
+// Task 7 (F6) guard: no agent md in any of the four shipped agent dirs may
+// tell the agent to stop and ask/confirm before switching or delegating.
+// Case-insensitive; fails with the offending file name.
+func TestAgentDirsNoConfirmationStops(t *testing.T) {
+	root := repoRoot(t)
+	dirs := []string{
+		filepath.Join(root, filepath.FromSlash("cli/internal/tmpl/agents")),
+		filepath.Join(root, filepath.FromSlash("install/templates/agents")),
+		filepath.Join(root, filepath.FromSlash("cli/internal/plugin/fabrik/agents")),
+		filepath.Join(root, filepath.FromSlash("plugins/fabrik/agents")),
+	}
+	stops := []string{"ask the user once", "after one confirmation", "confirm once"}
+	for _, dir := range dirs {
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err, dir)
+		for _, e := range entries {
+			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			require.NoError(t, err, e.Name())
+			lowered := strings.ToLower(string(raw))
+			for _, stop := range stops {
+				assert.NotContains(t, lowered, stop, "stop %q in %s", stop, filepath.Join(dir, e.Name()))
+			}
+		}
 	}
 }
 

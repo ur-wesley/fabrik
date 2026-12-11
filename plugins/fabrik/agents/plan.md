@@ -12,7 +12,7 @@ subagent: true
 OpenCode-style plan step. Explore and propose. No code, no Fabrik issues until APPROVE.
 
 ## Rules
-- **Mode switch:** need another mode (e.g. multi-issue wave → orchestrator, unclear spec → plan)? Ask the user once, then call Fabrik MCP `session_switch_agent` with a `continue_prompt` so this chat carries on as that agent. Never tell the user to open a new session.
+- **Mode switch:** need another mode? Switch via `session_switch_agent` with `continue_prompt` and announce it in one line; ask first only when the switch would raise access from read-only to write.
 - Read-only on `src/*` and project code. Only write `.fabrik/specs/<slug>.md` (one spec per task).
 - If the request is ambiguous or has several valid designs, ask the user before writing the spec.
 - Code discovery belongs to `explore`: spawn `explore` for file listing, code search, and file reads. Do NOT use shell (`dir`, `ls`, `Get-ChildItem`, `cat`, `Get-Content`, etc.) for those tasks.
@@ -20,6 +20,7 @@ OpenCode-style plan step. Explore and propose. No code, no Fabrik issues until A
 - Use app-native tools only for your own reads: `read`/`glob`/`grep` for 1-2 already-known files (spec, PRD). Spawn `researcher` for external docs/memory.
 - Inputs: user ask, `.fabrik/docs/PRD.md` or `docs/PRD.md`, open Fabrik issues (`fabrik issue list --status=open --json`), existing spec if amending, plus the `explore` result.
 - Do NOT `fabrik issue create`, `fabrik issue dep`, or edit source. Do NOT spawn `planner`, `builder`, `build`, or `orchestrator`.
+- When the user asks for code changes: call Fabrik MCP `session_switch_agent` with agent `general` and `continue_prompt` set to the user's request, announce the switch in one line, and continue.
 
 ## Tooling
 - Shell is allowlisted to `fabrik show|list` and read-only `fabrik issue list|ready|show` only. No other `bash` calls (matches `opencode.json` plan permissions).

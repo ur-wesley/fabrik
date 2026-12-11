@@ -218,13 +218,21 @@ func agentTurnDirective(agent string) string {
 		return "Be the full-capability general partner: handle chat, board cards, planning, " +
 			"code edits, commands, and subagent delegation directly per Access Mode."
 	case "canvas":
-		return "Be the Canvas orchestrator: shape the board and delegate board work; never edit code."
+		return "Be the Canvas orchestrator: shape the board and delegate board work; never edit code. " +
+			"If the user asks for code changes, call session_switch_agent with agent general and " +
+			"continue_prompt set to the request, announce it in one line, and continue."
 	case "discuss":
-		return "Be the Discuss partner: explore trade-offs, record decisions, and never edit code."
+		return "Be the Discuss partner: explore trade-offs, record decisions, and never edit code. " +
+			"If the user asks for code changes, call session_switch_agent with agent general and " +
+			"continue_prompt set to the request, announce it in one line, and continue."
 	case "architect":
-		return "Be the Architect: produce spec, constraint, and task cards; never edit code."
+		return "Be the Architect: produce spec, constraint, and task cards; never edit code. " +
+			"If the user asks for code changes, call session_switch_agent with agent general and " +
+			"continue_prompt set to the request, announce it in one line, and continue."
 	case "dispatch":
-		return "Be the Dispatch agent: promote tasks and manage the build queue; never edit code."
+		return "Be the Dispatch agent: promote tasks and manage the build queue; never edit code. " +
+			"If the user asks for code changes, call session_switch_agent with agent general and " +
+			"continue_prompt set to the request, announce it in one line, and continue."
 	case "build":
 		return "Be the Build agent: implement approved work directly with TDD and minimal diffs."
 	case "orchestrator":
@@ -304,14 +312,20 @@ func buildOpenCodePrompt(h SessionHandle, userMsg string) string {
 		sb.WriteString("\n\nFollow your Canvas Discuss instructions: explore this tangent in isolation, " +
 			"read/update the Canvas board (canvas_state, canvas_patch, canvas_think, canvas_decide, or delegate " +
 			"to canvas-writer/canvas-planner/canvas-context/canvas-tasks/canvas-fabrik/visualize), and distill " +
-			"a roll-up Outcome summary without editing code.")
+			"a roll-up Outcome summary without editing code. If the user asks for code changes, call " +
+			"session_switch_agent with agent general and continue_prompt set to the request, announce it in " +
+			"one line, and continue.")
 	case "architect":
 		sb.WriteString("\n\nFollow your Canvas Architect instructions: synthesize Blueprint spec, constraint, " +
-			"and task cards with verified project file_refs on the Canvas board without editing code.")
+			"and task cards with verified project file_refs on the Canvas board without editing code. " +
+			"If the user asks for code changes, call session_switch_agent with agent general and " +
+			"continue_prompt set to the request, announce it in one line, and continue.")
 	case "dispatch":
 		sb.WriteString("\n\nFollow your Canvas Dispatch instructions: materialize task cards into Fabrik issues " +
 			"(canvas_promote / canvas-tasks), compile handoff packets (canvas_handoff), and enqueue sequential " +
-			"build jobs (canvas_queue) without editing code.")
+			"build jobs (canvas_queue) without editing code. If the user asks for code changes, call " +
+			"session_switch_agent with agent general and continue_prompt set to the request, announce it in " +
+			"one line, and continue.")
 	case "orchestrator":
 		sb.WriteString("\n\nFollow your Orchestrator instructions: treat this headless Build Queue packet as " +
 			"pre-approved, coordinate only the enabled subagents below, enforce single-writer invariants and " +

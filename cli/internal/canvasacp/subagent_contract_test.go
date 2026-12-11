@@ -123,10 +123,32 @@ func TestSessionToolsDirectiveNamesFabrikCarveOut(t *testing.T) {
 	assert.NotContains(t, out, "third-party")
 }
 
-// TestDelegationRulesNoConfirmation guards Task 7: the delegation contract
-// must not tell the agent to stop and confirm.
+// TestDelegationRulesNoConfirmation guards Task 7 (F6): the delegation
+// contract must not tell the agent to stop and confirm. Case-insensitive and
+// covers confirm / ask-the-user stems so reworded stops still fail.
 func TestDelegationRulesNoConfirmation(t *testing.T) {
-	assert.NotContains(t, delegationRulesBlock, "confirmation")
+	lowered := strings.ToLower(delegationRulesBlock)
+	assert.NotContains(t, lowered, "confirm")
+	assert.NotContains(t, lowered, "confirmation")
+	assert.NotContains(t, lowered, "ask the user")
+}
+
+// TestNonCodeDirectivesSwitchClause guards Task 7 (F6): non-code runtime
+// prompts must switch via session_switch_agent instead of refusing code work.
+func TestNonCodeDirectivesSwitchClause(t *testing.T) {
+	for _, agent := range []string{"canvas", "discuss", "architect", "dispatch"} {
+		d := agentTurnDirective(agent)
+		assert.Contains(t, d, "session_switch_agent", agent)
+		assert.Contains(t, d, "continue_prompt", agent)
+		p := buildOpenCodePrompt(SessionHandle{BoardID: "b", Model: "m", Agent: agent}, "hi")
+		assert.Contains(t, p, "session_switch_agent", agent)
+		assert.NotContains(t, strings.ToLower(p), "ask the user once", agent)
+	}
+	// Orchestrator stays a headless coordinator: no switch clause, no stop.
+	od := agentTurnDirective("orchestrator")
+	assert.NotContains(t, strings.ToLower(od), "ask the user once")
+	op := buildOpenCodePrompt(SessionHandle{BoardID: "b", Model: "m", Agent: "orchestrator"}, "hi")
+	assert.NotContains(t, strings.ToLower(op), "ask the user once")
 }
 
 // TestACPPromptWrapsUserText covers the generic ACP adapter: the raw user text
