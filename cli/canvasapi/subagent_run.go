@@ -654,40 +654,248 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 		defer release()
 	}
 
-	handle, prov, herr := startSubagentSession(ctx, subagentSessionStart{
-		agent: agent, provider: provider, model: model, boardID: in.BoardID,
-		repoPath: repoPath, accessMode: accessMode, depth: depth,
+	emitSubagentStart(in.OnEvent, agent, runID, provider, model, routed, poolDetail)
+	stopHeartbeat := startSubagentHeartbeat(in.OnEvent, agent)
+	defer stopHeartbeat()
+	onChild := subagentChildEventForwarder(runID, agent, in.OnEvent)
+	forward := hostSubagentPromptForwarderWithEnv(runID, env, hasEnv)
+
+	explicit := strings.TrimSpace(in.Target) != "" ||
+		strings.TrimSpace(in.Provider) != "" ||
+		strings.TrimSpace(in.Model) != ""
+
+	// A pool-routed run retries on the next healthy pool target when one
+	// provider is rate-limited, not logged in or missing. The cap is the
+	// effective pool size, so every target gets at most one attempt.
+	maxAttempts := 1
+	exclude := map[string]bool{}
+	var poolCfg canvasstore.CanvasConfig
+	poolParent := ""
+	if routed {
+		poolCfg = subagentConfig(ctx)
+		poolParent = subagentParentProviderFor(env, hasEnv)
+		maxAttempts = len(effectiveSubagentPool(ctx, poolCfg, poolParent))
+		if maxAttempts < 1 {
+			maxAttempts = 1
+		}
+		exclude[strings.ToLower(strings.TrimSpace(out.Provider))] = true
+	}
+
+	var lastReply string
+	var lastTokensIn, lastTokensOut int
+	var lastErr error
+	succeeded := false
+	for attempt := 1; ; attempt++ {
+		reply, tokensIn, tokensOut, runErr, started := runSubagentAttempt(ctx, subagentAttemptInput{
+			agent: agent, provider: out.Provider, model: out.Model,
+			boardID: in.BoardID, repoPath: repoPath, accessMode: accessMode,
+			depth: depth, prompt: in.Prompt, onChild: onChild, forward: forward,
+		})
+		lastReply, lastTokensIn, lastTokensOut = reply, tokensIn, tokensOut
+		if runErr == nil {
+			succeeded = true
+			break
+		}
+		lastErr = runErr
+		class := classifyTurnError(runErr)
+		// A session that never started (or never sent) never ran, so it is
+		// always retryable on a pool target. A stream error only retries
+		// before any reply text was produced.
+		retryable := !started || (class.Failoverable() && strings.TrimSpace(reply) == "")
+		if !routed || !retryable || attempt >= maxAttempts {
+			break
+		}
+		prev := out.Provider
+		if m := strings.TrimSpace(out.Model); m != "" {
+			prev += ":" + m
+		}
+		if !advanceSubagentToNextPoolTarget(ctx, &out, poolCfg, poolParent, exclude, in.OnEvent, agent, prev, class, &lastErr) {
+			break
+		}
+	}
+	out.Output = lastReply
+	out.TokensIn, out.TokensOut = lastTokensIn, lastTokensOut
+	if subagentNeedsRepoLock(agent) {
+		out.DiffStat = captureGitDiffStat(ctx, repoPath)
+	}
+	if succeeded {
+		out.Status = "done"
+		return out, nil
+	}
+	if routed {
+		return subagentFailure(out, lastErr.Error())
+	}
+	if explicit {
+		cfg := subagentConfig(ctx)
+		parent := subagentParentProviderFor(env, hasEnv)
+		suggestions := subagentHealthyPoolSuggestions(ctx, cfg, parent, out.Provider, in.Target)
+		hint := "; no healthy pool target to retry on"
+		if len(suggestions) > 0 {
+			hint = "; retry on a healthy target: " + strings.Join(suggestions, ", ")
+		}
+		return subagentFailureTyped(out, &SubagentError{
+			Code: SubagentErrorUnhealthy,
+			Message: fmt.Sprintf("fabrik: subagent target %q failed: %s%s",
+				out.Provider, lastErr.Error(), hint),
+			Suggestions: suggestions,
+		})
+	}
+	return subagentFailure(out, lastErr.Error())
+}
+
+// subagentAttemptInput carries one child-session attempt of a subagent run.
+type subagentAttemptInput struct {
+	agent      string
+	provider   string
+	model      string
+	boardID    string
+	repoPath   string
+	accessMode string
+	depth      int
+	prompt     string
+	onChild    func(canvasacp.PatchEvent)
+	forward    subagentPromptForwarder
+}
+
+// subagentStartSession starts the child provider session and stamps the policy
+// the child run inherits. It is a seam so pool-retry tests can fail one
+// target's start without a real CLI.
+//
+//nolint:gochecknoglobals // test seam: runs start one session per attempt through it.
+var subagentStartSession = startSubagentSession
+
+// subagentStreamReply drains one child turn. It is a seam so pool-retry tests
+// can fail one target's stream (e.g. a 429) without a real CLI.
+//
+//nolint:gochecknoglobals // test seam: runs drain one child turn per attempt through it.
+var subagentStreamReply = streamSubagentChildReply
+
+// runSubagentAttempt starts one child session and drains its reply. started
+// reports whether the session ran: false means the provider never produced
+// anything (start or send failure, always retryable on a pool target), true
+// means the error came from the stream itself.
+func runSubagentAttempt(
+	ctx context.Context,
+	in subagentAttemptInput,
+) (reply string, tokensIn, tokensOut int, runErr error, started bool) {
+	handle, prov, herr := subagentStartSession(ctx, subagentSessionStart{
+		agent: in.agent, provider: in.provider, model: in.model, boardID: in.boardID,
+		repoPath: in.repoPath, accessMode: in.accessMode, depth: in.depth,
 	})
 	if herr != nil {
-		return subagentFailure(out, herr.Error())
+		return "", 0, 0, herr, false
 	}
 	defer func() {
 		//nolint:errcheck,gosec // best-effort cleanup after the delegated subagent turn.
 		prov.Cancel(handle)
 	}()
-
-	emitSubagentStart(in.OnEvent, agent, runID, provider, model, routed, poolDetail)
-	stopHeartbeat := startSubagentHeartbeat(in.OnEvent, agent)
-	defer stopHeartbeat()
-	ch, sendErr := prov.Send(ctx, handle, withSubagentRolePrompt(agent, in.Prompt))
+	ch, sendErr := prov.Send(ctx, handle, withSubagentRolePrompt(in.agent, in.prompt))
 	if sendErr != nil {
-		return subagentFailure(out, sendErr.Error())
+		return "", 0, 0, sendErr, false
 	}
 	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
-	onChild := subagentChildEventForwarder(runID, agent, in.OnEvent)
-	reply, tokensIn, tokensOut, streamErr := streamSubagentChildReply(
-		ctx, interactive, handle, ch, onChild, hostSubagentPromptForwarderWithEnv(runID, env, hasEnv))
-	out.Output = reply
-	out.TokensIn, out.TokensOut = tokensIn, tokensOut
-	if subagentNeedsRepoLock(agent) {
-		out.DiffStat = captureGitDiffStat(ctx, repoPath)
-	}
+	reply, tokensIn, tokensOut, streamErr := subagentStreamReply(
+		ctx, interactive, handle, ch, in.onChild, in.forward)
 	if streamErr != nil {
-		return subagentFailure(out, streamErr.Error())
+		return reply, tokensIn, tokensOut, streamErr, true
 	}
-	out.Status = "done"
-	return out, nil
+	return reply, tokensIn, tokensOut, nil, true
+}
+
+// emitSubagentRetry tells the parent turn a pool-routed run moves to the next
+// healthy target, naming the failed target, its error class and the new one so
+// the retry shows in chat.
+func emitSubagentRetry(
+	onEvent func(canvasacp.PatchEvent),
+	agent, prev string,
+	class TurnErrClass,
+	next string,
+) {
+	if onEvent == nil {
+		return
+	}
+	onEvent(canvasacp.PatchEvent{
+		Kind:   canvasacp.EventKindActivity,
+		Agent:  agent,
+		Title:  fmt.Sprintf("Subagent retrying on %s", next),
+		Detail: fmt.Sprintf("%s failed (%s); retrying on %s", prev, class, next),
+		Status: "running",
+		TS:     time.Now().UnixMilli(),
+	})
+}
+
+// advanceSubagentToNextPoolTarget moves a failed pool-routed run to the next
+// pool target that resolves: it picks, excludes and resolves until one entry
+// resolves, then emits the retry activity and switches the outcome to it. A
+// resolve failure records its error and tries the next entry; false means the
+// pool is exhausted.
+func advanceSubagentToNextPoolTarget(
+	ctx context.Context,
+	out *SubagentRunOut,
+	poolCfg canvasstore.CanvasConfig,
+	poolParent string,
+	exclude map[string]bool,
+	onEvent func(canvasacp.PatchEvent),
+	agent, prev string,
+	class TurnErrClass,
+	lastErr *error,
+) bool {
+	for {
+		next, ok := pickPoolTarget(ctx, poolCfg, poolParent, exclude)
+		if !ok {
+			return false
+		}
+		exclude[strings.ToLower(strings.TrimSpace(next))] = true
+		provider, model, rserr := resolveSubagentPoolTarget(ctx, poolCfg, next)
+		if rserr != nil {
+			*lastErr = rserr
+			continue
+		}
+		emitSubagentRetry(onEvent, agent, prev, class, next)
+		out.Provider, out.Model = provider, model
+		return true
+	}
+}
+
+// subagentHealthyPoolSuggestions returns up to three healthy pool targets a
+// failed explicit run can name, excluding the target that just failed.
+func subagentHealthyPoolSuggestions(
+	ctx context.Context,
+	cfg canvasstore.CanvasConfig,
+	parentProvider, failedProvider, failedRaw string,
+) []string {
+	failed := strings.ToLower(strings.TrimSpace(failedProvider))
+	failedTarget := strings.ToLower(strings.TrimSpace(failedRaw))
+	specs := subagentTargetSpecs(cfg)
+	index := subagentSpecIndex(specs)
+	reg := subagentTargetRegistry(specs)
+	var out []string
+	for _, raw := range effectiveSubagentPool(ctx, cfg, parentProvider) {
+		entry := strings.TrimSpace(raw)
+		if entry == "" {
+			continue
+		}
+		lower := strings.ToLower(entry)
+		if lower == failed || (failedTarget != "" && lower == failedTarget) {
+			continue
+		}
+		spec, _, _, serr := parseSubagentTarget(reg, index, entry)
+		if serr != nil {
+			continue
+		}
+		if id := strings.ToLower(strings.TrimSpace(spec.ID)); id == "" || id == failed {
+			continue
+		}
+		if healthy, _, _ := subagentTargetHealth(ctx, spec); !healthy {
+			continue
+		}
+		out = append(out, entry)
+		if len(out) >= maxSubagentSuggestions {
+			break
+		}
+	}
+	return out
 }
 
 // checkSubagentPolicy enforces the recursion depth limit and the
@@ -785,7 +993,7 @@ func resolveSubagentRunTarget(
 		return "", "", false, "", subagentTargetNotFound(subagentTargetRegistry(specs), provider)
 	}
 	if explicitProvider {
-		if serr := subagentTargetUsable(spec); serr != nil {
+		if serr := subagentTargetUsable(ctx, spec); serr != nil {
 			return "", "", false, "", serr
 		}
 	}

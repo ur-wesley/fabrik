@@ -36,6 +36,10 @@ func setupSubagentTest(t *testing.T) {
 	t.Setenv("FABRIK_SUBAGENT_DEPTH", "")
 	ResetForTest()
 	t.Cleanup(ResetForTest)
+	// Target health reads the usage and auth caches: clear both so quota or
+	// login state from another test never leaks into a subagent test.
+	clearUsageCache()
+	t.Cleanup(clearUsageCache)
 }
 
 // initSubagentGitRepo creates a committed git repo with one dirty tracked file.

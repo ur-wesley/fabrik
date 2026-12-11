@@ -76,6 +76,10 @@ type SubagentTarget struct {
 	Models       []string `json:"models"`
 	Enabled      bool     `json:"enabled"`
 	Healthy      bool     `json:"healthy"`
+	// Reason explains why a target is unhealthy: "disabled", "binary missing",
+	// "not logged in" or "quota critical". It is empty when the target is
+	// healthy.
+	Reason string `json:"reason,omitempty"`
 }
 
 // subagentTargetSpec is the resolved configuration of one addressable target.
@@ -113,6 +117,114 @@ var subagentBinaryInstalled = func(bin string, provider canvasacp.Provider) (boo
 	return false, fmt.Sprintf("binary %q is not on PATH", strings.TrimSpace(bin))
 }
 
+// subagentProviderAuthStatuses reports the cached provider auth state for
+// target health: CheckProviderAuth with force=false serves the 30s cache, so
+// the listing stays cheap. It is a seam so tests can simulate logged-out
+// providers (or an unknown auth state) without spawning CLIs. ok=false means
+// "unknown", which fails open to healthy.
+//
+//nolint:gochecknoglobals // test seam: target health reads it.
+var subagentProviderAuthStatuses = func(ctx context.Context) ([]ProviderAuthStatus, bool) {
+	statuses, err := CheckProviderAuth(ctx, false)
+	if err != nil || len(statuses) == 0 {
+		return nil, false
+	}
+	return statuses, true
+}
+
+// subagentQuotaSnapshot returns the cached quota providers for target health.
+// It never probes: an empty cache simply means "unknown", which fails open to
+// healthy. It is a seam so tests can simulate exhausted quota.
+//
+//nolint:gochecknoglobals // test seam: target health reads it.
+var subagentQuotaSnapshot = func(ctx context.Context) []QuotaProvider {
+	_, _, cached := defaultUsageCache.snapshot(false)
+	return cached
+}
+
+// subagentTargetAuthHealthy reports whether a target's provider is logged in.
+// Providers missing from the auth state (unprobed drivers, agent instances on
+// an exec driver) are unknown and fail open to healthy.
+func subagentTargetAuthHealthy(ctx context.Context, spec subagentTargetSpec) bool {
+	statuses, ok := subagentProviderAuthStatuses(ctx)
+	if !ok {
+		return true
+	}
+	byID := make(map[string]ProviderAuthStatus, len(statuses))
+	for _, st := range statuses {
+		if id := strings.ToLower(strings.TrimSpace(st.Provider)); id != "" {
+			byID[id] = st
+		}
+	}
+	for _, key := range []string{spec.ID, spec.Driver} {
+		if id := strings.ToLower(strings.TrimSpace(key)); id != "" {
+			if st, found := byID[id]; found {
+				return st.Authenticated
+			}
+		}
+	}
+	return true
+}
+
+// subagentTargetQuotaCritical reports whether a target's quota is exhausted:
+// any window of a matching supported, fresh quota provider at the critical
+// alert level (see quotaAlertLevel). Unmapped providers, missing snapshots,
+// stale windows and expired quota credentials fail open to not-critical: the
+// auth check covers login state separately.
+func subagentTargetQuotaCritical(ctx context.Context, spec subagentTargetSpec) bool {
+	quota := subagentQuotaSnapshot(ctx)
+	if len(quota) == 0 {
+		return false
+	}
+	byID := make(map[string]QuotaProvider, len(quota))
+	for _, q := range quota {
+		if id := strings.ToLower(strings.TrimSpace(q.ID)); id != "" {
+			byID[id] = q
+		}
+	}
+	key := strings.ToLower(strings.TrimSpace(spec.Driver))
+	if key == "" {
+		key = strings.ToLower(strings.TrimSpace(spec.ID))
+	}
+	for _, id := range canvasstore.QuotaProviderIDsFor(key, spec.DefaultModel) {
+		q, ok := byID[strings.ToLower(strings.TrimSpace(id))]
+		if !ok || !q.Supported || q.Stale || q.AuthExpired {
+			continue
+		}
+		for _, w := range q.Windows {
+			if level, _ := quotaAlertLevel(w.PercentLeft); level == "critical" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// subagentTargetHealth is the single source of truth for target health: the
+// listing, the pool picker and the usability errors all read it, so a target
+// the pool skips is also reported unhealthy. reason is "" when healthy, else
+// "disabled", "binary missing", "not logged in" or "quota critical".
+// binaryDetail carries the binary seam's explanation for error messages.
+func subagentTargetHealth(
+	ctx context.Context,
+	spec subagentTargetSpec,
+) (healthy bool, reason string, binaryDetail string) {
+	if !spec.Enabled {
+		return false, "disabled", ""
+	}
+	bin, provider := subagentLaunchBinary(spec)
+	if ok, detail := subagentBinaryInstalled(bin, provider); !ok {
+		return false, "binary missing", detail
+	}
+	if !subagentTargetAuthHealthy(ctx, spec) {
+		return false, "not logged in", ""
+	}
+	if subagentTargetQuotaCritical(ctx, spec) {
+		return false, "quota critical", ""
+	}
+	return true, "", ""
+}
+
 // SubagentTargets lists the targets a subagent run may address: the built-in
 // ACP providers from the config, then the effective agent instances. It reports
 // health and model ids but never starts a session or probes a provider CLI.
@@ -121,11 +233,7 @@ func SubagentTargets(ctx context.Context) []SubagentTarget {
 	specs := subagentTargetSpecs(cfg)
 	out := make([]SubagentTarget, 0, len(specs))
 	for _, spec := range specs {
-		healthy := false
-		if spec.Enabled {
-			bin, provider := subagentLaunchBinary(spec)
-			healthy, _ = subagentBinaryInstalled(bin, provider)
-		}
+		healthy, reason, _ := subagentTargetHealth(ctx, spec)
 		models := subagentKnownModels(ctx, cfg, spec)
 		if len(models) == 0 {
 			models = []string{}
@@ -141,6 +249,7 @@ func SubagentTargets(ctx context.Context) []SubagentTarget {
 			Models:       models,
 			Enabled:      spec.Enabled,
 			Healthy:      healthy,
+			Reason:       reason,
 		})
 	}
 	return out
@@ -170,7 +279,7 @@ func resolveSubagentTargetTarget(
 	if serr != nil {
 		return "", "", serr
 	}
-	if serr := subagentTargetUsable(spec); serr != nil {
+	if serr := subagentTargetUsable(ctx, spec); serr != nil {
 		return "", "", serr
 	}
 	provider, model := resolveQueueProviderAndModel(ctx, spec.ID, model)
@@ -248,13 +357,41 @@ func subagentTargetNotFound(reg *canvasacp.InstanceRegistry, target string) *Sub
 }
 
 // subagentTargetUsable rejects a target that cannot start a session: disabled
-// in config, or launched by a binary that does not resolve.
-func subagentTargetUsable(spec subagentTargetSpec) *SubagentError {
-	bin, provider := subagentLaunchBinary(spec)
-	if !spec.Enabled {
+// in config, launched by a missing binary, not logged in, or quota-critical.
+// The messages name the fix; the machine-readable reason lives on
+// SubagentTarget.Reason via the shared subagentTargetHealth.
+func subagentTargetUsable(ctx context.Context, spec subagentTargetSpec) *SubagentError {
+	healthy, reason, binaryDetail := subagentTargetHealth(ctx, spec)
+	if healthy {
+		return nil
+	}
+	switch reason {
+	case "not logged in":
+		return &SubagentError{
+			Code: SubagentErrorUnhealthy,
+			Message: fmt.Sprintf(
+				"fabrik: subagent target %q is not logged in; log in so subagent runs can start",
+				spec.ID),
+		}
+	case "quota critical":
+		return &SubagentError{
+			Code: SubagentErrorUnhealthy,
+			Message: fmt.Sprintf(
+				"fabrik: subagent target %q is quota-critical; wait for the quota window to reset or pick another target",
+				spec.ID),
+		}
+	case "binary missing":
+		return &SubagentError{
+			Code: SubagentErrorUnhealthy,
+			Message: fmt.Sprintf(
+				"fabrik: subagent target %q cannot start: %s; "+
+					"install the CLI or set its path in Canvas config", spec.ID, binaryDetail),
+		}
+	default:
+		bin, provider := subagentLaunchBinary(spec)
 		hint := "enable it under ACP instances or providers in Canvas config"
 		if bin != "" {
-			if healthy, _ := subagentBinaryInstalled(bin, provider); !healthy {
+			if ok, _ := subagentBinaryInstalled(bin, provider); !ok {
 				hint = fmt.Sprintf("install %q or set its path in Canvas config", bin)
 			}
 		}
@@ -263,15 +400,6 @@ func subagentTargetUsable(spec subagentTargetSpec) *SubagentError {
 			Message: fmt.Sprintf("fabrik: subagent target %q is disabled; %s", spec.ID, hint),
 		}
 	}
-	if healthy, reason := subagentBinaryInstalled(bin, provider); !healthy {
-		return &SubagentError{
-			Code: SubagentErrorUnhealthy,
-			Message: fmt.Sprintf(
-				"fabrik: subagent target %q cannot start: %s; "+
-					"install the CLI or set its path in Canvas config", spec.ID, reason),
-		}
-	}
-	return nil
 }
 
 // validateSubagentModel rejects a model outside the target's known model list.

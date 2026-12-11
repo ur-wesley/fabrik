@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -258,6 +259,225 @@ func TestSubagentPoolAllResolveFailuresEmitsUnavailable(t *testing.T) {
 	require.NotNil(t, unavailable, "pool exhaustion emits a pool-unavailable activity event, got %+v", events)
 	assert.Contains(t, unavailable.Detail, "opencode:x", "the event names the failed entry")
 	assert.Contains(t, unavailable.Detail, "running on claude", "the event names the fallback")
+}
+
+// TestSubagentPoolRetriesNextOnRateLimit: a pool-routed run whose stream fails
+// with a failoverable error before any reply text retries on the next healthy
+// pool target and emits a visible "retrying on" activity event.
+func TestSubagentPoolRetriesNextOnRateLimit(t *testing.T) {
+	setupSubagentTest(t)
+	stubAgentLookPath(t, "vibe")
+	t.Setenv("FABRIK_PARENT_PROVIDER", "claude")
+	poolTestConfig(t, []string{"opencode:x", "vibe"})
+	resetSubagentPoolCursorForTest()
+	t.Cleanup(resetSubagentPoolCursorForTest)
+
+	calls := 0
+	prev := subagentStreamReply
+	subagentStreamReply = func(
+		ctx context.Context,
+		interactive canvasacp.InteractiveProvider,
+		handle canvasacp.SessionHandle,
+		ch <-chan canvasacp.PatchEvent,
+		onEvent func(canvasacp.PatchEvent),
+		forward subagentPromptForwarder,
+	) (string, int, int, error) {
+		calls++
+		for range ch {
+		}
+		if calls == 1 {
+			return "", 0, 0, errors.New("429 Too Many Requests: rate_limit exceeded")
+		}
+		return prev(ctx, interactive, handle, ch, onEvent, forward)
+	}
+	t.Cleanup(func() { subagentStreamReply = prev })
+
+	var activities []canvasacp.PatchEvent
+	out, err := RunSubagent(context.Background(), SubagentRunInput{
+		Agent: "explore", Prompt: "scan", RepoPath: t.TempDir(),
+		OnEvent: func(ev canvasacp.PatchEvent) {
+			if ev.Kind == canvasacp.EventKindActivity {
+				activities = append(activities, ev)
+			}
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls, "the failed target runs once, then the next pool target")
+	assert.Equal(t, "vibe", out.Provider, "the run retries on the next healthy pool target")
+	assert.Equal(t, "pool", out.Routed)
+
+	var retry *canvasacp.PatchEvent
+	for i, ev := range activities {
+		if strings.Contains(ev.Title, "retrying on") {
+			retry = &activities[i]
+		}
+	}
+	require.NotNil(t, retry, "the retry is visible in chat, got %+v", activities)
+	assert.Equal(t, "Subagent retrying on vibe", retry.Title)
+	assert.Equal(t, "opencode:x failed (rate_limited); retrying on vibe", retry.Detail)
+}
+
+// TestSubagentExplicitTargetNoReroute: a run on a user-named target never
+// reroutes itself. It returns the typed error plus healthy pool targets as
+// suggestions, excluding the failed one.
+func TestSubagentExplicitTargetNoReroute(t *testing.T) {
+	setupSubagentTest(t)
+	stubAgentLookPath(t, "vibe")
+	t.Setenv("FABRIK_PARENT_PROVIDER", "claude")
+	poolTestConfig(t, []string{"opencode:x", "vibe"})
+	resetSubagentPoolCursorForTest()
+	t.Cleanup(resetSubagentPoolCursorForTest)
+
+	calls := 0
+	prev := subagentStreamReply
+	subagentStreamReply = func(
+		ctx context.Context,
+		interactive canvasacp.InteractiveProvider,
+		handle canvasacp.SessionHandle,
+		ch <-chan canvasacp.PatchEvent,
+		onEvent func(canvasacp.PatchEvent),
+		forward subagentPromptForwarder,
+	) (string, int, int, error) {
+		calls++
+		for range ch {
+		}
+		return "", 0, 0, errors.New("429 Too Many Requests: rate_limit exceeded")
+	}
+	t.Cleanup(func() { subagentStreamReply = prev })
+
+	var activities []canvasacp.PatchEvent
+	out, err := RunSubagent(context.Background(), SubagentRunInput{
+		Agent: "explore", Prompt: "scan", RepoPath: t.TempDir(), Target: "vibe",
+		OnEvent: func(ev canvasacp.PatchEvent) {
+			if ev.Kind == canvasacp.EventKindActivity {
+				activities = append(activities, ev)
+			}
+		},
+	})
+	require.Error(t, err)
+	assert.Equal(t, 1, calls, "a user-named target runs exactly once")
+	assert.Equal(t, "vibe", out.Provider, "the failed target stays named")
+	assert.Empty(t, out.Routed)
+	assert.Equal(t, SubagentErrorUnhealthy, out.ErrorCode)
+	var serr *SubagentError
+	require.True(t, errors.As(err, &serr), "the runner returns a typed error")
+	assert.Equal(t, SubagentErrorUnhealthy, serr.Code)
+	assert.Equal(t, []string{"opencode:x"}, serr.Suggestions, "suggestions name healthy pool targets without the failed one")
+	assert.Equal(t, serr.Suggestions, out.Suggestions)
+	for _, ev := range activities {
+		assert.NotContains(t, ev.Title, "retrying on", "a user-named target never reroutes")
+	}
+}
+
+// TestSubagentTargetsUnhealthyWhenNotLoggedIn: a target whose provider reports
+// not-logged-in is unhealthy with reason "not logged in", while targets with
+// unknown auth state fail open to healthy.
+func TestSubagentTargetsUnhealthyWhenNotLoggedIn(t *testing.T) {
+	setupSubagentTest(t)
+	stubAgentLookPath(t, "vibe")
+
+	prev := subagentProviderAuthStatuses
+	subagentProviderAuthStatuses = func(context.Context) ([]ProviderAuthStatus, bool) {
+		return []ProviderAuthStatus{
+			{Provider: "opencode", Authenticated: false, Installed: true, Enabled: true},
+		}, true
+	}
+	t.Cleanup(func() { subagentProviderAuthStatuses = prev })
+
+	byID := make(map[string]SubagentTarget)
+	for _, tgt := range SubagentTargets(context.Background()) {
+		byID[tgt.ID] = tgt
+	}
+
+	oc, ok := byID["opencode"]
+	require.True(t, ok, "opencode is listed")
+	assert.False(t, oc.Healthy)
+	assert.Equal(t, "not logged in", oc.Reason)
+
+	vibe, ok := byID["vibe"]
+	require.True(t, ok, "vibe is listed")
+	assert.True(t, vibe.Healthy, "unknown auth state fails open to healthy")
+	assert.Empty(t, vibe.Reason)
+}
+
+// TestSubagentPoolStartErrorRetriesNext: a pool-routed run whose child session
+// fails to start retries on the next healthy pool target.
+func TestSubagentPoolStartErrorRetriesNext(t *testing.T) {
+	setupSubagentTest(t)
+	stubAgentLookPath(t, "vibe")
+	t.Setenv("FABRIK_PARENT_PROVIDER", "claude")
+	poolTestConfig(t, []string{"opencode:x", "vibe"})
+	resetSubagentPoolCursorForTest()
+	t.Cleanup(resetSubagentPoolCursorForTest)
+
+	calls := 0
+	prev := subagentStartSession
+	subagentStartSession = func(
+		ctx context.Context,
+		in subagentSessionStart,
+	) (canvasacp.SessionHandle, canvasacp.ACPProvider, error) {
+		calls++
+		if calls == 1 {
+			return canvasacp.SessionHandle{}, nil, errors.New("connection refused")
+		}
+		return prev(ctx, in)
+	}
+	t.Cleanup(func() { subagentStartSession = prev })
+
+	var activities []canvasacp.PatchEvent
+	out, err := RunSubagent(context.Background(), SubagentRunInput{
+		Agent: "explore", Prompt: "scan", RepoPath: t.TempDir(),
+		OnEvent: func(ev canvasacp.PatchEvent) {
+			if ev.Kind == canvasacp.EventKindActivity {
+				activities = append(activities, ev)
+			}
+		},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, calls)
+	assert.Equal(t, "vibe", out.Provider)
+	assert.Equal(t, "pool", out.Routed)
+
+	var retry *canvasacp.PatchEvent
+	for i, ev := range activities {
+		if strings.Contains(ev.Title, "retrying on") {
+			retry = &activities[i]
+		}
+	}
+	require.NotNil(t, retry, "the start failure retries visibly, got %+v", activities)
+	assert.Equal(t, "Subagent retrying on vibe", retry.Title)
+	assert.Equal(t, "opencode:x failed (provider_unavailable); retrying on vibe", retry.Detail)
+}
+
+// TestSubagentTargetsQuotaCriticalWhenExhausted: a target whose quota window is
+// exhausted is unhealthy with reason "quota critical", and the pool skips it.
+func TestSubagentTargetsQuotaCriticalWhenExhausted(t *testing.T) {
+	setupSubagentTest(t)
+	stubAgentLookPath(t, "vibe")
+
+	prev := subagentQuotaSnapshot
+	subagentQuotaSnapshot = func(context.Context) []QuotaProvider {
+		return []QuotaProvider{{
+			ID: "cursor", Name: "Cursor", Supported: true,
+			Windows: []QuotaWindow{{Label: "Included usage", PercentLeft: 3, WindowSeconds: 3600}},
+		}}
+	}
+	t.Cleanup(func() { subagentQuotaSnapshot = prev })
+
+	byID := make(map[string]SubagentTarget)
+	for _, tgt := range SubagentTargets(context.Background()) {
+		byID[tgt.ID] = tgt
+	}
+
+	cursor, ok := byID["cursor"]
+	require.True(t, ok, "cursor is listed")
+	assert.False(t, cursor.Healthy)
+	assert.Equal(t, "quota critical", cursor.Reason)
+
+	oc, ok := byID["opencode"]
+	require.True(t, ok, "opencode is listed")
+	assert.True(t, oc.Healthy, "targets without critical quota stay healthy")
+	assert.Empty(t, oc.Reason)
 }
 
 // TestSubagentExplicitTargetBeatsPool: an explicit target or provider wins over

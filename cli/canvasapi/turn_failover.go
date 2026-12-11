@@ -56,7 +56,7 @@ func nextFailoverTarget(
 		if specID == "" || specID == cur || specID == curProvider || tried[specID] {
 			continue
 		}
-		if uerr := subagentTargetUsable(spec); uerr != nil {
+		if uerr := subagentTargetUsable(ctx, spec); uerr != nil {
 			continue
 		}
 		if !healthy[specID] {

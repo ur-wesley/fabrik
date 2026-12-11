@@ -106,7 +106,7 @@ func pickPoolTarget(
 			strings.EqualFold(spec.Driver, parent) {
 			continue
 		}
-		if subagentTargetUsable(spec) != nil {
+		if healthy, _, _ := subagentTargetHealth(ctx, spec); !healthy {
 			continue
 		}
 		// Advance the cursor past the picked entry so the next call starts
@@ -131,7 +131,7 @@ func resolveSubagentPoolTarget(
 	if serr != nil {
 		return "", "", serr
 	}
-	if serr := subagentTargetUsable(spec); serr != nil {
+	if serr := subagentTargetUsable(ctx, spec); serr != nil {
 		return "", "", serr
 	}
 	provider, model := resolveQueueProviderAndModel(ctx, spec.ID, model)
