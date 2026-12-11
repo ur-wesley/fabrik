@@ -133,6 +133,88 @@ func TestFailoverContinuesAfterSwitchFailure(t *testing.T) {
 	assert.NotEmpty(t, switchActivityEvents(streamed), "the successful switch still emits its activity event")
 }
 
+// TestRetryOnChipSwitchesProviderAndReplays: after a post-output failure the
+// "Retry on B" chip prompt is intercepted — the session switches provider,
+// the previous user message is re-sent on the new provider (not the literal
+// "Retry on X" text), and one visible switch activity names the retry.
+func TestRetryOnChipSwitchesProviderAndReplays(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	saveFailoverConfig(t, []string{"claude"}, true)
+	var gotClaude []string
+	installScriptedProviders(t, map[string]*scriptedChatProvider{
+		"opencode": {onSend: func(_ context.Context, _ SessionHandle, _ string, out chan<- PatchEvent) {
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "partial"}
+			out <- PatchEvent{Kind: canvasacp.EventKindError, Title: "rate limit", Detail: "429 rate_limit_error"}
+		}},
+		"claude": {onSend: func(_ context.Context, _ SessionHandle, msg string, out chan<- PatchEvent) {
+			gotClaude = append(gotClaude, msg)
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "ok"}
+		}},
+	})
+	defaultChatStore.delete(sess.ID)
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	out, err := StreamChat(sess.ID, "hello", nil)
+	require.Error(t, err, "post-output 429 must still fail the turn")
+	var retryPrompt string
+	for _, ev := range out.Events {
+		if ev.Kind == canvasacp.EventKindError && strings.TrimSpace(ev.Tool) == "" {
+			for _, a := range ev.SuggestedActions {
+				if a.Label == "Retry on claude" {
+					retryPrompt = a.Prompt
+				}
+			}
+		}
+	}
+	require.NotEmpty(t, retryPrompt, "post-output failure must offer a Retry on claude chip")
+
+	var streamed []PatchEvent
+	out2, err := StreamChat(sess.ID, retryPrompt, func(ev PatchEvent, _ int) {
+		streamed = append(streamed, ev)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ok"}, out2.Replies)
+	assert.Equal(t, "claude", out2.Session.Provider, "Retry on claude must switch the session provider")
+	require.NotEmpty(t, gotClaude, "the new provider must receive the replayed message")
+	for _, m := range gotClaude {
+		assert.Contains(t, m, "hello", "the previous user message is re-sent")
+		assert.NotContains(t, m, "Retry on", "the literal chip text is never sent to the provider")
+	}
+	var sawSwitch bool
+	for _, ev := range streamed {
+		if ev.Kind == canvasacp.EventKindActivity && strings.HasPrefix(ev.Title, "Switched to claude") {
+			sawSwitch = true
+			assert.Contains(t, ev.Detail, "opencode", "the switch names the old target")
+			assert.Contains(t, ev.Detail, "user retry", "the switch names the reason")
+		}
+	}
+	assert.True(t, sawSwitch, "one visible activity event must name the retry switch")
+}
+
+// TestRetryOnUnknownTargetPassesThrough: a "Retry on <unknown>" message that
+// resolves to no configured provider is sent through unchanged — nothing is
+// swallowed and no provider is switched silently.
+func TestRetryOnUnknownTargetPassesThrough(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	saveFailoverConfig(t, []string{"claude"}, true)
+	var got []string
+	installScriptedProviders(t, map[string]*scriptedChatProvider{
+		"opencode": {onSend: func(_ context.Context, _ SessionHandle, msg string, out chan<- PatchEvent) {
+			got = append(got, msg)
+			out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "ok"}
+		}},
+	})
+	defaultChatStore.delete(sess.ID)
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	out, err := StreamChat(sess.ID, "Retry on nosuchprovider", nil)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ok"}, out.Replies)
+	assert.Equal(t, "opencode", out.Session.Provider, "an unresolvable token must not switch providers")
+	require.Len(t, got, 1)
+	assert.Equal(t, "Retry on nosuchprovider", got[0], "an unresolvable token is sent literally")
+}
+
 // TestStreamChatFailsOverOnRateLimit: provider A emits a lone 429 with no
 // output, so the turn continues on B, replies "ok" and records one switch
 // activity event without duplicating the user message.

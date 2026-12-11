@@ -120,6 +120,10 @@ func StreamChatWithAttachments(
 	if perr != nil {
 		return ChatSendOut{}, perr
 	}
+	// A "Retry on X" chip prompt switches the session and re-sends the
+	// previous user message on the new provider (I1); anything else passes
+	// through untouched.
+	retrySwitchEv := applyRetryOnSwitch(ctx, sid, &sess, &message)
 	// Every human user send resets the consecutive auto-continue counter (E9).
 	resetAutoContinueOnHumanSend(sid, "user")
 	markBuildStatusRunning(ctx, sid)
@@ -164,6 +168,9 @@ func StreamChatWithAttachments(
 		Kind: canvasacp.EventKindActivity, Title: "Starting agent", Status: "running", TS: time.Now().UnixMilli(),
 	}
 	recordAndEmit(attempts.startEv)
+	if retrySwitchEv != nil {
+		recordAndEmit(*retrySwitchEv)
+	}
 
 	// The after snapshot is recorded once on exit (plus the harmless re-run in
 	// finalizeChatTurn), never stacked per retry.
