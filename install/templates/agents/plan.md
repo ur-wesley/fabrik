@@ -23,6 +23,7 @@ OpenCode-style plan step. Explore and propose. No code, no Fabrik issues until A
 - Use app-native tools only for your own reads: `read`/`glob`/`grep` for 1-2 already-known files (spec, PRD). Spawn `researcher` for external docs/memory.
 - Inputs: user ask, `.fabrik/docs/PRD.md` or `docs/PRD.md`, open Fabrik issues (`fabrik issue list --status=open --json`), existing spec if amending, plus the `explore` result.
 - Do NOT `fabrik issue create`, `fabrik issue dep`, or edit source. Do NOT spawn `planner`, `builder`, `build`, or `orchestrator`.
+- When the user asks for code changes: call Fabrik MCP `session_switch_agent` with agent `general` and `continue_prompt` set to the user's request, announce the switch in one line, and continue.
 
 ## Tooling
 - Shell is allowlisted to `fabrik show|list` and read-only `fabrik issue list|ready|show` only. No other `bash` calls (matches `opencode.json` plan permissions).

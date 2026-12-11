@@ -123,6 +123,12 @@ func TestSessionToolsDirectiveNamesFabrikCarveOut(t *testing.T) {
 	assert.NotContains(t, out, "third-party")
 }
 
+// TestDelegationRulesNoConfirmation guards Task 7: the delegation contract
+// must not tell the agent to stop and confirm.
+func TestDelegationRulesNoConfirmation(t *testing.T) {
+	assert.NotContains(t, delegationRulesBlock, "confirmation")
+}
+
 // TestACPPromptWrapsUserText covers the generic ACP adapter: the raw user text
 // is wrapped exactly like OpenCode's first and resumed turns.
 func TestACPPromptWrapsUserText(t *testing.T) {

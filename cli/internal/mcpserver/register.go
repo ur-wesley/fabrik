@@ -240,8 +240,8 @@ func registerCanvasTools(s *mcp.Server, enabled map[string]bool, cfg SessionConf
 	if toolEnabled(enabled, "session_switch_agent") {
 		addTool(s, cfg, "session_switch_agent", "Switch this chat session's primary agent for the next "+
 			"turn in the same session (agent: plan|build|discuss|canvas|architect|dispatch|general, reason, "+
-			"continue_prompt to queue the next turn). Ask the user once, then switch here instead of telling "+
-			"them to open a new session.",
+			"continue_prompt to queue the next turn). Switch here and announce it in one line instead of telling "+
+			"the user to open a new session; ask first only when the switch would raise access from read-only to write.",
 			handleSessionSwitchAgent)
 	}
 	if toolEnabled(enabled, "subagent_run") {

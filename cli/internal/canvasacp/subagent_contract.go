@@ -13,8 +13,11 @@ const delegationRulesBlock = "\n\n## Delegation rules\n" +
 	"\"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n" +
 	"- When the user names a target, use exactly that target. If it fails, report the error to the user. " +
 	"Never silently fall back to a different model or provider.\n" +
-	"- An explicit user request for specific subagents or targets overrides your role's default " +
-	"delegation limits after one confirmation.\n"
+	"- An explicit user request for subagents, parallel agents or specific targets is the approval: " +
+	"act on it immediately.\n" +
+	"- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), " +
+	"call session_switch_agent with continue_prompt and announce the switch in one line. " +
+	"Ask first only when it would raise access from read-only to write.\n"
 
 // appendSubagentContract writes every subagent instruction a session prompt
 // carries: the build orchestration allowlist for coordinator agents, the
