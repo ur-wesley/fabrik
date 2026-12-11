@@ -63,6 +63,7 @@ export function createDefaultCanvasConfig(): CanvasConfigPublic {
       timeout_seconds: 600,
       failover_chain: [],
       auto_failover: true,
+      max_auto_continue: 3,
       providers: {
         opencode: defaultProviderConfig(),
         cursor: defaultProviderConfig(),
@@ -139,6 +140,7 @@ export interface SaveRequestShape {
       readonly timeout_seconds: number;
       readonly failover_chain: string[];
       readonly auto_failover: boolean;
+      readonly max_auto_continue: number;
       readonly providers: Record<string, CanvasACPProviderConfig>;
     };
     readonly build: {
@@ -230,6 +232,7 @@ export function toSaveRequest(config: CanvasConfigPublic): SaveRequestShape {
         timeout_seconds: config.acp?.timeout_seconds ?? 600,
         failover_chain: [...(config.acp?.failover_chain ?? [])],
         auto_failover: config.acp?.auto_failover ?? true,
+        max_auto_continue: config.acp?.max_auto_continue ?? 3,
         providers: acpProviders,
       },
       build: {

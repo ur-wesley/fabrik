@@ -33,6 +33,7 @@ const MOCK_CONFIG = () => ({
     timeout_seconds: 600,
     failover_chain: [],
     auto_failover: true,
+    max_auto_continue: 3,
     providers: {
       opencode: {
         enabled: true,

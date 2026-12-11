@@ -115,6 +115,7 @@ function makeConfig(): CanvasConfigPublic {
       timeout_seconds: 120,
       failover_chain: [],
       auto_failover: true,
+      max_auto_continue: 3,
       providers: {},
     },
     build: {
