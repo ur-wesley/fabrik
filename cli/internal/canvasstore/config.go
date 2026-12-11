@@ -76,8 +76,10 @@ type ACPConfig struct {
 	// instead of pausing the queue. On by default.
 	AutoFailover bool `json:"auto_failover"`
 	// MaxAutoContinue caps consecutive automatic continuation turns without a
-	// human message (circuit breaker). 0 means unlimited.
-	MaxAutoContinue int `json:"max_auto_continue,omitempty"`
+	// human message (circuit breaker). 0 means unlimited, so the key is
+	// always persisted: omitempty would drop an explicit 0 and the legacy
+	// preserve would rewrite it to the default on load.
+	MaxAutoContinue int `json:"max_auto_continue"`
 	// QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
 	QuotaAlertsDisabled bool `json:"quota_alerts_disabled,omitempty"`
 }

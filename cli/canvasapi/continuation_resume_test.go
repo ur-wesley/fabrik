@@ -95,6 +95,64 @@ func TestResumeAutoContinueSkipsEnqueueWhenContinuationQueued(t *testing.T) {
 	assert.Equal(t, []string{sess.ID}, drained, "the pending turn still needs its drain when idle")
 }
 
+// TestEffectiveMaxAutoContinueTable pins the configured circuit-breaker
+// limit semantics: 0 means unlimited, a negative falls back to the default,
+// a positive is honored, and a fresh config carries the default.
+func TestEffectiveMaxAutoContinueTable(t *testing.T) {
+	setupContinuationBoard(t)
+	ctx := background()
+	cases := []struct {
+		name string
+		set  int
+		want int
+	}{
+		{name: "default", set: -999, want: MaxAutoContinueTurns},
+		{name: "zero unlimited", set: 0, want: 0},
+		{name: "negative default", set: -1, want: MaxAutoContinueTurns},
+		{name: "positive honored", set: 5, want: 5},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.set != -999 {
+				cfg, err := canvasstore.GetCanvasConfig(ctx)
+				require.NoError(t, err)
+				cfg.ACP.MaxAutoContinue = tc.set
+				_, err = canvasstore.SaveCanvasConfig(ctx, canvasstore.SaveCanvasConfigInput{Config: cfg})
+				require.NoError(t, err)
+			}
+			assert.Equal(t, tc.want, effectiveMaxAutoContinue())
+		})
+	}
+}
+
+// TestMaxAutoContinueZeroUnlimited pins the maxTurns>0 gate: with 0
+// configured, even a high auto-continue count never pauses the circuit
+// breaker — the turn still enqueues and no pause notice fires.
+func TestMaxAutoContinueZeroUnlimited(t *testing.T) {
+	boardID, sess := setupContinuationBoard(t)
+	ctx := background()
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	cfg.ACP.MaxAutoContinue = 0
+	_, err = canvasstore.SaveCanvasConfig(ctx, canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+
+	for i := 0; i < 10; i++ {
+		require.NoError(t, canvasstore.IncrementACPSessionAutoContinueCount(ctx, sess.ID))
+	}
+	var paused []map[string]any
+	svc := NewChatContinuationService(func(name, bid, sid string, p map[string]any) {
+		if p["paused_reason"] == "circuit_breaker" {
+			paused = append(paused, p)
+		}
+	}, nil)
+	require.NoError(t, svc.OnRunFinished(ctx, boardID, sess.ID, "run-zero-unlimited", BuildRunSummary{Status: "done"}))
+	items, err := canvasstore.ListChatQueue(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "0=unlimited must still enqueue past any count")
+	assert.Empty(t, paused, "0=unlimited must never emit the circuit-breaker pause")
+}
+
 func TestMaxAutoContinueFromConfig(t *testing.T) {
 	boardID, sess := setupContinuationBoard(t)
 	ctx := background()
