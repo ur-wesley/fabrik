@@ -354,6 +354,11 @@ func TestResolveSubagentProviderModelFromEnvOverride(t *testing.T) {
 // show which model is running.
 func TestRunSubagentForwardsStartupActivity(t *testing.T) {
 	setupSubagentTest(t)
+	// PreferCrossProvider off: with no configured pool the run stays on the
+	// parent, so this test keeps asserting the plain (non-pool) start title.
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.Build.PreferCrossProvider = false
+	saveSubagentTargetsConfig(t, cfg)
 
 	var mu sync.Mutex
 	var got []canvasacp.PatchEvent

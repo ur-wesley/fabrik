@@ -28,6 +28,44 @@ func resetSubagentPoolCursorForTest() {
 	subagentPoolCursor.Store(0)
 }
 
+// effectiveSubagentPool returns the pool pickPoolTarget rotates over: the
+// configured Build.SubagentPool when it names at least one target. Otherwise,
+// when Build.PreferCrossProvider is true, it auto-fills from the bare ids of
+// all enabled and healthy SubagentTargets whose driver and id differ from
+// parentProvider, in SubagentTargets order (each entry takes the target
+// default model). It is empty when the pool is unconfigured and cross-provider
+// auto-fill is off (or nothing else is healthy), in which case the caller
+// falls back to the parent provider.
+func effectiveSubagentPool(
+	ctx context.Context,
+	cfg canvasstore.CanvasConfig,
+	parentProvider string,
+) []string {
+	for _, raw := range cfg.Build.SubagentPool {
+		if strings.TrimSpace(raw) != "" {
+			return cfg.Build.SubagentPool
+		}
+	}
+	if !cfg.Build.PreferCrossProvider {
+		return nil
+	}
+	parent := strings.ToLower(strings.TrimSpace(parentProvider))
+	var out []string
+	for _, target := range SubagentTargets(ctx) {
+		if !target.Enabled || !target.Healthy {
+			continue
+		}
+		if parent != "" &&
+			(strings.EqualFold(target.Driver, parent) || strings.EqualFold(target.ID, parent)) {
+			continue
+		}
+		if id := strings.TrimSpace(target.ID); id != "" {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // pickPoolTarget returns the next healthy pool entry for a run without an
 // explicit target. It scans forward from the round-robin cursor and takes the
 // first entry that parses, is not excluded, survives the cross-provider filter
@@ -42,7 +80,7 @@ func pickPoolTarget(
 	exclude map[string]bool,
 ) (target string, ok bool) {
 	pool := make([]string, 0, len(cfg.Build.SubagentPool))
-	for _, raw := range cfg.Build.SubagentPool {
+	for _, raw := range effectiveSubagentPool(ctx, cfg, parentProvider) {
 		if entry := strings.TrimSpace(raw); entry != "" {
 			pool = append(pool, entry)
 		}

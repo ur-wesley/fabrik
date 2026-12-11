@@ -638,7 +638,7 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 		})
 	}
 
-	provider, model, routed, serr := resolveSubagentRunTarget(ctx, env, hasEnv, agent, in)
+	provider, model, routed, poolDetail, serr := resolveSubagentRunTarget(ctx, env, hasEnv, agent, in)
 	if serr != nil {
 		return subagentFailureTyped(out, serr)
 	}
@@ -666,7 +666,7 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 		prov.Cancel(handle)
 	}()
 
-	emitSubagentStart(in.OnEvent, agent, runID, provider, model, routed)
+	emitSubagentStart(in.OnEvent, agent, runID, provider, model, routed, poolDetail)
 	stopHeartbeat := startSubagentHeartbeat(in.OnEvent, agent)
 	defer stopHeartbeat()
 	ch, sendErr := prov.Send(ctx, handle, withSubagentRolePrompt(agent, in.Prompt))
@@ -719,24 +719,56 @@ func checkSubagentPolicy(agent string, depth int, env SubagentEnvOverride, hasEn
 // explicit addressing the cross-provider pool picks the target when the
 // per-agent policy resolved no provider; otherwise the parent provider serves
 // the run as before. routed reports a pool pick for the outcome and the start
-// activity.
+// activity, and poolDetail names the reroute ("routed from <parent> to
+// <target> (pool: <reason>)") for the chat event. A pool entry that fails to
+// resolve is excluded and the next entry is tried; only when no pool entry
+// resolves does the run fall back to the parent, with a "Subagent pool
+// unavailable" activity event naming every entry's reason.
 func resolveSubagentRunTarget(
 	ctx context.Context,
 	env SubagentEnvOverride,
 	hasEnv bool,
 	agent string,
 	in SubagentRunInput,
-) (string, string, bool, *SubagentError) {
+) (string, string, bool, string, *SubagentError) {
 	if target := strings.TrimSpace(in.Target); target != "" {
 		provider, model, serr := resolveSubagentTargetTarget(ctx, target)
-		return provider, model, false, serr
+		return provider, model, false, "", serr
 	}
 	if strings.TrimSpace(in.Provider) == "" && strings.TrimSpace(in.Model) == "" &&
 		!subagentPolicyResolvedProvider(ctx, env, hasEnv, agent) {
 		cfg := subagentConfig(ctx)
-		if target, ok := pickPoolTarget(ctx, cfg, subagentParentProviderFor(env, hasEnv), nil); ok {
+		parent := subagentParentProviderFor(env, hasEnv)
+		exclude := make(map[string]bool)
+		var failures []string
+		for {
+			target, ok := pickPoolTarget(ctx, cfg, parent, exclude)
+			if !ok {
+				break
+			}
 			if provider, model, serr := resolveSubagentPoolTarget(ctx, cfg, target); serr == nil {
-				return provider, model, true, nil
+				reason := "pool"
+				if cfg.Build.PreferCrossProvider && strings.TrimSpace(parent) != "" {
+					reason = "cross-provider"
+				}
+				return provider, model, true,
+					fmt.Sprintf("routed from %s to %s (pool: %s)", parent, target, reason), nil
+			} else {
+				exclude[strings.ToLower(strings.TrimSpace(target))] = true
+				failures = append(failures, fmt.Sprintf("%s: %s", target, serr.Message))
+			}
+		}
+		if len(failures) > 0 {
+			fallback, _ := resolveSubagentProviderModelFor(ctx, env, hasEnv, agent, "", "")
+			if in.OnEvent != nil {
+				in.OnEvent(canvasacp.PatchEvent{
+					Kind:   canvasacp.EventKindActivity,
+					Agent:  agent,
+					Title:  "Subagent pool unavailable",
+					Detail: fmt.Sprintf("%s; running on %s", strings.Join(failures, "; "), fallback),
+					Status: "running",
+					TS:     time.Now().UnixMilli(),
+				})
 			}
 		}
 	}
@@ -744,25 +776,25 @@ func resolveSubagentRunTarget(
 	explicitProvider := strings.TrimSpace(in.Provider) != ""
 	explicitModel := strings.TrimSpace(in.Model) != ""
 	if !explicitProvider && !explicitModel {
-		return provider, model, false, nil
+		return provider, model, false, "", nil
 	}
 	cfg := subagentConfig(ctx)
 	spec, ok := subagentSpecForProvider(cfg, provider)
 	if !ok {
 		specs := subagentTargetSpecs(cfg)
-		return "", "", false, subagentTargetNotFound(subagentTargetRegistry(specs), provider)
+		return "", "", false, "", subagentTargetNotFound(subagentTargetRegistry(specs), provider)
 	}
 	if explicitProvider {
 		if serr := subagentTargetUsable(spec); serr != nil {
-			return "", "", false, serr
+			return "", "", false, "", serr
 		}
 	}
 	if explicitModel {
 		if serr := validateSubagentModel(ctx, cfg, spec, model); serr != nil {
-			return "", "", false, serr
+			return "", "", false, "", serr
 		}
 	}
-	return provider, model, false, nil
+	return provider, model, false, "", nil
 }
 
 // subagentPolicyResolvedProvider reports whether the per-agent target policy
@@ -822,8 +854,9 @@ func startSubagentSession(
 
 // emitSubagentStart tells the parent turn which provider/model runs the child,
 // before the first provider event arrives. A pool pick carries a " (pool)"
-// suffix so the routing shows in chat.
-func emitSubagentStart(onEvent func(canvasacp.PatchEvent), agent, runID, provider, model string, pooled bool) {
+// suffix on the title and names the reroute (old target, new target, reason)
+// in the detail so the routing shows in chat.
+func emitSubagentStart(onEvent func(canvasacp.PatchEvent), agent, runID, provider, model string, pooled bool, detail string) {
 	if onEvent == nil {
 		return
 	}
@@ -831,14 +864,18 @@ func emitSubagentStart(onEvent func(canvasacp.PatchEvent), agent, runID, provide
 	if pooled {
 		title += " (pool)"
 	}
-	onEvent(canvasacp.PatchEvent{
+	ev := canvasacp.PatchEvent{
 		Kind:   canvasacp.EventKindActivity,
 		Agent:  agent,
 		TaskID: "sub:" + runID + ":start",
 		Title:  title,
 		Status: "running",
 		TS:     time.Now().UnixMilli(),
-	})
+	}
+	if pooled {
+		ev.Detail = detail
+	}
+	onEvent(ev)
 }
 
 // startSubagentHeartbeat sends a session heartbeat to onEvent on every tick so
