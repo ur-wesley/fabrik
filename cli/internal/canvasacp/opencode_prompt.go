@@ -210,42 +210,6 @@ func buildResumePrompt(h SessionHandle, userMsg string, agentChanged ...bool) st
 	return sb.String()
 }
 
-// agentTurnDirective returns a one-line reminder of the active primary agent's
-// job so a resumed provider session stops behaving like the previous agent.
-func agentTurnDirective(agent string) string {
-	switch strings.ToLower(strings.TrimSpace(agent)) {
-	case "", "general", "agent":
-		return "Be the full-capability general partner: handle chat, board cards, planning, " +
-			"code edits, commands, and subagent delegation directly per Access Mode."
-	case "canvas":
-		return "Be the Canvas orchestrator: shape the board and delegate board work; never edit code. " +
-			"If the user asks for code changes, call session_switch_agent with agent general and " +
-			"continue_prompt set to the request, announce it in one line, and continue."
-	case "discuss":
-		return "Be the Discuss partner: explore trade-offs, record decisions, and never edit code. " +
-			"If the user asks for code changes, call session_switch_agent with agent general and " +
-			"continue_prompt set to the request, announce it in one line, and continue."
-	case "architect":
-		return "Be the Architect: produce spec, constraint, and task cards; never edit code. " +
-			"If the user asks for code changes, call session_switch_agent with agent general and " +
-			"continue_prompt set to the request, announce it in one line, and continue."
-	case "dispatch":
-		return "Be the Dispatch agent: promote tasks and manage the build queue; never edit code. " +
-			"If the user asks for code changes, call session_switch_agent with agent general and " +
-			"continue_prompt set to the request, announce it in one line, and continue."
-	case "build":
-		return "Be the Build agent: implement approved work directly with TDD and minimal diffs."
-	case "orchestrator":
-		return "Be the Orchestrator: coordinate enabled subagents and never edit code directly."
-	case "queue-build":
-		return "Be the Queue Build agent: implement the compiled execution context in the linked repo."
-	case "queue-verify":
-		return "Be the Queue Verify agent: run test/lint/build gates and report evidence without editing files."
-	default:
-		return "Follow your active primary agent instructions for this turn."
-	}
-}
-
 func openCodeRunArgs(h SessionHandle, userMsg string) []string {
 	return openCodeRunArgsWithOptions(h, AdapterOptions{}, userMsg)
 }
@@ -295,50 +259,8 @@ func buildOpenCodePrompt(h SessionHandle, userMsg string) string {
 	appendSessionToolsDirective(&sb, h)
 	sb.WriteString("\n\n")
 	sb.WriteString(userMsg)
-	switch strings.ToLower(strings.TrimSpace(h.Agent)) {
-	case "", "general", "agent":
-		sb.WriteString("\n\nFollow your General agent instructions: handle what the user asks directly in this turn — " +
-			"answer questions, inspect or edit code and run commands (per Access Mode), create/update Canvas board cards " +
-			"(canvas_state, canvas_patch, canvas_decide), manage issues/memory/graph, use host controls (canvas_queue, " +
-			"thread_worktree, thread_delegate, git_ship), or delegate to Canvas/Build subagents when helpful. " +
-			"Do not hand off to another agent just to perform work you can do directly.")
-	case "canvas":
-		sb.WriteString("\n\nFollow your canvas agent instructions: read board state directly when simple, " +
-			"delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via " +
-			"mcp_discover/mcp_list_tools/mcp_call_tool) to canvas-planner, canvas-tasks, canvas-writer, " +
-			"canvas-context, canvas-queue, or visualize (or canvas-fabrik), and emit confirm cards only for " +
-			"gated operations.")
-	case "discuss":
-		sb.WriteString("\n\nFollow your Canvas Discuss instructions: explore this tangent in isolation, " +
-			"read/update the Canvas board (canvas_state, canvas_patch, canvas_think, canvas_decide, or delegate " +
-			"to canvas-writer/canvas-planner/canvas-context/canvas-tasks/canvas-fabrik/visualize), and distill " +
-			"a roll-up Outcome summary without editing code. If the user asks for code changes, call " +
-			"session_switch_agent with agent general and continue_prompt set to the request, announce it in " +
-			"one line, and continue.")
-	case "architect":
-		sb.WriteString("\n\nFollow your Canvas Architect instructions: synthesize Blueprint spec, constraint, " +
-			"and task cards with verified project file_refs on the Canvas board without editing code. " +
-			"If the user asks for code changes, call session_switch_agent with agent general and " +
-			"continue_prompt set to the request, announce it in one line, and continue.")
-	case "dispatch":
-		sb.WriteString("\n\nFollow your Canvas Dispatch instructions: materialize task cards into Fabrik issues " +
-			"(canvas_promote / canvas-tasks), compile handoff packets (canvas_handoff), and enqueue sequential " +
-			"build jobs (canvas_queue) without editing code. If the user asks for code changes, call " +
-			"session_switch_agent with agent general and continue_prompt set to the request, announce it in " +
-			"one line, and continue.")
-	case "orchestrator":
-		sb.WriteString("\n\nFollow your Orchestrator instructions: treat this headless Build Queue packet as " +
-			"pre-approved, coordinate only the enabled subagents below, enforce single-writer invariants and " +
-			"independent verification, and never edit or commit directly.")
-	case "build":
-		sb.WriteString("\n\nFollow your Build agent instructions: implement the compiled execution context " +
-			"directly with TDD and minimal diffs, using only enabled scouting subagents when needed.")
-	case "queue-build":
-		sb.WriteString("\n\nFollow your Canvas Queue Build instructions: implement the compiled execution " +
-			"context directly in the linked repository.")
-	case "queue-verify":
-		sb.WriteString("\n\nFollow your Canvas Queue Verify instructions: run test/lint/build gates and " +
-			"report evidence without editing files.")
+	if suffix := agentPromptSuffix(h.Agent); suffix != "" {
+		sb.WriteString(suffix)
 	}
 	appendSubagentContract(&sb, h)
 	return sb.String()
