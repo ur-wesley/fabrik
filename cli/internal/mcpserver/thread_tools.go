@@ -157,6 +157,18 @@ func ThreadDelegate(ctx context.Context, in threadDelegateIn) (any, error) {
 	return threadDelegateOffline(ctx, in, prompt, err)
 }
 
+// offlineDelegateNeedsSession reports whether an offline delegation needs a
+// calling session: write-capable agents fail closed without one (like the
+// offline worktree/ship paths), while read-only agents may still run.
+func offlineDelegateNeedsSession(agent string) bool {
+	switch strings.ToLower(strings.TrimSpace(agent)) {
+	case "builder", "build", "tester":
+		return true
+	default:
+		return false
+	}
+}
+
 // threadDelegateOffline runs the delegation synchronously in-process under the
 // host's privilege ceiling (read-only sessions stay refused). An
 // isolation:"worktree" request creates the thread worktree in-process first
@@ -172,10 +184,15 @@ func threadDelegateOffline(ctx context.Context, in threadDelegateIn, prompt stri
 	if err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(sess.ID) != "" {
-		if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, agent, hasRepo); err != nil {
-			return nil, err
+	if strings.TrimSpace(sess.ID) == "" {
+		// Without a session there is no privilege ceiling to check: read-only
+		// agents may still run, but a write agent fails closed like the
+		// offline worktree/ship paths.
+		if offlineDelegateNeedsSession(agent) {
+			return nil, fmt.Errorf("fabrik: thread_delegate needs a session (FABRIK_SESSION_ID is not set) for write agent %q", agent)
 		}
+	} else if err := canvasacp.CheckDispatchAllowed(sess.AccessMode, sess.Agent, agent, hasRepo); err != nil {
+		return nil, err
 	}
 	var worktree *canvasapi.ThreadWorktreeInfo
 	repoPath := ""

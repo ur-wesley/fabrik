@@ -62,6 +62,109 @@ func setupOfflineRepo(t *testing.T) (boardID, sessionID, repo string) {
 	return board.ID, sess.ID, repo
 }
 
+// TestOfflineReadOnlyRefusals: the read-only→write boundary the spec keeps
+// holds on the offline paths — a write agent is refused while read-only
+// agents still run.
+func TestOfflineReadOnlyRefusals(t *testing.T) {
+	old := runSubagent
+	runSubagent = func(_ context.Context, in canvasapi.SubagentRunInput) (canvasapi.SubagentRunOut, error) {
+		return canvasapi.SubagentRunOut{
+			Agent: in.Agent, Provider: "opencode", Model: "m",
+			Status: "done", Output: "did work",
+		}, nil
+	}
+	t.Cleanup(func() { runSubagent = old })
+
+	readOnlySession := func(t *testing.T) {
+		t.Helper()
+		_, _, _ = setupOfflineRepo(t)
+		ctx := context.Background()
+		sess, err := canvasstore.GetACPSession(ctx, strings.TrimSpace(sessionConfigOrEnv(ctx).SessionID))
+		require.NoError(t, err)
+		ro, err := canvasstore.CreateACPSessionWithOptions(ctx, sess.BoardID, "opencode", "test-model", `{}`,
+			canvasstore.CreateACPSessionOptions{Agent: "general", AccessMode: "read-only"})
+		require.NoError(t, err)
+		t.Setenv("FABRIK_SESSION_ID", ro.ID)
+	}
+
+	cases := []struct {
+		name    string
+		run     func(t *testing.T) (any, error)
+		wantErr string
+	}{
+		{
+			name: "delegate builder refused",
+			run: func(_ *testing.T) (any, error) {
+				return ThreadDelegate(context.Background(), threadDelegateIn{Agent: "builder", Prompt: "x"})
+			},
+			wantErr: "read-only",
+		},
+		{
+			name: "delegate general allowed",
+			run: func(_ *testing.T) (any, error) {
+				return ThreadDelegate(context.Background(), threadDelegateIn{Agent: "general", Prompt: "x"})
+			},
+		},
+		{
+			name: "ship commit refused",
+			run: func(_ *testing.T) (any, error) {
+				return GitShip(context.Background(), gitShipIn{Action: "commit", Message: "x", StageAll: true})
+			},
+			wantErr: "read-only",
+		},
+		{
+			name: "ship capabilities allowed",
+			run: func(_ *testing.T) (any, error) {
+				return GitShip(context.Background(), gitShipIn{Action: "capabilities"})
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			readOnlySession(t)
+			out, err := tc.run(t)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				m, ok := out.(map[string]any)
+				require.True(t, ok, "offline result is an object, got %T", out)
+				assert.Equal(t, true, m["ok"])
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+}
+
+// TestOfflineDelegateWithoutSession: without a calling session there is no
+// privilege ceiling to check — a write agent fails closed (like the offline
+// worktree/ship paths) while read-only agents still run.
+func TestOfflineDelegateWithoutSession(t *testing.T) {
+	old := runSubagent
+	runSubagent = func(_ context.Context, in canvasapi.SubagentRunInput) (canvasapi.SubagentRunOut, error) {
+		return canvasapi.SubagentRunOut{
+			Agent: in.Agent, Provider: "opencode", Model: "m",
+			Status: "done", Output: "did work",
+		}, nil
+	}
+	t.Cleanup(func() { runSubagent = old })
+
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	t.Setenv("FABRIK_HOST_TOKEN", "")
+	t.Setenv("FABRIK_SESSION_ID", "")
+	t.Setenv("FABRIK_BOARD_ID", "")
+
+	_, err := ThreadDelegate(context.Background(), threadDelegateIn{Agent: "builder", Prompt: "x"})
+	require.Error(t, err, "a write agent without a session must fail closed")
+	assert.Contains(t, err.Error(), "session")
+
+	out, err := ThreadDelegate(context.Background(), threadDelegateIn{Agent: "general", Prompt: "x"})
+	require.NoError(t, err, "a read-only agent without a session still runs")
+	m, ok := out.(map[string]any)
+	require.True(t, ok, "offline result is an object, got %T", out)
+	assert.Equal(t, true, m["ok"])
+}
+
 func TestIsHostOfflineSentinel(t *testing.T) {
 	assert.True(t, isHostOffline(hostOfflineError("FABRIK_HOST_TOKEN is not set")))
 	assert.True(t, isHostOffline(hostOfflineError("")))
