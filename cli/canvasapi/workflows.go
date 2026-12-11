@@ -513,8 +513,10 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 	}()
 	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
+	runID := "workflow:" + strings.TrimSpace(req.Node.ID)
+	env, hasEnv := subagentEnvFromContext(ctx)
 	reply, _, _, streamErr := streamSubagentReply(ctx, interactive, handle, ch,
-		hostSubagentPromptForwarder("workflow:"+strings.TrimSpace(req.Node.ID)))
+		workflowSubagentPromptForwarder(ctx, runID, env, hasEnv))
 	return scheduler.StepOutput{
 		NodeID:  req.Node.ID,
 		Kind:    req.Node.Kind,

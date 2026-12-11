@@ -81,6 +81,14 @@ type SubagentEnvOverride struct {
 	SubagentDepth       int
 	HasSubagentDepth    bool
 	HasAllowedSubagents bool
+	// HostToken, SessionID, TurnID and BoardID pin the live-host callback
+	// context of the calling MCP session so a child run's parent-chat
+	// question reaches the host even when the daemon process env carries no
+	// per-session token (shared MCP daemon case).
+	HostToken string
+	SessionID string
+	TurnID    string
+	BoardID   string
 }
 
 // subagentEnvKey is the unexported context key holding a SubagentEnvOverride.
@@ -663,7 +671,7 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
 	onChild := subagentChildEventForwarder(runID, agent, in.OnEvent)
 	reply, tokensIn, tokensOut, streamErr := streamSubagentChildReply(
-		ctx, interactive, handle, ch, onChild, hostSubagentPromptForwarder(runID))
+		ctx, interactive, handle, ch, onChild, hostSubagentPromptForwarderWithEnv(runID, env, hasEnv))
 	out.Output = reply
 	out.TokensIn, out.TokensOut = tokensIn, tokensOut
 	if subagentNeedsRepoLock(agent) {

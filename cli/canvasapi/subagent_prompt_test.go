@@ -192,3 +192,97 @@ func TestSubagentPromptForwarderRoundTrip(t *testing.T) {
 	assert.Equal(t, "B", answer["choice"])
 	<-replied
 }
+
+// TestSubagentPromptForwarderPrefersCtxOverEnv: per-session creds carried by
+// ctx (shared MCP daemon: process env has no token) still reach the host.
+func TestSubagentPromptForwarderPrefersCtxOverEnv(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FABRIK_CANVAS_DIR", dir)
+	t.Setenv("FABRIK_HOST_TOKEN", "")
+	t.Setenv("FABRIK_SESSION_ID", "")
+	t.Setenv("FABRIK_TURN_ID", "")
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	h := NewHostDispatchHandler(HostDispatchDeps{})
+	srv, err := hostipc.NewServer(dir, &h)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, srv.Close()) })
+	token := srv.MintSession("sess-ctx", "board-ctx")
+
+	prev := GetPromptBridge()
+	SetPromptBridge(DefaultPromptBridge())
+	t.Cleanup(func() { SetPromptBridge(prev) })
+	replied := make(chan struct{})
+	go func() {
+		defer close(replied)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if pending := ListForwardedPrompts("board-ctx", "sess-ctx"); len(pending) > 0 {
+				//nolint:errcheck // test helper: a failed reply fails the forward below.
+				_ = GetPromptBridge().ReplyForwardedQuestion("run-ctx", "q-ctx", QuestionReply{"choice": "B"})
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	ctx := WithSubagentEnv(context.Background(), SubagentEnvOverride{
+		HostToken: token, SessionID: "sess-ctx", BoardID: "board-ctx",
+	})
+	answer, err := hostSubagentPromptForwarder("run-ctx")(ctx, subagentTestQuestion("q-ctx"))
+	require.NoError(t, err, "ctx-carried creds must reach the host even with an empty process env")
+	assert.Equal(t, "B", answer["choice"])
+	<-replied
+}
+
+// TestSubagentQuestionCancelAbortsWithoutDefault: cancelling the run while the
+// forward blocks returns the context error and never replies a default.
+func TestSubagentQuestionCancelAbortsWithoutDefault(t *testing.T) {
+	q := subagentTestQuestion("q-cancel")
+	rec := newSubagentQuestionRecorder()
+	ctx, cancel := context.WithCancel(context.Background())
+	forward := func(ctx context.Context, _ *canvasacp.QuestionRequest) (QuestionReply, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- replySubagentChildQuestion(ctx, rec, canvasacp.SessionHandle{}, q, forward)
+	}()
+	cancel()
+	select {
+	case err := <-done:
+		require.Error(t, err)
+		assert.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancel did not abort a blocked forward")
+	}
+	assert.Empty(t, rec.answered, "a cancelled run must not reply a default answer")
+	assert.Empty(t, rec.rejected)
+}
+
+// TestDirectSubagentPromptForwarderInProcess: the host-process workflow path
+// answers through the in-process bridge with no HTTP.
+func TestDirectSubagentPromptForwarderInProcess(t *testing.T) {
+	prev := GetPromptBridge()
+	SetPromptBridge(NewPromptBridge(nil, 5*time.Second))
+	t.Cleanup(func() { SetPromptBridge(prev) })
+	q := subagentTestQuestion("q-direct")
+	done := make(chan QuestionReply, 1)
+	go func() {
+		answer, err := directSubagentPromptForwarder("workflow:node-1", "b-direct", "sess-direct")(context.Background(), q)
+		if err != nil {
+			return
+		}
+		done <- answer
+	}()
+	require.Eventually(t, func() bool {
+		return len(ListForwardedPrompts("b-direct", "sess-direct")) > 0
+	}, 2*time.Second, 10*time.Millisecond)
+	require.NoError(t, GetPromptBridge().ReplyForwardedQuestion("workflow:node-1", "q-direct", QuestionReply{"choice": "B"}))
+	select {
+	case answer := <-done:
+		assert.Equal(t, "B", answer["choice"])
+	case <-time.After(5 * time.Second):
+		t.Fatal("in-process forward did not resolve")
+	}
+}

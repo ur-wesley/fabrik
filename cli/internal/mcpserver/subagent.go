@@ -71,6 +71,10 @@ func withSessionSubagentEnv(ctx context.Context, in subagentRunIn) canvasapi.Sub
 		ParentProvider:      cfg.ParentProvider,
 		ParentAgent:         cfg.ParentAgent,
 		FastModel:           cfg.FastModel,
+		HostToken:           cfg.HostToken,
+		SessionID:           cfg.SessionID,
+		TurnID:              cfg.TurnID,
+		BoardID:             cfg.BoardID,
 	}
 	return runIn
 }

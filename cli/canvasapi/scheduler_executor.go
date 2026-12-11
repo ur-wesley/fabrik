@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log"
 	"os"
@@ -427,9 +428,14 @@ func streamAndCheckpointQueueJob(ctx context.Context, in queueStreamInput) (stri
 		if ctx.Err() != nil {
 			break
 		}
-		if handled, qerr := handleHeadlessQueueControlEvent(ctx, interactive, in.handle, ev, in.job); handled {
+		if handled, autoEvent, qerr := handleHeadlessQueueControlEventDetailed(ctx, interactive, in.handle, ev, in.job); handled {
 			if qerr != nil && streamErr == nil {
 				streamErr = qerr
+			} else if autoEvent != nil {
+				tokIn, tokOut := tc.observe(*autoEvent)
+				scheduler.ReportQueueTokens(ctx, tokIn, tokOut)
+				streamIdx = emitStreamQueueEvent(ctx, in, *autoEvent, streamIdx, tokIn, tokOut)
+				appendPatchLog(&logBuf, *autoEvent)
 			}
 			continue
 		}
@@ -478,20 +484,82 @@ func handleHeadlessQueueControlEvent(
 	ev canvasacp.PatchEvent,
 	job canvasstore.QueueJob,
 ) (bool, error) {
+	handled, _, err := handleHeadlessQueueControlEventDetailed(ctx, interactive, handle, ev, job)
+	return handled, err
+}
+
+// handleHeadlessQueueControlEventDetailed answers headless control events
+// like handleHeadlessQueueControlEvent and additionally reports the visible
+// auto-answer narration when a question fell back to the safe default, so the
+// queue stream can record what the job assumed.
+func handleHeadlessQueueControlEventDetailed(
+	ctx context.Context,
+	interactive canvasacp.InteractiveProvider,
+	handle canvasacp.SessionHandle,
+	ev canvasacp.PatchEvent,
+	job canvasstore.QueueJob,
+) (bool, *canvasacp.PatchEvent, error) {
 	if ev.Kind == canvasacp.EventKindPermission && interactive != nil && ev.Permission != nil {
-		return true, replyHeadlessPermission(ctx, interactive, handle, job, ev.Permission)
+		return true, nil, replyHeadlessPermission(ctx, interactive, handle, job, ev.Permission)
 	}
 	if ev.Kind == canvasacp.EventKindQuestion && interactive != nil && ev.Question != nil {
-		return true, replyHeadlessQuestion(ctx, interactive, handle, job, ev.Question)
+		answer, defaulted, rerr := replyHeadlessQuestion(ctx, interactive, handle, job, ev.Question)
+		if rerr != nil {
+			return true, nil, rerr
+		}
+		if defaulted {
+			auto := headlessAutoAnswerEvent(ev.Question, answer)
+			return true, &auto, nil
+		}
+		return true, nil, nil
 	}
 	if ev.Kind == canvasacp.EventKindActivity && strings.EqualFold(ev.Status, "cancelled") {
 		detail := strings.TrimSpace(ev.Detail)
 		if detail == "" {
 			detail = "agent run cancelled or timed out"
 		}
-		return true, fmt.Errorf("%s", detail)
+		return true, nil, fmt.Errorf("%s", detail)
 	}
-	return false, nil
+	return false, nil, nil
+}
+
+// headlessQuestionAutoAnsweredTitle narrates a defaulted queue-job answer on
+// the job's own event/log path so the fallback is never silent.
+const headlessQuestionAutoAnsweredTitle = "Headless question auto-answered"
+
+// headlessAutoAnswerEvent builds the visible narration for a defaulted queue
+// question: the question it answers and the default it assumed.
+func headlessAutoAnswerEvent(
+	q *canvasacp.QuestionRequest,
+	answer QuestionReply,
+) canvasacp.PatchEvent {
+	return canvasacp.PatchEvent{
+		Kind:   canvasacp.EventKindActivity,
+		Status: "done",
+		Title:  headlessQuestionAutoAnsweredTitle,
+		Detail: headlessAutoAnswerDetail(q, answer),
+		TS:     time.Now().UnixMilli(),
+	}
+}
+
+// headlessAutoAnswerDetail names the defaulted question and the answer the job
+// proceeded with.
+func headlessAutoAnswerDetail(q *canvasacp.QuestionRequest, answer QuestionReply) string {
+	raw, err := json.Marshal(answer)
+	if err != nil {
+		raw = []byte("{}")
+	}
+	name := ""
+	if q != nil {
+		name = strings.TrimSpace(q.Title)
+		if name == "" {
+			name = strings.TrimSpace(q.ID)
+		}
+	}
+	if name == "" {
+		return string(raw)
+	}
+	return fmt.Sprintf("%s: %s", name, string(raw))
 }
 
 // replyHeadlessPermission answers a permission request for a headless queue job.
@@ -538,16 +606,18 @@ func replyHeadlessPermission(
 // replyHeadlessQuestion answers a question event for a headless queue job. A job
 // with an origin session delivers the parent thread's answer (E13); otherwise the
 // job answers with the safe default so the run keeps moving instead of failing.
+// It reports whether the safe default was used so the caller can narrate the
+// fallback on the job's event/log path (never silent).
 func replyHeadlessQuestion(
 	ctx context.Context,
 	interactive canvasacp.InteractiveProvider,
 	handle canvasacp.SessionHandle,
 	job canvasstore.QueueJob,
 	question *canvasacp.QuestionRequest,
-) error {
+) (QuestionReply, bool, error) {
 	qid := strings.TrimSpace(question.ID)
 	if qid == "" {
-		return fmt.Errorf("interactive question not supported in headless queue")
+		return nil, false, fmt.Errorf("interactive question not supported in headless queue")
 	}
 	origin := strings.TrimSpace(job.OriginSessionID)
 	if origin != "" && defaultPromptBridge != nil {
@@ -557,16 +627,23 @@ func replyHeadlessQuestion(
 			RequestID: qid, Question: question,
 		})
 		if ferr == nil {
+			if answer == nil {
+				answer = QuestionReply{}
+			}
 			//nolint:errcheck,gosec // best-effort forwarded reply; failures surface via job error.
 			interactive.ReplyQuestion(ctx, handle, qid, answer)
-			return nil
+			return answer, false, nil
+		}
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
 		}
 	}
 	// No parent thread answered (no origin, no bridge, or the forward failed):
 	// reply the safe default instead of rejecting so the run keeps moving.
+	answer := defaultQuestionAnswer(question)
 	//nolint:errcheck,gosec // best-effort default reply; failures stall the turn (timeout handles it).
-	interactive.ReplyQuestion(ctx, handle, qid, defaultQuestionAnswer(question))
-	return nil
+	interactive.ReplyQuestion(ctx, handle, qid, answer)
+	return answer, true, nil
 }
 
 // refreshQueueJobDiff re-reads the repo diff on a tool-end event, at most twice a

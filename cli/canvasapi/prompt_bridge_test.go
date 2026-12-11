@@ -173,3 +173,29 @@ func TestHeadlessQueueQuestionForwardErrorDefaults(t *testing.T) {
 	assert.Equal(t, defaultQuestionAnswer(q), QuestionReply(fake.questionAnswered["q-timeout"]))
 	assert.Empty(t, fake.questionRejected)
 }
+
+// TestHeadlessQueueQuestionDefaultEmitsActivity: a defaulted queue question
+// narrates what it assumed on the job's event path (never silent).
+func TestHeadlessQueueQuestionDefaultEmitsActivity(t *testing.T) {
+	prev := GetPromptBridge()
+	SetPromptBridge(NewPromptBridge(nil, time.Second))
+	defer SetPromptBridge(prev)
+	fake := &fakeInteractive{}
+	handle := canvasacp.SessionHandle{AccessMode: "full"}
+	job := canvasstore.QueueJob{ID: "job-x", BoardID: "b1"}
+	q := &canvasacp.QuestionRequest{ID: "q-narrate", Title: "Pick one?", Fields: []canvasacp.QuestionField{
+		{Key: "choice", Title: "Choice?", Type: "select", Options: []canvasacp.QuestionOption{
+			{Value: "A", Label: "Alpha"},
+		}},
+	}}
+	ev := canvasacp.PatchEvent{Kind: canvasacp.EventKindQuestion, Question: q}
+	handled, autoEvent, err := handleHeadlessQueueControlEventDetailed(context.Background(), fake, handle, ev, job)
+	require.True(t, handled)
+	require.NoError(t, err)
+	require.NotNil(t, autoEvent, "a defaulted queue question must narrate its fallback")
+	assert.Equal(t, canvasacp.EventKindActivity, autoEvent.Kind)
+	assert.Equal(t, "Headless question auto-answered", autoEvent.Title)
+	assert.Contains(t, autoEvent.Detail, "Pick one?", "the narration names the question: %q", autoEvent.Detail)
+	assert.Contains(t, autoEvent.Detail, "A", "the narration names the default answer: %q", autoEvent.Detail)
+	assert.Equal(t, defaultQuestionAnswer(q), QuestionReply(fake.questionAnswered["q-narrate"]))
+}

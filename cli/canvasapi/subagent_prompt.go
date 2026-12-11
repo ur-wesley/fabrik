@@ -71,21 +71,25 @@ func firstQuestionOptionValue(opt canvasacp.QuestionOption) string {
 
 // answerSubagentChildQuestion resolves one child question through the parent
 // chat. It reports whether the safe default was used (forward failed or unset)
-// so callers can narrate it on the run's event callback.
+// so callers can narrate it on the run's event callback. A cancelled run ctx
+// is not defaulted: it returns the context error so the run stops promptly.
 func answerSubagentChildQuestion(
 	ctx context.Context,
 	q *canvasacp.QuestionRequest,
 	forward subagentPromptForwarder,
-) (QuestionReply, bool) {
+) (QuestionReply, bool, error) {
 	if q != nil && forward != nil {
 		if answer, err := forward(ctx, q); err == nil {
 			if answer == nil {
 				answer = QuestionReply{}
 			}
-			return answer, false
+			return answer, false, nil
+		}
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
 		}
 	}
-	return defaultQuestionAnswer(q), true
+	return defaultQuestionAnswer(q), true, nil
 }
 
 // replySubagentChildQuestion answers one child question with the parent chat's
@@ -104,6 +108,8 @@ func replySubagentChildQuestion(
 // replySubagentChildQuestionAndEmit answers one child question like
 // replySubagentChildQuestion and additionally narrates a defaulted answer
 // through onEvent (when set) so the parent chat sees what the child assumed.
+// A cancelled run ctx aborts without a default reply: it returns the context
+// error so Stop keeps working.
 func replySubagentChildQuestionAndEmit(
 	ctx context.Context,
 	interactive canvasacp.InteractiveProvider,
@@ -118,7 +124,10 @@ func replySubagentChildQuestionAndEmit(
 	if interactive == nil {
 		return fmt.Errorf("fabrik: interactive provider is required to answer a subagent question")
 	}
-	answer, defaulted := answerSubagentChildQuestion(ctx, q, forward)
+	answer, defaulted, aerr := answerSubagentChildQuestion(ctx, q, forward)
+	if aerr != nil {
+		return aerr
+	}
 	//nolint:errcheck,gosec // best-effort reply; a failed write surfaces as a provider stream error.
 	interactive.ReplyQuestion(ctx, handle, strings.TrimSpace(q.ID), answer)
 	if defaulted {
@@ -156,18 +165,74 @@ func subagentAutoAnswerDetail(q *canvasacp.QuestionRequest, answer QuestionReply
 	return string(raw)
 }
 
+// subagentHostCreds resolves the live-host callback credentials for one child
+// question: the captured run env first, then the ctx-carried session override,
+// then the process environment. The ctx override is what lets a shared MCP
+// daemon (process env carries no per-session token) still forward questions.
+func subagentHostCreds(
+	ctx context.Context,
+	captured SubagentEnvOverride,
+	hasCaptured bool,
+) (token, sessionID, turnID, boardID string) {
+	if hasCaptured {
+		token = strings.TrimSpace(captured.HostToken)
+		sessionID = strings.TrimSpace(captured.SessionID)
+		turnID = strings.TrimSpace(captured.TurnID)
+		boardID = strings.TrimSpace(captured.BoardID)
+	}
+	if env, ok := subagentEnvFromContext(ctx); ok {
+		if token == "" {
+			token = strings.TrimSpace(env.HostToken)
+		}
+		if sessionID == "" {
+			sessionID = strings.TrimSpace(env.SessionID)
+		}
+		if turnID == "" {
+			turnID = strings.TrimSpace(env.TurnID)
+		}
+		if boardID == "" {
+			boardID = strings.TrimSpace(env.BoardID)
+		}
+	}
+	if token == "" {
+		token = strings.TrimSpace(os.Getenv("FABRIK_HOST_TOKEN"))
+	}
+	if sessionID == "" {
+		sessionID = strings.TrimSpace(os.Getenv("FABRIK_SESSION_ID"))
+	}
+	if turnID == "" {
+		turnID = strings.TrimSpace(os.Getenv("FABRIK_TURN_ID"))
+	}
+	if boardID == "" {
+		boardID = strings.TrimSpace(os.Getenv("FABRIK_BOARD_ID"))
+	}
+	return token, sessionID, turnID, boardID
+}
+
 // hostSubagentPromptForwarder builds the production forwarder for one child
 // run: it POSTs the question to the live host's /v1/subagent/prompt (which
 // blocks on the prompt bridge) and returns the parent chat's answer. Any
 // failure — no token, no host, timeout, rejection — is an error so the caller
-// falls back to the safe default.
+// falls back to the safe default. Credentials prefer the ctx-carried session
+// override over the process environment; the run ctx bounds the POST (11
+// minutes) so cancelling the run aborts a blocked forward.
 func hostSubagentPromptForwarder(runID string) subagentPromptForwarder {
+	return hostSubagentPromptForwarderWithEnv(runID, SubagentEnvOverride{}, false)
+}
+
+// hostSubagentPromptForwarderWithEnv is hostSubagentPromptForwarder pinned to
+// one run's effective session override: the captured env wins over the ctx
+// override and the process environment.
+func hostSubagentPromptForwarderWithEnv(
+	runID string,
+	env SubagentEnvOverride,
+	hasEnv bool,
+) subagentPromptForwarder {
 	return func(ctx context.Context, q *canvasacp.QuestionRequest) (QuestionReply, error) {
-		token := strings.TrimSpace(os.Getenv("FABRIK_HOST_TOKEN"))
+		token, sessionID, turnID, _ := subagentHostCreds(ctx, env, hasEnv)
 		if token == "" {
 			return nil, fmt.Errorf("fabrik: FABRIK_HOST_TOKEN is not set (host unreachable)")
 		}
-		sessionID := strings.TrimSpace(os.Getenv("FABRIK_SESSION_ID"))
 		if sessionID == "" {
 			return nil, fmt.Errorf("fabrik: FABRIK_SESSION_ID is not set (host unreachable)")
 		}
@@ -180,14 +245,14 @@ func hostSubagentPromptForwarder(runID string) subagentPromptForwarder {
 		}
 		raw, err := json.Marshal(map[string]any{
 			"session_id": sessionID,
-			"turn_id":    strings.TrimSpace(os.Getenv("FABRIK_TURN_ID")),
+			"turn_id":    turnID,
 			"run_id":     strings.TrimSpace(runID),
 			"question":   q,
 		})
 		if err != nil {
 			return nil, err
 		}
-		call, cancel := context.WithTimeout(context.WithoutCancel(ctx), subagentPromptHostTimeout)
+		call, cancel := context.WithTimeout(ctx, subagentPromptHostTimeout)
 		defer cancel()
 		respRaw, status, err := c.WithToken(token).Post(call, "/v1/subagent/prompt", raw)
 		if err != nil {
@@ -213,6 +278,51 @@ func hostSubagentPromptForwarder(runID string) subagentPromptForwarder {
 		}
 		return decoded.Answer, nil
 	}
+}
+
+// directSubagentPromptForwarder answers one child question in-process against
+// the host's prompt bridge (no HTTP). It is the host-process workflow path:
+// the bridge lives in this process, so a blocked wait is still bounded by the
+// run ctx and a cancel aborts without a default reply.
+func directSubagentPromptForwarder(
+	runID, boardID, originSessionID string,
+) subagentPromptForwarder {
+	return func(ctx context.Context, q *canvasacp.QuestionRequest) (QuestionReply, error) {
+		if q == nil || strings.TrimSpace(q.ID) == "" {
+			return nil, fmt.Errorf("fabrik: subagent question has no id")
+		}
+		if strings.TrimSpace(originSessionID) == "" {
+			return nil, fmt.Errorf("fabrik: FABRIK_SESSION_ID is not set (host unreachable)")
+		}
+		bridge := GetPromptBridge()
+		if bridge == nil {
+			return nil, fmt.Errorf("fabrik: prompt bridge is not configured")
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return bridge.ForwardQuestion(ctx, ForwardedPromptRequest{
+			BoardID: boardID, OriginSessionID: originSessionID,
+			SourceKind: "subagent", SourceID: strings.TrimSpace(runID),
+			RequestID: strings.TrimSpace(q.ID), Question: q,
+		})
+	}
+}
+
+// workflowSubagentPromptForwarder picks the workflow child-question path: when
+// the origin session is known and the bridge lives in this host process,
+// forward in-process (no HTTP); otherwise fall back to the host HTTP POST.
+func workflowSubagentPromptForwarder(
+	ctx context.Context,
+	runID string,
+	env SubagentEnvOverride,
+	hasEnv bool,
+) subagentPromptForwarder {
+	_, sessionID, _, boardID := subagentHostCreds(ctx, env, hasEnv)
+	if strings.TrimSpace(sessionID) != "" && GetPromptBridge() != nil {
+		return directSubagentPromptForwarder(runID, boardID, sessionID)
+	}
+	return hostSubagentPromptForwarderWithEnv(runID, env, hasEnv)
 }
 
 // handleSubagentStreamControlEvent answers the control events of a subagent

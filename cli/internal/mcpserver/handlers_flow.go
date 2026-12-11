@@ -338,6 +338,15 @@ func handleFlowRun(ctx context.Context, _ *mcp.CallToolRequest, in flowRunIn) (*
 	if uerr := canvasstore.UpdateWorkflowRunStatus(ctx, run.ID, "running", "", false); uerr != nil {
 		_ = uerr // Best-effort run tracking; the workflow still executes below.
 	}
+	// Forward the calling session's host callback context into workflow
+	// subagent runs so their parent-chat questions use the in-process bridge
+	// instead of stranding on an empty daemon env.
+	if cfg, ok := SessionConfigFromContext(ctx); ok {
+		ctx = canvasapi.WithSubagentEnv(ctx, canvasapi.SubagentEnvOverride{
+			HostToken: cfg.HostToken, SessionID: cfg.SessionID,
+			TurnID: cfg.TurnID, BoardID: cfg.BoardID,
+		})
+	}
 	runErr := engine.Run(ctx, def, scheduler.WorkflowRunOptions{
 		RunID:    run.ID,
 		RepoPath: repo,
