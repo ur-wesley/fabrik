@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -70,6 +71,66 @@ func switchActivityEvents(streamed []PatchEvent) []PatchEvent {
 		}
 	}
 	return out
+}
+
+// TestFailoverSwitchFailureRecordedAndChained: when switching to a chain
+// target fails, the target is still recorded in tried order and the switch
+// error is chained into the exhausted error — the final error explains why
+// every target was lost instead of hiding the switch failures.
+func TestFailoverSwitchFailureRecordedAndChained(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	saveFailoverConfig(t, []string{"claude", "cursor"}, true)
+	installScriptedProviders(t, map[string]*scriptedChatProvider{
+		"opencode": {onSend: rateLimitScript},
+		"claude":   {onSend: okScript},
+		"cursor":   {onSend: okScript},
+	})
+	defaultChatStore.delete(sess.ID)
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	prev := switchChatProviderForFailoverFn
+	switchChatProviderForFailoverFn = func(_ context.Context, _ ACPSession, provider, _ string) (ACPSession, error) {
+		return ACPSession{}, fmt.Errorf("boom-switch %s", provider)
+	}
+	t.Cleanup(func() { switchChatProviderForFailoverFn = prev })
+
+	_, err := StreamChat(sess.ID, "hello", nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "claude", "a switch-failed target must stay in the tried route")
+	assert.Contains(t, err.Error(), "cursor", "a switch-failed target must stay in the tried route")
+	assert.Contains(t, err.Error(), "boom-switch", "the switch error must be chained")
+}
+
+// TestFailoverContinuesAfterSwitchFailure: a failed switch to the first
+// chain target does not stall the turn — failover moves to the next target.
+func TestFailoverContinuesAfterSwitchFailure(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	saveFailoverConfig(t, []string{"claude", "cursor"}, true)
+	installScriptedProviders(t, map[string]*scriptedChatProvider{
+		"opencode": {onSend: rateLimitScript},
+		"claude":   {onSend: okScript},
+		"cursor":   {onSend: okScript},
+	})
+	defaultChatStore.delete(sess.ID)
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	prev := switchChatProviderForFailoverFn
+	switchChatProviderForFailoverFn = func(ctx context.Context, sess ACPSession, provider, model string) (ACPSession, error) {
+		if strings.EqualFold(strings.TrimSpace(provider), "claude") {
+			return ACPSession{}, fmt.Errorf("boom-switch claude")
+		}
+		return switchChatProviderForFailover(ctx, sess, provider, model)
+	}
+	t.Cleanup(func() { switchChatProviderForFailoverFn = prev })
+
+	var streamed []PatchEvent
+	out, err := StreamChat(sess.ID, "hello", func(ev PatchEvent, _ int) {
+		streamed = append(streamed, ev)
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"ok"}, out.Replies)
+	assert.Equal(t, "cursor", out.Session.Provider)
+	assert.NotEmpty(t, switchActivityEvents(streamed), "the successful switch still emits its activity event")
 }
 
 // TestStreamChatFailsOverOnRateLimit: provider A emits a lone 429 with no

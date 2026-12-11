@@ -295,12 +295,13 @@ func (a *chatTurnAttempts) run(activeTurn *inFlightChatTurn) chatTurnOutcome {
 				continue
 			}
 			if failoverEligible(terr, nil, autoFailover) {
-				if a.failover(terr, nil, cfg, tried, &triedOrder, &switchActivity) {
+				if continued, switchErr := a.failover(terr, nil, cfg, tried, &triedOrder, &switchActivity); continued {
 					continue
+				} else {
+					res.turnFailed = true
+					res.err = failoverExhaustedError(triedOrder, failoverCause(terr, switchErr))
+					return res
 				}
-				res.turnFailed = true
-				res.err = failoverExhaustedError(triedOrder, terr)
-				return res
 			}
 			// The turn never reached the provider: no events will ever arrive, which is a turn-level failure.
 			res.turnFailed = true
@@ -321,12 +322,13 @@ func (a *chatTurnAttempts) run(activeTurn *inFlightChatTurn) chatTurnOutcome {
 			continue
 		}
 		if streamErr != nil && failoverEligible(streamErr, events, autoFailover) {
-			if a.failover(streamErr, events, cfg, tried, &triedOrder, &switchActivity) {
+			if continued, switchErr := a.failover(streamErr, events, cfg, tried, &triedOrder, &switchActivity); continued {
 				continue
+			} else {
+				res.turnFailed = true
+				res.err = failoverExhaustedError(triedOrder, failoverCause(streamErr, switchErr))
+				return res
 			}
-			res.turnFailed = true
-			res.err = failoverExhaustedError(triedOrder, streamErr)
-			return res
 		}
 		if streamErr != nil {
 			a.attachFailoverRetryActions(&res.events, streamErr, cfg,

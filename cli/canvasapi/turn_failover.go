@@ -6,6 +6,7 @@ package canvasapi
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -150,6 +151,12 @@ func failoverRetryActions(originalMessage, nextTarget string) []canvasacp.Sugges
 	return actions
 }
 
+// switchChatProviderForFailoverFn switches the turn to another provider. It
+// is a seam so failover tests can fail one target's switch without a DB.
+//
+//nolint:gochecknoglobals // test seam: one target's switch fails on demand.
+var switchChatProviderForFailoverFn = switchChatProviderForFailover
+
 // switchChatProviderForFailover moves the session to provider/model from inside
 // its own active turn. Unlike SetChatProvider it must not claim the turn slot
 // via beginHistoryChange: the failing turn already holds it.
@@ -205,8 +212,10 @@ func markFailoverTried(tried map[string]bool, triedOrder *[]string, display, tar
 // failover switches the turn to the next FailoverChain target when failErr
 // allows it, emitting the switch activity event live and recording it for the
 // final persisted activity. It reports whether the turn should continue on the
-// new provider. A failed switch marks that target tried and moves to the next
-// chain entry; every path out is bounded by the chain length.
+// new provider, plus the joined switch errors when no target took over. A
+// failed switch marks that target tried (in attempt order, so the exhausted
+// error still names it) and moves to the next chain entry; every path out is
+// bounded by the chain length.
 func (a *chatTurnAttempts) failover(
 	failErr error,
 	events []PatchEvent,
@@ -214,20 +223,23 @@ func (a *chatTurnAttempts) failover(
 	tried map[string]bool,
 	triedOrder *[]string,
 	switchActivity *[]PatchEvent,
-) bool {
+) (bool, error) {
 	if !failoverEligible(failErr, events, cfg.ACP.AutoFailover) {
-		return false
+		return false, nil
 	}
+	var switchErrs []error
 	for {
 		oldTarget := failoverTargetName(a.sess.Provider, a.sess.Model)
 		oldProvider := a.sess.Provider
 		provider, model, ok := nextFailoverTarget(a.ctx, cfg, oldTarget, tried)
 		if !ok {
-			return false
+			return false, errors.Join(switchErrs...)
 		}
-		switched, serr := switchChatProviderForFailover(a.ctx, a.sess, provider, model)
+		switched, serr := switchChatProviderForFailoverFn(a.ctx, a.sess, provider, model)
 		if serr != nil {
-			markFailoverTried(tried, nil, "", failoverTargetName(provider, model), provider)
+			display := failoverTargetName(provider, model)
+			markFailoverTried(tried, triedOrder, display, failoverTargetName(provider, model), provider)
+			switchErrs = append(switchErrs, fmt.Errorf("fabrik: switch to %s failed: %w", display, serr))
 			continue
 		}
 		class := classifyTurnError(failErr)
@@ -238,8 +250,18 @@ func (a *chatTurnAttempts) failover(
 		a.sess = switched
 		markFailoverTried(tried, nil, "", oldTarget, oldProvider)
 		markFailoverTried(tried, triedOrder, newTarget, newTarget, switched.Provider)
-		return true
+		return true, nil
 	}
+}
+
+// failoverCause chains a turn failure with the switch errors collected while
+// trying the chain: without a switch failure the original error stands alone
+// so existing assertions on its text keep passing.
+func failoverCause(turnErr, switchErr error) error {
+	if switchErr == nil {
+		return turnErr
+	}
+	return errors.Join(turnErr, switchErr)
 }
 
 // attachFailoverRetryActions adds "Retry" / "Retry on B" follow-up chips to
