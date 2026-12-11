@@ -675,6 +675,7 @@ func TestStdioACPInterruptAndResume(t *testing.T) {
 	adapter := NewStdioACPAdapterWithOpener(AdapterOptions{Binary: "fake-acp"}, opener)
 
 	sawCancel := make(chan string, 1)
+	sawPrompt := make(chan struct{})
 	agentDone := make(chan struct{})
 	go func() {
 		defer close(agentDone)
@@ -686,6 +687,7 @@ func TestStdioACPInterruptAndResume(t *testing.T) {
 		writeResult(t, serverT, newMsg.ID, map[string]any{"sessionId": "sess-resume"})
 		prompt1 := mustRead(t, serverT)
 		require.Equal(t, "session/prompt", prompt1.Method)
+		close(sawPrompt)
 		// Expect the cancel notification, then finish the turn.
 		cancelMsg := mustRead(t, serverT)
 		require.Equal(t, "session/cancel", cancelMsg.Method)
@@ -714,7 +716,16 @@ func TestStdioACPInterruptAndResume(t *testing.T) {
 	handle.RepoPath = t.TempDir()
 	ch1, err := adapter.Send(ctx, handle, "long task")
 	require.NoError(t, err)
-	// Give the agent a moment to block on the prompt, then interrupt.
+	// Interrupt only once the agent holds the prompt: a bare fixed sleep raced
+	// the session setup under load, so Interrupt saw no session state and never
+	// sent session/cancel. The short pause after it lets the turn reach its
+	// blocking read; interrupting earlier leaves the cancelled reply unread on
+	// the unbuffered test pipe and deadlocks the next turn.
+	select {
+	case <-sawPrompt:
+	case <-time.After(10 * time.Second):
+		t.Fatal("agent never received session/prompt")
+	}
 	time.Sleep(200 * time.Millisecond)
 	require.NoError(t, adapter.Interrupt(handle))
 	evs1 := collectEvents(t, ch1, 10*time.Second)
