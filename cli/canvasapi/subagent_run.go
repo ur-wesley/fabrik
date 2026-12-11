@@ -36,7 +36,9 @@ const maxSubagentDepth = 2
 // heartbeat straight to the parent's OnEvent so the parent adapter's idle
 // timer survives a quiet child. Session events are ephemeral: they are
 // emitted live but never persisted.
-const subagentHeartbeatInterval = 60 * time.Second
+//
+//nolint:gochecknoglobals // test seam: silent-child keepalive tests shorten it.
+var subagentHeartbeatInterval = 60 * time.Second
 
 // SubagentRunInput is one delegated subagent task from a host agent.
 type SubagentRunInput struct {

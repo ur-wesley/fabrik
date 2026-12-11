@@ -168,6 +168,80 @@ func TestParentTurnSurvivesLongSubagent(t *testing.T) {
 	}
 }
 
+// TestSubagentHeartbeatKeepsSilentChildParentAlive: with the heartbeat
+// interval shortened to ~10ms, a parent provider whose stream stays silent
+// for 600ms (idle window 200ms) survives on heartbeat touches alone — the
+// silent-child case of Review Focus #1, where no child progress ever lands.
+// The heartbeat is emitted live but never persisted.
+func TestSubagentHeartbeatKeepsSilentChildParentAlive(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+
+	oldInterval := subagentHeartbeatInterval
+	subagentHeartbeatInterval = 10 * time.Millisecond
+	t.Cleanup(func() { subagentHeartbeatInterval = oldInterval })
+
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+
+	prov := &keepaliveTestProvider{idle: 200 * time.Millisecond, silent: 600 * time.Millisecond}
+	defaultChatStore.set(sess.ID, chatEntry{
+		provider: prov,
+		handle:   SessionHandle{ID: "h-heartbeat-silent", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default"},
+	})
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	var mu sync.Mutex
+	var live []PatchEvent
+	done := make(chan error, 1)
+	go func() {
+		_, serr := StreamChatWithAttachments(sess.ID, "delegate the slow silent work", "",
+			func(ev PatchEvent, _ int, _ string) {
+				mu.Lock()
+				live = append(live, ev)
+				mu.Unlock()
+			})
+		done <- serr
+	}()
+
+	var turn ActiveChatTurn
+	require.Eventually(t, func() bool {
+		turn = GetActiveChatTurn(sess.ID)
+		return turn.Active
+	}, 2*time.Second, 10*time.Millisecond)
+
+	// A silent child: nothing but the RunSubagent heartbeat touches the turn.
+	stop := startSubagentHeartbeat(func(ev PatchEvent) {
+		defaultActiveTurns.emitSynthetic(sess.ID, turn.TurnID, ev)
+	}, "explorer")
+
+	require.NoError(t, <-done)
+	stop()
+
+	mu.Lock()
+	var sawHeartbeatLive bool
+	for _, ev := range live {
+		if ev.Kind == canvasacp.EventKindError && strings.Contains(ev.Detail, "idle timeout") {
+			mu.Unlock()
+			t.Fatalf("parent turn died of idle timeout despite heartbeats: %+v", ev)
+		}
+		if ev.Kind == canvasacp.EventKindSession && strings.EqualFold(ev.Status, "heartbeat") {
+			sawHeartbeatLive = true
+		}
+	}
+	mu.Unlock()
+	assert.True(t, sawHeartbeatLive, "heartbeat must reach the live turn")
+
+	msgs, err := ChatHistory(sess.ID, 100)
+	require.NoError(t, err)
+	for _, m := range msgs {
+		if m.Role == "assistant" && m.ActivityJSON != nil {
+			assert.NotContains(t, *m.ActivityJSON, "heartbeat")
+		}
+	}
+}
+
 // TestSubagentHeartbeatNotPersisted: a session heartbeat reaches the live turn
 // (via the host route and via emitSynthetic, the ticker path) but never lands
 // in the persisted activity_json, while normal child progress still does.
