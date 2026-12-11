@@ -26,9 +26,11 @@ export interface ACPConfig {
 
     /**
      * MaxAutoContinue caps consecutive automatic continuation turns without a
-     * human message (circuit breaker). 0 means unlimited.
+     * human message (circuit breaker). 0 means unlimited, so the key is
+     * always persisted: omitempty would drop an explicit 0 and the legacy
+     * preserve would rewrite it to the default on load.
      */
-    "max_auto_continue"?: number;
+    "max_auto_continue": number;
 
     /**
      * QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
@@ -193,7 +195,18 @@ export interface Branch {
  */
 export interface BuildOrchestrationConfig {
     "subagent_models"?: { [_ in string]?: string } | null;
+
+    /**
+     * SubagentPool lists ordered `"<id>[:<model>]"` targets a `subagent_run`
+     * without an explicit target rotates over before falling back to the
+     * parent provider.
+     */
     "subagent_pool"?: string[] | null;
+
+    /**
+     * PreferCrossProvider skips pool entries whose driver equals the parent
+     * provider, so delegated work lands on another provider. On by default.
+     */
     "prefer_cross_provider": boolean;
     "default_orchestrator": string;
     "fast_subagent_model"?: string;
