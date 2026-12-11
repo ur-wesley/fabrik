@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -255,6 +256,10 @@ type CanvasQueueOut struct {
 	Action string                 `json:"action"`
 	RunID  string                 `json:"run_id,omitempty"`
 	Jobs   []canvasstore.QueueJob `json:"jobs,omitempty"`
+	// Queued with StartsWhen is the host-offline process fallback: the work is
+	// only enqueued and execution starts when the host is back online.
+	Queued     bool   `json:"queued,omitempty"`
+	StartsWhen string `json:"starts_when,omitempty"`
 }
 
 // isMCPAgent reports whether this session runs as a chat agent subprocess.
@@ -262,16 +267,28 @@ func isMCPAgent(ctx context.Context) bool {
 	return sessionConfigOrEnv(ctx).IsMCPAgent
 }
 
+// errHostOffline marks errors caused by an unreachable desktop/headless
+// host (missing token, missing host.json, failed health probe, transport
+// error). hostOfflineError wraps it, so errors.Is(err, errHostOffline)
+// distinguishes offline failures (which degrade to in-process fallbacks) from
+// HTTP errors returned by a live host (which never trigger a fallback).
+var errHostOffline = errors.New("fabrik: the Fabrik desktop/headless host is not running")
+
+// isHostOffline reports whether err is an offline-host failure.
+func isHostOffline(err error) bool {
+	return errors.Is(err, errHostOffline)
+}
+
 // hostOfflineError is the explicit, actionable error returned when a live host
 // is required but unreachable (E1, E2). It never fakes success or spawns a
 // second uncoordinated scheduler.
 func hostOfflineError(detail string) error {
-	msg := "fabrik: the Fabrik desktop/headless host is not running"
+	const suffix = ". Start the Fabrik app (or headless server) so <canvasDir>/host.json exists, " +
+		"then retry — queue execution, delegation, worktrees and ship run on the live host"
 	if strings.TrimSpace(detail) != "" {
-		msg += " (" + strings.TrimSpace(detail) + ")"
+		return fmt.Errorf("%w (%s)%s", errHostOffline, strings.TrimSpace(detail), suffix)
 	}
-	return fmt.Errorf("%s. Start the Fabrik app (or headless server) so <canvasDir>/host.json exists, "+
-		"then retry — queue execution, delegation, worktrees and ship run on the live host", msg)
+	return fmt.Errorf("%w%s", errHostOffline, suffix)
 }
 
 // hostQueueDispatch routes one queue control action to the live host over
@@ -503,6 +520,9 @@ func canvasQueueHostExec(ctx context.Context, action, boardID string, in canvasQ
 	}
 	decoded, err := hostQueueDispatch(ctx, hostAction, payload)
 	if err != nil {
+		if action == "process" && isHostOffline(err) {
+			return canvasQueueProcessOffline(ctx, boardID, in)
+		}
 		return CanvasQueueOut{}, err
 	}
 	out := CanvasQueueOut{Action: action, State: decoded["state"], Jobs: decodeHostQueueJobs(decoded)}
@@ -514,6 +534,36 @@ func canvasQueueHostExec(ctx context.Context, action, boardID string, in canvasQ
 	}
 	if res, ok := decoded["result"]; ok {
 		out.State = res
+	}
+	return out, nil
+}
+
+// canvasQueueProcessOffline degrades queue process when the host is offline:
+// it never runs the scheduler in-process (that would fork a second
+// uncoordinated scheduler); it only ensures the work is queued and reports
+// that execution starts when the host is back online.
+func canvasQueueProcessOffline(ctx context.Context, boardID string, in canvasQueueIn) (CanvasQueueOut, error) {
+	if strings.TrimSpace(boardID) == "" {
+		return CanvasQueueOut{}, fmt.Errorf("fabrik: queue process needs board_id")
+	}
+	var enqueued *canvasstore.QueueJob
+	if strings.TrimSpace(in.ThoughtID) != "" || strings.TrimSpace(in.IssueID) != "" {
+		enq, err := canvasQueueEnqueue(ctx, boardID, in)
+		if err != nil {
+			return CanvasQueueOut{}, err
+		}
+		enqueued = enq.Job
+	}
+	jobs, err := canvasstore.ListQueueJobs(ctx, boardID)
+	if err != nil {
+		return CanvasQueueOut{}, err
+	}
+	if jobs == nil {
+		jobs = []canvasstore.QueueJob{}
+	}
+	out := CanvasQueueOut{Action: "process", Jobs: jobs, Queued: true, StartsWhen: "host_online"}
+	if enqueued != nil {
+		out.Job = enqueued
 	}
 	return out, nil
 }

@@ -11,15 +11,18 @@ import (
 )
 
 func TestCanvasQueueProcessRoutesToLiveHostForAgents(t *testing.T) {
-	// No live host in unit tests: agent process must fail closed with an
-	// explicit actionable error, never fake success or spawn a scheduler.
+	// No live host in unit tests: agent process degrades to enqueue-only and
+	// reports that execution starts when the host is back online — it never
+	// fakes success or spawns a scheduler.
 	t.Setenv("FABRIK_MCP_AGENT", "1")
 	t.Setenv("FABRIK_HOST_TOKEN", "")
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
 
-	_, err := CanvasQueue(context.Background(), canvasQueueIn{Action: "process", BoardID: "board-1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not running")
+	out, err := CanvasQueue(context.Background(), canvasQueueIn{Action: "process", BoardID: "board-1"})
+	require.NoError(t, err)
+	assert.True(t, out.Queued)
+	assert.Equal(t, "host_online", out.StartsWhen)
+	assert.Empty(t, out.Jobs)
 }
 
 func TestCanvasQueueAgentControlActionsNeedLiveHost(t *testing.T) {

@@ -185,15 +185,18 @@ func TestThreadToolsOfflineHostError(t *testing.T) {
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
 	ctx := context.Background()
 
-	_, err := ThreadDelegate(ctx, threadDelegateIn{Prompt: "x"})
+	// Host-owned task state has no in-process fallback and still fails
+	// closed. (ThreadDelegate, ThreadWorktree and GitShip degrade instead;
+	// see host_fallback_test.go.)
+	_, err := ThreadStatus(ctx, threadStatusIn{TaskID: "t"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not running")
 
-	_, err = ThreadStatus(ctx, threadStatusIn{TaskID: "t"})
+	_, err = ThreadCancel(ctx, threadCancelIn{TaskID: "t"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not running")
 
-	_, err = GitShip(ctx, gitShipIn{Action: "capabilities"})
+	_, err = ThreadRead(ctx, threadReadIn{TaskID: "t"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not running")
 }
