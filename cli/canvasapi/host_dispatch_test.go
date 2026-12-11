@@ -425,6 +425,120 @@ func TestHostDispatchSubagentEventIdleSessionReportsUndelivered(t *testing.T) {
 	assert.Equal(t, false, decoded["delivered"])
 }
 
+// TestLateSubagentEventPersisted: a terminal child event that arrives after
+// its parent turn ended (no active turn, so emitSynthetic delivers nothing)
+// is persisted as a system chat message instead of being dropped, and a
+// retried POST does not duplicate it.
+func TestLateSubagentEventPersisted(t *testing.T) {
+	boardID, sessionID, _ := setupHostDispatchBoard(t, "", "")
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession(sessionID, boardID)
+	ctx := background()
+
+	// Record control-plane events: a persisted late event must announce
+	// canvas-chat-history-changed so open transcripts refresh.
+	var mu sync.Mutex
+	var emitted []string
+	SetControlPlaneHooks(func(name, _, _ string, _ map[string]any) {
+		mu.Lock()
+		defer mu.Unlock()
+		emitted = append(emitted, name)
+	}, nil)
+	t.Cleanup(func() { SetControlPlaneHooks(nil, nil) })
+	historyAnnounced := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, n := range emitted {
+			if n == CanvasEventChatHistoryChanged {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Undelivered (no active turn): a done activity persists as a system message.
+	status, decoded := postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{
+			"kind": "activity", "agent": "explorer", "title": "deep search",
+			"status": "done", "detail": "found 3 call sites",
+		},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["ok"])
+	assert.Equal(t, false, decoded["delivered"])
+	assert.Equal(t, true, decoded["persisted"])
+
+	msgs, err := canvasstore.ListChatMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "system", msgs[0].Role)
+	assert.Equal(t, "Subagent explorer: deep search — found 3 call sites", msgs[0].Body)
+	assert.True(t, historyAnnounced(), "a persisted late event must announce canvas-chat-history-changed")
+
+	// A retried POST of the same late event must not duplicate the message.
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{
+			"kind": "activity", "agent": "explorer", "title": "deep search",
+			"status": "done", "detail": "found 3 call sites",
+		},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["persisted"])
+	msgs, err = canvasstore.ListChatMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1, "a retried late event must not duplicate the system message")
+
+	// Error events persist too, without a detail suffix when Detail is empty.
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{"kind": "error", "agent": "builder", "title": "build failed"},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["persisted"])
+	msgs, err = canvasstore.ListChatMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 2)
+	assert.Equal(t, "Subagent builder: build failed", msgs[1].Body)
+
+	// A long detail is truncated to 300 runes.
+	longDetail := strings.Repeat("ä", 400)
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{
+			"kind": "activity", "agent": "explorer", "title": "scan",
+			"status": " FAILED ", "detail": longDetail,
+		},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["persisted"])
+	msgs, err = canvasstore.ListChatMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, "Subagent explorer: scan — "+strings.Repeat("ä", 300), msgs[2].Body)
+
+	// Non-terminal activity stays dropped: no new message, no persisted flag.
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{"kind": "activity", "agent": "explorer", "title": "still going", "status": "running"},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, false, decoded["delivered"])
+	_, hasPersisted := decoded["persisted"]
+	assert.False(t, hasPersisted, "non-terminal late events must not report persisted: %v", decoded)
+	msgs, err = canvasstore.ListChatMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+
+	// Heartbeats are lifecycle markers and must never be persisted.
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{"kind": "session", "status": "heartbeat", "title": "still alive"},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, false, decoded["delivered"])
+	_, hasPersisted = decoded["persisted"]
+	assert.False(t, hasPersisted, "heartbeats must never be persisted: %v", decoded)
+	msgs, err = canvasstore.ListChatMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+}
+
 // postSubagentPrompt posts one child-subagent question to the host control plane.
 func postSubagentPrompt(t *testing.T, c *hostipc.Client, token string, payload map[string]any) (int, map[string]any) {
 	t.Helper()

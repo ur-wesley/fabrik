@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"strings"
 
@@ -195,7 +196,94 @@ func handleHostSubagentEvent(sessionID, boardID string, admin bool, body []byte)
 		ev.Tool = "subagent_run"
 	}
 	delivered := defaultActiveTurns.emitSynthetic(targetSID, strings.TrimSpace(r.TurnID), ev)
-	return http.StatusOK, map[string]any{"ok": true, "delivered": delivered}
+	if delivered {
+		return http.StatusOK, map[string]any{"ok": true, "delivered": true}
+	}
+	// The parent turn already ended: a terminal child result would vanish.
+	// Persist it as a system message instead of dropping it (heartbeats and
+	// non-terminal progress stay dropped).
+	if persistLateSubagentEvent(targetSID, heartbeat, ev) {
+		return http.StatusOK, map[string]any{"ok": true, "delivered": false, "persisted": true}
+	}
+	return http.StatusOK, map[string]any{"ok": true, "delivered": false}
+}
+
+// lateSubagentPersistable reports whether an undelivered child event is worth
+// keeping as a system chat message: terminal outcomes only (errors, done or
+// failed activities). Progress chatter (tool_start, thinking, …) is noise
+// once the parent turn is over.
+func lateSubagentPersistable(ev PatchEvent) bool {
+	if ev.Kind == canvasacp.EventKindError {
+		return true
+	}
+	if ev.Kind != canvasacp.EventKindActivity {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(ev.Status)) {
+	case "done", "failed":
+		return true
+	default:
+		return false
+	}
+}
+
+// lateSubagentMessageBody renders the system message for a late child event:
+// "Subagent <agent>: <title>", plus the event detail (capped at 300 runes)
+// when set.
+func lateSubagentMessageBody(ev PatchEvent) string {
+	body := fmt.Sprintf("Subagent %s: %s", ev.Agent, ev.Title)
+	if detail := strings.TrimSpace(ev.Detail); detail != "" {
+		if runes := []rune(detail); len(runes) > 300 {
+			detail = string(runes[:300])
+		}
+		body += " — " + detail
+	}
+	return body
+}
+
+// persistLateSubagentEvent stores an undelivered child event as a system chat
+// message so a subagent's final result or failure survives its parent turn.
+// It reports whether the event is now durably stored: freshly appended, or
+// already present at the tail from a retried POST (same-body system message,
+// so at-least-once delivery never duplicates it). Heartbeats are lifecycle
+// markers and are never persisted.
+func persistLateSubagentEvent(sessionID string, heartbeat bool, ev PatchEvent) bool {
+	if heartbeat || !lateSubagentPersistable(ev) {
+		return false
+	}
+	body := lateSubagentMessageBody(ev)
+	ctx := background()
+	msgs, err := canvasstore.ListChatMessages(ctx, sessionID)
+	if err != nil {
+		log.Printf("canvasapi: list messages for late subagent event in session %s: %v", sessionID, err)
+		return false
+	}
+	if n := len(msgs); n > 0 {
+		if last := msgs[n-1]; last.Role == "system" && last.Body == body {
+			emitLateSubagentStored(ctx, sessionID)
+			return true
+		}
+	}
+	if _, err := canvasstore.AppendChatMessage(ctx, sessionID, "system", body, "", ""); err != nil {
+		log.Printf("canvasapi: persist late subagent event in session %s: %v", sessionID, err)
+		return false
+	}
+	emitLateSubagentStored(ctx, sessionID)
+	return true
+}
+
+// emitLateSubagentStored announces a freshly persisted (or already stored)
+// late child result so open transcripts refresh: the frontend subscribes to
+// canvas-chat-history-changed for exactly this. A missing host emit is a
+// safe no-op; the message itself is already durable.
+func emitLateSubagentStored(ctx context.Context, sessionID string) {
+	boardID := ""
+	if sess, err := canvasstore.GetACPSession(ctx, sessionID); err == nil {
+		boardID = strings.TrimSpace(sess.BoardID)
+	}
+	emitControlEvent(CanvasEventChatHistoryChanged, boardID, strings.TrimSpace(sessionID), map[string]any{
+		"reason": "late-subagent-event",
+	})
 }
 
 // hostSubagentPromptRequest is the body of POST /v1/subagent/prompt: one child
