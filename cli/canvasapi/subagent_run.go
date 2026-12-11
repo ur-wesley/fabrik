@@ -206,12 +206,13 @@ var subagentAgentAliases = map[string]string{
 }
 
 // subagentCanonicalAgents lists every canonical subagent name this bridge runs:
-// the build subagents, the build orchestrator, and the Canvas chat subagents.
+// the build subagents and the Canvas chat subagents. Aliases ("build" is an
+// alias of "builder", see subagentAgentAliases) are never listed: suggestions
+// must only name inputs that survive verbatim.
 func subagentCanonicalAgents() []string {
 	out := make([]string, 0,
-		len(agentdef.BuildSubagents)+len(canvasacp.CanvasSubagents)+1)
+		len(agentdef.BuildSubagents)+len(canvasacp.CanvasSubagents))
 	out = append(out, agentdef.BuildSubagents...)
-	out = append(out, agentdef.BuildOrchestratorBuild)
 	out = append(out, canvasacp.CanvasSubagents...)
 	return out
 }
@@ -227,8 +228,7 @@ func normalizeSubagentAgent(name string) (string, *SubagentError) {
 	if canonical, ok := subagentAgentAliases[clean]; ok {
 		return canonical, nil
 	}
-	if clean == agentdef.BuildOrchestratorBuild ||
-		agentdef.IsBuildSubagent(clean) || isCanvasSubagent(clean) {
+	if agentdef.IsBuildSubagent(clean) || isCanvasSubagent(clean) {
 		return clean, nil
 	}
 	suggestions := closestModelIDs(clean, subagentCanonicalAgents(), maxSubagentSuggestions)

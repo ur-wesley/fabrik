@@ -155,6 +155,20 @@ func TestNormalizeSubagentAgent(t *testing.T) {
 	assert.Equal(t, "reviewer", serr.Suggestions[0])
 }
 
+// TestSubagentCanonicalAgentsAreCanonical: the suggestion table lists only
+// canonical names — every entry round-trips through normalizeSubagentAgent
+// unchanged, and no alias appears in it.
+func TestSubagentCanonicalAgentsAreCanonical(t *testing.T) {
+	for _, name := range subagentCanonicalAgents() {
+		got, serr := normalizeSubagentAgent(name)
+		require.Nil(t, serr, "canonical %q", name)
+		assert.Equal(t, name, got, "canonical %q must survive verbatim", name)
+	}
+	for alias := range subagentAgentAliases {
+		assert.NotContains(t, subagentCanonicalAgents(), alias, "alias %q must not be suggested", alias)
+	}
+}
+
 func TestRunSubagentDepthGuard(t *testing.T) {
 	setupSubagentTest(t)
 	t.Setenv("FABRIK_SUBAGENT_DEPTH", "2")

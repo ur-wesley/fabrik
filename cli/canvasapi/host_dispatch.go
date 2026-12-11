@@ -233,9 +233,9 @@ func lateSubagentPersistable(ev PatchEvent) bool {
 }
 
 // lateSubagentMessageBody renders the system message for a late child event:
-// "Subagent <agent>: <title>", plus the event detail (capped at 300 runes)
-// when set. Blank agent/title fall back to placeholders so the message never
-// reads "Subagent : ".
+// "Subagent <agent>: <title>", plus the event detail (capped at 300 runes
+// with a "…" suffix when truncated) when set. Blank agent/title fall back to
+// placeholders so the message never reads "Subagent : ".
 func lateSubagentMessageBody(ev PatchEvent) string {
 	agent := strings.TrimSpace(ev.Agent)
 	if agent == "" {
@@ -248,7 +248,7 @@ func lateSubagentMessageBody(ev PatchEvent) string {
 	body := fmt.Sprintf("Subagent %s: %s", agent, title)
 	if detail := strings.TrimSpace(ev.Detail); detail != "" {
 		if runes := []rune(detail); len(runes) > 300 {
-			detail = string(runes[:300])
+			detail = string(runes[:300]) + "…"
 		}
 		body += " — " + detail
 	}

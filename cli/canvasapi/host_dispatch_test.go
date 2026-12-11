@@ -512,7 +512,7 @@ func TestLateSubagentEventPersisted(t *testing.T) {
 	msgs, err = canvasstore.ListChatMessages(ctx, sessionID)
 	require.NoError(t, err)
 	require.Len(t, msgs, 3)
-	assert.Equal(t, "Subagent explorer: scan — "+strings.Repeat("ä", 300), msgs[2].Body)
+	assert.Equal(t, "Subagent explorer: scan — "+strings.Repeat("ä", 300)+"…", msgs[2].Body)
 
 	// Non-terminal activity stays dropped: no new message, no persisted flag.
 	status, decoded = postSubagentEvent(t, c, token, map[string]any{
