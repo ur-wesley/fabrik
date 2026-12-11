@@ -63,6 +63,64 @@ func TestHydrateHandleClearsRemovedSubagentModels(t *testing.T) {
 	assert.Empty(t, got.SubagentModels)
 }
 
+// saveSubagentPoolSettings persists the global Settings subagent pool.
+func saveSubagentPoolSettings(t *testing.T, pool []string, preferCrossProvider bool) {
+	t.Helper()
+	cfg := canvasstore.DefaultCanvasConfig()
+	cfg.Build.SubagentPool = pool
+	cfg.Build.PreferCrossProvider = preferCrossProvider
+	_, err := canvasstore.SaveCanvasConfig(background(), canvasstore.SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+}
+
+// TestHydrateHandleBlocksNativeWhenEffectivePoolNonEmpty guards Task 10
+// (F7/F8): a configured cross-provider pool blocks the native subagent tools
+// for the session, so all delegation goes through subagent_run.
+func TestHydrateHandleBlocksNativeWhenEffectivePoolNonEmpty(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	ctx := background()
+	resetEffectivePoolCacheForTest()
+	saveSubagentPoolSettings(t, []string{"cursor:composer-1"}, true)
+
+	sess, err := canvasstore.CreateACPSession(ctx, b.ID, "opencode", "fake-default", `{}`)
+	require.NoError(t, err)
+
+	got := hydrateHandle(ctx, sess, SessionHandle{})
+	assert.True(t, got.NativeSubagentsBlocked, "configured pool must block native subagent tools")
+}
+
+// TestHydrateHandleLeavesNativeWhenEffectivePoolEmpty keeps native subagent
+// tools when no pool is configured and cross-provider auto-fill is off.
+func TestHydrateHandleLeavesNativeWhenEffectivePoolEmpty(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	ctx := background()
+	resetEffectivePoolCacheForTest()
+	saveSubagentPoolSettings(t, nil, false)
+
+	sess, err := canvasstore.CreateACPSession(ctx, b.ID, "opencode", "fake-default", `{}`)
+	require.NoError(t, err)
+
+	got := hydrateHandle(ctx, sess, SessionHandle{})
+	assert.False(t, got.NativeSubagentsBlocked, "empty pool must keep native subagent tools")
+}
+
+// TestHydrateHandleKeepsNativeWhenFabrikMCPDisabled never blocks native tools
+// when the session switched the built-in Fabrik MCP off: without subagent_run
+// there is no pool route, so blocking Task/Agent would strand delegation.
+func TestHydrateHandleKeepsNativeWhenFabrikMCPDisabled(t *testing.T) {
+	_, b := setupToolsTestBoard(t)
+	ctx := background()
+	resetEffectivePoolCacheForTest()
+	saveSubagentPoolSettings(t, []string{"cursor:composer-1"}, true)
+
+	sess, err := canvasstore.CreateACPSessionWithOptions(ctx, b.ID, "opencode", "fake-default", `{}`,
+		canvasstore.CreateACPSessionOptions{ToolsConfigJSON: `{"mcp":{"fabrik":false}}`})
+	require.NoError(t, err)
+
+	got := hydrateHandle(ctx, sess, SessionHandle{})
+	assert.False(t, got.NativeSubagentsBlocked, "disabled Fabrik MCP must keep native subagent tools")
+}
+
 // TestHydrateHandleOverlaysSessionSubagentModels: the thread's own
 // tools_config_json subagent models win over the global Settings map, and
 // untouched subagents keep the global target.

@@ -152,7 +152,7 @@ func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile Runtim
 	}
 	nativeAllowed, _ := splitBuildSubagents(profile, string(provider), allowed)
 	generalDelegates := nativeAllowed
-	return []openCodeAgentSpec{
+	specs := []openCodeAgentSpec{
 		{
 			name: "general",
 			desc: "Default full-capability partner for board " + boardID +
@@ -204,6 +204,15 @@ func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile Runtim
 			template: "agents/canvas-queue-verify.md",
 		},
 	}
+	if profile.NativeSubagentsBlocked {
+		// Pool mode routes every delegation through Fabrik MCP subagent_run:
+		// no primary agent keeps the native task tool, not even for the
+		// canvas subagents the default allowlists name.
+		for i := range specs {
+			specs[i].perm["task"] = map[string]any{"*": "deny"}
+		}
+	}
+	return specs
 }
 
 func openCodeSubagentAgentSpecs() []openCodeAgentSpec {

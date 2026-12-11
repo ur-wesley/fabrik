@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ur-wesley/fabrik/cli/homeapi"
+	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/trim2"
 	"github.com/ur-wesley/fabrik/cli/internal/trimproxy"
@@ -54,7 +55,7 @@ func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle Sess
 	}
 	handle.ScopeContext = buildScopedContext(ctx, sess.BoardID, scopeList(sess.ScopeJSON))
 	if !lookupOK {
-		return handle
+		return withNativeSubagentsBlocked(ctx, sess, handle)
 	}
 	if repo != "" {
 		handle.RepoPath = repo
@@ -82,6 +83,29 @@ func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle Sess
 			handle.ScopeContext = directive
 		}
 	}
+	return withNativeSubagentsBlocked(ctx, sess, handle)
+}
+
+// withNativeSubagentsBlocked sets the session's native-subagent block from
+// the effective subagent pool (Task 8's single source of truth): a non-empty
+// pool routes every delegation through Fabrik MCP subagent_run. It stays off
+// when the session disabled the built-in Fabrik MCP, which would otherwise
+// strand delegation with no pool route. The pool result is memoized per
+// process for 30s so hydrateHandle stays cheap on every chat turn.
+func withNativeSubagentsBlocked(ctx context.Context, sess canvasstore.ACPSession, handle SessionHandle) SessionHandle {
+	if canvasacp.FabrikMCPDisabled(handle) {
+		handle.NativeSubagentsBlocked = false
+		return handle
+	}
+	cfg, err := canvasstore.GetCanvasConfig(ctx)
+	if err != nil {
+		return handle
+	}
+	parent := strings.TrimSpace(sess.Provider)
+	if parent == "" {
+		parent = strings.TrimSpace(handle.ParentProvider)
+	}
+	handle.NativeSubagentsBlocked = len(cachedEffectiveSubagentPool(ctx, cfg, parent)) > 0
 	return handle
 }
 

@@ -46,6 +46,13 @@ var claudeFabrikWriteTools = []string{
 	"graph_build", "graph_rename", "wiki_build", "mcp_call_tool",
 }
 
+// claudeNativeSubagentTools are Claude Code's native subagent tools, denied
+// while a cross-provider pool is active (SessionHandle.NativeSubagentsBlocked)
+// so all delegation goes through Fabrik MCP subagent_run.
+//
+//nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
+var claudeNativeSubagentTools = []string{"Task", "Agent"}
+
 func claudeDisallowFlag(tools ...[]string) []string {
 	var all []string
 	for _, group := range tools {
@@ -241,6 +248,13 @@ func claudeRunArgsForTurn(
 	args = append(args, claudeAccessFlags(h.Agent, h.AccessMode, interactive)...)
 	if disabled := claudeDisabledMCPTools(h.MCPOverrides); len(disabled) > 0 {
 		args = append(args, claudeDisallowFlag(disabled)...)
+	}
+	// Pool mode routes every delegation through Fabrik MCP subagent_run, so
+	// the native Task/Agent tools go on the deny list. Like the access and
+	// MCP-override lists above, this is a separate --disallowedTools pair;
+	// never when the Fabrik MCP itself is off, which would strand delegation.
+	if h.NativeSubagentsBlocked && !fabrikMCPDisabled(h) {
+		args = append(args, claudeDisallowFlag(claudeNativeSubagentTools)...)
 	}
 	if sid := strings.TrimSpace(h.ProviderSessionID); sid != "" {
 		args = append(args, "--resume", sid)

@@ -10,7 +10,9 @@ package canvasapi
 import (
 	"context"
 	"strings"
+	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
@@ -64,6 +66,84 @@ func effectiveSubagentPool(
 		}
 	}
 	return out
+}
+
+// effectivePoolCacheTTL bounds how long hydrateHandle trusts a computed pool:
+// the auto-fill path reads cached auth (30s), a cached quota snapshot and
+// cached model lists, but a cold auth cache would otherwise spawn one CLI
+// probe per provider on every chat turn.
+const effectivePoolCacheTTL = 30 * time.Second
+
+// effectivePoolCache memoizes the effective subagent pool per process so
+// hydrateHandle (every chat turn) stays cheap.
+//
+//nolint:gochecknoglobals // process-wide 30s cache, mutex-guarded.
+var effectivePoolCache = struct {
+	sync.Mutex
+	at   time.Time
+	key  string
+	pool []string
+}{}
+
+// resetEffectivePoolCacheForTest drops the memoized pool so pool tests start
+// from a deterministic state.
+func resetEffectivePoolCacheForTest() {
+	effectivePoolCache.Lock()
+	effectivePoolCache.at = time.Time{}
+	effectivePoolCache.key = ""
+	effectivePoolCache.pool = nil
+	effectivePoolCache.Unlock()
+}
+
+// cachedEffectiveSubagentPool is effectiveSubagentPool memoized per process for
+// 30s, keyed by the pool config and parent provider. Health staleness is
+// bounded by the TTL: a login/logout inside the window takes effect on the
+// next turn after it expires.
+func cachedEffectiveSubagentPool(
+	ctx context.Context,
+	cfg canvasstore.CanvasConfig,
+	parentProvider string,
+) []string {
+	key := strings.Join([]string{
+		strings.ToLower(strings.Join(trimmedPoolIDs(cfg.Build.SubagentPool), ",")),
+		strings.ToLower(strings.TrimSpace(parentProvider)),
+		preferCrossProviderFlag(cfg),
+	}, "\x00")
+	effectivePoolCache.Lock()
+	if !effectivePoolCache.at.IsZero() &&
+		time.Since(effectivePoolCache.at) < effectivePoolCacheTTL &&
+		effectivePoolCache.key == key {
+		out := append([]string(nil), effectivePoolCache.pool...)
+		effectivePoolCache.Unlock()
+		return out
+	}
+	effectivePoolCache.Unlock()
+	pool := effectiveSubagentPool(ctx, cfg, parentProvider)
+	effectivePoolCache.Lock()
+	effectivePoolCache.at = time.Now()
+	effectivePoolCache.key = key
+	effectivePoolCache.pool = append([]string(nil), pool...)
+	effectivePoolCache.Unlock()
+	return pool
+}
+
+// trimmedPoolIDs drops blank pool entries for the cache key.
+func trimmedPoolIDs(pool []string) []string {
+	out := make([]string, 0, len(pool))
+	for _, raw := range pool {
+		if clean := strings.TrimSpace(raw); clean != "" {
+			out = append(out, clean)
+		}
+	}
+	return out
+}
+
+// preferCrossProviderFlag renders Build.PreferCrossProvider for the cache key.
+func preferCrossProviderFlag(cfg canvasstore.CanvasConfig) string {
+	if cfg.Build.PreferCrossProvider {
+		return "1"
+	}
+	return "0"
 }
 
 // pickPoolTarget returns the next healthy pool entry for a run without an

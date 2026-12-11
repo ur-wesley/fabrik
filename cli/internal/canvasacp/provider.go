@@ -81,37 +81,43 @@ const (
 // SessionHandle identifies one live agent session on a board.
 // Scope carries the file/thought refs the agent may touch.
 type SessionHandle struct {
-	SubagentModels      map[string]string  `json:"subagent_models,omitempty"`
-	SkillBodies         map[string]string  `json:"-"`
-	MCPOverrides        map[string]bool    `json:"mcp_overrides,omitempty"`
-	ID                  string             `json:"id"`
-	Provider            Provider           `json:"provider"`
-	ParentProvider      string             `json:"parent_provider,omitempty"`
-	ParentAgent         string             `json:"parent_agent,omitempty"`
-	BoardID             string             `json:"board_id"`
-	Model               string             `json:"model"`
-	ScopeContext        string             `json:"scope_context,omitempty"`
-	RepoPath            string             `json:"repo_path,omitempty"`
-	ProviderSessionID   string             `json:"provider_session_id,omitempty"`
-	ThinkingLevel       string             `json:"thinking_level,omitempty"`
-	Agent               string             `json:"agent,omitempty"`
-	AccessMode          string             `json:"access_mode,omitempty"`
-	HostToken           string             `json:"host_token,omitempty"`
-	HostSessionID       string             `json:"host_session_id,omitempty"`
-	HostTurnID          string             `json:"host_turn_id,omitempty"`
-	HostBoardID         string             `json:"host_board_id,omitempty"`
-	FastModel           string             `json:"fast_model,omitempty"`
-	Scope               []string           `json:"scope,omitempty"`
-	AllowedSubagents    []string           `json:"allowed_subagents,omitempty"`
-	EnabledSkills       []string           `json:"enabled_skills,omitempty"`
-	DisabledSkills      []string           `json:"disabled_skills,omitempty"`
-	MCPServers          []RuntimeMCPServer `json:"-"`
-	MaxRetries          int                `json:"max_retries,omitempty"`
-	SubagentDepth       int                `json:"subagent_depth,omitempty"`
-	Headless            bool               `json:"headless,omitempty"`
-	HasAllowedSubagents bool               `json:"-"`
-	HasSubagentModels   bool               `json:"-"`
-	HasFastModel        bool               `json:"-"`
+	SubagentModels    map[string]string  `json:"subagent_models,omitempty"`
+	SkillBodies       map[string]string  `json:"-"`
+	MCPOverrides      map[string]bool    `json:"mcp_overrides,omitempty"`
+	ID                string             `json:"id"`
+	Provider          Provider           `json:"provider"`
+	ParentProvider    string             `json:"parent_provider,omitempty"`
+	ParentAgent       string             `json:"parent_agent,omitempty"`
+	BoardID           string             `json:"board_id"`
+	Model             string             `json:"model"`
+	ScopeContext      string             `json:"scope_context,omitempty"`
+	RepoPath          string             `json:"repo_path,omitempty"`
+	ProviderSessionID string             `json:"provider_session_id,omitempty"`
+	ThinkingLevel     string             `json:"thinking_level,omitempty"`
+	Agent             string             `json:"agent,omitempty"`
+	AccessMode        string             `json:"access_mode,omitempty"`
+	HostToken         string             `json:"host_token,omitempty"`
+	HostSessionID     string             `json:"host_session_id,omitempty"`
+	HostTurnID        string             `json:"host_turn_id,omitempty"`
+	HostBoardID       string             `json:"host_board_id,omitempty"`
+	FastModel         string             `json:"fast_model,omitempty"`
+	Scope             []string           `json:"scope,omitempty"`
+	AllowedSubagents  []string           `json:"allowed_subagents,omitempty"`
+	EnabledSkills     []string           `json:"enabled_skills,omitempty"`
+	DisabledSkills    []string           `json:"disabled_skills,omitempty"`
+	MCPServers        []RuntimeMCPServer `json:"-"`
+	MaxRetries        int                `json:"max_retries,omitempty"`
+	SubagentDepth     int                `json:"subagent_depth,omitempty"`
+	// NativeSubagentsBlocked disables the provider's native subagent tools
+	// for this session (Claude --disallowedTools, OpenCode task deny): every
+	// delegation must go through Fabrik MCP subagent_run, which routes to the
+	// cross-provider pool. hydrateHandle sets it when the effective subagent
+	// pool is non-empty and the built-in Fabrik MCP stays enabled.
+	NativeSubagentsBlocked bool `json:"native_subagents_blocked,omitempty"`
+	Headless               bool `json:"headless,omitempty"`
+	HasAllowedSubagents    bool `json:"-"`
+	HasSubagentModels      bool `json:"-"`
+	HasFastModel           bool `json:"-"`
 }
 
 // PatchOp is a canvas patch operation emitted by an ACP agent.

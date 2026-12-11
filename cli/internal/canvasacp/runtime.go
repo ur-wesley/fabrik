@@ -81,6 +81,10 @@ type RuntimeProfile struct {
 	AllowedSubagents    []string
 	SubagentDepth       int
 	HasAllowedSubagents bool
+	// NativeSubagentsBlocked denies the native task/subagent tool in generated
+	// provider configs (OpenCode task permission) for sessions whose pool
+	// routes every delegation through Fabrik MCP subagent_run.
+	NativeSubagentsBlocked bool
 }
 
 func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
@@ -124,25 +128,26 @@ func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
 		parentAgent = strings.TrimSpace(h.Agent)
 	}
 	return RuntimeProfile{
-		Agent:               strings.TrimSpace(h.Agent),
-		ParentProvider:      parentProvider,
-		ParentAgent:         parentAgent,
-		AccessMode:          strings.TrimSpace(h.AccessMode),
-		RepoPath:            strings.TrimSpace(h.RepoPath),
-		HostToken:           strings.TrimSpace(h.HostToken),
-		SessionID:           strings.TrimSpace(h.HostSessionID),
-		TurnID:              strings.TrimSpace(h.HostTurnID),
-		BoardID:             firstNonEmpty(strings.TrimSpace(h.HostBoardID), strings.TrimSpace(h.BoardID)),
-		SubagentDepth:       h.SubagentDepth,
-		AllowedSubagents:    append([]string(nil), h.AllowedSubagents...),
-		HasAllowedSubagents: h.HasAllowedSubagents,
-		FastModel:           strings.TrimSpace(h.FastModel),
-		SubagentModels:      models,
-		EnabledSkills:       append([]string(nil), h.EnabledSkills...),
-		DisabledSkills:      append([]string(nil), h.DisabledSkills...),
-		SkillBodies:         skillBodies,
-		MCPOverrides:        mcpOv,
-		MCPServers:          append([]RuntimeMCPServer(nil), h.MCPServers...),
+		Agent:                  strings.TrimSpace(h.Agent),
+		ParentProvider:         parentProvider,
+		ParentAgent:            parentAgent,
+		AccessMode:             strings.TrimSpace(h.AccessMode),
+		RepoPath:               strings.TrimSpace(h.RepoPath),
+		HostToken:              strings.TrimSpace(h.HostToken),
+		SessionID:              strings.TrimSpace(h.HostSessionID),
+		TurnID:                 strings.TrimSpace(h.HostTurnID),
+		BoardID:                firstNonEmpty(strings.TrimSpace(h.HostBoardID), strings.TrimSpace(h.BoardID)),
+		SubagentDepth:          h.SubagentDepth,
+		AllowedSubagents:       append([]string(nil), h.AllowedSubagents...),
+		HasAllowedSubagents:    h.HasAllowedSubagents,
+		FastModel:              strings.TrimSpace(h.FastModel),
+		SubagentModels:         models,
+		EnabledSkills:          append([]string(nil), h.EnabledSkills...),
+		DisabledSkills:         append([]string(nil), h.DisabledSkills...),
+		SkillBodies:            skillBodies,
+		MCPOverrides:           mcpOv,
+		MCPServers:             append([]RuntimeMCPServer(nil), h.MCPServers...),
+		NativeSubagentsBlocked: h.NativeSubagentsBlocked,
 	}
 }
 
@@ -162,7 +167,8 @@ func normalizeProfileSubagents(in []string) []string {
 func profileKey(p RuntimeProfile) string {
 	fm := strings.TrimSpace(p.FastModel)
 	if !p.HasAllowedSubagents && fm == "" && len(p.SubagentModels) == 0 &&
-		len(p.EnabledSkills) == 0 && len(p.DisabledSkills) == 0 && len(p.MCPOverrides) == 0 {
+		len(p.EnabledSkills) == 0 && len(p.DisabledSkills) == 0 && len(p.MCPOverrides) == 0 &&
+		!p.NativeSubagentsBlocked {
 		return ""
 	}
 	subs := append([]string(nil), normalizeProfileSubagents(p.AllowedSubagents)...)
@@ -187,6 +193,10 @@ func profileKey(p RuntimeProfile) string {
 		}
 	}
 	sort.Strings(mcpPairs)
+	blocked := "0"
+	if p.NativeSubagentsBlocked {
+		blocked = "1"
+	}
 	payload := strings.Join([]string{
 		strings.Join(subs, ","),
 		fm,
@@ -194,6 +204,7 @@ func profileKey(p RuntimeProfile) string {
 		strings.Join(enSkills, ","),
 		strings.Join(disSkills, ","),
 		strings.Join(mcpPairs, ","),
+		blocked,
 	}, "\x00")
 	sum := sha256.Sum256([]byte(payload))
 	return hex.EncodeToString(sum[:6])

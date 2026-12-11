@@ -276,3 +276,59 @@ func TestBuildResumePromptCrossProviderNote(t *testing.T) {
 	assert.NotContains(t, samePrompt, "Cross-provider subagents: invoke these")
 	assert.True(t, strings.HasSuffix(samePrompt, "next"))
 }
+
+// TestOpenCodeAgentTaskDisabledWhenPoolActive guards Task 10 (F7/F8): while a
+// cross-provider pool is active the generated OpenCode config denies the
+// native task tool for every primary agent, so delegation can only go through
+// Fabrik MCP subagent_run. The default profile is untouched.
+func TestOpenCodeAgentTaskDisabledWhenPoolActive(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FABRIK_CANVAS_DIR", home)
+	profile := RuntimeProfile{NativeSubagentsBlocked: true}
+	dir, _, err := MaterializeRuntimeWithProfile(context.Background(), ProviderOpenCode, "board-pool", "", profile)
+	require.NoError(t, err)
+
+	raw, err := os.ReadFile(filepath.Join(dir, "opencode.json"))
+	require.NoError(t, err)
+	var parsed struct {
+		Agent map[string]struct {
+			Permission map[string]any `json:"permission"`
+		} `json:"agent"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &parsed))
+	for _, name := range []string{"general", "canvas", "discuss", "architect", "dispatch", "queue-build", "queue-verify"} {
+		spec, ok := parsed.Agent[name]
+		require.True(t, ok, "primary agent %q must exist", name)
+		task, ok := spec.Permission["task"].(map[string]any)
+		require.True(t, ok, "primary agent %q task permission must be an object", name)
+		assert.Equal(t, map[string]any{"*": "deny"}, task, "primary agent %q must deny native task in pool mode", name)
+	}
+
+	// The override config the server path reads carries the same denial.
+	overrideRaw, err := openCodeConfigOverrideContent(dir)
+	require.NoError(t, err)
+	var override struct {
+		Agent map[string]struct {
+			Permission map[string]any `json:"permission"`
+		} `json:"agent"`
+	}
+	require.NoError(t, json.Unmarshal(overrideRaw, &override))
+	general, ok := override.Agent["general"]
+	require.True(t, ok)
+	assert.Equal(t, map[string]any{"*": "deny"}, general.Permission["task"])
+
+	// Without the flag the default task allowlists stay intact.
+	plain, _, err := MaterializeRuntimeWithProfile(context.Background(), ProviderOpenCode, "board-plain", "", RuntimeProfile{})
+	require.NoError(t, err)
+	plainRaw, err := os.ReadFile(filepath.Join(plain, "opencode.json"))
+	require.NoError(t, err)
+	var plainParsed struct {
+		Agent map[string]struct {
+			Permission map[string]any `json:"permission"`
+		} `json:"agent"`
+	}
+	require.NoError(t, json.Unmarshal(plainRaw, &plainParsed))
+	plainTask, ok := plainParsed.Agent["general"].Permission["task"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "allow", plainTask["canvas-planner"], "default profile keeps canvas task targets")
+}

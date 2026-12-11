@@ -133,6 +133,65 @@ func TestDelegationRulesNoConfirmation(t *testing.T) {
 	assert.NotContains(t, lowered, "ask the user")
 }
 
+// TestDelegationRulesPoolMode guards Task 10 (F7/F8): while a cross-provider
+// pool is active the contract routes everything through subagent_run and
+// never names the native subagent tool. The three brief lines stay verbatim;
+// the Task 7 approval/switch lines stay shared with the default block.
+func TestDelegationRulesPoolMode(t *testing.T) {
+	blocked := SessionHandle{
+		ID: "s1", Provider: ProviderOpenCode, BoardID: "b", Model: "m",
+		Agent: "general", AccessMode: "full", NativeSubagentsBlocked: true,
+	}
+	p := buildOpenCodePrompt(blocked, "do the work")
+	assert.Contains(t, p, "## Delegation rules")
+	assert.Contains(t, p,
+		"- Delegation always goes through Fabrik MCP `subagent_run`; native subagent tools are disabled in this session.")
+	assert.Contains(t, p,
+		"- When the user asks for subagents, parallel agents, a second opinion or delegation without naming a target, "+
+			"call `subagent_run` WITHOUT target: Fabrik routes it to the cross-provider pool. "+
+			"Run independent subtasks as parallel `subagent_run` calls.")
+	assert.Contains(t, p,
+		"- If a user-named target fails, say so in one line and retry on one of the returned suggestions; never retry silently.")
+	assert.NotContains(t, p, "Same-provider subagents: use your native subagent tool.")
+	// Shared lines: the target list line plus Task 7's approval/switch lines.
+	assert.Contains(t, p, "Call `subagent_targets` to list valid targets.")
+	assert.Contains(t, p, "An explicit user request for subagents, parallel agents or specific targets is the approval: "+
+		"act on it immediately.")
+	assert.Contains(t, p, "call session_switch_agent with continue_prompt and announce the switch in one line.")
+	assert.Equal(t, 1, strings.Count(p, "## Delegation rules"))
+
+	// Pool mode also reaches resumed turns and every other provider prompt.
+	resumed := buildResumePrompt(blocked, "do the work")
+	assert.Contains(t, resumed, "native subagent tools are disabled in this session.")
+	assert.Equal(t, 1, strings.Count(resumed, "## Delegation rules"))
+	claude := buildClaudePrompt(blocked, "do the work")
+	assert.Contains(t, claude, "native subagent tools are disabled in this session.")
+	cursor := buildCursorPrompt(blocked, "do the work")
+	assert.Contains(t, cursor, "native subagent tools are disabled in this session.")
+
+	// Without the flag the default block keeps the same-provider line.
+	plain := SessionHandle{
+		ID: "s2", Provider: ProviderOpenCode, BoardID: "b", Model: "m",
+		Agent: "general", AccessMode: "full",
+	}
+	assert.Contains(t, buildOpenCodePrompt(plain, "hi"),
+		"Same-provider subagents: use your native subagent tool.")
+
+	// A disabled Fabrik MCP keeps the contract off entirely, even with the flag.
+	off := blocked
+	off.MCPOverrides = map[string]bool{"fabrik": false}
+	assert.NotContains(t, buildOpenCodePrompt(off, "hi"), "## Delegation rules")
+}
+
+// TestDelegationPoolBlockHasNoConfirmation keeps Task 7 (F6) green in pool
+// mode too: the pool block must not tell the agent to stop and confirm.
+func TestDelegationPoolBlockHasNoConfirmation(t *testing.T) {
+	lowered := strings.ToLower(delegationRulesPoolBlock)
+	assert.NotContains(t, lowered, "confirm")
+	assert.NotContains(t, lowered, "confirmation")
+	assert.NotContains(t, lowered, "ask the user")
+}
+
 // TestNonCodeDirectivesSwitchClause guards Task 7 (F6): non-code runtime
 // prompts must switch via session_switch_agent instead of refusing code work.
 func TestNonCodeDirectivesSwitchClause(t *testing.T) {
