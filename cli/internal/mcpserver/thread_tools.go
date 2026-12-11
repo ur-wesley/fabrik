@@ -15,6 +15,40 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/hostipc"
 )
 
+// OfflineFallback marks a degraded host-offline result: the host action
+// that could not run (From), what ran instead (To), and why (Reason, always
+// starting with "host offline: "). Every degraded result also begins its
+// text with "Host offline: " so the agent tells the user and the turn
+// continues — nothing ever falls back silently.
+type OfflineFallback struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	Reason string `json:"reason"`
+}
+
+// offlineReason renders the host-offline cause as "host offline: <detail>",
+// extracting the short detail from hostOfflineError's parenthesized cause.
+func offlineReason(cause error) string {
+	if cause != nil {
+		if msg := strings.TrimSpace(cause.Error()); msg != "" {
+			if i := strings.Index(msg, "("); i >= 0 {
+				if j := strings.Index(msg[i+1:], ")"); j > 0 {
+					if d := strings.TrimSpace(msg[i+1 : i+1+j]); d != "" {
+						return "host offline: " + d
+					}
+				}
+			}
+		}
+	}
+	return "host offline: host unreachable"
+}
+
+// offlineFallback builds the consistent degraded-result marker for one host
+// action that degraded to an in-process replacement while the host is offline.
+func offlineFallback(from, to string, cause error) OfflineFallback {
+	return OfflineFallback{From: from, To: to, Reason: offlineReason(cause)}
+}
+
 // runSubagent executes one delegated subagent synchronously in-process. It is
 // a package-level seam so tests can stub the provider run.
 var runSubagent = canvasapi.RunSubagent
@@ -120,12 +154,16 @@ func ThreadDelegate(ctx context.Context, in threadDelegateIn) (any, error) {
 	if err == nil || !isHostOffline(err) {
 		return out, err
 	}
-	return threadDelegateOffline(ctx, in, prompt)
+	return threadDelegateOffline(ctx, in, prompt, err)
 }
 
 // threadDelegateOffline runs the delegation synchronously in-process under the
-// host's privilege ceiling (read-only sessions stay refused).
-func threadDelegateOffline(ctx context.Context, in threadDelegateIn, prompt string) (any, error) {
+// host's privilege ceiling (read-only sessions stay refused). An
+// isolation:"worktree" request creates the thread worktree in-process first
+// (same code path as the offline thread_worktree create) and runs RunSubagent
+// with RepoPath set to it; when that creation fails the delegate does NOT
+// run in the shared repo and returns a non-error needs:worktree result.
+func threadDelegateOffline(ctx context.Context, in threadDelegateIn, prompt string, cause error) (any, error) {
 	agent := strings.TrimSpace(in.Agent)
 	if agent == "" {
 		agent = "general"
@@ -139,10 +177,39 @@ func threadDelegateOffline(ctx context.Context, in threadDelegateIn, prompt stri
 			return nil, err
 		}
 	}
+	var worktree *canvasapi.ThreadWorktreeInfo
+	repoPath := ""
+	if strings.EqualFold(strings.TrimSpace(in.Isolation), "worktree") {
+		wtOut, werr := threadWorktreeOffline(ctx,
+			threadWorktreeIn{Action: "create", BranchSlug: strings.TrimSpace(in.Title)}, "create", cause)
+		if werr != nil {
+			return map[string]any{
+				"ok": false, "needs": "worktree",
+				"reason": fmt.Sprintf("fabrik: cannot run in an isolated worktree while the host is offline: %s",
+					strings.TrimSpace(werr.Error())),
+				"fallback": offlineFallback("thread.delegate", "worktree_create_in_process", cause),
+				"notice":   "Host offline: isolated worktree creation failed, so the task did not run in the shared repo.",
+			}, nil
+		}
+		if wm, ok := wtOut.(map[string]any); ok {
+			worktree, _ = wm["worktree"].(*canvasapi.ThreadWorktreeInfo)
+		}
+		if worktree != nil {
+			repoPath = strings.TrimSpace(worktree.Path)
+		}
+		if repoPath == "" {
+			return map[string]any{
+				"ok": false, "needs": "worktree",
+				"reason":   "fabrik: isolated worktree creation returned no path while the host is offline",
+				"fallback": offlineFallback("thread.delegate", "worktree_create_in_process", cause),
+				"notice":   "Host offline: isolated worktree creation failed, so the task did not run in the shared repo.",
+			}, nil
+		}
+	}
 	res, err := runSubagent(ctx, canvasapi.SubagentRunInput{
 		Agent: agent, Prompt: prompt,
 		Provider: strings.TrimSpace(in.Provider), Model: strings.TrimSpace(in.Model),
-		BoardID: boardID,
+		RepoPath: repoPath, BoardID: boardID,
 	})
 	if err != nil {
 		return nil, err
@@ -154,11 +221,17 @@ func threadDelegateOffline(ctx context.Context, in threadDelegateIn, prompt stri
 	} else {
 		res.Output = prefix + "\n\n" + body
 	}
-	return map[string]any{
+	degraded := map[string]any{
 		"ok": true, "action": "delegate", "offline_fallback": true,
 		"agent": res.Agent, "provider": res.Provider, "model": res.Model,
 		"status": res.Status, "output": res.Output, "error": res.Error,
-	}, nil
+		"fallback": offlineFallback("thread.delegate", "run_subagent_sync", cause),
+		"notice":   prefix,
+	}
+	if worktree != nil {
+		degraded["worktree"] = worktree
+	}
+	return degraded, nil
 }
 
 func handleThreadDelegate(ctx context.Context,
@@ -291,13 +364,13 @@ func ThreadWorktree(ctx context.Context, in threadWorktreeIn) (any, error) {
 	if err == nil || !isHostOffline(err) {
 		return out, err
 	}
-	return threadWorktreeOffline(ctx, in, action)
+	return threadWorktreeOffline(ctx, in, action, err)
 }
 
 // threadWorktreeOffline runs the worktree action in-process. Create/remove
 // keep the host's safety checks (read-only sessions refused, repo required);
 // status is read-only like on the host.
-func threadWorktreeOffline(ctx context.Context, in threadWorktreeIn, action string) (any, error) {
+func threadWorktreeOffline(ctx context.Context, in threadWorktreeIn, action string, cause error) (any, error) {
 	sess, boardID, hasRepo, err := offlineCallerSession(ctx)
 	if err != nil {
 		return nil, err
@@ -317,18 +390,24 @@ func threadWorktreeOffline(ctx context.Context, in threadWorktreeIn, action stri
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "action": "create", "worktree": info}, nil
+		return map[string]any{"ok": true, "action": "create", "worktree": info,
+			"fallback": offlineFallback("worktree.create", "worktree_create_in_process", cause),
+			"notice":   "Host offline: created the worktree in-process instead of on the host."}, nil
 	case "status":
 		st, err := canvasapi.GetThreadWorktreeStatus(ctx, boardID, target)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "action": "status", "status": st}, nil
+		return map[string]any{"ok": true, "action": "status", "status": st,
+			"fallback": offlineFallback("worktree.status", "worktree_status_in_process", cause),
+			"notice":   "Host offline: read the worktree status in-process instead of on the host."}, nil
 	default: // remove
 		if err := canvasapi.RemoveThreadWorktree(ctx, boardID, target, in.Force); err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "action": "remove", "removed": true}, nil
+		return map[string]any{"ok": true, "action": "remove", "removed": true,
+			"fallback": offlineFallback("worktree.remove", "worktree_remove_in_process", cause),
+			"notice":   "Host offline: removed the worktree in-process instead of on the host."}, nil
 	}
 }
 
@@ -355,10 +434,12 @@ type gitShipIn struct {
 
 // GitShip runs ship-from-chat actions (commit|push|pr|merge|capabilities) on
 // the live host, which enforces read-only and Home-board limits server-side.
-// When the host is offline, local actions (commit|merge|capabilities) run the
-// existing canvasapi git functions in-process under the same privilege
-// ceiling; remote-touching push/pr degrade to a needs-host_online result
-// because their approval gate can only be answered in the GUI.
+// When the host is offline, all five actions run the existing canvasapi git
+// functions in-process under the same privilege ceiling: the host's push and
+// createPR handlers (cli/canvasapi/host_dispatch.go handleHostShip push,
+// createPR) enforce no approval gate beyond requireDispatchAllowed, so the
+// offline path mirrors them exactly and propagates in-process errors instead
+// of faking a needs:host_online deferral.
 func GitShip(ctx context.Context, in gitShipIn) (any, error) {
 	action := strings.ToLower(strings.TrimSpace(in.Action))
 	switch action {
@@ -374,12 +455,12 @@ func GitShip(ctx context.Context, in gitShipIn) (any, error) {
 	if err == nil || !isHostOffline(err) {
 		return out, err
 	}
-	return gitShipOffline(ctx, in, action)
+	return gitShipOffline(ctx, in, action, err)
 }
 
 // gitShipOffline runs the ship action in-process, keeping the host's safety
 // checks (read-only sessions refused, repo required).
-func gitShipOffline(ctx context.Context, in gitShipIn, action string) (any, error) {
+func gitShipOffline(ctx context.Context, in gitShipIn, action string, cause error) (any, error) {
 	sess, boardID, hasRepo, err := offlineCallerSession(ctx)
 	if err != nil {
 		return nil, err
@@ -399,7 +480,9 @@ func gitShipOffline(ctx context.Context, in gitShipIn, action string) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "action": "capabilities", "capabilities": caps}, nil
+		return map[string]any{"ok": true, "action": "capabilities", "capabilities": caps,
+			"fallback": offlineFallback("ship.capabilities", "ship_capabilities_in_process", cause),
+			"notice":   "Host offline: checked ship capabilities in-process instead of on the host."}, nil
 	case "commit":
 		msg := strings.TrimSpace(in.Message)
 		if msg == "" {
@@ -409,24 +492,37 @@ func gitShipOffline(ctx context.Context, in gitShipIn, action string) (any, erro
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "action": "commit", "result": res}, nil
+		return map[string]any{"ok": true, "action": "commit", "result": res,
+			"fallback": offlineFallback("ship.commit", "ship_commit_in_process", cause),
+			"notice":   "Host offline: committed in-process instead of on the host."}, nil
 	case "merge":
 		res, err := canvasapi.ShipMergeWorktree(ctx, boardID, target, in.RemoveAfter)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"ok": true, "action": "merge", "result": res}, nil
-	default: // push, pr: pushing needs the GUI approval gate, so report back
-		// instead of pushing. This is a result, not an error, so the turn continues.
-		verb := "push"
-		if action == "pr" {
-			verb = "open a pull request"
+		return map[string]any{"ok": true, "action": "merge", "result": res,
+			"fallback": offlineFallback("ship.merge", "ship_merge_in_process", cause),
+			"notice":   "Host offline: merged in-process instead of on the host."}, nil
+	case "push":
+		// Mirrors the host's push handler exactly (requireDispatchAllowed,
+		// then ShipPush): no approval gate exists server-side.
+		res, err := canvasapi.ShipPush(ctx, boardID, target, in.SetUpstream)
+		if err != nil {
+			return nil, err
 		}
-		return map[string]any{
-			"ok": false, "needs": "host_online",
-			"reason": fmt.Sprintf("fabrik: cannot %s while the host is offline "+
-				"(remote approval is answered in the GUI); start the Fabrik app, then retry", verb),
-		}, nil
+		return map[string]any{"ok": true, "action": "push", "result": res,
+			"fallback": offlineFallback("ship.push", "ship_push_in_process", cause),
+			"notice":   "Host offline: pushed in-process instead of on the host."}, nil
+	default: // pr: mirrors the host's createPR handler exactly
+		// (requireDispatchAllowed, then ShipCreatePR).
+		res, err := canvasapi.ShipCreatePR(ctx, boardID, target,
+			strings.TrimSpace(in.Title), strings.TrimSpace(in.Body), strings.TrimSpace(in.Base), in.Draft)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true, "action": "pr", "result": res,
+			"fallback": offlineFallback("ship.pr", "ship_create_pr_in_process", cause),
+			"notice":   "Host offline: opened the pull request in-process instead of on the host."}, nil
 	}
 }
 

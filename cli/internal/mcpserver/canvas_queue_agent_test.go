@@ -34,9 +34,13 @@ func TestCanvasQueueAgentControlActionsNeedLiveHost(t *testing.T) {
 	for _, action := range []string{"start", "pause", "resume", "cancel", "retry", "enqueue_subtree", "status"} {
 		_ = action
 	}
-	_, err := CanvasQueue(ctx, canvasQueueIn{Action: "start", BoardID: "board-1"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not running")
+	// start is an alias of process (the host dispatches both to queue.start,
+	// host_dispatch.go queueAction.dispatch): it degrades to enqueue-only
+	// instead of failing closed.
+	out, err := CanvasQueue(ctx, canvasQueueIn{Action: "start", BoardID: "board-1"})
+	require.NoError(t, err)
+	assert.True(t, out.Queued)
+	assert.Equal(t, "host_online", out.StartsWhen)
 
 	_, err = CanvasQueue(ctx, canvasQueueIn{Action: "retry", BoardID: "board-1", RunID: "run-1"})
 	require.Error(t, err)

@@ -103,13 +103,16 @@ func TestCanvasThinkLiveDispatchViaHost(t *testing.T) {
 	assert.Contains(t, err.Error(), "invalid queue action")
 }
 
-func TestCanvasThinkOfflineHostError(t *testing.T) {
+func TestCanvasQueueStartOfflineDegrades(t *testing.T) {
 	t.Setenv("FABRIK_MCP_AGENT", "1")
 	t.Setenv("FABRIK_HOST_TOKEN", "")
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
-	_, err := CanvasQueue(context.Background(), canvasQueueIn{Action: "start", BoardID: "cb-x"})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "not running")
+	// start is an alias of process: it degrades to enqueue-only when the
+	// host is offline instead of failing closed.
+	out, err := CanvasQueue(context.Background(), canvasQueueIn{Action: "start", BoardID: "cb-x"})
+	require.NoError(t, err)
+	assert.True(t, out.Queued)
+	assert.Equal(t, "host_online", out.StartsWhen)
 }
 
 func TestThreadDelegateRoundTrip(t *testing.T) {

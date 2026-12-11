@@ -256,10 +256,15 @@ type CanvasQueueOut struct {
 	Action string                 `json:"action"`
 	RunID  string                 `json:"run_id,omitempty"`
 	Jobs   []canvasstore.QueueJob `json:"jobs,omitempty"`
-	// Queued with StartsWhen is the host-offline process fallback: the work is
-	// only enqueued and execution starts when the host is back online.
+	// Queued with StartsWhen is the host-offline process/start fallback: the
+	// work is only enqueued and execution starts when the host is back online.
 	Queued     bool   `json:"queued,omitempty"`
 	StartsWhen string `json:"starts_when,omitempty"`
+	// Fallback with Notice marks every host-offline degraded result: what
+	// could not run on the host, what ran instead, and why. Notice always
+	// begins with "Host offline: " so the agent tells the user.
+	Fallback *OfflineFallback `json:"fallback,omitempty"`
+	Notice   string           `json:"notice,omitempty"`
 }
 
 // isMCPAgent reports whether this session runs as a chat agent subprocess.
@@ -437,11 +442,14 @@ func notifyHostChanges(ctx context.Context, boardID string) {
 }
 
 // CanvasQueue manages the sequential build/verify queue for a Canvas board.
-// Mutating execution actions (enqueue_subtree, start, process, pause, resume,
-// cancel, retry) run on the live Fabrik host via hostipc when this process is
-// a chat agent (FABRIK_MCP_AGENT=1); without a reachable host they fail with an
-// explicit actionable error instead of faking success. Headless CLI automation
-// (non-agent, no live host) keeps the in-process fallback.
+// Execution actions (enqueue_subtree, pause, resume, cancel, retry) run on
+// the live Fabrik host via hostipc when this process is a chat agent
+// (FABRIK_MCP_AGENT=1); without a reachable host they fail with an explicit
+// actionable error instead of faking success. start and process (aliases on
+// the host: queueAction.dispatch routes both to start) degrade to
+// enqueue-only with queued/starts_when when the host is offline.
+// Headless CLI automation (non-agent, no live host) keeps the in-process
+// fallback.
 func CanvasQueue(ctx context.Context, in canvasQueueIn) (CanvasQueueOut, error) {
 	action := strings.ToLower(strings.TrimSpace(in.Action))
 	boardID := strings.TrimSpace(in.BoardID)
@@ -520,8 +528,10 @@ func canvasQueueHostExec(ctx context.Context, action, boardID string, in canvasQ
 	}
 	decoded, err := hostQueueDispatch(ctx, hostAction, payload)
 	if err != nil {
-		if action == "process" && isHostOffline(err) {
-			return canvasQueueProcessOffline(ctx, boardID, in)
+		// start and process are aliases (both dispatch to queue.start on the
+		// host), so both degrade to enqueue-only when the host is offline.
+		if (action == "process" || action == "start") && isHostOffline(err) {
+			return canvasQueueProcessOffline(ctx, action, boardID, in, err)
 		}
 		return CanvasQueueOut{}, err
 	}
@@ -538,13 +548,13 @@ func canvasQueueHostExec(ctx context.Context, action, boardID string, in canvasQ
 	return out, nil
 }
 
-// canvasQueueProcessOffline degrades queue process when the host is offline:
-// it never runs the scheduler in-process (that would fork a second
+// canvasQueueProcessOffline degrades queue process/start when the host is
+// offline: it never runs the scheduler in-process (that would fork a second
 // uncoordinated scheduler); it only ensures the work is queued and reports
 // that execution starts when the host is back online.
-func canvasQueueProcessOffline(ctx context.Context, boardID string, in canvasQueueIn) (CanvasQueueOut, error) {
+func canvasQueueProcessOffline(ctx context.Context, action, boardID string, in canvasQueueIn, cause error) (CanvasQueueOut, error) {
 	if strings.TrimSpace(boardID) == "" {
-		return CanvasQueueOut{}, fmt.Errorf("fabrik: queue process needs board_id")
+		return CanvasQueueOut{}, fmt.Errorf("fabrik: queue %s needs board_id", action)
 	}
 	var enqueued *canvasstore.QueueJob
 	if strings.TrimSpace(in.ThoughtID) != "" || strings.TrimSpace(in.IssueID) != "" {
@@ -561,7 +571,9 @@ func canvasQueueProcessOffline(ctx context.Context, boardID string, in canvasQue
 	if jobs == nil {
 		jobs = []canvasstore.QueueJob{}
 	}
-	out := CanvasQueueOut{Action: "process", Jobs: jobs, Queued: true, StartsWhen: "host_online"}
+	out := CanvasQueueOut{Action: action, Jobs: jobs, Queued: true, StartsWhen: "host_online",
+		Fallback: &OfflineFallback{From: "queue.start", To: "enqueue_only", Reason: offlineReason(cause)},
+		Notice:   "Host offline: work is only enqueued; execution starts when the host is online."}
 	if enqueued != nil {
 		out.Job = enqueued
 	}

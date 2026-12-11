@@ -150,19 +150,49 @@ func TestGitShipCommitHostOffline(t *testing.T) {
 	assert.Equal(t, true, m["ok"])
 }
 
-func TestGitShipPushHostOfflineNeedsHost(t *testing.T) {
+func TestGitShipPushHostOfflineRunsInProcess(t *testing.T) {
+	// Finding 4: the host's push/createPR (handleHostShip, host_dispatch.go)
+	// enforce no approval gate beyond the privilege ceiling, so offline
+	// push runs ShipPush in-process exactly like the host.
+	_, _, repo := setupOfflineRepo(t)
+	ctx := context.Background()
+	bare := filepath.Join(t.TempDir(), "origin.git")
+	gitOfflineTest(t, repo, "init", "--bare", bare)
+	gitOfflineTest(t, repo, "remote", "add", "origin", bare)
+
+	out, err := GitShip(ctx, gitShipIn{Action: "push", SetUpstream: true})
+	require.NoError(t, err)
+	m, ok := out.(map[string]any)
+	require.True(t, ok, "ship result is an object, got %T", out)
+	assert.Equal(t, true, m["ok"])
+
+	// Without a remote the push fails in-process like on the host — it never
+	// degrades to a fake needs:host_online result.
+	_, _, _ = setupOfflineRepo(t)
+	_, err = GitShip(ctx, gitShipIn{Action: "push", SetUpstream: true})
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "host_online")
+}
+
+func TestGitShipPRHostOfflineRunsInProcess(t *testing.T) {
+	// Finding 4: offline pr runs ShipCreatePR in-process like the host.
+	// Creating a real PR needs gh + a remote, so this fails in-process
+	// exactly like on the host — it must never fake a needs:host_online
+	// deferral.
 	_, _, _ = setupOfflineRepo(t)
 	ctx := context.Background()
 
-	for _, action := range []string{"push", "pr"} {
-		out, err := GitShip(ctx, gitShipIn{Action: action, Message: "m", Title: "t"})
-		require.NoError(t, err, action)
-		m, ok := out.(map[string]any)
-		require.True(t, ok, "ship result is an object, got %T", out)
-		assert.Equal(t, false, m["ok"], action)
-		assert.Equal(t, "host_online", m["needs"], action)
-		assert.NotEmpty(t, m["reason"], action)
+	out, err := GitShip(ctx, gitShipIn{Action: "pr", Title: "t", Body: "b"})
+	if err != nil {
+		assert.NotContains(t, err.Error(), "host_online")
+		return
 	}
+	m, ok := out.(map[string]any)
+	require.True(t, ok, "ship result is an object, got %T", out)
+	assert.Equal(t, true, m["ok"])
+	fb, ok := m["fallback"].(OfflineFallback)
+	require.True(t, ok, "pr result must carry a fallback object, got %T", m["fallback"])
+	assert.Equal(t, "ship.pr", fb.From)
 }
 
 func TestQueueProcessHostOfflineEnqueues(t *testing.T) {
@@ -180,6 +210,221 @@ func TestQueueProcessHostOfflineEnqueues(t *testing.T) {
 	for _, job := range out.Jobs {
 		assert.NotEqual(t, canvasstore.QueueStatusRunning, job.Status,
 			"offline fallback must not execute jobs")
+	}
+}
+
+func TestQueueStartHostOfflineEnqueues(t *testing.T) {
+	// Finding 2: start is an alias of process, so it degrades identically.
+	ctx, boardID, _, thought, _ := setupCanvasBoard(t)
+	t.Setenv("FABRIK_MCP_AGENT", "1")
+	t.Setenv("FABRIK_HOST_TOKEN", "")
+
+	out, err := CanvasQueue(ctx, canvasQueueIn{
+		Action: "start", BoardID: boardID, ThoughtID: thought.ID,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "start", out.Action)
+	assert.True(t, out.Queued)
+	assert.Equal(t, "host_online", out.StartsWhen)
+	require.NotEmpty(t, out.Jobs, "offline start must leave the work queued")
+	for _, job := range out.Jobs {
+		assert.NotEqual(t, canvasstore.QueueStatusRunning, job.Status,
+			"offline fallback must not execute jobs")
+	}
+}
+
+func TestThreadDelegateIsolationWorktreeOffline(t *testing.T) {
+	// Finding 1: isolation:"worktree" must not silently run in the shared
+	// repo — the fallback creates the thread worktree in-process and runs
+	// RunSubagent with RepoPath set to it.
+	_, _, _ = setupOfflineRepo(t)
+	ctx := context.Background()
+	var got canvasapi.SubagentRunInput
+	called := false
+	old := runSubagent
+	runSubagent = func(ctx context.Context, in canvasapi.SubagentRunInput) (canvasapi.SubagentRunOut, error) {
+		called = true
+		got = in
+		return canvasapi.SubagentRunOut{
+			Agent: "general", Provider: "opencode", Model: "m",
+			Status: "done", Output: "wt work",
+		}, nil
+	}
+	t.Cleanup(func() { runSubagent = old })
+
+	out, err := ThreadDelegate(ctx, threadDelegateIn{
+		Agent: "general", Prompt: "do wt work", Isolation: "worktree", Title: "wt task",
+	})
+	require.NoError(t, err)
+	require.True(t, called, "RunSubagent must run for isolation worktree")
+	require.NotEmpty(t, got.RepoPath, "RunSubagent must run inside the created worktree")
+	assert.Contains(t, got.RepoPath, "worktrees")
+	m, ok := out.(map[string]any)
+	require.True(t, ok, "fallback result is an object, got %T", out)
+	assert.Equal(t, true, m["ok"])
+	wt, ok := m["worktree"].(*canvasapi.ThreadWorktreeInfo)
+	require.True(t, ok, "result must report the worktree path/branch, got %T", m["worktree"])
+	assert.Equal(t, got.RepoPath, wt.Path)
+	assert.NotEmpty(t, wt.Branch)
+	assert.Contains(t, m["output"], "Host offline: ")
+}
+
+func TestThreadDelegateIsolationWorktreeFailureDefers(t *testing.T) {
+	// Finding 1: when the in-process worktree creation fails, the delegate
+	// must NOT run in the shared repo — it returns a non-error
+	// {ok:false, needs:"worktree"} result instead.
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	t.Setenv("FABRIK_HOST_TOKEN", "")
+	t.Setenv("FABRIK_SESSION_ID", "")
+	t.Setenv("FABRIK_BOARD_ID", "")
+	called := false
+	old := runSubagent
+	runSubagent = func(ctx context.Context, in canvasapi.SubagentRunInput) (canvasapi.SubagentRunOut, error) {
+		called = true
+		return canvasapi.SubagentRunOut{}, nil
+	}
+	t.Cleanup(func() { runSubagent = old })
+
+	out, err := ThreadDelegate(context.Background(), threadDelegateIn{
+		Agent: "general", Prompt: "x", Isolation: "worktree",
+	})
+	require.NoError(t, err, "worktree creation failure is a result, not an error")
+	require.False(t, called, "must NOT run in the shared repo when worktree creation fails")
+	m, ok := out.(map[string]any)
+	require.True(t, ok, "fallback result is an object, got %T", out)
+	assert.Equal(t, false, m["ok"])
+	assert.Equal(t, "worktree", m["needs"])
+	assert.NotEmpty(t, m["reason"])
+}
+
+// TestHostOfflineFallbackShape requires every degraded host-offline result to
+// carry the consistent fallback object (finding 3) AND to begin its text with
+// "Host offline: ".
+func TestHostOfflineFallbackShape(t *testing.T) {
+	old := runSubagent
+	runSubagent = func(ctx context.Context, in canvasapi.SubagentRunInput) (canvasapi.SubagentRunOut, error) {
+		return canvasapi.SubagentRunOut{
+			Agent: "general", Provider: "opencode", Model: "m",
+			Status: "done", Output: "did work",
+		}, nil
+	}
+	t.Cleanup(func() { runSubagent = old })
+
+	cases := []struct {
+		from string
+		run  func(t *testing.T) any
+	}{
+		{"thread.delegate", func(t *testing.T) any {
+			t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+			t.Setenv("FABRIK_HOST_TOKEN", "")
+			out, err := ThreadDelegate(context.Background(), threadDelegateIn{Agent: "general", Prompt: "shape"})
+			require.NoError(t, err)
+			return out
+		}},
+		{"worktree.create", func(t *testing.T) any {
+			_, _, _ = setupOfflineRepo(t)
+			out, err := ThreadWorktree(context.Background(), threadWorktreeIn{Action: "create", BranchSlug: "shape"})
+			require.NoError(t, err)
+			return out
+		}},
+		{"worktree.status", func(t *testing.T) any {
+			_, _, _ = setupOfflineRepo(t)
+			ctx := context.Background()
+			_, err := ThreadWorktree(ctx, threadWorktreeIn{Action: "create", BranchSlug: "shape"})
+			require.NoError(t, err)
+			out, err := ThreadWorktree(ctx, threadWorktreeIn{Action: "status"})
+			require.NoError(t, err)
+			return out
+		}},
+		{"worktree.remove", func(t *testing.T) any {
+			_, _, _ = setupOfflineRepo(t)
+			ctx := context.Background()
+			_, err := ThreadWorktree(ctx, threadWorktreeIn{Action: "create", BranchSlug: "shape"})
+			require.NoError(t, err)
+			out, err := ThreadWorktree(ctx, threadWorktreeIn{Action: "remove"})
+			require.NoError(t, err)
+			return out
+		}},
+		{"ship.capabilities", func(t *testing.T) any {
+			_, _, _ = setupOfflineRepo(t)
+			out, err := GitShip(context.Background(), gitShipIn{Action: "capabilities"})
+			require.NoError(t, err)
+			return out
+		}},
+		{"ship.commit", func(t *testing.T) any {
+			_, _, repo := setupOfflineRepo(t)
+			ctx := context.Background()
+			require.NoError(t, os.WriteFile(filepath.Join(repo, "shape.txt"), []byte("shape\n"), 0o644))
+			out, err := GitShip(ctx, gitShipIn{Action: "commit", Message: "shape", StageAll: true})
+			require.NoError(t, err)
+			return out
+		}},
+		{"ship.merge", func(t *testing.T) any {
+			_, _, _ = setupOfflineRepo(t)
+			ctx := context.Background()
+			_, err := ThreadWorktree(ctx, threadWorktreeIn{Action: "create", BranchSlug: "shape"})
+			require.NoError(t, err)
+			out, err := GitShip(ctx, gitShipIn{Action: "merge"})
+			require.NoError(t, err)
+			return out
+		}},
+		{"ship.push", func(t *testing.T) any {
+			_, _, repo := setupOfflineRepo(t)
+			ctx := context.Background()
+			bare := filepath.Join(t.TempDir(), "origin.git")
+			gitOfflineTest(t, repo, "init", "--bare", bare)
+			gitOfflineTest(t, repo, "remote", "add", "origin", bare)
+			out, err := GitShip(ctx, gitShipIn{Action: "push", SetUpstream: true})
+			require.NoError(t, err)
+			return out
+		}},
+		{"queue.start", func(t *testing.T) any {
+			ctx, boardID, _, thought, _ := setupCanvasBoard(t)
+			t.Setenv("FABRIK_MCP_AGENT", "1")
+			t.Setenv("FABRIK_HOST_TOKEN", "")
+			out, err := CanvasQueue(ctx, canvasQueueIn{Action: "process", BoardID: boardID, ThoughtID: thought.ID})
+			require.NoError(t, err)
+			return out
+		}},
+		{"queue.start-alias", func(t *testing.T) any {
+			ctx, boardID, _, thought, _ := setupCanvasBoard(t)
+			t.Setenv("FABRIK_MCP_AGENT", "1")
+			t.Setenv("FABRIK_HOST_TOKEN", "")
+			out, err := CanvasQueue(ctx, canvasQueueIn{Action: "start", BoardID: boardID, ThoughtID: thought.ID})
+			require.NoError(t, err)
+			return out
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.from, func(t *testing.T) {
+			out := tc.run(t)
+			var fb OfflineFallback
+			var text string
+			switch v := out.(type) {
+			case map[string]any:
+				f, ok := v["fallback"].(OfflineFallback)
+				require.True(t, ok, "degraded %s result must carry a fallback object, got %T", tc.from, v["fallback"])
+				fb = f
+				if s, ok := v["output"].(string); ok && s != "" {
+					text = s
+				} else if s, ok := v["notice"].(string); ok {
+					text = s
+				}
+			case CanvasQueueOut:
+				require.NotNil(t, v.Fallback, "degraded %s result must carry a fallback object", tc.from)
+				fb = *v.Fallback
+				text = v.Notice
+			default:
+				t.Fatalf("degraded %s result is %T, want map or CanvasQueueOut", tc.from, out)
+			}
+			assert.True(t, strings.HasPrefix(fb.From, strings.Split(tc.from, "-")[0]),
+				"fallback.from %q must name the host action for %s", fb.From, tc.from)
+			assert.NotEmpty(t, fb.To, "fallback.to must say what ran instead")
+			assert.True(t, strings.HasPrefix(fb.Reason, "host offline:"),
+				"fallback.reason %q must start with \"host offline:\"", fb.Reason)
+			assert.True(t, strings.HasPrefix(text, "Host offline: "),
+				"degraded %s text %q must start with \"Host offline: \"", tc.from, text)
+		})
 	}
 }
 
