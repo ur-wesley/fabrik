@@ -173,9 +173,14 @@ func handleHostSubagentEvent(sessionID, boardID string, admin bool, body []byte)
 		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: session id is required"))
 	}
 	ev := r.Event
-	if !subagentEventKindAllowed(ev.Kind) {
+	// A session heartbeat keeps a quiet parent turn alive during a long child
+	// run: it is a lifecycle marker, not progress, so it bypasses the
+	// progress-kind filter below and is never persisted (see drainChatEvents).
+	heartbeat := ev.Kind == canvasacp.EventKindSession &&
+		strings.EqualFold(strings.TrimSpace(ev.Status), "heartbeat")
+	if !heartbeat && !subagentEventKindAllowed(ev.Kind) {
 		return hostErr(http.StatusBadRequest, fmt.Errorf(
-			"fabrik: subagent event kind %q is not allowed (want tool_start|tool_end|thinking|activity|error)", ev.Kind))
+			"fabrik: subagent event kind %q is not allowed (want tool_start|tool_end|thinking|activity|error, or a session heartbeat)", ev.Kind))
 	}
 	// A child step summary must not look like a parent turn summary: the usage
 	// accounting sums "finish" activities, so a child's finish would

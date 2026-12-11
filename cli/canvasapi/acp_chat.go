@@ -243,7 +243,27 @@ func (s *activeTurnStore) emitSynthetic(sessionID, turnID string, ev PatchEvent)
 	if turn.emitFn != nil {
 		turn.emitFn(ev, idx)
 	}
+	// Child progress is parent activity too: reset the live provider turn's
+	// idle timer so a quiet parent survives a long child run.
+	s.touch(id)
 	return true
+}
+
+// touch resets the live provider turn's idle timer for sessionID when the
+// provider implements TurnToucher. Providers without an idle window simply do
+// not implement it, so the lookup is a no-op for them.
+func (s *activeTurnStore) touch(sessionID string) {
+	id := strings.TrimSpace(sessionID)
+	if id == "" {
+		return
+	}
+	entry, ok := defaultChatStore.get(id)
+	if !ok || entry.provider == nil {
+		return
+	}
+	if toucher, ok := entry.provider.(canvasacp.TurnToucher); ok {
+		toucher.TouchTurn(entry.handle)
+	}
 }
 
 // serializedPatchEventSize approximates the serialized size of one buffered

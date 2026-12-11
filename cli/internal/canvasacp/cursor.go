@@ -233,6 +233,17 @@ func (a *CursorAdapter) clearActive(id string, turn *activeTurn) {
 	clearTurnActive(&a.mu, a.sessions, a.cancelled, a.active, id, turn)
 }
 
+// TouchTurn resets the in-flight turn's idle timer so child subagent progress
+// keeps a quiet parent turn alive. Without an active turn it is a no-op.
+func (a *CursorAdapter) TouchTurn(h SessionHandle) {
+	a.mu.Lock()
+	turn := a.active[strings.TrimSpace(h.ID)]
+	a.mu.Unlock()
+	if turn != nil {
+		resetIdleFunc(turn.resetIdle)
+	}
+}
+
 func (a *CursorAdapter) streamCursorRun(p cursorStreamParams) {
 	defer close(p.outCh)
 	defer a.clearActive(p.handle.ID, p.turn)
@@ -338,3 +349,6 @@ func (a *CursorAdapter) runtimeFor(
 
 // Compile-time check: CursorAdapter implements ACPProvider.
 var _ ACPProvider = (*CursorAdapter)(nil)
+
+// Compile-time check: CursorAdapter resets its idle timer on child progress.
+var _ TurnToucher = (*CursorAdapter)(nil)

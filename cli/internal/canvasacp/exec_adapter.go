@@ -439,6 +439,10 @@ func firstPositiveInt(values ...int) int {
 	return 0
 }
 
+// TouchTurn is a no-op: the exec driver bounds a turn by wall-clock timeout,
+// not by an idle window, so there is no idle timer to reset.
+func (a *ExecAdapter) TouchTurn(SessionHandle) {}
+
 // Cancel aborts the session's in-flight turn and refuses new ones.
 func (a *ExecAdapter) Cancel(handle SessionHandle) error {
 	a.mu.Lock()
@@ -479,4 +483,5 @@ func (a *ExecAdapter) Interrupt(handle SessionHandle) error {
 var (
 	_ ACPProvider           = (*ExecAdapter)(nil)
 	_ InterruptibleProvider = (*ExecAdapter)(nil)
+	_ TurnToucher           = (*ExecAdapter)(nil)
 )

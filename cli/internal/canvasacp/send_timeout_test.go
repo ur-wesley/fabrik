@@ -157,3 +157,186 @@ func TestIdleTimeoutCancelStopsTimer(t *testing.T) {
 		t.Fatal("cancel must not report the idle cause")
 	}
 }
+
+func TestOpenCodeTouchTurnResetsIdleTimer(t *testing.T) {
+	a := NewOpenCodeAdapter(nil)
+	h, err := a.StartSession(context.Background(), "board-1", "model-1", nil)
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	timed, cancel, reset := withIdleTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	a.mu.Lock()
+	a.active[h.ID] = &activeTurn{cancel: cancel, resetIdle: reset}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.active, h.ID)
+		a.mu.Unlock()
+	}()
+	// Touch twice per idle window for three windows: the turn must survive.
+	deadline := time.Now().Add(600 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		a.TouchTurn(h)
+		select {
+		case <-timed.Done():
+			t.Fatalf("idle timer fired despite TouchTurn: %v", context.Cause(timed))
+		default:
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	select {
+	case <-timed.Done():
+		t.Fatalf("idle timer fired despite TouchTurn: %v", context.Cause(timed))
+	default:
+	}
+	// Without an active turn TouchTurn is a no-op, never a panic.
+	a.TouchTurn(SessionHandle{ID: "no-such-session"})
+}
+
+func TestCursorTouchTurnCallsActiveReset(t *testing.T) {
+	a := NewCursorAdapter(nil)
+	h, err := a.StartSession(context.Background(), "board-1", "model-1", nil)
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	touched := make(chan struct{}, 1)
+	a.mu.Lock()
+	a.active[h.ID] = &activeTurn{resetIdle: func() {
+		select {
+		case touched <- struct{}{}:
+		default:
+		}
+	}}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.active, h.ID)
+		a.mu.Unlock()
+	}()
+	a.TouchTurn(h)
+	select {
+	case <-touched:
+	case <-time.After(time.Second):
+		t.Fatal("TouchTurn did not reset the active turn's idle timer")
+	}
+	a.TouchTurn(SessionHandle{ID: "no-such-session"})
+	select {
+	case <-touched:
+		t.Fatal("TouchTurn without an active turn must be a no-op")
+	default:
+	}
+}
+
+func TestAntigravityTouchTurnCallsActiveReset(t *testing.T) {
+	a := NewAntigravityAdapter(nil)
+	h, err := a.StartSession(context.Background(), "board-1", "model-1", nil)
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	touched := make(chan struct{}, 1)
+	a.mu.Lock()
+	a.active[h.ID] = &activeTurn{resetIdle: func() {
+		select {
+		case touched <- struct{}{}:
+		default:
+		}
+	}}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.active, h.ID)
+		a.mu.Unlock()
+	}()
+	a.TouchTurn(h)
+	select {
+	case <-touched:
+	case <-time.After(time.Second):
+		t.Fatal("TouchTurn did not reset the active turn's idle timer")
+	}
+	a.TouchTurn(SessionHandle{ID: "no-such-session"})
+	select {
+	case <-touched:
+		t.Fatal("TouchTurn without an active turn must be a no-op")
+	default:
+	}
+}
+
+func TestClaudeTouchTurnCallsActiveReset(t *testing.T) {
+	a := NewClaudeAdapter(nil)
+	h, err := a.StartSession(context.Background(), "board-1", "model-1", nil)
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	touched := make(chan struct{}, 1)
+	a.mu.Lock()
+	a.active[h.ID] = &claudeActiveTurn{resetIdle: func() {
+		select {
+		case touched <- struct{}{}:
+		default:
+		}
+	}}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.active, h.ID)
+		a.mu.Unlock()
+	}()
+	a.TouchTurn(h)
+	select {
+	case <-touched:
+	case <-time.After(time.Second):
+		t.Fatal("TouchTurn did not reset the active turn's idle timer")
+	}
+	a.TouchTurn(SessionHandle{ID: "no-such-session"})
+	select {
+	case <-touched:
+		t.Fatal("TouchTurn without an active turn must be a no-op")
+	default:
+	}
+}
+
+func TestStdioTouchTurnCallsActiveReset(t *testing.T) {
+	a := NewStdioACPAdapter(AdapterOptions{})
+	h, err := a.StartSession(context.Background(), "board-1", "model-1", nil)
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	touched := make(chan struct{}, 1)
+	a.mu.Lock()
+	a.active[h.ID] = &stdioActiveTurn{resetIdle: func() {
+		select {
+		case touched <- struct{}{}:
+		default:
+		}
+	}}
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		delete(a.active, h.ID)
+		a.mu.Unlock()
+	}()
+	a.TouchTurn(h)
+	select {
+	case <-touched:
+	case <-time.After(time.Second):
+		t.Fatal("TouchTurn did not reset the active turn's idle timer")
+	}
+	a.TouchTurn(SessionHandle{ID: "no-such-session"})
+	select {
+	case <-touched:
+		t.Fatal("TouchTurn without an active turn must be a no-op")
+	default:
+	}
+}
+
+func TestExecTouchTurnIsNoOp(t *testing.T) {
+	a := NewExecAdapter("test-instance", ProviderInstanceConfig{ID: "test-instance"})
+	h, err := a.StartSession(context.Background(), "board-1", "model-1", nil)
+	if err != nil {
+		t.Fatalf("StartSession: %v", err)
+	}
+	// The exec driver has no idle window: touching is always a safe no-op.
+	a.TouchTurn(h)
+	a.TouchTurn(SessionHandle{ID: "no-such-session"})
+}

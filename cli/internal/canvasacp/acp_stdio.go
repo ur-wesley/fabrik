@@ -326,6 +326,17 @@ func (a *StdioACPAdapter) clearActive(id string, turn *stdioActiveTurn) {
 	a.mu.Unlock()
 }
 
+// TouchTurn resets the in-flight turn's idle timer so child subagent progress
+// keeps a quiet parent turn alive. Without an active turn it is a no-op.
+func (a *StdioACPAdapter) TouchTurn(h SessionHandle) {
+	a.mu.Lock()
+	turn := a.active[strings.TrimSpace(h.ID)]
+	a.mu.Unlock()
+	if turn != nil {
+		resetIdleFunc(turn.resetIdle)
+	}
+}
+
 func (a *StdioACPAdapter) runPromptTurn(
 	ctx, sendCtx context.Context,
 	handle SessionHandle, opts AdapterOptions,
@@ -1054,4 +1065,5 @@ var (
 	_ InteractiveProvider   = (*StdioACPAdapter)(nil)
 	_ InterruptibleProvider = (*StdioACPAdapter)(nil)
 	_ AttachmentProvider    = (*StdioACPAdapter)(nil)
+	_ TurnToucher           = (*StdioACPAdapter)(nil)
 )

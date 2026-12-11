@@ -480,3 +480,11 @@ type InterruptibleProvider interface {
 type CompactProvider interface {
 	Compact(ctx context.Context, handle SessionHandle) error
 }
+
+// TurnToucher is an optional extension of ACPProvider for backends that bound
+// a turn by an idle window (see withIdleTimeout): TouchTurn resets the active
+// turn's idle timer for h, so child subagent progress keeps a quiet parent
+// turn alive. It is a no-op when h has no active turn.
+type TurnToucher interface {
+	TouchTurn(h SessionHandle)
+}

@@ -307,6 +307,17 @@ func (a *ClaudeAdapter) clearActive(id string, turn *claudeActiveTurn) {
 	a.mu.Unlock()
 }
 
+// TouchTurn resets the in-flight turn's idle timer so child subagent progress
+// keeps a quiet parent turn alive. Without an active turn it is a no-op.
+func (a *ClaudeAdapter) TouchTurn(h SessionHandle) {
+	a.mu.Lock()
+	turn := a.active[strings.TrimSpace(h.ID)]
+	a.mu.Unlock()
+	if turn != nil {
+		resetIdleFunc(turn.resetIdle)
+	}
+}
+
 func (a *ClaudeAdapter) streamClaudeRun(p claudeStreamParams) {
 	defer close(p.outCh)
 	defer a.clearActive(p.handle.ID, p.turn)
@@ -775,4 +786,5 @@ var (
 	_ AttachmentProvider    = (*ClaudeAdapter)(nil)
 	_ InterruptibleProvider = (*ClaudeAdapter)(nil)
 	_ InteractiveProvider   = (*ClaudeAdapter)(nil)
+	_ TurnToucher           = (*ClaudeAdapter)(nil)
 )

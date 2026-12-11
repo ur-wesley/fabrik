@@ -203,6 +203,17 @@ func (a *AntigravityAdapter) clearActive(id string, turn *activeTurn) {
 	clearTurnActive(&a.mu, a.sessions, a.cancelled, a.active, id, turn)
 }
 
+// TouchTurn resets the in-flight turn's idle timer so child subagent progress
+// keeps a quiet parent turn alive. Without an active turn it is a no-op.
+func (a *AntigravityAdapter) TouchTurn(h SessionHandle) {
+	a.mu.Lock()
+	turn := a.active[strings.TrimSpace(h.ID)]
+	a.mu.Unlock()
+	if turn != nil {
+		resetIdleFunc(turn.resetIdle)
+	}
+}
+
 func (a *AntigravityAdapter) streamAntigravityRun(p antigravityStreamParams) {
 	defer close(p.outCh)
 	defer a.clearActive(p.handle.ID, p.turn)
@@ -310,3 +321,6 @@ func (a *AntigravityAdapter) runtimeFor(
 
 // Compile-time check: AntigravityAdapter implements ACPProvider.
 var _ ACPProvider = (*AntigravityAdapter)(nil)
+
+// Compile-time check: AntigravityAdapter resets its idle timer on child progress.
+var _ TurnToucher = (*AntigravityAdapter)(nil)

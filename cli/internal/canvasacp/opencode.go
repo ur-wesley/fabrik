@@ -439,6 +439,17 @@ func (a *OpenCodeAdapter) clearActive(id string, turn *activeTurn) {
 	clearTurnActive(&a.mu, a.sessions, a.cancelled, a.active, id, turn)
 }
 
+// TouchTurn resets the in-flight turn's idle timer so child subagent progress
+// keeps a quiet parent turn alive. Without an active turn it is a no-op.
+func (a *OpenCodeAdapter) TouchTurn(h SessionHandle) {
+	a.mu.Lock()
+	turn := a.active[strings.TrimSpace(h.ID)]
+	a.mu.Unlock()
+	if turn != nil {
+		resetIdleFunc(turn.resetIdle)
+	}
+}
+
 func emitTerminalError(ctx, sendCtx context.Context, outCh chan<- PatchEvent, runErr error, idleFor time.Duration) {
 	if runErr == nil {
 		return
@@ -470,3 +481,6 @@ var _ ACPProvider = (*OpenCodeAdapter)(nil)
 
 // Compile-time check: OpenCodeAdapter implements CompactProvider.
 var _ CompactProvider = (*OpenCodeAdapter)(nil)
+
+// Compile-time check: OpenCodeAdapter resets its idle timer on child progress.
+var _ TurnToucher = (*OpenCodeAdapter)(nil)

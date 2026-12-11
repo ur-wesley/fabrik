@@ -32,6 +32,12 @@ import (
 // rejected so nested runs cannot infinite-loop.
 const maxSubagentDepth = 2
 
+// subagentHeartbeatInterval is how often a running child sends a session
+// heartbeat straight to the parent's OnEvent so the parent adapter's idle
+// timer survives a quiet child. Session events are ephemeral: they are
+// emitted live but never persisted.
+const subagentHeartbeatInterval = 60 * time.Second
+
 // SubagentRunInput is one delegated subagent task from a host agent.
 type SubagentRunInput struct {
 	// Env optionally overrides the FABRIK_* subagent policy for this one run,
@@ -647,6 +653,8 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 	}()
 
 	emitSubagentStart(in.OnEvent, agent, runID, provider, model)
+	stopHeartbeat := startSubagentHeartbeat(in.OnEvent, agent)
+	defer stopHeartbeat()
 	ch, sendErr := prov.Send(ctx, handle, withSubagentRolePrompt(agent, in.Prompt))
 	if sendErr != nil {
 		return subagentFailure(out, sendErr.Error())
@@ -780,4 +788,42 @@ func emitSubagentStart(onEvent func(canvasacp.PatchEvent), agent, runID, provide
 		Status: "running",
 		TS:     time.Now().UnixMilli(),
 	})
+}
+
+// startSubagentHeartbeat sends a session heartbeat to onEvent on every tick so
+// a quiet child keeps the parent turn's idle timer alive. It bypasses the
+// forwarder's noise filter (session events never reach the parent otherwise)
+// and stops before RunSubagent returns, so no heartbeat races the final events
+// or a closed sink.
+func startSubagentHeartbeat(onEvent func(canvasacp.PatchEvent), agent string) func() {
+	if onEvent == nil {
+		return func() {}
+	}
+	done := make(chan struct{})
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		ticker := time.NewTicker(subagentHeartbeatInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				onEvent(canvasacp.PatchEvent{
+					Kind:   canvasacp.EventKindSession,
+					Status: "heartbeat",
+					Agent:  agent,
+					TS:     time.Now().UnixMilli(),
+				})
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			close(done)
+			<-stopped
+		})
+	}
 }

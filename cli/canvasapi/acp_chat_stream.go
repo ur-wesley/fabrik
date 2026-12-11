@@ -869,9 +869,13 @@ func drainChatEvents(
 }
 
 // mergeInjectedActivity folds synthetic child-subagent events into the turn's
-// activity feed in arrival order.
+// activity feed in arrival order. Session and focus markers are ephemeral live
+// status: they reach the live turn but are never persisted.
 func mergeInjectedActivity(activity []PatchEvent, injected []PatchEvent) []PatchEvent {
 	for _, ev := range injected {
+		if ev.Kind == canvasacp.EventKindSession || ev.Kind == canvasacp.EventKindFocus {
+			continue
+		}
 		activity = appendActivityEvent(activity, ev)
 	}
 	return activity
