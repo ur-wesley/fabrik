@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
-import { okAsync } from '@ur-wesley/ts-prelude/result';
+import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
 import { render } from 'solid-js/web';
+import { toast } from 'solid-sonner';
 import { Events } from '@wailsio/runtime';
 import { api } from '../../lib/api';
 import { CANVAS_EVENT_CHAT_CONTINUATION } from '../../types/canvas';
@@ -200,6 +201,59 @@ describe('ChatCockpitStrip', () => {
       host.remove();
       eventsSpy.mockRestore();
       resumeSpy.mockRestore();
+    }
+  });
+
+  test('keeps the Continue strip and toasts when resume fails', async () => {
+    const handlers = new Map<string, (payload: { data: unknown }) => void>();
+    const eventsSpy = spyOn(Events, 'On').mockImplementation(((
+      name: string,
+      cb: (payload: { data: unknown }) => void,
+    ) => {
+      handlers.set(name, cb);
+      return () => {
+        handlers.delete(name);
+      };
+    }) as never);
+    const resumeSpy = spyOn(api, 'canvasChatResumeAutoContinue').mockImplementation(() =>
+      errAsync(new Error('backend offline')),
+    );
+    const toastSpy = spyOn(toast, 'error').mockImplementation(() => '');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <ChatCockpitStrip
+          boardId="board-1"
+          sessionId="session-1"
+          events={[]}
+          appliedPatchIds={new Set()}
+        />
+      ),
+      host,
+    );
+    try {
+      await flush();
+      handlers.get(CANVAS_EVENT_CHAT_CONTINUATION)?.({
+        data: { session_id: 'session-1', paused_reason: 'circuit_breaker' },
+      });
+      await flush();
+      expect(host.querySelector('[data-testid="auto-continue-resume"]')).not.toBeNull();
+      const cont = [...host.querySelectorAll('button')].find((button) =>
+        (button.textContent ?? '').includes('Continue'),
+      );
+      expect(cont).not.toBeUndefined();
+      (cont as HTMLButtonElement).click();
+      await flush();
+      expect(resumeSpy).toHaveBeenCalledTimes(1);
+      expect(toastSpy).toHaveBeenCalledTimes(1);
+      expect(host.querySelector('[data-testid="auto-continue-resume"]')).not.toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+      eventsSpy.mockRestore();
+      resumeSpy.mockRestore();
+      toastSpy.mockRestore();
     }
   });
 });

@@ -1,6 +1,7 @@
 package canvasapi
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -14,6 +15,11 @@ import (
 // drain through the registered control-plane continuation, exactly like an
 // automatic continuation wake. Without a host (plain CLI runs) the drain is a
 // safe no-op and the turn waits in the queue.
+//
+// A turn already running, or a continuation turn already queued, means there
+// is nothing new to enqueue: the count still resets, but only an idle thread
+// with an empty continuation lane gets a fresh turn, so two fast presses (or
+// a press racing a running turn) never stack two turns.
 func ResumeAutoContinue(boardID, sessionID string) (ACPSession, error) {
 	ctx := background()
 	sid := strings.TrimSpace(sessionID)
@@ -30,9 +36,11 @@ func ResumeAutoContinue(boardID, sessionID string) (ACPSession, error) {
 	if err := canvasstore.ResetACPSessionAutoContinueCount(ctx, sid); err != nil {
 		return ACPSession{}, err
 	}
-	dedupeKey := fmt.Sprintf("cont:resume:%d", time.Now().UnixNano())
-	if _, _, err := canvasstore.EnqueueChatMessageWithOptions(ctx, sid, "Continue.", "", "continuation", dedupeKey); err != nil {
-		return ACPSession{}, err
+	if !GetActiveChatTurn(sid).Active && !hasPendingContinuationTurn(ctx, sid) {
+		dedupeKey := fmt.Sprintf("cont:resume:%d", time.Now().UnixNano())
+		if _, _, err := canvasstore.EnqueueChatMessageWithOptions(ctx, sid, "Continue.", "", "continuation", dedupeKey); err != nil {
+			return ACPSession{}, err
+		}
 	}
 	if !GetActiveChatTurn(sid).Active {
 		if cont := controlContinuation(); cont.triggerDrain != nil {
@@ -44,6 +52,22 @@ func ResumeAutoContinue(boardID, sessionID string) (ACPSession, error) {
 		return ACPSession{}, err
 	}
 	return updated, nil
+}
+
+// hasPendingContinuationTurn reports whether the session's queue already holds
+// a continuation-sourced turn waiting for the drain. Read errors fail open
+// (false) so a resume never drops its turn on a transient queue read.
+func hasPendingContinuationTurn(ctx context.Context, sessionID string) bool {
+	items, err := canvasstore.ListChatQueue(ctx, sessionID)
+	if err != nil {
+		return false
+	}
+	for _, item := range items {
+		if item.Source == "continuation" {
+			return true
+		}
+	}
+	return false
 }
 
 // effectiveMaxAutoContinue reads the configured circuit-breaker limit: 0 means

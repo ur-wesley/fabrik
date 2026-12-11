@@ -10,6 +10,7 @@ import {
   untrack,
   type JSX,
 } from 'solid-js';
+import { toast } from 'solid-sonner';
 import { DelegatedThreadCard } from '../../components/agent-stream/delegated-thread-card';
 import {
   LivingPlanCard,
@@ -345,6 +346,8 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
       const result = await api.canvasChatResumeAutoContinue(sid);
       if (result.isOk()) {
         setCircuitBroken(false);
+      } else {
+        toast.error(`Continue failed: ${result.error.message}`);
       }
     } finally {
       setResuming(false);

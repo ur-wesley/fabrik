@@ -42,6 +42,59 @@ func TestResumeAutoContinueRejectsWrongBoard(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestResumeAutoContinueSkipsEnqueueWhenTurnActive(t *testing.T) {
+	boardID, sess := setupContinuationBoard(t)
+	ctx := background()
+	require.NoError(t, canvasstore.IncrementACPSessionAutoContinueCount(ctx, sess.ID))
+	require.NoError(t, canvasstore.IncrementACPSessionAutoContinueCount(ctx, sess.ID))
+
+	// Hold the session's turn slot so a turn counts as in flight.
+	running, err := defaultActiveTurns.begin(sess.ID, func() {})
+	require.NoError(t, err)
+	t.Cleanup(func() { defaultActiveTurns.end(sess.ID, running) })
+
+	var drained []string
+	svc := NewChatContinuationService(nil, func(_, sid string) { drained = append(drained, sid) })
+	SetControlPlaneHooks(nil, svc)
+	t.Cleanup(func() { SetControlPlaneHooks(nil, nil) })
+
+	resumed, err := ResumeAutoContinue(boardID, sess.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, resumed.AutoContinueCount, "the count still resets while a turn runs")
+
+	items, err := canvasstore.ListChatQueue(ctx, sess.ID)
+	require.NoError(t, err)
+	assert.Empty(t, items, "resume must not queue an extra turn while one is active")
+	assert.Empty(t, drained, "resume must not trigger a drain while a turn is active")
+}
+
+func TestResumeAutoContinueSkipsEnqueueWhenContinuationQueued(t *testing.T) {
+	boardID, sess := setupContinuationBoard(t)
+	ctx := background()
+	require.NoError(t, canvasstore.IncrementACPSessionAutoContinueCount(ctx, sess.ID))
+
+	_, inserted, err := canvasstore.EnqueueChatMessageWithOptions(
+		ctx, sess.ID, "Automatic follow-up: run done. Continue the thread with the next step.",
+		"", "continuation", "cont:run:run-pending")
+	require.NoError(t, err)
+	require.True(t, inserted)
+
+	var drained []string
+	svc := NewChatContinuationService(nil, func(_, sid string) { drained = append(drained, sid) })
+	SetControlPlaneHooks(nil, svc)
+	t.Cleanup(func() { SetControlPlaneHooks(nil, nil) })
+
+	resumed, err := ResumeAutoContinue(boardID, sess.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 0, resumed.AutoContinueCount, "the count still resets when a continuation is queued")
+
+	items, err := canvasstore.ListChatQueue(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Len(t, items, 1, "resume must not queue a second turn when one is already pending")
+	assert.Equal(t, "cont:run:run-pending", items[0].DedupeKey)
+	assert.Equal(t, []string{sess.ID}, drained, "the pending turn still needs its drain when idle")
+}
+
 func TestMaxAutoContinueFromConfig(t *testing.T) {
 	boardID, sess := setupContinuationBoard(t)
 	ctx := background()
