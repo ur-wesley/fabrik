@@ -443,7 +443,7 @@ func TestStreamSubagentReplyWithEventsForwardsChildStream(t *testing.T) {
 	var got []PatchEvent
 	reply, tokensIn, tokensOut, err := streamSubagentReplyWithEvents(
 		context.Background(), nil, canvasacp.SessionHandle{}, ch,
-		func(ev PatchEvent) { got = append(got, ev) },
+		func(ev PatchEvent) { got = append(got, ev) }, nil,
 	)
 	require.NoError(t, err)
 	assert.Contains(t, reply, "read")

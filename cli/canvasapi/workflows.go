@@ -513,7 +513,8 @@ func RunWorkflowSubagent(ctx context.Context, req scheduler.SubagentRunRequest) 
 	}()
 	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
-	reply, _, _, streamErr := streamSubagentReply(ctx, interactive, handle, ch)
+	reply, _, _, streamErr := streamSubagentReply(ctx, interactive, handle, ch,
+		hostSubagentPromptForwarder("workflow:"+strings.TrimSpace(req.Node.ID)))
 	return scheduler.StepOutput{
 		NodeID:  req.Node.ID,
 		Kind:    req.Node.Kind,
@@ -558,14 +559,16 @@ func subagentAccessMode(cfg map[string]any, agentID string) string {
 }
 
 // streamSubagentReply drains a subagent's stream, returning its reply log,
-// the observed token totals, and the first stream-level error.
+// the observed token totals, and the first stream-level error. Unanswered
+// child questions get the safe default (see handleSubagentStreamControlEvent).
 func streamSubagentReply(
 	ctx context.Context,
 	interactive canvasacp.InteractiveProvider,
 	handle canvasacp.SessionHandle,
 	ch <-chan PatchEvent,
+	forward subagentPromptForwarder,
 ) (reply string, tokensIn, tokensOut int, err error) {
-	return streamSubagentReplyWithEvents(ctx, interactive, handle, ch, nil)
+	return streamSubagentReplyWithEvents(ctx, interactive, handle, ch, nil, forward)
 }
 
 // streamSubagentReplyWithEvents drains a subagent's stream like
@@ -577,6 +580,7 @@ func streamSubagentReplyWithEvents(
 	handle canvasacp.SessionHandle,
 	ch <-chan PatchEvent,
 	onEvent func(canvasacp.PatchEvent),
+	forward subagentPromptForwarder,
 ) (reply string, tokensIn, tokensOut int, err error) {
 	var logBuf strings.Builder
 	var stepIn, stepOut, summaryIn, summaryOut int
@@ -585,7 +589,7 @@ func streamSubagentReplyWithEvents(
 		if ctx.Err() != nil {
 			break
 		}
-		if handled, qerr := handleHeadlessQueueControlEvent(ctx, interactive, handle, ev, canvasstore.QueueJob{}); handled {
+		if handled, qerr := handleSubagentStreamControlEvent(ctx, interactive, handle, ev, forward, onEvent); handled {
 			if qerr != nil && streamErr == nil {
 				streamErr = qerr
 			}

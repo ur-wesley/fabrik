@@ -27,7 +27,8 @@ type ForwardedPromptRequest struct {
 	BoardID    string                       `json:"board_id"`
 	// OriginSessionID is the parent chat thread that renders the card.
 	OriginSessionID string `json:"origin_session_id"`
-	// SourceKind is "job" or "delegate"; SourceID is the job or task id.
+	// SourceKind is "job", "delegate" or "subagent"; SourceID is the job, task
+	// or run id.
 	SourceKind string `json:"source_kind"`
 	SourceID   string `json:"source_id"`
 	// Kind is "question" or "permission".

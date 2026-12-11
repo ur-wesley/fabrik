@@ -33,12 +33,13 @@ type HandlerFunc func(sessionID, boardID string, admin bool, body []byte) (statu
 
 // Handlers carries the injectable endpoint implementations.
 type Handlers struct {
-	QueueDispatch HandlerFunc
-	Delegate      HandlerFunc
-	Worktree      HandlerFunc
-	Ship          HandlerFunc
-	NotifyChanges HandlerFunc
-	SubagentEvent HandlerFunc
+	QueueDispatch  HandlerFunc
+	Delegate       HandlerFunc
+	Worktree       HandlerFunc
+	Ship           HandlerFunc
+	NotifyChanges  HandlerFunc
+	SubagentEvent  HandlerFunc
+	SubagentPrompt HandlerFunc
 }
 
 // Server is the loopback host control-plane server.
@@ -88,6 +89,7 @@ func NewServer(canvasDir string, h *Handlers) (*Server, error) {
 	mux.HandleFunc("/v1/ship", s.authed(h.Ship))
 	mux.HandleFunc("/v1/notify/changes", s.authed(h.NotifyChanges))
 	mux.HandleFunc("/v1/subagent/event", s.authed(h.SubagentEvent))
+	mux.HandleFunc("/v1/subagent/prompt", s.authed(h.SubagentPrompt))
 	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	if err := writeDescriptorAtomic(s.descPath, s.desc); err != nil {
 		_ = ln.Close() //nolint:errcheck // closing the listener on the startup failure path.

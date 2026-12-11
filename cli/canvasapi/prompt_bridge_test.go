@@ -130,19 +130,46 @@ func (f *fakeInteractive) ReplyPermission(
 	return nil
 }
 
-func TestHeadlessFallbackWithoutOriginSession(t *testing.T) {
+func TestHeadlessQueueQuestionWithoutOriginDefaults(t *testing.T) {
 	prev := GetPromptBridge()
 	SetPromptBridge(NewPromptBridge(nil, time.Second))
 	defer SetPromptBridge(prev)
 	fake := &fakeInteractive{}
 	handle := canvasacp.SessionHandle{AccessMode: "full"}
 	job := canvasstore.QueueJob{ID: "job-x", BoardID: "b1"}
+	q := &canvasacp.QuestionRequest{ID: "q-headless", Title: "Pick one?", Fields: []canvasacp.QuestionField{
+		{Key: "choice", Title: "Choice?", Type: "select", Options: []canvasacp.QuestionOption{
+			{Value: "A", Label: "Alpha"},
+		}},
+	}}
 	ev := canvasacp.PatchEvent{
 		Kind:     canvasacp.EventKindQuestion,
-		Question: &canvasacp.QuestionRequest{ID: "q-headless"},
+		Question: q,
 	}
 	handled, err := handleHeadlessQueueControlEvent(context.Background(), fake, handle, ev, job)
 	assert.True(t, handled)
-	require.Error(t, err, "headless question with no origin session must still fail the job")
-	assert.Contains(t, fake.questionRejected, "q-headless")
+	require.NoError(t, err, "a headless question with no origin session must default, not fail the job")
+	assert.Equal(t, defaultQuestionAnswer(q), QuestionReply(fake.questionAnswered["q-headless"]))
+	assert.Empty(t, fake.questionRejected, "a defaulted question must never be rejected")
+}
+
+// TestHeadlessQueueQuestionForwardErrorDefaults: when the parent thread never
+// answers (bridge timeout), the job still answers with the safe default.
+func TestHeadlessQueueQuestionForwardErrorDefaults(t *testing.T) {
+	prev := GetPromptBridge()
+	SetPromptBridge(NewPromptBridge(nil, 50*time.Millisecond))
+	defer SetPromptBridge(prev)
+	fake := &fakeInteractive{}
+	handle := canvasacp.SessionHandle{AccessMode: "full"}
+	job := canvasstore.QueueJob{ID: "job-t", BoardID: "b1", OriginSessionID: "cas-parent"}
+	q := &canvasacp.QuestionRequest{ID: "q-timeout", Title: "Pick one?"}
+	ev := canvasacp.PatchEvent{
+		Kind:     canvasacp.EventKindQuestion,
+		Question: q,
+	}
+	handled, err := handleHeadlessQueueControlEvent(context.Background(), fake, handle, ev, job)
+	assert.True(t, handled)
+	require.NoError(t, err, "a timed-out forward must default, not fail the job")
+	assert.Equal(t, defaultQuestionAnswer(q), QuestionReply(fake.questionAnswered["q-timeout"]))
+	assert.Empty(t, fake.questionRejected)
 }

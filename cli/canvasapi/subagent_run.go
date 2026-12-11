@@ -662,7 +662,8 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 	//nolint:errcheck // optional interface: nil interactive simply skips headless control replies.
 	interactive, _ := prov.(canvasacp.InteractiveProvider)
 	onChild := subagentChildEventForwarder(runID, agent, in.OnEvent)
-	reply, tokensIn, tokensOut, streamErr := streamSubagentChildReply(ctx, interactive, handle, ch, onChild)
+	reply, tokensIn, tokensOut, streamErr := streamSubagentChildReply(
+		ctx, interactive, handle, ch, onChild, hostSubagentPromptForwarder(runID))
 	out.Output = reply
 	out.TokensIn, out.TokensOut = tokensIn, tokensOut
 	if subagentNeedsRepoLock(agent) {

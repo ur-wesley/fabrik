@@ -424,3 +424,97 @@ func TestHostDispatchSubagentEventIdleSessionReportsUndelivered(t *testing.T) {
 	assert.Equal(t, true, decoded["ok"])
 	assert.Equal(t, false, decoded["delivered"])
 }
+
+// postSubagentPrompt posts one child-subagent question to the host control plane.
+func postSubagentPrompt(t *testing.T, c *hostipc.Client, token string, payload map[string]any) (int, map[string]any) {
+	t.Helper()
+	raw, err := json.Marshal(payload)
+	require.NoError(t, err)
+	got, status, err := c.WithToken(token).Post(context.Background(), "/v1/subagent/prompt", raw)
+	require.NoError(t, err)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(got, &decoded), "body: %s", string(got))
+	return status, decoded
+}
+
+// TestHostDispatchSubagentPromptRoundTrip: a child question posted to
+// /v1/subagent/prompt blocks until the parent thread answers and returns that
+// answer with SourceKind "subagent".
+func TestHostDispatchSubagentPromptRoundTrip(t *testing.T) {
+	boardID, sessionID, _ := setupHostDispatchBoard(t, "", "")
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession(sessionID, boardID)
+
+	var seen ForwardedPrompt
+	replied := make(chan struct{})
+	go func() {
+		defer close(replied)
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if pending := ListForwardedPrompts(boardID, sessionID); len(pending) > 0 {
+				seen = pending[0]
+				//nolint:errcheck // test helper: a failed reply fails the forward below.
+				_ = ReplyForwardedQuestionByOrigin(boardID, sessionID, "q-sub", [][]string{{"B"}})
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	status, decoded := postSubagentPrompt(t, c, token, map[string]any{
+		"run_id": "run-1",
+		"question": map[string]any{
+			"id": "q-sub", "title": "Pick?",
+			"fields": []any{map[string]any{
+				"key": "choice", "title": "Choice?", "type": "select",
+				"options": []any{
+					map[string]any{"value": "A", "label": "Alpha"},
+					map[string]any{"value": "B", "label": "Beta"},
+				},
+			}},
+		},
+	})
+	<-replied
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["ok"])
+	answer, ok := decoded["answer"].(map[string]any)
+	require.True(t, ok, "expected answer, got %v", decoded)
+	assert.Equal(t, "B", answer["choice"])
+	assert.Equal(t, "subagent", seen.SourceKind)
+	assert.Equal(t, "run-1", seen.SourceID)
+}
+
+// TestHostDispatchSubagentPromptTimeout: an unanswered child question surfaces
+// a timeout (not a hang) so the child falls back to its safe default.
+func TestHostDispatchSubagentPromptTimeout(t *testing.T) {
+	boardID, sessionID, _ := setupHostDispatchBoard(t, "", "")
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession(sessionID, boardID)
+
+	prev := GetPromptBridge()
+	SetPromptBridge(NewPromptBridge(nil, 50*time.Millisecond))
+	defer SetPromptBridge(prev)
+	status, decoded := postSubagentPrompt(t, c, token, map[string]any{
+		"run_id":   "run-t",
+		"question": map[string]any{"id": "q-t", "title": "?"},
+	})
+	require.Equal(t, http.StatusGatewayTimeout, status, "body: %v", decoded)
+	assert.Equal(t, false, decoded["ok"])
+}
+
+// TestHostDispatchSubagentPromptValidation: the prompt endpoint requires a run
+// id and a question.
+func TestHostDispatchSubagentPromptValidation(t *testing.T) {
+	boardID, sessionID, _ := setupHostDispatchBoard(t, "", "")
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession(sessionID, boardID)
+
+	status, decoded := postSubagentPrompt(t, c, token, map[string]any{
+		"question": map[string]any{"id": "q-v", "title": "?"},
+	})
+	require.Equal(t, http.StatusBadRequest, status, "body: %v", decoded)
+	assert.Equal(t, false, decoded["ok"])
+
+	status, decoded = postSubagentPrompt(t, c, token, map[string]any{"run_id": "run-v"})
+	require.Equal(t, http.StatusBadRequest, status, "body: %v", decoded)
+	assert.Equal(t, false, decoded["ok"])
+}

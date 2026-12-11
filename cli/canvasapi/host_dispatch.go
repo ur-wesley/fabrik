@@ -125,6 +125,9 @@ func NewHostDispatchHandler(deps HostDispatchDeps) hostipc.Handlers {
 		SubagentEvent: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
 			return handleHostSubagentEvent(sessionID, boardID, admin, body)
 		},
+		SubagentPrompt: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
+			return handleHostSubagentPrompt(sessionID, boardID, admin, body)
+		},
 	}
 }
 
@@ -193,6 +196,69 @@ func handleHostSubagentEvent(sessionID, boardID string, admin bool, body []byte)
 	}
 	delivered := defaultActiveTurns.emitSynthetic(targetSID, strings.TrimSpace(r.TurnID), ev)
 	return http.StatusOK, map[string]any{"ok": true, "delivered": delivered}
+}
+
+// hostSubagentPromptRequest is the body of POST /v1/subagent/prompt: one child
+// subagent question plus the run and parent turn it belongs to.
+type hostSubagentPromptRequest struct {
+	Question  *canvasacp.QuestionRequest `json:"question"`
+	RunID     string                     `json:"run_id"`
+	SessionID string                     `json:"session_id"`
+	TurnID    string                     `json:"turn_id"`
+	BoardID   string                     `json:"board_id"`
+}
+
+// handleHostSubagentPrompt serves POST /v1/subagent/prompt: it forwards one
+// child subagent question into its parent chat thread and blocks until the
+// user answers (or the prompt bridge times out), returning the answer to the
+// asking child run. A child is never stranded: timeouts and rejections surface
+// as errors and the child falls back to its safe default answer.
+func handleHostSubagentPrompt(sessionID, boardID string, admin bool, body []byte) (int, any) {
+	var r hostSubagentPromptRequest
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &r); err != nil {
+			return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: invalid subagent prompt body: %w", err))
+		}
+	}
+	targetSID := strings.TrimSpace(sessionID)
+	bid := strings.TrimSpace(boardID)
+	if admin {
+		if sid := strings.TrimSpace(r.SessionID); sid != "" {
+			targetSID = sid
+		}
+		if b := strings.TrimSpace(r.BoardID); b != "" {
+			bid = b
+		}
+	}
+	if targetSID == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: session id is required"))
+	}
+	runID := strings.TrimSpace(r.RunID)
+	if runID == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: run id is required"))
+	}
+	if r.Question == nil || strings.TrimSpace(r.Question.ID) == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: question id is required"))
+	}
+	bridge := GetPromptBridge()
+	if bridge == nil {
+		return hostErr(http.StatusServiceUnavailable, fmt.Errorf("fabrik: prompt bridge is not configured"))
+	}
+	answer, err := bridge.ForwardQuestion(background(), ForwardedPromptRequest{
+		BoardID: bid, OriginSessionID: targetSID,
+		SourceKind: "subagent", SourceID: runID,
+		RequestID: strings.TrimSpace(r.Question.ID), Question: r.Question,
+	})
+	if err != nil {
+		if strings.Contains(err.Error(), "timed out") {
+			return hostErr(http.StatusGatewayTimeout, err)
+		}
+		return hostErr(http.StatusInternalServerError, err)
+	}
+	if answer == nil {
+		answer = QuestionReply{}
+	}
+	return http.StatusOK, map[string]any{"ok": true, "answer": answer}
 }
 
 // hostCaller resolves the authenticated caller: for admin tokens the board

@@ -71,7 +71,7 @@ func runChildPermission(
 	handle := canvasacp.SessionHandle{AccessMode: mode}
 	reply, tokensIn, tokensOut, err := streamSubagentChildReply(
 		context.Background(), rec, handle, ch,
-		func(ev PatchEvent) { forwarded = append(forwarded, ev) },
+		func(ev PatchEvent) { forwarded = append(forwarded, ev) }, nil,
 	)
 	require.NoError(t, err)
 	require.NotEmpty(t, reply, "the child turn still logs the events it ran")

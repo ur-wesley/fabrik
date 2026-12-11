@@ -120,17 +120,19 @@ func subagentPermissionNeedsWrite(perm *canvasacp.PermissionRequest) bool {
 }
 
 // streamSubagentChildReply drains one child turn, answering the child's
-// permission requests by its own access mode before the shared subagent stream
-// helper sees them.
+// permission requests by its own access mode and forwarding its questions to
+// the parent chat (safe default when unanswered) before the shared subagent
+// stream helper sees them.
 func streamSubagentChildReply(
 	ctx context.Context,
 	interactive canvasacp.InteractiveProvider,
 	handle canvasacp.SessionHandle,
 	ch <-chan canvasacp.PatchEvent,
 	onEvent func(canvasacp.PatchEvent),
+	forward subagentPromptForwarder,
 ) (reply string, tokensIn, tokensOut int, err error) {
 	relay := subagentChildEventRelay(ctx, interactive, handle, ch)
-	return streamSubagentReplyWithEvents(ctx, interactive, handle, relay, onEvent)
+	return streamSubagentReplyWithEvents(ctx, interactive, handle, relay, onEvent, forward)
 }
 
 // subagentChildEventRelay answers the child's permission prompts and forwards

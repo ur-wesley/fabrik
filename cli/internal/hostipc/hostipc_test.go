@@ -160,6 +160,60 @@ func TestServerSubagentEventEndpoint(t *testing.T) {
 	}
 }
 
+func TestServerSubagentPromptEndpoint(t *testing.T) {
+	type subagentPromptCall struct {
+		sessionID string
+		boardID   string
+		body      string
+		admin     bool
+	}
+	dir := t.TempDir()
+	calls := make(chan subagentPromptCall, 1)
+	srv, err := NewServer(dir, &Handlers{
+		SubagentPrompt: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
+			calls <- subagentPromptCall{sessionID: sessionID, boardID: boardID, admin: admin, body: string(body)}
+			return http.StatusOK, map[string]any{"ok": true}
+		},
+	})
+	require.NoError(t, err)
+	defer func() {
+		_ = srv.Close() //nolint:errcheck // test teardown.
+	}()
+
+	ctx := context.Background()
+	c, err := LoadClient(dir)
+	require.NoError(t, err)
+
+	// No token -> 401, handler must not run.
+	_, status, err := c.Post(ctx, "/v1/subagent/prompt", []byte(`{"run_id":"r1"}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusUnauthorized, status)
+	select {
+	case got := <-calls:
+		t.Fatalf("handler must not run unauthenticated (got %+v)", got)
+	default:
+	}
+
+	// Scoped session token -> verified (sessionID, boardID, admin=false).
+	body := []byte(`{"run_id":"r1","question":{"id":"q1"}}`)
+	raw, status, err := c.WithToken(srv.MintSession("cas-8", "cb-8")).Post(ctx, "/v1/subagent/prompt", body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, status)
+	var decoded map[string]any
+	require.NoError(t, json.Unmarshal(raw, &decoded))
+	assert.Equal(t, true, decoded["ok"])
+
+	select {
+	case got := <-calls:
+		assert.Equal(t, "cas-8", got.sessionID)
+		assert.Equal(t, "cb-8", got.boardID)
+		assert.False(t, got.admin)
+		assert.JSONEq(t, string(body), got.body)
+	default:
+		t.Fatal("SubagentPrompt handler was not invoked")
+	}
+}
+
 func TestServerCloseOnlyRemovesOwnDescriptor(t *testing.T) {
 	dir := t.TempDir()
 	srv, err := NewServer(dir, nil)

@@ -537,7 +537,7 @@ func replyHeadlessPermission(
 
 // replyHeadlessQuestion answers a question event for a headless queue job. A job
 // with an origin session delivers the parent thread's answer (E13); otherwise the
-// question cannot be answered and the job fails.
+// job answers with the safe default so the run keeps moving instead of failing.
 func replyHeadlessQuestion(
 	ctx context.Context,
 	interactive canvasacp.InteractiveProvider,
@@ -556,16 +556,17 @@ func replyHeadlessQuestion(
 			SourceKind: "job", SourceID: job.ID,
 			RequestID: qid, Question: question,
 		})
-		if ferr != nil {
-			return ferr
+		if ferr == nil {
+			//nolint:errcheck,gosec // best-effort forwarded reply; failures surface via job error.
+			interactive.ReplyQuestion(ctx, handle, qid, answer)
+			return nil
 		}
-		//nolint:errcheck,gosec // best-effort forwarded reply; failures surface via job error.
-		interactive.ReplyQuestion(ctx, handle, qid, answer)
-		return nil
 	}
-	//nolint:errcheck,gosec // best-effort: rejection best tries; the returned error aborts the job regardless.
-	interactive.RejectQuestion(ctx, handle, qid)
-	return fmt.Errorf("interactive question not supported in headless queue")
+	// No parent thread answered (no origin, no bridge, or the forward failed):
+	// reply the safe default instead of rejecting so the run keeps moving.
+	//nolint:errcheck,gosec // best-effort default reply; failures stall the turn (timeout handles it).
+	interactive.ReplyQuestion(ctx, handle, qid, defaultQuestionAnswer(question))
+	return nil
 }
 
 // refreshQueueJobDiff re-reads the repo diff on a tool-end event, at most twice a
