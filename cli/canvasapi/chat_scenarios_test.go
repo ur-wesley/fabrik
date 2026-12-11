@@ -202,8 +202,8 @@ func TestScenarioUseSubagentsRoutesCrossProvider(t *testing.T) {
 
 	activity := assistantActivity(t, sess.ID)
 	assert.Contains(t, activity, "(pool)", "the persisted activity shows the pool target")
-	assert.Contains(t, activity, "routed from opencode",
-		"the persisted activity names the pool reroute")
+	assert.Contains(t, activity, "routed from opencode to claude:sonnet (pool: cross-provider)",
+		"the persisted activity names old target, new target and the pool reason")
 
 	stored, err := canvasstore.GetACPSession(background(), sess.ID)
 	require.NoError(t, err)
@@ -233,6 +233,8 @@ func TestScenarioRateLimitFailover(t *testing.T) {
 
 	activity := assistantActivity(t, sess.ID)
 	assert.Contains(t, activity, "Switched to claude")
+	assert.Contains(t, activity, "opencode:fake-default failed (rate_limited); continuing on claude:fake-default",
+		"the failover activity names the old target, the reason and the new target")
 
 	msgs, err := ChatHistory(sess.ID, -1)
 	require.NoError(t, err)
@@ -275,8 +277,9 @@ func TestScenarioChildQuestionAnswered(t *testing.T) {
 		deadline := time.Now().Add(2 * time.Second)
 		for time.Now().Before(deadline) {
 			if len(ListForwardedPrompts(board.ID, sess.ID)) > 0 {
-				//nolint:errcheck // best-effort test reply; the forward below reports the outcome.
-				_ = ReplyForwardedQuestionByOrigin(board.ID, sess.ID, "q-child", [][]string{{"B"}})
+				if err := ReplyForwardedQuestionByOrigin(board.ID, sess.ID, "q-child", [][]string{{"B"}}); err != nil {
+					t.Errorf("reply to forwarded question: %v", err)
+				}
 				return
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -313,9 +316,13 @@ func TestScenarioChildQuestionAnswered(t *testing.T) {
 	assert.False(t, stored.QueuePaused)
 }
 
-// TestScenarioLongSubagentNoIdleKill: the parent stream stays silent for 300ms
-// (idle window 200ms) while child subagent progress lands via emitSynthetic,
-// so the parent turn survives instead of dying of idle timeout.
+// TestScenarioLongSubagentNoIdleKill: the parent stream stays silent while a
+// long child run emits paced progress through RunSubagent's real OnEvent
+// forwarding (child Activity steps → child-event forwarder → emitSynthetic →
+// TouchTurn), so the parent turn survives its idle window instead of dying of
+// idle timeout. Each child silence gap stays under the 200ms idle window
+// while the total child run exceeds it; breaking the forwarder must fail this
+// test with an idle timeout.
 func TestScenarioLongSubagentNoIdleKill(t *testing.T) {
 	parentFake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
 	parentFake.SetIdleTimeout(200 * time.Millisecond)
@@ -324,43 +331,30 @@ func TestScenarioLongSubagentNoIdleKill(t *testing.T) {
 	require.NoError(t, err)
 	installFakeProviders(t, map[string]*canvasacp.FakeProvider{"opencode": parentFake})
 	installChildFakes(t, []canvasacp.FakeStep{
-		{Sleep: 300 * time.Millisecond},
+		{Activity: "child step 1"},
+		{Sleep: 60 * time.Millisecond},
+		{Activity: "child step 2"},
+		{Sleep: 60 * time.Millisecond},
+		{Activity: "child step 3"},
+		{Sleep: 60 * time.Millisecond},
+		{Activity: "child step 4"},
+		{Sleep: 60 * time.Millisecond},
 		{Text: "child done"},
 	})
 
 	res := &hookResult{}
-	hook := childRunStep(t, sess, board.ID,
-		SubagentRunInput{Agent: "explore", Prompt: "long scan", Provider: "claude"}, res)
-	parentFake.SetScript(canvasacp.FakeStep{ToolCall: func(ctx context.Context) {
-		turn := GetActiveChatTurn(sess.ID)
-		stop := make(chan struct{})
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			ticker := time.NewTicker(60 * time.Millisecond)
-			defer ticker.Stop()
-			for {
-				select {
-				case <-stop:
-					return
-				case <-ticker.C:
-					defaultActiveTurns.emitSynthetic(sess.ID, turn.TurnID, canvasacp.PatchEvent{
-						Kind:   canvasacp.EventKindActivity,
-						Title:  "child step",
-						Status: "running",
-					})
-				}
-			}
-		}()
-		hook(ctx)
-		close(stop)
-		wg.Wait()
-	}}, canvasacp.FakeStep{Text: "parent done"})
+	parentFake.SetScript(canvasacp.FakeStep{ToolCall: childRunStep(t, sess, board.ID,
+		SubagentRunInput{Agent: "explore", Prompt: "long scan", Provider: "claude"}, res)},
+		canvasacp.FakeStep{Text: "parent done"})
 
 	out, err := StreamChatWithAttachments(sess.ID, "delegate the slow work", "", nil)
 	require.NoError(t, err)
 	assert.Contains(t, out.Replies, "parent done")
+
+	childOut, childErr, ran := res.get()
+	require.True(t, ran, "the ToolCall hook must have run the child")
+	require.NoError(t, childErr)
+	assert.Contains(t, childOut.Output, "child done", "the child completes after its paced progress")
 
 	activity := assistantActivity(t, sess.ID)
 	assert.Contains(t, activity, "child step", "child progress belongs in the persisted activity")
@@ -371,10 +365,10 @@ func TestScenarioLongSubagentNoIdleKill(t *testing.T) {
 	assert.False(t, stored.QueuePaused)
 }
 
-// TestScenarioQueueKeepsDrainingAfterFailover: a message queued behind a
+// TestScenarioQueueStillRunnableAfterFailover: a message queued behind a
 // failovered turn still runs once the recovered turn ends (the queue is not
 // paused).
-func TestScenarioQueueKeepsDrainingAfterFailover(t *testing.T) {
+func TestScenarioQueueStillRunnableAfterFailover(t *testing.T) {
 	parentFake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
 	parentFake.SetScript(canvasacp.FakeStep{Error: "429 rate_limit_error"})
 	recoveryFake := canvasacp.NewFakeProvider(canvasacp.ProviderClaude)

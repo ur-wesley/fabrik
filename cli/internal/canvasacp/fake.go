@@ -24,8 +24,10 @@ var DefaultFakeModels = []ModelInfo{
 // link patch); Cancel marks the session so later Sends fail.
 //
 // SetScript installs a scripted stream: each step runs in order (Sleep of
-// stream silence, then the ToolCall hook, then one Question, Error or Text
-// event). Without a script Send keeps its historical fixed behaviour.
+// stream silence, then the ToolCall hook, then one Question, Error, Activity
+// or Text event). Without a script Send keeps its historical fixed behaviour.
+// No script → Send output byte-identical to the historical fixed script;
+// FakeProvider also implements InteractiveProvider/TurnToucher.
 // SetIdleTimeout arms an idle window per Send: the stream fails with an idle
 // timeout error when neither an emitted event nor TouchTurn resets it.
 type FakeProvider struct {
@@ -45,14 +47,16 @@ type FakeProvider struct {
 // FakeStep is one scripted stream step of a FakeProvider Send. Fields apply in
 // order: Sleep is stream silence, ToolCall is a hook run at that point in the
 // stream (it receives the Send context), Question emits an EventKindQuestion
-// event, Error emits an EventKindError event with that text, and Text emits an
-// EventKindText reply. At most one event field is typically set per step, but
-// all set fields run in this order.
+// event, Error emits an EventKindError event with that text, Activity emits an
+// EventKindActivity progress event (Status "running") with that title, and
+// Text emits an EventKindText reply. At most one event field is typically set
+// per step, but all set fields run in this order.
 type FakeStep struct {
 	ToolCall func(ctx context.Context)
 	Question *QuestionRequest
 	Text     string
 	Error    string
+	Activity string
 	Sleep    time.Duration
 }
 
@@ -174,7 +178,9 @@ func scriptFor(userMsg string) []PatchEvent {
 
 // SetScript installs the scripted stream Send plays per call: every Send
 // streams the same steps in order. An empty script restores the historical
-// fixed behaviour.
+// fixed behaviour: no script → Send output byte-identical to the fixed
+// reply+create+link script. Note FakeProvider also implements
+// InteractiveProvider/TurnToucher.
 func (f *FakeProvider) SetScript(steps ...FakeStep) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -195,13 +201,17 @@ func (f *FakeProvider) SetIdleTimeout(d time.Duration) {
 }
 
 // Answered returns the question answers recorded by ReplyQuestion, keyed by
-// form id.
+// form id. Inner maps are deep-copied so callers cannot mutate the recording.
 func (f *FakeProvider) Answered() map[string]map[string]any {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := make(map[string]map[string]any, len(f.answers))
 	for id, answer := range f.answers {
-		out[id] = answer
+		cp := make(map[string]any, len(answer))
+		for k, v := range answer {
+			cp[k] = v
+		}
+		out[id] = cp
 	}
 	return out
 }
@@ -296,9 +306,9 @@ func (f *FakeProvider) TouchTurn(h SessionHandle) {
 }
 
 // streamScript plays one scripted stream: Sleep is silence, ToolCall runs at
-// that point, then one Question, Error or Text event. Emitted events and the
-// fired idle timer race: the idle timeout wins and ends the stream with an
-// idle error event.
+// that point, then one Question, Error, Activity or Text event. Emitted events
+// and the fired idle timer race: the idle timeout wins and ends the stream
+// with an idle error event.
 func (f *FakeProvider) streamScript(
 	ctx context.Context,
 	out chan<- PatchEvent,
@@ -377,6 +387,11 @@ func (f *FakeProvider) streamScript(
 		}
 		if strings.TrimSpace(step.Error) != "" {
 			if !emit(PatchEvent{Kind: EventKindError, Title: "Agent run failed", Detail: step.Error}) {
+				return
+			}
+		}
+		if strings.TrimSpace(step.Activity) != "" {
+			if !emit(PatchEvent{Kind: EventKindActivity, Title: step.Activity, Status: "running"}) {
 				return
 			}
 		}
