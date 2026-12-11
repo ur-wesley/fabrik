@@ -381,7 +381,8 @@ export interface ForwardedPrompt {
     "origin_session_id": string;
 
     /**
-     * SourceKind is "job" or "delegate"; SourceID is the job or task id.
+     * SourceKind is "job", "delegate" or "subagent"; SourceID is the job, task
+     * or run id.
      */
     "source_kind": string;
     "source_id": string;

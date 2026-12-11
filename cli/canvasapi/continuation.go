@@ -141,10 +141,11 @@ func (s *ChatContinuationService) maybeContinue(
 	if !sess.AutoContinue || sess.QueuePaused || strings.TrimSpace(sess.ArchivedAt) != "" {
 		return nil
 	}
-	if sess.AutoContinueCount >= MaxAutoContinueTurns {
+	maxTurns := effectiveMaxAutoContinue()
+	if maxTurns > 0 && sess.AutoContinueCount >= maxTurns {
 		notice := fmt.Sprintf(
-			"Auto-continue paused after %d automatic turns without a human message. Send a message or press Resume to continue.",
-			MaxAutoContinueTurns,
+			"Auto-continue paused after %d automatic turns without a human message. Send a message or press Continue.",
+			maxTurns,
 		)
 		if _, nerr := canvasstore.AppendChatMessage(ctx, sessionID, "system", notice, "", ""); nerr != nil {
 			log.Printf("canvasapi: persist auto-continue pause notice for %s: %v", sessionID, nerr)

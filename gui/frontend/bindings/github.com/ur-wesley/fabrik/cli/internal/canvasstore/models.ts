@@ -13,6 +13,12 @@ export interface ACPConfig {
     "timeout_seconds": number;
 
     /**
+     * MaxAutoContinue caps consecutive automatic continuation turns without a
+     * human message (circuit breaker). 0 means unlimited.
+     */
+    "max_auto_continue"?: number;
+
+    /**
      * QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
      */
     "quota_alerts_disabled"?: boolean;
@@ -615,16 +621,29 @@ export interface Project {
  * ProviderInstanceConfig is one named provider instance (e.g. "claude:work").
  * It mirrors canvasacp.ProviderInstanceConfig so the store stays free of a
  * provider import; Instances is optional and Providers keeps working alone.
+ * Command, Output, PromptMode, Models and TimeoutSec configure the generic
+ * "exec" driver and, for Command, an explicit launch argv for "acp".
  */
 export interface ProviderInstanceConfig {
     "env"?: { [_ in string]?: string } | null;
     "extra_args"?: string[] | null;
+    "command"?: string[] | null;
+    "models"?: string[] | null;
+
+    /**
+     * AccessArgs maps a session access mode to argv the exec driver appends
+     * (see canvasacp.ProviderInstanceConfig.AccessArgs).
+     */
+    "access_args"?: { [_ in string]?: string[] | null } | null;
     "id": string;
     "driver": string;
     "display_name"?: string;
     "accent_color"?: string;
     "binary_path"?: string;
     "default_model"?: string;
+    "output"?: string;
+    "prompt_mode"?: string;
+    "timeout_sec"?: number;
     "enabled": boolean;
 }
 

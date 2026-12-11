@@ -118,6 +118,9 @@ export interface CanvasChatContinuationEnvelope {
   readonly session_id: string;
   readonly auto_continue: boolean;
   readonly auto_continue_count: number;
+  /** Set when the circuit breaker pauses automatic turns (`circuit_breaker`). */
+  readonly paused_reason?: string;
+  readonly dedupe_key?: string;
 }
 
 export interface CanvasChatPromptForwardedEnvelope {

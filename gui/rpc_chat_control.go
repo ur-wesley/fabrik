@@ -24,6 +24,21 @@ func (s *ChatService) SetAutoContinue(boardID, sessionID string, enabled bool) (
 	return canvasapi.SetSessionAutoContinue(boardID, sessionID, enabled)
 }
 
+// ResumeAutoContinue resets the auto-continue circuit breaker and enqueues one
+// manual continuation turn, draining it when the session is idle (E9).
+func (s *ChatService) ResumeAutoContinue(sessionID string) error {
+	sid := strings.TrimSpace(sessionID)
+	sess, err := canvasapi.GetACPSession(sid)
+	if err != nil {
+		return err
+	}
+	if _, err := canvasapi.ResumeAutoContinue(sess.BoardID, sid); err != nil {
+		return err
+	}
+	s.emitQueue(sid, "")
+	return nil
+}
+
 // CreateWorktree creates an isolated git worktree for a chat thread on branch
 // fabrik/chat-<slug>-<session>.
 func (s *ChatService) CreateWorktree(boardID, sessionID, branchSlug string) (*canvasapi.ThreadWorktreeInfo, error) {

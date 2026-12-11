@@ -95,4 +95,5 @@ export const CANVAS_CHAT_QUEUE_MOCK_HANDLERS = {
   CanvasChatResumeQueue: (args: readonly unknown[]): void => {
     MOCK_PAUSED.delete(strArg(args, 0, 'cas-mock'));
   },
+  CanvasChatResumeAutoContinue: (_args: readonly unknown[]): void => undefined,
 };

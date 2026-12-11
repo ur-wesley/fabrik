@@ -78,4 +78,12 @@ export const canvasChatQueueApi = {
       () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatResumeQueue([sessionID]),
     );
   },
+
+  canvasChatResumeAutoContinue(sessionID: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => ChatService.ResumeAutoContinue(sessionID),
+      'CanvasChatResumeAutoContinue',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatResumeAutoContinue([sessionID]),
+    );
+  },
 };

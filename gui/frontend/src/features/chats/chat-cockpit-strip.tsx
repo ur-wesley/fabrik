@@ -19,8 +19,10 @@ import {
 } from '../../components/agent-stream/living-plan-card';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
 import { api } from '../../lib/api';
 import {
+  CANVAS_EVENT_CHAT_CONTINUATION,
   CANVAS_EVENT_CHAT_PROMPT_FORWARDED,
   type DelegatedTask,
   type ForwardedPrompt,
@@ -56,6 +58,23 @@ function parsePromptForwardedEnvelope(raw: unknown): { readonly session_id: stri
   }
   const sessionId: unknown = raw['session_id'];
   if (typeof sessionId !== 'string' || sessionId === '') {
+    return undefined;
+  }
+  return { session_id: sessionId };
+}
+
+/** Session id of a `canvas-chat-continuation` circuit-breaker envelope; undefined otherwise. */
+function parseContinuationBreakerEnvelope(
+  raw: unknown,
+): { readonly session_id: string } | undefined {
+  if (!isPlainRecord(raw)) {
+    return undefined;
+  }
+  const sessionId: unknown = raw['session_id'];
+  if (typeof sessionId !== 'string' || sessionId === '') {
+    return undefined;
+  }
+  if (raw['paused_reason'] !== 'circuit_breaker') {
     return undefined;
   }
   return { session_id: sessionId };
@@ -190,10 +209,10 @@ export function ForwardedPromptCard(props: ForwardedPromptCardProps): JSX.Elemen
 }
 
 /**
- * Inline thread cockpit strip: forwarded child/job prompts, the draft plan
- * card, live build runs and delegated subagents. Each card hides itself when
- * it has nothing to show, so the strip collapses to zero height on quiet
- * threads.
+ * Inline thread cockpit strip: forwarded child/job prompts, the auto-continue
+ * circuit-breaker resume, the draft plan card, live build runs and delegated
+ * subagents. Each card hides itself when it has nothing to show, so the strip
+ * collapses to zero height on quiet threads.
  */
 export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
   const [local] = splitProps(props, [
@@ -213,6 +232,8 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
     'onInspectDelegate',
   ]);
   const [forwarded, setForwarded] = createSignal<readonly ForwardedPrompt[]>([]);
+  const [circuitBroken, setCircuitBroken] = createSignal(false);
+  const [resuming, setResuming] = createSignal(false);
 
   const plan = createMemo((): LivingPlan | null => {
     const pending = collectLatestPendingPatches(local.events, local.appliedPatchIds);
@@ -243,6 +264,7 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
   createEffect(() => {
     const bid = local.boardId ?? '';
     const sid = local.sessionId ?? '';
+    setCircuitBroken(false);
     if (bid === '' || sid === '') {
       setForwarded([]);
       return;
@@ -278,6 +300,56 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
       }
     });
   });
+
+  createEffect(() => {
+    const sid = local.sessionId;
+    if (sid === null || sid === '') {
+      return;
+    }
+    let off: (() => void) | undefined;
+    try {
+      off = Events.On(CANVAS_EVENT_CHAT_CONTINUATION, (payload) => {
+        const data = parseContinuationBreakerEnvelope(payload.data);
+        if (data === undefined || data.session_id !== sid) {
+          return;
+        }
+        setCircuitBroken(true);
+      });
+    } catch {
+      /* browser / unit test runtime: no Wails event bus */
+    }
+    onCleanup(() => {
+      try {
+        off?.();
+      } catch {
+        /* ignore cleanup in non-Wails runtimes */
+      }
+    });
+  });
+
+  // A new turn (the user sent a message, or the resumed turn started) clears
+  // the breaker notice: the thread is moving again.
+  createEffect(() => {
+    if (local.busy === true) {
+      setCircuitBroken(false);
+    }
+  });
+
+  const handleResumeAutoContinue = async (): Promise<void> => {
+    const sid = local.sessionId;
+    if (sid === null || sid === '' || resuming()) {
+      return;
+    }
+    setResuming(true);
+    try {
+      const result = await api.canvasChatResumeAutoContinue(sid);
+      if (result.isOk()) {
+        setCircuitBroken(false);
+      }
+    } finally {
+      setResuming(false);
+    }
+  };
 
   const removePrompt = (requestId: string): void => {
     setForwarded((prev) => prev.filter((entry) => entry.request_id !== requestId));
@@ -349,6 +421,25 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
           />
         )}
       </For>
+      <Show when={circuitBroken() && hasSession()}>
+        <div data-testid="auto-continue-resume" class="flex items-center gap-2 px-1">
+          <span
+            class="i-mdi-pause-octagon-outline size-3.5 shrink-0 text-muted"
+            aria-hidden="true"
+          />
+          <span class="min-w-0 flex-1 truncate text-meta text-muted">
+            Auto-continue paused · send a message or press Continue
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={resuming()}
+            onClick={() => void handleResumeAutoContinue()}
+          >
+            {resuming() ? 'Continuing…' : 'Continue'}
+          </Button>
+        </div>
+      </Show>
       <Show when={plan()} keyed>
         {(planValue) => (
           <LivingPlanCard

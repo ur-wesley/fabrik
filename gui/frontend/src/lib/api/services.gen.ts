@@ -256,6 +256,10 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.RestoreFilesFrom',
     () => Bindings.ChatService.RestoreFilesFrom,
   ),
+  ResumeAutoContinue: routed(
+    'ChatService.ResumeAutoContinue',
+    () => Bindings.ChatService.ResumeAutoContinue,
+  ),
   ResumeQueue: routed('ChatService.ResumeQueue', () => Bindings.ChatService.ResumeQueue),
   Rewind: routed('ChatService.Rewind', () => Bindings.ChatService.Rewind),
   RewindPreview: routed('ChatService.RewindPreview', () => Bindings.ChatService.RewindPreview),

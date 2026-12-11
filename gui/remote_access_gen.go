@@ -123,6 +123,7 @@
 //   ChatService.ReplyQuestion | chat | resource | chat_session#0
 //   ChatService.ResizeProviderAuthSession | machine_setup | global | -
 //   ChatService.RestoreFilesFrom | edit | resource | chat_session#0
+//   ChatService.ResumeAutoContinue | chat | resource | chat_session#0
 //   ChatService.ResumeQueue | chat | resource | chat_session#0
 //   ChatService.Rewind | edit | resource | chat_session#0
 //   ChatService.RewindPreview | view | resource | chat_session#0
@@ -543,6 +544,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.ReplyQuestion":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ResizeProviderAuthSession": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.RestoreFilesFrom":          {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ResumeAutoContinue":        {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ResumeQueue":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Rewind":                    {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RewindPreview":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},

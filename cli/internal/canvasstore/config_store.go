@@ -46,6 +46,9 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 	}
 	// TimeoutSeconds <= 0 means "use per-agent defaults" (sendTimeoutFor);
 	// never force it back to a fixed value.
+	if cfg.ACP.MaxAutoContinue < 0 {
+		cfg.ACP.MaxAutoContinue = DefaultMaxAutoContinue
+	}
 	if cfg.ACP.Providers == nil {
 		cfg.ACP.Providers = map[string]ACPProviderConfig{}
 	}
@@ -280,6 +283,7 @@ func GetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
 		return CanvasConfig{}, fmt.Errorf("fabrik: canvas config corrupt: %w", err)
 	}
 	preserveLegacyThinkingEnabled(raw, &cfg)
+	preserveLegacyMaxAutoContinue(raw, &cfg)
 	normalizeCanvasConfig(&cfg)
 	return cfg, nil
 }
@@ -328,6 +332,23 @@ func preserveLegacyBuild(raw json.RawMessage, cfg *CanvasConfig) {
 	}
 	if _, has := buildFields["max_retries"]; !has {
 		cfg.Build.MaxRetries = DefaultCanvasConfig().Build.MaxRetries
+	}
+}
+
+// preserveLegacyMaxAutoContinue defaults stored configs that predate the
+// circuit-breaker setting (no max_auto_continue key) to DefaultMaxAutoContinue.
+// An explicit 0 (unlimited) stays untouched; negatives are normalized later.
+func preserveLegacyMaxAutoContinue(raw string, cfg *CanvasConfig) {
+	var envelope struct {
+		ACP struct {
+			MaxAutoContinue *int `json:"max_auto_continue"`
+		} `json:"acp"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return
+	}
+	if envelope.ACP.MaxAutoContinue == nil {
+		cfg.ACP.MaxAutoContinue = DefaultMaxAutoContinue
 	}
 }
 

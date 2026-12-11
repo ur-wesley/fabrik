@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { okAsync } from '@ur-wesley/ts-prelude/result';
 import { render } from 'solid-js/web';
+import { Events } from '@wailsio/runtime';
 import { api } from '../../lib/api';
+import { CANVAS_EVENT_CHAT_CONTINUATION } from '../../types/canvas';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import type { ForwardedPrompt } from '../../types/canvas';
 import { ChatCockpitStrip, toForwardedAnswers } from './chat-cockpit-strip';
@@ -139,5 +141,65 @@ describe('ChatCockpitStrip', () => {
         tags: ['a', 'b'],
       }),
     ).toEqual([['board'], ['a', 'b'], null]);
+  });
+
+  test('shows a Continue strip on the circuit-breaker event and resumes on click', async () => {
+    const handlers = new Map<string, (payload: { data: unknown }) => void>();
+    const eventsSpy = spyOn(Events, 'On').mockImplementation(((
+      name: string,
+      cb: (payload: { data: unknown }) => void,
+    ) => {
+      handlers.set(name, cb);
+      return () => {
+        handlers.delete(name);
+      };
+    }) as never);
+    const resumeCalls: string[] = [];
+    const resumeSpy = spyOn(api, 'canvasChatResumeAutoContinue').mockImplementation(
+      (sid: string) => {
+        resumeCalls.push(sid);
+        return okAsync(undefined);
+      },
+    );
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <ChatCockpitStrip
+          boardId="board-1"
+          sessionId="session-1"
+          events={[]}
+          appliedPatchIds={new Set()}
+        />
+      ),
+      host,
+    );
+    try {
+      await flush();
+      expect(host.querySelector('[data-testid="auto-continue-resume"]')).toBeNull();
+      handlers.get(CANVAS_EVENT_CHAT_CONTINUATION)?.({
+        data: { session_id: 'session-9', paused_reason: 'circuit_breaker' },
+      });
+      await flush();
+      expect(host.querySelector('[data-testid="auto-continue-resume"]')).toBeNull();
+      handlers.get(CANVAS_EVENT_CHAT_CONTINUATION)?.({
+        data: { session_id: 'session-1', paused_reason: 'circuit_breaker' },
+      });
+      await flush();
+      expect(host.querySelector('[data-testid="auto-continue-resume"]')).not.toBeNull();
+      const cont = [...host.querySelectorAll('button')].find((button) =>
+        (button.textContent ?? '').includes('Continue'),
+      );
+      expect(cont).not.toBeUndefined();
+      (cont as HTMLButtonElement).click();
+      await flush();
+      expect(resumeCalls).toEqual(['session-1']);
+      expect(host.querySelector('[data-testid="auto-continue-resume"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+      eventsSpy.mockRestore();
+      resumeSpy.mockRestore();
+    }
   });
 });

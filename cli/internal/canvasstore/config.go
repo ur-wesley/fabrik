@@ -62,6 +62,9 @@ type ACPConfig struct {
 	DefaultAgent      string                            `json:"default_agent,omitempty"`
 	DefaultAccessMode string                            `json:"default_access_mode,omitempty"`
 	TimeoutSeconds    int                               `json:"timeout_seconds"`
+	// MaxAutoContinue caps consecutive automatic continuation turns without a
+	// human message (circuit breaker). 0 means unlimited.
+	MaxAutoContinue int `json:"max_auto_continue,omitempty"`
 	// QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
 	QuotaAlertsDisabled bool `json:"quota_alerts_disabled,omitempty"`
 }
@@ -114,6 +117,10 @@ type ACPProviderConfig struct {
 const (
 	QuotaGuardMinPercentMax = 50
 )
+
+// DefaultMaxAutoContinue caps consecutive automatic continuation turns without
+// a human message (circuit breaker). 0 means unlimited.
+const DefaultMaxAutoContinue = 3
 
 // QuotaGuardMin returns the effective guard threshold: 0 (off) for unset or
 // non-positive values, clamped to QuotaGuardMinPercentMax otherwise.
@@ -330,6 +337,7 @@ func DefaultCanvasConfig() CanvasConfig {
 			DefaultAgent:      DefaultCanvasAgent,
 			DefaultAccessMode: AccessModeFull,
 			TimeoutSeconds:    600,
+			MaxAutoContinue:   DefaultMaxAutoContinue,
 			Providers: map[string]ACPProviderConfig{
 				ACPProviderOpenCode:    defaultProviderConfig("opencode"),
 				ACPProviderCursor:      defaultProviderConfig("cursor-agent"),

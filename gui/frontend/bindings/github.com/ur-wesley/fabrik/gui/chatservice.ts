@@ -296,6 +296,14 @@ export function RestoreFilesFrom(sessionID: string, userMessageID: string): $Can
 }
 
 /**
+ * ResumeAutoContinue resets the auto-continue circuit breaker and enqueues one
+ * manual continuation turn, draining it when the session is idle (E9).
+ */
+export function ResumeAutoContinue(sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(2033348966, sessionID);
+}
+
+/**
  * ResumeQueue clears the queue pause and drains the queue when the session is idle.
  */
 export function ResumeQueue(sessionID: string): $CancellablePromise<void> {
