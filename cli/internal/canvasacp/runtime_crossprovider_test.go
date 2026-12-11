@@ -150,6 +150,69 @@ func TestBuildOrchestrationPromptSplitsCrossProvider(t *testing.T) {
 			"NOT native task/Agent): builder=cursor:composer-1")
 }
 
+// TestBuildOrchestrationPoolMode guards Task 10 review round 1: in pool mode
+// the orchestration block must not advertise native subagent tools that are
+// denied at the enforcement layer. Native entries render pool-routed via
+// subagent_run instead of an "Enabled Subagents" native list.
+func TestBuildOrchestrationPoolMode(t *testing.T) {
+	h := SessionHandle{
+		Provider:               ProviderOpenCode,
+		Agent:                  "orchestrator",
+		BoardID:                "board-1",
+		AllowedSubagents:       []string{"explore", "builder"},
+		HasAllowedSubagents:    true,
+		NativeSubagentsBlocked: true,
+	}
+	p := buildOpenCodePrompt(h, "coordinate the work")
+	assert.Contains(t, p, "Enabled Subagents: none (native disabled; delegate via subagent_run)")
+	assert.NotContains(t, p, "Enabled Subagents: explore")
+	assert.NotContains(t, p, "Enabled Subagents: explore, builder")
+	assert.Contains(t, p, "subagent_run")
+	assert.Contains(t, p, "explore")
+	assert.Contains(t, p, "builder")
+
+	// The build agent path filters to scouts but renders the same pool line.
+	build := h
+	build.Agent = "build"
+	bp := buildOpenCodePrompt(build, "implement the task")
+	assert.Contains(t, bp, "Enabled Subagents: none (native disabled; delegate via subagent_run)")
+	assert.NotContains(t, bp, "Enabled Subagents: explore")
+
+	// Without the flag the native list stays.
+	plain := h
+	plain.NativeSubagentsBlocked = false
+	assert.Contains(t, buildOpenCodePrompt(plain, "coordinate the work"), "Enabled Subagents: explore")
+
+	// A disabled Fabrik MCP leaves no pool route, so the native list stays
+	// even with the flag set.
+	off := h
+	off.MCPOverrides = map[string]bool{"fabrik": false}
+	assert.Contains(t, buildOpenCodePrompt(off, "coordinate the work"), "Enabled Subagents: explore")
+}
+
+// TestOpenCodeAgentTaskKeptWhenFabrikMCPDisabledPoolFlag guards Task 10
+// review round 1 (defense in depth): the OpenCode task deny must not apply
+// when the session disabled the Fabrik MCP, since subagent_run is gone and
+// blocking native task would strand all delegation.
+func TestOpenCodeAgentTaskKeptWhenFabrikMCPDisabledPoolFlag(t *testing.T) {
+	profile := RuntimeProfile{
+		NativeSubagentsBlocked: true,
+		MCPOverrides:           map[string]bool{"fabrik": false},
+	}
+	specs := openCodePrimaryAgentSpecs("board-pool-off", ProviderOpenCode, profile)
+	byName := make(map[string]openCodeAgentSpec, len(specs))
+	for _, spec := range specs {
+		byName[spec.name] = spec
+	}
+	general, ok := byName["general"]
+	require.True(t, ok, "general primary agent must exist")
+	task, ok := general.perm["task"].(map[string]any)
+	require.True(t, ok, "general task permission must be an object")
+	assert.NotEqual(t, map[string]any{"*": "deny"}, task,
+		"disabled Fabrik MCP must keep the native task tool even with the pool flag")
+	assert.Equal(t, "allow", task["canvas-planner"], "default task targets stay intact")
+}
+
 func TestChatPromptNotesCrossProviderSubagents(t *testing.T) {
 	h := SessionHandle{
 		Provider:       ProviderOpenCode,

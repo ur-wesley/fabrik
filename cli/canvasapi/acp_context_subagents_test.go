@@ -121,6 +121,38 @@ func TestHydrateHandleKeepsNativeWhenFabrikMCPDisabled(t *testing.T) {
 	assert.False(t, got.NativeSubagentsBlocked, "disabled Fabrik MCP must keep native subagent tools")
 }
 
+// TestHydrateHandleEarlyPathFailOpen guards Task 10 review round 1: when the
+// board/project lookup fails hydrateHandle returns before session tools are
+// applied, so the Fabrik-MCP-disabled guard would read empty overrides and
+// could strand delegation by setting the flag. The early path stays fail-open
+// (flag off) instead.
+func TestHydrateHandleEarlyPathFailOpen(t *testing.T) {
+	_, _ = setupToolsTestBoard(t)
+	ctx := background()
+	resetEffectivePoolCacheForTest()
+	saveSubagentPoolSettings(t, []string{"cursor:composer-1"}, true)
+
+	missing := func(toolsJSON string) canvasstore.ACPSession {
+		return canvasstore.ACPSession{
+			ID:              "sess-missing-board",
+			BoardID:         "board-does-not-exist",
+			Provider:        "opencode",
+			Model:           "fake-default",
+			ToolsConfigJSON: toolsJSON,
+		}
+	}
+
+	disabled := hydrateHandle(ctx, missing(`{"mcp":{"fabrik":false}}`), SessionHandle{})
+	assert.False(t, disabled.NativeSubagentsBlocked,
+		"early path with Fabrik MCP disabled must leave native subagent tools on")
+
+	// Fail-open holds even when the Fabrik MCP stays enabled: without fresh
+	// session tools the pool state is unknown, so never block.
+	enabled := hydrateHandle(ctx, missing(`{}`), SessionHandle{})
+	assert.False(t, enabled.NativeSubagentsBlocked,
+		"early path must not block native subagent tools without session tools")
+}
+
 // TestHydrateHandleOverlaysSessionSubagentModels: the thread's own
 // tools_config_json subagent models win over the global Settings map, and
 // untouched subagents keep the global target.

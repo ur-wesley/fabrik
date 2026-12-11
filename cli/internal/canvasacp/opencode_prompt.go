@@ -388,6 +388,30 @@ func sessionSubagentTargets(h SessionHandle, names []string) (native, cross []st
 	return native, cross
 }
 
+// poolRoutedSubagents lists every allowed subagent the way a pool-mode
+// orchestrator must invoke it: cross-provider entries keep their
+// `name=provider:model` descriptor, native entries route bare through
+// subagent_run without a named target.
+func poolRoutedSubagents(allowed, cross []string) []string {
+	byName := make(map[string]string, len(cross))
+	for _, c := range cross {
+		name := c
+		if i := strings.Index(c, "="); i >= 0 {
+			name = c[:i]
+		}
+		byName[name] = c
+	}
+	routed := make([]string, 0, len(allowed))
+	for _, s := range allowed {
+		if d, ok := byName[s]; ok {
+			routed = append(routed, d)
+			continue
+		}
+		routed = append(routed, s)
+	}
+	return routed
+}
+
 func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
 	ag := strings.ToLower(strings.TrimSpace(h.Agent))
 	if ag != "orchestrator" && ag != "build" && ag != "queue-build" {
@@ -414,15 +438,26 @@ func appendBuildOrchestrationPrompt(sb *strings.Builder, h SessionHandle) {
 	sb.WriteString("\n\n## Active Build Orchestration\n")
 	appendExecutionMode(sb, h)
 	fmt.Fprintf(sb, "- Active Orchestrator: %s\n", ag)
-	if len(native) == 0 {
-		sb.WriteString("- Enabled Subagents: none (do not delegate natively; work directly or report blocked if read-only)\n")
+	if h.NativeSubagentsBlocked && !fabrikMCPDisabled(h) {
+		// Pool mode denies the native task tool at the enforcement layer, so
+		// the native list must not invite a first failed delegation attempt:
+		// every allowed subagent routes through Fabrik MCP subagent_run.
+		sb.WriteString("- Enabled Subagents: none (native disabled; delegate via subagent_run)\n")
+		if routed := poolRoutedSubagents(allowed, cross); len(routed) > 0 {
+			fmt.Fprintf(sb, "- Cross-Provider Subagents (MUST invoke via Fabrik MCP subagent_run, "+
+				"NOT native task/Agent): %s\n", strings.Join(routed, ", "))
+		}
 	} else {
-		fmt.Fprintf(sb, "- Enabled Subagents: %s\n", strings.Join(native, ", "))
-		appendBuildSubagentModels(sb, h, native)
-	}
-	if len(cross) > 0 {
-		fmt.Fprintf(sb, "- Cross-Provider Subagents (MUST invoke via Fabrik MCP subagent_run, "+
-			"NOT native task/Agent): %s\n", strings.Join(cross, ", "))
+		if len(native) == 0 {
+			sb.WriteString("- Enabled Subagents: none (do not delegate natively; work directly or report blocked if read-only)\n")
+		} else {
+			fmt.Fprintf(sb, "- Enabled Subagents: %s\n", strings.Join(native, ", "))
+			appendBuildSubagentModels(sb, h, native)
+		}
+		if len(cross) > 0 {
+			fmt.Fprintf(sb, "- Cross-Provider Subagents (MUST invoke via Fabrik MCP subagent_run, "+
+				"NOT native task/Agent): %s\n", strings.Join(cross, ", "))
+		}
 	}
 	if len(disabled) > 0 {
 		fmt.Fprintf(sb, "- Disabled Subagents (forbidden): %s\n", strings.Join(disabled, ", "))

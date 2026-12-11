@@ -139,6 +139,18 @@ func openCodeCanvasAgentSpecs(boardID string, provider Provider, profile Runtime
 	return append(specs, openCodeSubagentAgentSpecs()...)
 }
 
+// profileFabrikMCPDisabled mirrors fabrikMCPDisabled for a materialized
+// runtime profile: when the session switched the built-in Fabrik MCP off,
+// subagent_run is gone, so the native task tool must stay available.
+func profileFabrikMCPDisabled(p RuntimeProfile) bool {
+	for name, enabled := range p.MCPOverrides {
+		if !enabled && strings.EqualFold(strings.TrimSpace(name), "fabrik") {
+			return true
+		}
+	}
+	return false
+}
+
 func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile RuntimeProfile) []openCodeAgentSpec {
 	primaryPerm, _, _ := openCodeCanvasPermissions()
 	var queueBuildDelegates []string
@@ -204,10 +216,11 @@ func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile Runtim
 			template: "agents/canvas-queue-verify.md",
 		},
 	}
-	if profile.NativeSubagentsBlocked {
+	if profile.NativeSubagentsBlocked && !profileFabrikMCPDisabled(profile) {
 		// Pool mode routes every delegation through Fabrik MCP subagent_run:
 		// no primary agent keeps the native task tool, not even for the
-		// canvas subagents the default allowlists name.
+		// canvas subagents the default allowlists name. Never when the Fabrik
+		// MCP itself is off, which would strand delegation with no pool route.
 		for i := range specs {
 			specs[i].perm["task"] = map[string]any{"*": "deny"}
 		}

@@ -55,7 +55,11 @@ func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle Sess
 	}
 	handle.ScopeContext = buildScopedContext(ctx, sess.BoardID, scopeList(sess.ScopeJSON))
 	if !lookupOK {
-		return withNativeSubagentsBlocked(ctx, sess, handle)
+		// Fail-open: session tools are not applied on this path, so the
+		// Fabrik-MCP-disabled guard would read stale overrides and could
+		// strand all delegation by setting the flag. Never block here.
+		handle.NativeSubagentsBlocked = false
+		return handle
 	}
 	if repo != "" {
 		handle.RepoPath = repo
