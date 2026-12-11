@@ -537,6 +537,36 @@ func TestLateSubagentEventPersisted(t *testing.T) {
 	msgs, err = canvasstore.ListChatMessages(ctx, sessionID)
 	require.NoError(t, err)
 	require.Len(t, msgs, 3)
+
+	// Blank agent/title fall back to placeholders, keeping the body format.
+	status, decoded = postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{"kind": "error", "agent": "  ", "title": ""},
+	})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["persisted"])
+	msgs, err = canvasstore.ListChatMessages(ctx, sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 4)
+	assert.Equal(t, "Subagent subagent: (no title)", msgs[3].Body)
+}
+
+// TestLateSubagentEventStoreFailureReturns5xx: a store failure on the persist
+// path must surface a 5xx (so the child runtime retries) instead of a silent
+// 200 drop. A token for an unknown session passes auth but fails the append's
+// session-existence check.
+func TestLateSubagentEventStoreFailureReturns5xx(t *testing.T) {
+	boardID, _, _ := setupHostDispatchBoard(t, "", "")
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession("cas-missing", boardID)
+
+	status, decoded := postSubagentEvent(t, c, token, map[string]any{
+		"event": map[string]any{
+			"kind": "activity", "agent": "explorer", "title": "deep search",
+			"status": "done", "detail": "late result",
+		},
+	})
+	require.Equal(t, http.StatusInternalServerError, status, "body: %v", decoded)
+	assert.Equal(t, false, decoded["ok"])
 }
 
 // postSubagentPrompt posts one child-subagent question to the host control plane.

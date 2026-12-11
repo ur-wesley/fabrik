@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,6 +128,84 @@ func TestNewHostSubagentEventSinkDeliversToLiveHost(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("live host never received the subagent event")
 	}
+}
+
+// TestHostSubagentEventSinkRetriesTerminalEvents: a terminal child event
+// (activity done) is retried with a short backoff when the host answers 5xx,
+// so a persist-path store failure actually leads to delivery via the
+// tail-dedupe. The stub fails twice, then succeeds; the sink must post three
+// times and the host must finally see the event.
+func TestHostSubagentEventSinkRetriesTerminalEvents(t *testing.T) {
+	setupSubagentMCPTest(t)
+	t.Setenv("FABRIK_HOST_TOKEN", "")
+
+	var calls atomic.Int32
+	handlers := hostipc.Handlers{
+		SubagentEvent: func(_, _ string, _ bool, body []byte) (int, any) {
+			n := calls.Add(1)
+			if n < 3 {
+				return 500, map[string]any{"ok": false, "error": "store failed"}
+			}
+			return 200, map[string]any{"ok": true}
+		},
+	}
+	srv, err := hostipc.NewServer(os.Getenv("FABRIK_CANVAS_DIR"), &handlers)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if cerr := srv.Close(); cerr != nil {
+			t.Logf("close host server: %v", cerr)
+		}
+	})
+
+	ctx := WithSessionConfig(context.Background(), SessionConfig{
+		HostToken: srv.MintSession("cas-1", "brd-1"),
+		SessionID: "cas-1",
+		BoardID:   "brd-1",
+		TurnID:    "turn-9",
+	})
+	onEvent, closeSink := newHostSubagentEventSink(ctx)
+	require.NotNil(t, onEvent)
+
+	onEvent(canvasacp.PatchEvent{Kind: canvasacp.EventKindActivity, Status: "done", Title: "deep search"})
+	closeSink()
+
+	require.Equal(t, int32(3), calls.Load(), "terminal events must be retried until the host acks")
+}
+
+// TestHostSubagentEventSinkDoesNotRetryProgressEvents: non-terminal progress
+// stays best-effort — one POST, no retry storm when the host is down.
+func TestHostSubagentEventSinkDoesNotRetryProgressEvents(t *testing.T) {
+	setupSubagentMCPTest(t)
+	t.Setenv("FABRIK_HOST_TOKEN", "")
+
+	var calls atomic.Int32
+	handlers := hostipc.Handlers{
+		SubagentEvent: func(_, _ string, _ bool, _ []byte) (int, any) {
+			calls.Add(1)
+			return 500, map[string]any{"ok": false, "error": "down"}
+		},
+	}
+	srv, err := hostipc.NewServer(os.Getenv("FABRIK_CANVAS_DIR"), &handlers)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		if cerr := srv.Close(); cerr != nil {
+			t.Logf("close host server: %v", cerr)
+		}
+	})
+
+	ctx := WithSessionConfig(context.Background(), SessionConfig{
+		HostToken: srv.MintSession("cas-1", "brd-1"),
+		SessionID: "cas-1",
+		BoardID:   "brd-1",
+		TurnID:    "turn-9",
+	})
+	onEvent, closeSink := newHostSubagentEventSink(ctx)
+	require.NotNil(t, onEvent)
+
+	onEvent(canvasacp.PatchEvent{Kind: canvasacp.EventKindToolStart, TaskID: "sub:1:t1", Title: "read"})
+	closeSink()
+
+	require.Equal(t, int32(1), calls.Load(), "progress events must not be retried")
 }
 
 // TestSubagentTargetsToolRegistered: the read-only target listing is part of

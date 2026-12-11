@@ -97,7 +97,10 @@ func SubagentRun(ctx context.Context, in subagentRunIn) (canvasapi.SubagentRunOu
 // standalone `fabrik mcp` keeps running exactly as before.
 //
 // The callback never blocks: events go into a buffered channel and a
-// slow/offline host only loses events, never the subagent run.
+// slow/offline host only loses events, never the subagent run. Terminal child
+// outcomes (final result or failure) get a small bounded retry (3 attempts,
+// short backoff) so a host 5xx on the persist path still leads to delivery
+// via the host's tail-dedupe; progress chatter stays best-effort (1 attempt).
 func newHostSubagentEventSink(ctx context.Context) (func(canvasacp.PatchEvent), func()) {
 	noop := func() {}
 	cfg := sessionConfigOrEnv(ctx)
@@ -121,10 +124,22 @@ func newHostSubagentEventSink(ctx context.Context) (func(canvasacp.PatchEvent), 
 			if merr != nil {
 				continue
 			}
-			reqCtx, cancel := context.WithTimeout(postCtx, 250*time.Millisecond)
-			//nolint:errcheck // best-effort progress forwarding; a missing host is not a run failure.
-			_, _, _ = client.Post(reqCtx, "/v1/subagent/event", raw)
-			cancel()
+			attempts := 1
+			if isTerminalSubagentEvent(ev) {
+				attempts = 3
+			}
+			for attempt := 1; attempt <= attempts; attempt++ {
+				reqCtx, cancel := context.WithTimeout(postCtx, 250*time.Millisecond)
+				_, status, perr := client.Post(reqCtx, "/v1/subagent/event", raw)
+				cancel()
+				if perr == nil && status >= 200 && status < 300 {
+					break
+				}
+				if attempt == attempts {
+					break
+				}
+				time.Sleep(time.Duration(attempt) * 50 * time.Millisecond)
+			}
 		}
 	}()
 	var once sync.Once
@@ -133,7 +148,7 @@ func newHostSubagentEventSink(ctx context.Context) (func(canvasacp.PatchEvent), 
 			close(events)
 			select {
 			case <-done:
-			case <-time.After(500 * time.Millisecond):
+			case <-time.After(2 * time.Second):
 			}
 		})
 	}
@@ -144,6 +159,25 @@ func newHostSubagentEventSink(ctx context.Context) (func(canvasacp.PatchEvent), 
 		}
 	}
 	return onEvent, closeSink
+}
+
+// isTerminalSubagentEvent reports whether a child run event carries a final
+// outcome worth persisting (error, or activity done/failed/finish). Only
+// terminal events are retried on host 5xx; the host persists them via
+// tail-dedupe while progress chatter stays best-effort.
+func isTerminalSubagentEvent(ev canvasacp.PatchEvent) bool {
+	if ev.Kind == canvasacp.EventKindError {
+		return true
+	}
+	if ev.Kind != canvasacp.EventKindActivity {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(ev.Status)) {
+	case "done", "failed", "finish":
+		return true
+	default:
+		return false
+	}
 }
 
 func handleSubagentRun(ctx context.Context,

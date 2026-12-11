@@ -201,8 +201,13 @@ func handleHostSubagentEvent(sessionID, boardID string, admin bool, body []byte)
 	}
 	// The parent turn already ended: a terminal child result would vanish.
 	// Persist it as a system message instead of dropping it (heartbeats and
-	// non-terminal progress stay dropped).
-	if persistLateSubagentEvent(targetSID, heartbeat, ev) {
+	// non-terminal progress stay dropped). A store failure surfaces a 5xx so
+	// the child runtime retries and the tail-dedupe lands it exactly once.
+	persisted, perr := persistLateSubagentEvent(targetSID, heartbeat, ev)
+	if perr != nil {
+		return hostErr(http.StatusInternalServerError, perr)
+	}
+	if persisted {
 		return http.StatusOK, map[string]any{"ok": true, "delivered": false, "persisted": true}
 	}
 	return http.StatusOK, map[string]any{"ok": true, "delivered": false}
@@ -229,9 +234,18 @@ func lateSubagentPersistable(ev PatchEvent) bool {
 
 // lateSubagentMessageBody renders the system message for a late child event:
 // "Subagent <agent>: <title>", plus the event detail (capped at 300 runes)
-// when set.
+// when set. Blank agent/title fall back to placeholders so the message never
+// reads "Subagent : ".
 func lateSubagentMessageBody(ev PatchEvent) string {
-	body := fmt.Sprintf("Subagent %s: %s", ev.Agent, ev.Title)
+	agent := strings.TrimSpace(ev.Agent)
+	if agent == "" {
+		agent = "subagent"
+	}
+	title := strings.TrimSpace(ev.Title)
+	if title == "" {
+		title = "(no title)"
+	}
+	body := fmt.Sprintf("Subagent %s: %s", agent, title)
 	if detail := strings.TrimSpace(ev.Detail); detail != "" {
 		if runes := []rune(detail); len(runes) > 300 {
 			detail = string(runes[:300])
@@ -243,33 +257,36 @@ func lateSubagentMessageBody(ev PatchEvent) string {
 
 // persistLateSubagentEvent stores an undelivered child event as a system chat
 // message so a subagent's final result or failure survives its parent turn.
-// It reports whether the event is now durably stored: freshly appended, or
-// already present at the tail from a retried POST (same-body system message,
-// so at-least-once delivery never duplicates it). Heartbeats are lifecycle
-// markers and are never persisted.
-func persistLateSubagentEvent(sessionID string, heartbeat bool, ev PatchEvent) bool {
+// It reports (persisted, storeErr): freshly appended, or already present at
+// the tail from a retried POST (same-body system message, so at-least-once
+// delivery never duplicates it), yields (true, nil). Heartbeats and
+// non-terminal progress are intentionally not stored: (false, nil). A
+// ListChatMessages/AppendChatMessage failure yields (false, err) so the
+// caller answers 5xx and the child runtime retries instead of silently
+// dropping the late result.
+func persistLateSubagentEvent(sessionID string, heartbeat bool, ev PatchEvent) (bool, error) {
 	if heartbeat || !lateSubagentPersistable(ev) {
-		return false
+		return false, nil
 	}
 	body := lateSubagentMessageBody(ev)
 	ctx := background()
 	msgs, err := canvasstore.ListChatMessages(ctx, sessionID)
 	if err != nil {
 		log.Printf("canvasapi: list messages for late subagent event in session %s: %v", sessionID, err)
-		return false
+		return false, fmt.Errorf("fabrik: list messages for late subagent event: %w", err)
 	}
 	if n := len(msgs); n > 0 {
 		if last := msgs[n-1]; last.Role == "system" && last.Body == body {
 			emitLateSubagentStored(ctx, sessionID)
-			return true
+			return true, nil
 		}
 	}
 	if _, err := canvasstore.AppendChatMessage(ctx, sessionID, "system", body, "", ""); err != nil {
 		log.Printf("canvasapi: persist late subagent event in session %s: %v", sessionID, err)
-		return false
+		return false, fmt.Errorf("fabrik: persist late subagent event: %w", err)
 	}
 	emitLateSubagentStored(ctx, sessionID)
-	return true
+	return true, nil
 }
 
 // emitLateSubagentStored announces a freshly persisted (or already stored)
