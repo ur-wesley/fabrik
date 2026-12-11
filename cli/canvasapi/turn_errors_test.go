@@ -47,7 +47,30 @@ func TestClassifyTurnError(t *testing.T) {
 	}
 }
 
-// TestClassifyTurnErrorExitStatusNeedsBareStatus guards the ruling that only a
+// TestClassifyTurnErrorDigitBoundaries pins the digit-boundary ruling: bare
+// numeric codes must not match inside longer numbers, and "/login" must not
+// match file paths. A false match here would fail over to another provider on
+// top of an unrelated failure.
+func TestClassifyTurnErrorDigitBoundaries(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want TurnErrClass
+	}{
+		{name: "4290 rows", err: errors.New("processed 4290 rows"), want: TurnErrUnknown},
+		{name: "1401 id", err: errors.New("record id 1401 missing"), want: TurnErrUnknown},
+		{name: "login path", err: errors.New("open src/login/page.tsx"), want: TurnErrUnknown},
+		{name: "http 429", err: errors.New("HTTP 429"), want: TurnErrRateLimited},
+		{name: "status 401", err: errors.New("request failed with status: 401"), want: TurnErrAuth},
+		{name: "login hint kept", err: errors.New("please run /login to continue"), want: TurnErrAuth},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, classifyTurnError(tc.err))
+		})
+	}
+}
+
 // bare "exit status 1" (optionally wrapped before a colon) is provider-down:
 // a message that merely mentions it among other output is not.
 func TestClassifyTurnErrorExitStatusNeedsBareStatus(t *testing.T) {

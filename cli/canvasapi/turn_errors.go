@@ -2,6 +2,7 @@ package canvasapi
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 )
 
@@ -10,7 +11,7 @@ import (
 type TurnErrClass string
 
 const (
-	TurnErrStale       TurnErrClass = "stale_session"
+	TurnErrStale        TurnErrClass = "stale_session"
 	TurnErrRateLimited  TurnErrClass = "rate_limited"
 	TurnErrQuota        TurnErrClass = "quota_exhausted"
 	TurnErrAuth         TurnErrClass = "auth_failed"
@@ -43,9 +44,10 @@ var staleSessionPatterns = [...]string{
 	"conversation not found",
 }
 
-// rateLimitedPatterns match provider rate-limit rejections.
+// rateLimitedPatterns match provider rate-limit rejections. The bare "429"
+// code is matched with a digit boundary (rateLimitCodeRe), so "4290" never
+// counts as a rate limit.
 var rateLimitedPatterns = [...]string{
-	"429",
 	"too many requests",
 	"rate_limit",
 	"rate limit",
@@ -60,16 +62,24 @@ var quotaPatterns = [...]string{
 	"credit balance is too low",
 }
 
-// authPatterns match missing or rejected provider credentials.
+// authPatterns match missing or rejected provider credentials. The bare "401"
+// code is matched with a digit boundary (authCodeRe), so "1401" never counts
+// as an auth failure; the bare "/login" entry is gone (it matched file paths
+// like "src/login/page.tsx") while "please run /login" keeps the real signal.
 var authPatterns = [...]string{
 	"invalid api key",
 	"invalid_api_key",
 	"not logged in",
 	"please run /login",
-	"/login",
-	"401",
 	"unauthorized",
 }
+
+// rateLimitCodeRe matches a standalone 429: (^|\D) on the left and (\D|$)
+// on the right, so "4290" or "1429" never match but "HTTP 429" does.
+var rateLimitCodeRe = regexp.MustCompile(`(^|\D)429(\D|$)`)
+
+// authCodeRe matches a standalone 401, same digit-boundary rule as above.
+var authCodeRe = regexp.MustCompile(`(^|\D)401(\D|$)`)
 
 // providerDownPatterns match a provider CLI that never ran or died on launch.
 var providerDownPatterns = [...]string{
@@ -97,13 +107,13 @@ func classifyTurnError(err error) TurnErrClass {
 	if containsAny(msg, staleSessionPatterns[:]) {
 		return TurnErrStale
 	}
-	if containsAny(msg, rateLimitedPatterns[:]) {
+	if containsAny(msg, rateLimitedPatterns[:]) || rateLimitCodeRe.MatchString(msg) {
 		return TurnErrRateLimited
 	}
 	if containsAny(msg, quotaPatterns[:]) {
 		return TurnErrQuota
 	}
-	if containsAny(msg, authPatterns[:]) {
+	if containsAny(msg, authPatterns[:]) || authCodeRe.MatchString(msg) {
 		return TurnErrAuth
 	}
 	if isBareExitStatus(msg) || containsAny(msg, providerDownPatterns[:]) {
