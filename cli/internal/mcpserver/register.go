@@ -246,7 +246,8 @@ func registerCanvasTools(s *mcp.Server, enabled map[string]bool, cfg SessionConf
 	}
 	if toolEnabled(enabled, "subagent_run") {
 		addTool(s, cfg, "subagent_run", "Run one Fabrik subagent (explore|builder|tester|reviewer|... or canvas-*) "+
-			"on a possibly cross-provider target. target: '<instance>[:<model>]' e.g. 'vibe', "+
+			"on a possibly cross-provider target. Common aliases (general, research, review, test, implement) "+
+			"are accepted. target: '<instance>[:<model>]' e.g. 'vibe', "+
 			"'vibe:devstral-2', 'opencode:opencode-go/deepseek-v4-flash'. Call subagent_targets to list. "+
 			"Inherits the parent provider unless target/provider/model is given",
 			handleSubagentRun)

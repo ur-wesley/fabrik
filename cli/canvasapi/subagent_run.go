@@ -179,14 +179,64 @@ func isCanvasSubagent(agent string) bool {
 	return false
 }
 
-// isRecognizedSubagent reports whether agent is a Fabrik subagent this bridge
-// is allowed to run.
-func isRecognizedSubagent(agent string) bool {
-	clean := strings.ToLower(strings.TrimSpace(agent))
-	if clean == agentdef.BuildOrchestratorBuild {
-		return true
+// subagentAgentAliases maps lenient chat-facing agent names to their canonical
+// subagent. Chat callers say "general", "research", "review", "test" or
+// "implement"; the caller passes "builder" explicitly for edits.
+//
+//nolint:gochecknoglobals // read-only alias table, intentionally package-level.
+var subagentAgentAliases = map[string]string{
+	"general":         "explore",
+	"general-purpose": "explore",
+	"agent":           "explore",
+	"default":         "explore",
+	"research":        "researcher",
+	"review":          "reviewer",
+	"code-review":     "reviewer",
+	"test":            "tester",
+	"tests":           "tester",
+	"build":           "builder",
+	"implement":       "builder",
+	"coder":           "builder",
+	"explorer":        "explore",
+	"search":          "explore",
+	"plan":            "planner",
+	"sec":             "security",
+}
+
+// subagentCanonicalAgents lists every canonical subagent name this bridge runs:
+// the build subagents, the build orchestrator, and the Canvas chat subagents.
+func subagentCanonicalAgents() []string {
+	out := make([]string, 0,
+		len(agentdef.BuildSubagents)+len(canvasacp.CanvasSubagents)+1)
+	out = append(out, agentdef.BuildSubagents...)
+	out = append(out, agentdef.BuildOrchestratorBuild)
+	out = append(out, canvasacp.CanvasSubagents...)
+	return out
+}
+
+// normalizeSubagentAgent resolves a chat-provided agent name to its canonical
+// subagent (case/whitespace-insensitive): a known alias maps to its target,
+// any other recognized name passes through unchanged. An unknown name returns
+// a typed SubagentErrorNotFound with up to three close suggestions, reusing
+// the target "did you mean" ranking. Note "build" intentionally resolves to
+// "builder": in chat it names the edit run, not the orchestrator prompt.
+func normalizeSubagentAgent(name string) (string, *SubagentError) {
+	clean := strings.ToLower(strings.TrimSpace(name))
+	if canonical, ok := subagentAgentAliases[clean]; ok {
+		return canonical, nil
 	}
-	return agentdef.IsBuildSubagent(clean) || isCanvasSubagent(clean)
+	if clean == agentdef.BuildOrchestratorBuild ||
+		agentdef.IsBuildSubagent(clean) || isCanvasSubagent(clean) {
+		return clean, nil
+	}
+	suggestions := closestModelIDs(clean, subagentCanonicalAgents(), maxSubagentSuggestions)
+	msg := fmt.Sprintf("fabrik: unknown subagent %q", strings.TrimSpace(name))
+	if len(suggestions) > 0 {
+		msg += "; did you mean " + strings.Join(suggestions, ", ") + "?"
+	}
+	return "", &SubagentError{
+		Code: SubagentErrorNotFound, Message: msg, Suggestions: suggestions,
+	}
 }
 
 // subagentRequiresWrite reports whether the subagent is treated as write-capable
@@ -622,10 +672,13 @@ func RunSubagent(ctx context.Context, in SubagentRunInput) (out SubagentRunOut, 
 		out.DurationMS = time.Since(started).Milliseconds()
 	}()
 
-	agent := strings.ToLower(out.Agent)
-	if !isRecognizedSubagent(agent) {
-		return subagentFailure(out, fmt.Sprintf("fabrik: unknown subagent %q", out.Agent))
+	// Lenient names ("general", "research", "build", ...) resolve to their
+	// canonical subagent; everything downstream uses the canonical name.
+	agent, serr := normalizeSubagentAgent(in.Agent)
+	if serr != nil {
+		return subagentFailureTyped(out, serr)
 	}
+	out.Agent = agent
 	env, hasEnv := subagentEnv(ctx, in.Env)
 	depth := subagentDepthFor(env, hasEnv)
 	if serr := checkSubagentPolicy(agent, depth, env, hasEnv); serr != nil {

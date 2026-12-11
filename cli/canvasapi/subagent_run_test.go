@@ -92,6 +92,67 @@ func TestRunSubagentRejectsUnknownAgent(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, "failed", out.Status)
 	assert.Contains(t, err.Error(), "unknown subagent")
+	assert.Equal(t, SubagentErrorNotFound, out.ErrorCode)
+}
+
+func TestRunSubagentAliasNormalizesToCanonical(t *testing.T) {
+	setupSubagentTest(t)
+
+	out, err := RunSubagent(context.Background(), SubagentRunInput{
+		Agent: "general", Prompt: "scan", RepoPath: t.TempDir(),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "done", out.Status)
+	assert.Equal(t, "explore", out.Agent)
+}
+
+// TestNormalizeSubagentAgent: chat-facing agent names resolve to their
+// canonical subagent (case/whitespace-insensitive); unknown names come back
+// as a typed NotFound with a "did you mean" suggestion.
+func TestNormalizeSubagentAgent(t *testing.T) {
+	aliases := map[string]string{
+		"general":         "explore",
+		"general-purpose": "explore",
+		"agent":           "explore",
+		"default":         "explore",
+		"research":        "researcher",
+		"review":          "reviewer",
+		"code-review":     "reviewer",
+		"test":            "tester",
+		"tests":           "tester",
+		"build":           "builder",
+		"implement":       "builder",
+		"coder":           "builder",
+		"explorer":        "explore",
+		"search":          "explore",
+		"plan":            "planner",
+		"sec":             "security",
+	}
+	for alias, want := range aliases {
+		got, serr := normalizeSubagentAgent(alias)
+		require.Nil(t, serr, "alias %q", alias)
+		assert.Equal(t, want, got, "alias %q", alias)
+
+		got, serr = normalizeSubagentAgent("  " + strings.ToUpper(alias) + "  ")
+		require.Nil(t, serr, "alias %q (case/space)", alias)
+		assert.Equal(t, want, got, "alias %q (case/space)", alias)
+	}
+
+	for _, name := range []string{
+		"explore", "researcher", "planner", "builder", "tester",
+		"reviewer", "style-smells", "security", "briefer",
+		"canvas-planner", "visualize",
+	} {
+		got, serr := normalizeSubagentAgent(name)
+		require.Nil(t, serr, "canonical %q", name)
+		assert.Equal(t, name, got, "canonical %q", name)
+	}
+
+	_, serr := normalizeSubagentAgent("reviwer")
+	require.NotNil(t, serr)
+	assert.Equal(t, SubagentErrorNotFound, serr.Code)
+	require.NotEmpty(t, serr.Suggestions)
+	assert.Equal(t, "reviewer", serr.Suggestions[0])
 }
 
 func TestRunSubagentDepthGuard(t *testing.T) {
@@ -113,8 +174,10 @@ func TestRunSubagentAllowlistEnforced(t *testing.T) {
 	assert.Equal(t, "failed", out.Status)
 	assert.Contains(t, err.Error(), "not allowed")
 
-	// Build (primary) is not a build subagent, so the allowlist does not apply.
-	require.True(t, isRecognizedSubagent("build"))
+	// "build" normalizes to the builder subagent, so the allowlist applies.
+	canonical, serr := normalizeSubagentAgent("build")
+	require.Nil(t, serr)
+	assert.Equal(t, "builder", canonical)
 }
 
 func TestRunSubagentWritePermissionBoundary(t *testing.T) {
