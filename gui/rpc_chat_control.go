@@ -16,8 +16,10 @@ type DelegateTranscriptResult struct {
 
 // Wave 4 chat control-plane RPCs (Hardening Matrix E13, E16): auto-continue,
 // per-thread worktrees, ship-from-chat, async delegation and forwarded
-// prompts. Every method scopes to (board_id, session_id) so remote access
-// resolves to ResBoard + ResChatSession (see remote_access_overrides.go).
+// prompts. Every method scopes to (board_id, session_id) — resolved to
+// ResBoard + ResChatSession (see remote_access_overrides.go) — except
+// ResumeAutoContinue, which takes only sessionID and scopes to ResChatSession
+// alone.
 
 // SetAutoContinue toggles automatic continuation wakes for a chat thread.
 func (s *ChatService) SetAutoContinue(boardID, sessionID string, enabled bool) (*CanvasACPSession, error) {
