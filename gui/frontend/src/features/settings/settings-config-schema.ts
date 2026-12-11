@@ -61,6 +61,8 @@ export function createDefaultCanvasConfig(): CanvasConfigPublic {
       default_agent: 'general',
       default_access_mode: 'full',
       timeout_seconds: 600,
+      failover_chain: [],
+      auto_failover: true,
       providers: {
         opencode: defaultProviderConfig(),
         cursor: defaultProviderConfig(),
@@ -133,6 +135,8 @@ export interface SaveRequestShape {
       readonly default_agent: string;
       readonly default_access_mode: string;
       readonly timeout_seconds: number;
+      readonly failover_chain: string[];
+      readonly auto_failover: boolean;
       readonly providers: Record<string, CanvasACPProviderConfig>;
     };
     readonly build: {
@@ -220,6 +224,8 @@ export function toSaveRequest(config: CanvasConfigPublic): SaveRequestShape {
         default_agent: normalizeCanvasChatAgent(config.acp?.default_agent),
         default_access_mode: normalizeCanvasAccessMode(config.acp?.default_access_mode),
         timeout_seconds: config.acp?.timeout_seconds ?? 600,
+        failover_chain: [...(config.acp?.failover_chain ?? [])],
+        auto_failover: config.acp?.auto_failover ?? true,
         providers: acpProviders,
       },
       build: {

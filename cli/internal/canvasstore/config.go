@@ -62,6 +62,12 @@ type ACPConfig struct {
 	DefaultAgent      string                            `json:"default_agent,omitempty"`
 	DefaultAccessMode string                            `json:"default_access_mode,omitempty"`
 	TimeoutSeconds    int                               `json:"timeout_seconds"`
+	// FailoverChain lists provider targets ("<provider-or-instance>[:<model>]")
+	// a failed chat turn retries on, in order, before the turn fails.
+	FailoverChain []string `json:"failover_chain,omitempty"`
+	// AutoFailover continues a failed turn on the next FailoverChain target
+	// instead of pausing the queue. On by default.
+	AutoFailover bool `json:"auto_failover"`
 	// MaxAutoContinue caps consecutive automatic continuation turns without a
 	// human message (circuit breaker). 0 means unlimited.
 	MaxAutoContinue int `json:"max_auto_continue,omitempty"`
@@ -338,6 +344,7 @@ func DefaultCanvasConfig() CanvasConfig {
 			DefaultAccessMode: AccessModeFull,
 			TimeoutSeconds:    600,
 			MaxAutoContinue:   DefaultMaxAutoContinue,
+			AutoFailover:      true,
 			Providers: map[string]ACPProviderConfig{
 				ACPProviderOpenCode:    defaultProviderConfig("opencode"),
 				ACPProviderCursor:      defaultProviderConfig("cursor-agent"),

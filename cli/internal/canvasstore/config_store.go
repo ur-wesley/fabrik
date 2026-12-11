@@ -29,6 +29,12 @@ func normalizeModelList(in []string) []string {
 	return out
 }
 
+// normalizeFailoverChain trims chain targets, drops empties and deduplicates
+// case-insensitively, keeping the first spelling.
+func normalizeFailoverChain(in []string) []string {
+	return normalizeModelList(in)
+}
+
 func normalizeCanvasConfig(cfg *CanvasConfig) {
 	def := DefaultCanvasConfig()
 	if strings.TrimSpace(cfg.ACP.DefaultProvider) == "" {
@@ -49,6 +55,7 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 	if cfg.ACP.MaxAutoContinue < 0 {
 		cfg.ACP.MaxAutoContinue = DefaultMaxAutoContinue
 	}
+	cfg.ACP.FailoverChain = normalizeFailoverChain(cfg.ACP.FailoverChain)
 	if cfg.ACP.Providers == nil {
 		cfg.ACP.Providers = map[string]ACPProviderConfig{}
 	}
@@ -284,6 +291,7 @@ func GetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
 	}
 	preserveLegacyThinkingEnabled(raw, &cfg)
 	preserveLegacyMaxAutoContinue(raw, &cfg)
+	preserveLegacyAutoFailover(raw, &cfg)
 	normalizeCanvasConfig(&cfg)
 	return cfg, nil
 }
@@ -332,6 +340,23 @@ func preserveLegacyBuild(raw json.RawMessage, cfg *CanvasConfig) {
 	}
 	if _, has := buildFields["max_retries"]; !has {
 		cfg.Build.MaxRetries = DefaultCanvasConfig().Build.MaxRetries
+	}
+}
+
+// preserveLegacyAutoFailover defaults stored configs that predate the
+// failover-chain setting (no auto_failover key) to true. An explicit false
+// stays untouched; only a missing key flips on.
+func preserveLegacyAutoFailover(raw string, cfg *CanvasConfig) {
+	var envelope struct {
+		ACP struct {
+			AutoFailover *bool `json:"auto_failover"`
+		} `json:"acp"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return
+	}
+	if envelope.ACP.AutoFailover == nil {
+		cfg.ACP.AutoFailover = true
 	}
 }
 

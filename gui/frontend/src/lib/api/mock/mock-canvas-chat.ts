@@ -31,6 +31,8 @@ const MOCK_CONFIG = () => ({
   acp: {
     default_provider: 'opencode',
     timeout_seconds: 600,
+    failover_chain: [],
+    auto_failover: true,
     providers: {
       opencode: {
         enabled: true,

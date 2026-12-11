@@ -11,27 +11,23 @@ import {
 import { toast } from 'solid-sonner';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
-import { Input } from '../../components/ui/input';
-import { SelectField } from '../../components/ui/select';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
 import { useProviderUsageStore } from '../../stores/provider-usage-store';
 import {
-  CANVAS_ACCESS_MODES,
-  CANVAS_CHAT_AGENTS,
   acpProviderLabel,
   normalizeCanvasACPProvider,
-  normalizeCanvasAccessMode,
-  normalizeCanvasChatAgent,
   type CanvasACPProviderConfig,
 } from '../../types/canvas';
 import { ProviderCard, isModelEnabled, providerConfigOf, type ProviderId } from './provider-card';
+import { ProviderFailoverCard } from './provider-failover-card';
+import { ProvidersGlobalDefaults } from './providers-global-defaults';
 import { useProviderAuthStore } from './provider-auth-store';
 import { useProviderVersionsStore } from './provider-versions-store';
 import { ProvidersSegmentedTabs, parseArgsText, parseEnvText } from './providers-pane-tabs';
 import { PROVIDERS, discoveryFor, useSettingsConfigStore } from './settings-config-store';
 import { useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
-import { GroupLabel, PaneTitle, SettingCard, SettingRow, sectionById } from './settings-ui';
+import { GroupLabel, PaneTitle, sectionById } from './settings-ui';
 import { Spinner } from '../../components/ui/spinner';
 
 // The auth dialog pulls `ghostty-web`; only fetch it once a login or logout is actually requested.
@@ -45,9 +41,6 @@ export function ProvidersPane(): JSX.Element {
   const versionStore = useProviderVersionsStore();
   const authStore = useProviderAuthStore();
   const search = useSettingsSearch();
-  const [timeoutDraft, setTimeoutDraft] = createSignal(
-    String(store.config().acp?.timeout_seconds ?? 600),
-  );
   const [activeProvider, setActiveProvider] = createSignal<ProviderId>(
     normalizeCanvasACPProvider(store.config().acp?.default_provider),
   );
@@ -105,10 +98,6 @@ export function ProvidersPane(): JSX.Element {
     }
   });
 
-  createEffect(() => {
-    setTimeoutDraft(String(store.config().acp?.timeout_seconds ?? 600));
-  });
-
   const refreshAll = (): void => {
     void store.refreshConfig();
     void store.refreshDiscovery();
@@ -138,31 +127,6 @@ export function ProvidersPane(): JSX.Element {
     resetGate.trigger('reset');
   };
 
-  const saveTimeout = (): void => {
-    const parsed = Number.parseInt(timeoutDraft().trim(), 10);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-      store.setSaveError(
-        'Timeout must be 0 or a positive number of seconds (0 = per-agent defaults).',
-      );
-      return;
-    }
-    void store
-      .persistAcp((acp) => ({ ...acp, timeout_seconds: parsed }))
-      .then((ok) => {
-        if (ok) {
-          toast.success('Timeout saved');
-        } else {
-          toast.error(store.saveError() ?? 'Failed to save timeout');
-        }
-      });
-  };
-
-  const defaultProvider = (): string => store.config().acp?.default_provider ?? 'opencode';
-  const defaultAgent = (): string => normalizeCanvasChatAgent(store.config().acp?.default_agent);
-  const defaultAccessMode = (): string =>
-    normalizeCanvasAccessMode(store.config().acp?.default_access_mode);
-  const defaultProviderEnabled = (): boolean =>
-    providerConfigOf(store.config(), normalizeCanvasACPProvider(defaultProvider())).enabled;
   const activeEntry = (): { readonly id: ProviderId; readonly title: string } => ({
     id: activeProvider(),
     title: acpProviderLabel(activeProvider()),
@@ -251,105 +215,18 @@ export function ProvidersPane(): JSX.Element {
       </Show>
 
       <div class="flex flex-col gap-6">
+        <ProvidersGlobalDefaults onSelectProvider={setActiveProvider} />
+
         <div>
-          <GroupLabel>Global defaults</GroupLabel>
-          <SettingCard>
-            <SettingRow
-              label="Default provider"
-              hint="Provider used for new sessions"
-              searchKeywords={PROVIDERS.map((p) => p.title).join(' ')}
-            >
-              <SelectField
-                value={defaultProvider()}
-                onChange={(value) => {
-                  const next = normalizeCanvasACPProvider(value);
-                  setActiveProvider(next);
-                  void store.persistAcp((acp) => ({ ...acp, default_provider: next }));
-                }}
-                options={PROVIDERS.map((p) => ({ value: p.id, label: p.title }))}
-                disabled={store.saving()}
-                aria-label="Default provider"
-                class="w-64"
-              />
-            </SettingRow>
-            <Show when={!defaultProviderEnabled()}>
-              <p class="border-b border-line px-4 py-2 text-meta text-warning" role="alert">
-                The default provider is currently disabled. Enable it below or pick another default.
-              </p>
-            </Show>
-            <SettingRow
-              label="Default agent"
-              hint="Initial agent selected when starting a new thread"
-              searchKeywords={CANVAS_CHAT_AGENTS.map((a) => `${a.label} ${a.desc}`).join(' ')}
-            >
-              <SelectField
-                value={defaultAgent()}
-                onChange={(value) => {
-                  const next = normalizeCanvasChatAgent(value);
-                  void store.persistAcp((acp) => ({ ...acp, default_agent: next }));
-                }}
-                options={CANVAS_CHAT_AGENTS.map((entry) => ({
-                  value: entry.id,
-                  label: entry.label,
-                }))}
-                disabled={store.saving()}
-                aria-label="Default agent"
-                class="w-64"
-              />
-            </SettingRow>
-            <SettingRow
-              label="Default directory access"
-              hint="Filesystem and shell permission preset for new chat threads"
-              searchKeywords={CANVAS_ACCESS_MODES.map((m) => m.label).join(' ')}
-            >
-              <SelectField
-                value={defaultAccessMode()}
-                onChange={(value) => {
-                  const next = normalizeCanvasAccessMode(value);
-                  void store.persistAcp((acp) => ({ ...acp, default_access_mode: next }));
-                }}
-                options={CANVAS_ACCESS_MODES.map((entry) => ({
-                  value: entry.id,
-                  label: entry.label,
-                }))}
-                disabled={store.saving()}
-                aria-label="Default directory access"
-                class="w-64"
-              />
-            </SettingRow>
-            <SettingRow
-              label="Agent inactivity timeout"
-              hint="Idle timeout per agent run in seconds (0 = per-agent defaults)"
-            >
-              <span class="flex items-center gap-2">
-                <Input
-                  value={timeoutDraft()}
-                  onInput={(event) => {
-                    setTimeoutDraft(event.currentTarget.value);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') {
-                      event.preventDefault();
-                      saveTimeout();
-                    }
-                  }}
-                  inputMode="numeric"
-                  spellcheck={false}
-                  aria-label="Agent inactivity timeout seconds"
-                  class="h-9 w-28 text-right tabular-nums"
-                />
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  disabled={store.saving()}
-                  onClick={saveTimeout}
-                >
-                  Save
-                </Button>
-              </span>
-            </SettingRow>
-          </SettingCard>
+          <GroupLabel>Provider failover</GroupLabel>
+          <ProviderFailoverCard
+            chain={store.config().acp?.failover_chain ?? []}
+            autoFailover={store.config().acp?.auto_failover ?? true}
+            saving={store.saving()}
+            onSave={(patch) => {
+              void store.persistAcp((acp) => ({ ...acp, ...patch }));
+            }}
+          />
         </div>
 
         <div data-tab-scope="settings-providers" tabIndex={-1} class="outline-none">

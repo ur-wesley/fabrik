@@ -58,6 +58,42 @@ func TestResetCanvasConfig(t *testing.T) {
 	assert.Equal(t, "", reset.Decision.Models[DecisionModelJev].APIKey)
 }
 
+func TestAutoFailoverDefaultTrueWhenMissing(t *testing.T) {
+	assert.True(t, DefaultCanvasConfig().ACP.AutoFailover, "factory default keeps failover on")
+
+	useTempCanvas(t)
+	ctx := context.Background()
+	writeRaw := func(raw string) CanvasConfig {
+		t.Helper()
+		db, err := ensureDB(ctx)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+		releaseDB(db)
+		require.NoError(t, err)
+		loaded, err := GetCanvasConfig(ctx)
+		require.NoError(t, err)
+		return loaded
+	}
+	missing := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{}}` +
+		`,"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}}` + legacyClassifierJSON
+	assert.True(t, writeRaw(missing).ACP.AutoFailover, "stored configs without the key load as true")
+
+	explicitOff := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"auto_failover":false,` +
+		`"providers":{}},"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}}` + legacyClassifierJSON
+	assert.False(t, writeRaw(explicitOff).ACP.AutoFailover, "explicit false is honored")
+
+	// A saved chain round-trips through load + normalize.
+	cfg := DefaultCanvasConfig()
+	cfg.ACP.FailoverChain = []string{" claude ", "", "claude", "cursor:x"}
+	saved, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"claude", "cursor:x"}, saved.ACP.FailoverChain)
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"claude", "cursor:x"}, loaded.ACP.FailoverChain)
+	assert.True(t, loaded.ACP.AutoFailover)
+}
+
 func TestDefaultCanvasConfigThinkingDefaults(t *testing.T) {
 	cfg := DefaultCanvasConfig()
 	for _, k := range []string{ACPProviderOpenCode, ACPProviderCursor, ACPProviderAntigravity, ACPProviderClaude} {

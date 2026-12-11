@@ -80,4 +80,33 @@ describe('settings-config-store persistAcp', () => {
       saveSpy.mockRestore();
     }
   });
+
+  test('save persists the failover chain and toggle through the full request shape', async () => {
+    const backend = createDefaultCanvasConfig();
+    const getSpy = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(backend));
+    const saveSpy = spyOn(api, 'canvasSaveConfig').mockImplementation((req) =>
+      okResult({ ...backend, acp: { ...backend.acp, ...req.config.acp } }),
+    );
+
+    try {
+      const store = useSettingsConfigStore();
+      await store.refreshConfig();
+
+      await store.persistAcp((acp) => ({
+        ...acp,
+        failover_chain: ['claude', 'cursor:composer-1'],
+        auto_failover: false,
+      }));
+
+      expect(saveSpy).toHaveBeenCalledTimes(1);
+      const sent = saveSpy.mock.calls[0]?.[0];
+      expect(sent?.config.acp.failover_chain).toEqual(['claude', 'cursor:composer-1']);
+      expect(sent?.config.acp.auto_failover).toBe(false);
+      expect(store.config().acp.failover_chain).toEqual(['claude', 'cursor:composer-1']);
+      expect(store.config().acp.auto_failover).toBe(false);
+    } finally {
+      getSpy.mockRestore();
+      saveSpy.mockRestore();
+    }
+  });
 });

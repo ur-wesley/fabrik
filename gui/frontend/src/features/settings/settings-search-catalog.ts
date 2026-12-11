@@ -285,6 +285,13 @@ function buildProviderEntries(
       CANVAS_ACCESS_MODES.map((m) => m.label),
     ],
     ['provider:timeout', 'Global defaults', 'Agent timeout', 'Per-session ACP timeout in seconds'],
+    [
+      'provider:failover',
+      'Provider failover',
+      'Automatic failover',
+      'Continue a failed turn on the next chain target',
+      ['failover', 'fallback', 'retry'],
+    ],
   ]);
 
   for (const provider of CANVAS_ACP_PROVIDERS) {

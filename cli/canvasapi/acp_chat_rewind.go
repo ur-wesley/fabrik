@@ -417,6 +417,15 @@ func SetChatProvider(sessionID, provider, model string) (ACPSession, error) {
 		return ACPSession{}, err
 	}
 	defer release()
+	return setChatProviderInner(ctx, sid, provider, model)
+}
+
+// setChatProviderInner switches a session to another provider/model, drops its
+// provider-native conversation and marks the next turn for transcript replay.
+// The caller must own the session's turn slot: SetChatProvider takes it via a
+// history change, while a provider failover runs inside its own active turn
+// and must not block on the slot it already holds.
+func setChatProviderInner(ctx context.Context, sid, provider, model string) (ACPSession, error) {
 	p, _, err := resolveProviderOrInstance(ctx, provider)
 	if err != nil {
 		return ACPSession{}, err

@@ -113,6 +113,8 @@ function makeConfig(): CanvasConfigPublic {
       default_agent: 'general',
       default_access_mode: 'full',
       timeout_seconds: 120,
+      failover_chain: [],
+      auto_failover: true,
       providers: {},
     },
     build: {

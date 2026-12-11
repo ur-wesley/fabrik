@@ -26,7 +26,7 @@ func liveEntry(ctx context.Context, sess ACPSession, turnID string) (chatEntry, 
 		entry.handle.HostTurnID = strings.TrimSpace(turnID)
 		return entry, nil
 	}
-	prov, err := providerFor(ctx, sess.Provider, sess.Model)
+	prov, err := liveProviderFor(ctx, sess.Provider, sess.Model)
 	if err != nil {
 		return chatEntry{}, err
 	}
@@ -40,6 +40,12 @@ func liveEntry(ctx context.Context, sess ACPSession, turnID string) (chatEntry, 
 	defaultChatStore.set(sess.ID, entry)
 	return entry, nil
 }
+
+// liveProviderFor resolves the ACPProvider a live turn starts on. It is a
+// variable so tests can script per-provider turn behaviour.
+//
+//nolint:gochecknoglobals // test seam for the provider a live turn starts on.
+var liveProviderFor = providerFor
 
 // SendChat sends a message synchronously without a streaming emit callback.
 func SendChat(sessionID, message string) (ChatSendOut, error) {
@@ -257,18 +263,28 @@ type chatTurnOutcome struct {
 
 // run starts provider turns until one completes. A stale native provider session
 // (E12) clears the binding and retries ONCE with transcript replay instead of
-// failing the turn.
+// failing the turn. A failoverable error (rate limit, exhausted quota, auth
+// failure, crashed CLI) with no substantive output continues the turn on the
+// next FailoverChain target instead of failing it; retries are capped by the
+// chain length because every attempt marks its target tried.
 func (a *chatTurnAttempts) run(activeTurn *inFlightChatTurn) chatTurnOutcome {
 	var res chatTurnOutcome
+	cfg := subagentConfig(a.ctx)
+	autoFailover := cfg.ACP.AutoFailover
+	tried := map[string]bool{}
+	triedOrder := []string{failoverTargetName(a.sess.Provider, a.sess.Model)}
+	var switchActivity []PatchEvent
 	staleRetried := false
+	firstAttempt := true
 	for {
 		// The before snapshot is captured only on the first attempt: a stale
-		// retry must not overwrite it.
+		// retry or a failover must not overwrite it.
 		turnRepo, ch, cancelledOut, terr := startProviderTurn(
 			a.ctx, a.turnCtx, a.sess, a.sid, a.userMsgID, a.message, a.attachments, a.startEv,
-			a.recordAndEmit, a.turnID, !staleRetried,
+			a.recordAndEmit, a.turnID, firstAttempt,
 		)
 		a.turnRepo = turnRepo
+		firstAttempt = false
 		if cancelledOut != nil {
 			res.cancelled = cancelledOut
 			return res
@@ -277,6 +293,14 @@ func (a *chatTurnAttempts) run(activeTurn *inFlightChatTurn) chatTurnOutcome {
 			if !staleRetried && a.retryStale(terr) {
 				staleRetried = true
 				continue
+			}
+			if failoverEligible(terr, nil, autoFailover) {
+				if a.failover(terr, nil, cfg, tried, &triedOrder, &switchActivity) {
+					continue
+				}
+				res.turnFailed = true
+				res.err = failoverExhaustedError(triedOrder, terr)
+				return res
 			}
 			// The turn never reached the provider: no events will ever arrive, which is a turn-level failure.
 			res.turnFailed = true
@@ -296,6 +320,19 @@ func (a *chatTurnAttempts) run(activeTurn *inFlightChatTurn) chatTurnOutcome {
 			staleRetried = true
 			continue
 		}
+		if streamErr != nil && failoverEligible(streamErr, events, autoFailover) {
+			if a.failover(streamErr, events, cfg, tried, &triedOrder, &switchActivity) {
+				continue
+			}
+			res.turnFailed = true
+			res.err = failoverExhaustedError(triedOrder, streamErr)
+			return res
+		}
+		if streamErr != nil {
+			a.attachFailoverRetryActions(&res.events, streamErr, cfg,
+				failoverTargetName(a.sess.Provider, a.sess.Model), tried)
+		}
+		res.activity = mergeFailoverActivity(res.activity, switchActivity)
 		return res
 	}
 }

@@ -13,6 +13,18 @@ export interface ACPConfig {
     "timeout_seconds": number;
 
     /**
+     * FailoverChain lists provider targets ("<provider-or-instance>[:<model>]")
+     * a failed chat turn retries on, in order, before the turn fails.
+     */
+    "failover_chain"?: string[] | null;
+
+    /**
+     * AutoFailover continues a failed turn on the next FailoverChain target
+     * instead of pausing the queue. On by default.
+     */
+    "auto_failover": boolean;
+
+    /**
      * MaxAutoContinue caps consecutive automatic continuation turns without a
      * human message (circuit breaker). 0 means unlimited.
      */
