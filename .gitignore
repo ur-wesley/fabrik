@@ -16,6 +16,7 @@ bun.lock
 cli/fabrik
 cli/fabrik.exe
 cli/fabrik-*
+*.exe~
 cli/.tools/
 tsconfig.tsbuildinfo
 
