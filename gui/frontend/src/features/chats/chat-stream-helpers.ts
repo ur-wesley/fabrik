@@ -12,7 +12,7 @@ import {
   type CanvasPatchEvent,
 } from '../../types/canvas';
 import { normalizeThinkingLevel, thinkingForCard } from './chat-center-helpers';
-import { extractMentionedFiles } from './chat-composer';
+import { extractMentionedFiles } from './chat-mentions';
 import { parseFileRefs } from './chats-types';
 import type { ChatCenterStateStore } from './use-chat-center-state';
 
@@ -79,41 +79,43 @@ export function reportBoardMutation(
   }
 }
 
-export function linkMentionedFilesToThought(
+export async function linkMentionedFilesToThought(
   linkedThoughtId: string,
   text: string,
   onBoardMutated: () => void,
-): void {
-  const mentionedFiles = extractMentionedFiles(text);
-  if (mentionedFiles.length === 0 || linkedThoughtId === '') {
+): Promise<void> {
+  const files = extractMentionedFiles(text);
+  if (!linkedThoughtId || files.length === 0) {
+    toast.error('Select a card and include @file paths');
     return;
   }
-  void api.canvasGetThought(linkedThoughtId).then((tRes) => {
-    if (!tRes.isOk()) {
-      return;
-    }
-    const thought = tRes.value;
-    const existing = parseFileRefs(thought.file_refs_json);
-    const merged = [...new Set([...existing, ...mentionedFiles])];
-    if (merged.length <= existing.length) {
-      return;
-    }
-    void api
-      .canvasUpdateThought(linkedThoughtId, {
-        BranchID: thought.branch_id ?? '',
-        Kind: thought.kind,
-        Title: thought.title,
-        Body: thought.body,
-        FileRefsJSON: JSON.stringify(merged),
-        MetaJSON: thought.meta_json,
-      })
-      .then((uRes) => {
-        if (uRes.isOk()) {
-          window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
-          onBoardMutated();
-        }
-      });
+  const res = await api.canvasGetThought(linkedThoughtId);
+  if (!res.isOk()) {
+    toast.error(res.error.message);
+    return;
+  }
+  const thought = res.value;
+  const existing = parseFileRefs(thought.file_refs_json);
+  const merged = [...new Set([...existing, ...files])];
+  if (merged.length === existing.length) {
+    toast.message('Files already linked');
+    return;
+  }
+  const updated = await api.canvasUpdateThought(linkedThoughtId, {
+    BranchID: thought.branch_id ?? '',
+    Kind: thought.kind,
+    Title: thought.title,
+    Body: thought.body,
+    FileRefsJSON: JSON.stringify(merged),
+    MetaJSON: thought.meta_json,
   });
+  if (!updated.isOk()) {
+    toast.error(updated.error.message);
+    return;
+  }
+  window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
+  onBoardMutated();
+  toast.success('Files linked to card');
 }
 
 export function replayAndDrainActiveTurn(opts: {

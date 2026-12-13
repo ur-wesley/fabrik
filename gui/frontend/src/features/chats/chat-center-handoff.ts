@@ -7,7 +7,7 @@ import { buildFlowForSlashId, type SlashSubmitDecision } from './slash-commands'
 export function agentLabel(id: CanvasChatAgentId): string {
   const found = CANVAS_CHAT_AGENTS.find((entry) => entry.id === id);
   if (found !== undefined) return found.label;
-  if (id === 'general' || id === 'dispatch' || id === 'canvas') return 'Build';
+  if (id === 'dispatch' || id === 'canvas') return 'Build';
   return id;
 }
 
@@ -21,13 +21,16 @@ export function createChatHandoff(deps: {
 }): {
   readonly switchAgent: (next: CanvasChatAgentId) => Promise<void>;
   readonly autoHandoff: (next: CanvasChatAgentId, description: string) => Promise<void>;
-  readonly runSlashDecision: (decision: SlashSubmitDecision, text: string) => Promise<void>;
+  /** True when the decision ran (or had nothing to run); false when a redirect or failed switch canceled it. */
+  readonly runSlashDecision: (decision: SlashSubmitDecision, text: string) => Promise<boolean>;
 } {
   const switchAgent = async (next: CanvasChatAgentId): Promise<void> => {
     if (deps.getAgent() === next) {
       return;
     }
+    const sid = deps.getSessionId();
     await deps.handleAgentChange(next);
+    if (sid !== deps.getSessionId() || deps.getAgent() !== next) return;
     toast.message(`${agentLabel(next)} agent takes over`, {
       description: 'Handed over for this step',
     });
@@ -46,34 +49,46 @@ export function createChatHandoff(deps: {
     }
   };
 
-  const runSlashDecision = async (decision: SlashSubmitDecision, text: string): Promise<void> => {
+  const runSlashDecision = async (
+    decision: SlashSubmitDecision,
+    text: string,
+  ): Promise<boolean> => {
+    const sid = deps.getSessionId();
     if (decision.kind === 'flow') {
       if (decision.agent !== null && deps.getAgent() !== decision.agent) {
         await switchAgent(decision.agent);
       }
+      if (
+        sid !== deps.getSessionId() ||
+        (decision.agent !== null && deps.getAgent() !== decision.agent)
+      )
+        return false;
       const name = buildFlowForSlashId(decision.id);
       if (name !== null) {
         deps.runBuildStep(name);
       }
-      return;
+      return true;
     }
     if (decision.kind === 'agent') {
       if (deps.getAgent() !== decision.agent) {
         await switchAgent(decision.agent);
       }
+      if (sid !== deps.getSessionId() || deps.getAgent() !== decision.agent) return false;
       if (decision.message !== null) {
         await deps.sendMessage(decision.message);
       }
-      return;
+      return true;
     }
     // Control commands run inside the composer controller via the typed `api`
     // (worktree/ship/queue/delegate); the handoff never sends their raw text.
     if (decision.kind === 'control') {
-      return;
+      return true;
     }
     if (text !== '') {
       await deps.sendMessage(text);
+      return true;
     }
+    return false;
   };
 
   return { switchAgent, autoHandoff, runSlashDecision };

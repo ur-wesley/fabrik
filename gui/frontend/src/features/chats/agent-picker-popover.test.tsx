@@ -56,9 +56,10 @@ describe('AgentPickerPopover', () => {
     }
   });
 
-  test('cycles Discuss -> Plan -> Build', () => {
+  test('cycles Chat -> Discuss -> Plan -> Build', () => {
     expect(cycleCanvasAgent('discuss')).toBe('architect');
     expect(cycleCanvasAgent('architect')).toBe('build');
-    expect(cycleCanvasAgent('build')).toBe('discuss');
+    expect(cycleCanvasAgent('build')).toBe('general');
+    expect(cycleCanvasAgent('general')).toBe('discuss');
   });
 });

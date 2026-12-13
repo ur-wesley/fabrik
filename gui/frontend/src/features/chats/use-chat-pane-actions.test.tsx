@@ -234,6 +234,73 @@ function spyTurnReads(): void {
   );
 }
 
+it('keeps read-only controls when a requested access change fails', async () => {
+  spyTurnReads();
+  activeSpies.push(
+    spyOn(api, 'canvasChatSetAccessMode').mockImplementation(() =>
+      errAsync(new Error('access denied')),
+    ),
+  );
+  const h = mountHarness('cas-access');
+  await flushMicrotasks();
+  h.state.setAccessMode('read-only');
+  await h.actions.handleAccessModeChange('full');
+  expect(h.state.accessMode()).toBe('read-only');
+});
+
+describe('explicit Canvas publishing', () => {
+  const plan: AgentStreamEvent = {
+    id: 'plan',
+    kind: 'text',
+    label: 'Assistant',
+    body: '# Refresh login\n1. Reproduce expiry\n2. Test refresh',
+  };
+
+  it('publishes the Markdown plan once and keeps a failed attempt retryable', async () => {
+    spyTurnReads();
+    const apply = spyOn(api, 'canvasThinkApplyEvent')
+      .mockImplementationOnce(() => errAsync(new Error('offline')))
+      .mockImplementation(() => okAsync(''));
+    activeSpies.push(
+      apply,
+      spyOn(api, 'canvasListThoughts').mockImplementation(() => okAsync([])),
+    );
+    const h = mountHarness('cas-publish');
+    await flushMicrotasks();
+    h.state.setAccessMode('full');
+    h.state.setEvents([plan]);
+    expect(await h.actions.handleSyncToCanvas()).toBe(false);
+    expect(await h.actions.handleSyncToCanvas()).toBe(true);
+    expect(await h.actions.handleSyncToCanvas()).toBe(false);
+    expect(apply).toHaveBeenCalledTimes(2);
+    expect(apply).toHaveBeenCalledWith(
+      'cb-1',
+      JSON.stringify({
+        op: 'create',
+        payload: { kind: 'spec', title: 'Refresh login', body: plan.body },
+      }),
+    );
+  });
+
+  it('keeps read-only publishing local and handles a thrown desktop error', async () => {
+    spyTurnReads();
+    const apply = spyOn(api, 'canvasThinkApplyEvent').mockImplementation(() => {
+      throw new Error('RPC disconnected');
+    });
+    activeSpies.push(apply);
+    const h = mountHarness('cas-publish-error');
+    await flushMicrotasks();
+    h.state.setEvents([plan]);
+    h.state.setAccessMode('read-only');
+    expect(await h.actions.handleSyncToCanvas()).toBe(false);
+    expect(apply).not.toHaveBeenCalled();
+    h.state.setAccessMode('full');
+    expect(await h.actions.handleSyncToCanvas()).toBe(false);
+    expect(apply).toHaveBeenCalledTimes(1);
+    expect(h.actions.acceptingPlan()).toBe(false);
+  });
+});
+
 describe('useChatPaneActions rewind and fork', () => {
   it('rewinds then sends the edited text, in that order', async () => {
     const order: string[] = [];

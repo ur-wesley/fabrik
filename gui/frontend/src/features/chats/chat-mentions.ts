@@ -102,7 +102,7 @@ export const HINT_MENTIONS: readonly HintMentionOption[] = [
     id: 'memory',
     handle: '@memory:',
     title: 'Memory scope',
-    desc: 'Pin a memory scope, e.g. @memory:project',
+    desc: 'Reference an observation, e.g. @memory:o-123',
   },
   {
     id: 'symbol',
@@ -189,7 +189,7 @@ export function extractMentionedFiles(
     const handle = `@${raw.toLowerCase()}`;
     if (
       raw !== '' &&
-      !raw.toLowerCase().startsWith('mcp:') &&
+      !/^(?:mcp|issue|symbol|memory|url|https?):/iu.test(raw) &&
       !agentHandles.has(handle) &&
       (raw.includes('/') || raw.includes('.') || knownPaths.has(raw))
     ) {
@@ -265,5 +265,5 @@ export function filterMentionOptions(
       handle: `@${file.path}`,
     }));
 
-  return [...matchingAgents, ...matchingMCPs, ...matchingHints, ...matchingFiles];
+  return [...matchingHints, ...matchingFiles, ...matchingAgents, ...matchingMCPs];
 }

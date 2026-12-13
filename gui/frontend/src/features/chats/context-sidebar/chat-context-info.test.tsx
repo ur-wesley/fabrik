@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import { ChatContextInfo } from './chat-context-info';
 
-function mount(): { host: HTMLElement; dispose: () => void } {
+interface MountOptions {
+  readonly sessionId?: string | null;
+  readonly repoPath?: string | null;
+  readonly toolsConfigJSON?: string;
+}
+
+function mount(options: MountOptions = {}): { host: HTMLElement; dispose: () => void } {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const dispose = render(
@@ -21,9 +27,9 @@ function mount(): { host: HTMLElement; dispose: () => void } {
         messageCount={0}
         artifacts={[]}
         onOpenArtifact={() => {}}
-        sessionId={null}
-        repoPath={null}
-        toolsConfigJSON="{}"
+        sessionId={options.sessionId ?? null}
+        repoPath={options.repoPath ?? null}
+        toolsConfigJSON={options.toolsConfigJSON ?? '{}'}
         canEditScope={false}
         onUpdateScope={() => {}}
         onOpenThought={() => {}}
@@ -73,7 +79,9 @@ function triggerOf(host: HTMLElement, ariaLabel: string): HTMLButtonElement | nu
 
 describe('ChatContextInfo', () => {
   test('renders three tiers in hierarchy order', () => {
-    const { host, dispose } = mount();
+    // A live thread surfaces the explicit Fabrik issues section, which sits with
+    // the thread's own state (outline, plan, artifacts), not in the config band.
+    const { host, dispose } = mount({ sessionId: 'cas-1', repoPath: '/repo' });
     try {
       const info = host.querySelector('[data-testid="chat-context-info"]');
       expect(info).not.toBeNull();
@@ -82,10 +90,11 @@ describe('ChatContextInfo', () => {
         (node.textContent ?? '').trim(),
       );
       // The Tools section owns its own header (see chat-context-tools.tsx), so
-      // only the six headers this module controls are pinned here.
-      expect(headings.slice(0, 6)).toEqual([
+      // only the seven headers this module controls are pinned here.
+      expect(headings.slice(0, 7)).toEqual([
         'Session & Context',
         'Outline',
+        'Fabrik issues',
         'Plan',
         'Artifacts',
         'Scope',
@@ -95,6 +104,7 @@ describe('ChatContextInfo', () => {
       const activeGroup = host.querySelector('[data-testid="chat-context-active-group"]');
       expect(sectionLabels(activeGroup)).toEqual([
         'Chat content outline',
+        'Fabrik issues',
         'Plan',
         'Session artifacts',
       ]);
@@ -110,7 +120,7 @@ describe('ChatContextInfo', () => {
   });
 
   test('never stacks two headings with the same title', () => {
-    const { host, dispose } = mount();
+    const { host, dispose } = mount({ sessionId: 'cas-1', repoPath: '/repo' });
     try {
       const headings = [...host.querySelectorAll('[data-testid="chat-context-info"] h3')].map(
         (node) => (node.textContent ?? '').trim(),
@@ -126,6 +136,7 @@ describe('ChatContextInfo', () => {
       expect(labels.filter((label) => label === 'Outline').length).toBe(1);
       expect(labels.filter((label) => label === 'Artifacts').length).toBe(1);
       expect(labels.filter((label) => label === 'Scope').length).toBe(1);
+      expect(labels.filter((label) => label === 'Fabrik issues').length).toBe(1);
     } finally {
       dispose();
     }

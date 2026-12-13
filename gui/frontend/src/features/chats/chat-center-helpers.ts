@@ -183,7 +183,7 @@ export function buildStarterPrompts(scoped: readonly ScopedThoughtSummary[]): re
     ];
   }
   return [
-    'Explain the current board and suggest next steps',
+    'Explain how this project works',
     'Draft a spec for the selected thread',
     'Find risks before we build this',
   ];

@@ -15,8 +15,11 @@ import {
   type ChatCenterPaneProps,
   type ScopedThoughtSummary,
 } from './chat-center-helpers';
+import { linkMentionedFilesToThought } from './chat-stream-helpers';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
+import { createAsyncDecisionPreset } from '../../lib/decision-machine';
+import { createBuildHereHandoff } from './chat-build-handoff';
 import { createChatHandoff } from './chat-center-handoff';
 import { planMarkdownFromEvents } from '../../components/agent-stream/living-plan-card';
 import { BUILD_INLINE_PROMPT, slashSubmitDecision } from './slash-commands';
@@ -229,7 +232,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     setAgent: (next) => state.setAgent(next),
     getSessionId: () => local.sessionId,
     handleAgentChange: (next) => actions.handleAgentChange(next),
-    sendMessage: (prompt) => stream.sendMessage(prompt),
+    sendMessage: (prompt) => stream.sendMessage(prompt, undefined, true),
     runBuildStep: () => {},
   });
 
@@ -238,14 +241,22 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     text: string,
   ): Promise<void> {
     if (decision.kind === 'agent' && decision.id === 'build' && decision.message === null) {
-      handleBuildHere();
+      handleBuildHere(true);
       return;
     }
-    return handoff.runSlashDecision(decision, text);
+    const delivered = await handoff.runSlashDecision(decision, text);
+    // A failed or redirected handoff must not swallow the typed turn: put it back.
+    if (delivered || text === '' || state.draft() !== '') {
+      return;
+    }
+    state.setDraft(text);
+    focusComposerInput();
+    toast.message('Handoff did not run — your message is back in the composer');
   }
 
   const composerPlaceholder = (): string => {
     const mode = state.agent();
+    if (mode === 'general') return 'Ask about the project, make a plan or build something...';
     if (mode === 'discuss') return 'Bounce an idea, explore trade-offs...';
     if (mode === 'architect') return 'Describe what to plan...';
     return 'Describe what to build or fix...';
@@ -266,53 +277,97 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
       : buildStarterPrompts(local.scopedThoughtsSummary ?? []);
 
   const handleSyncToCanvas = (): void => {
-    void actions.handleSyncToCanvas();
-    local.onFocusMiniCanvas?.();
-  };
-
-  const handleBuildHere = (): void => {
-    void actions
-      .handleAcceptPlan()
-      .catch(() => undefined)
-      .then(() => actions.handleAgentChange('build'))
-      .then(() => stream.sendMessage(BUILD_INLINE_PROMPT));
-  };
-
-  const handleBuildInNewChat = (): void => {
-    const bid = local.boardId;
-    if (bid === null || bid === '') {
-      toast.error('Pick a board first');
+    if (state.accessMode() === 'read-only') {
+      toast.error('Read-only access prevents publishing');
       return;
     }
     void actions
-      .handleAcceptPlan()
-      .catch(() => undefined)
-      .then(() => {
-        const planMarkdown = planMarkdownFromEvents(state.events());
-        const scopeIds = [...(local.scopeThoughtIds ?? [])];
-        return api.canvasChatSpawnBuild({
-          board_id: bid,
-          scope_thought_ids: scopeIds.length > 0 ? scopeIds : null,
-          parent_session_id: local.sessionId ?? undefined,
-          plan_markdown: planMarkdown !== '' ? planMarkdown : undefined,
-          provider: state.provider(),
-          model: state.model() !== '' ? state.model() : undefined,
-          thinking_level: state.thinkingLevel(),
-          access_mode: state.accessMode(),
-          isolation: 'auto',
-          auto_start: true,
-          thread_kind: 'build',
-        });
+      .handleSyncToCanvas()
+      .then((published) => {
+        if (published) local.onFocusMiniCanvas?.();
       })
-      .then((res) => {
-        if (!res.isOk()) {
-          toast.error(`Build spawn failed: ${res.error.message}`);
-          return;
-        }
-        local.onSessionCreated(bid, res.value.session);
-        toast.success('Build thread spawned');
-      });
+      .catch((err: unknown) => toast.error(String(err)));
   };
+
+  const buildScope = (): string =>
+    JSON.stringify([
+      local.scopeThoughtIds,
+      state.events().at(-1)?.id,
+      planMarkdownFromEvents(state.events()),
+    ]);
+  const buildHereHandoff = createBuildHereHandoff({
+    getScope: buildScope,
+    getSessionId: () => local.sessionId,
+    getBoardId: () => local.boardId,
+    getAgent: () => state.agent(),
+    switchAgent: (next) => actions.handleAgentChange(next),
+    send: (text, fromComposer) => stream.sendMessage(text, undefined, fromComposer),
+    prompt: BUILD_INLINE_PROMPT,
+  });
+
+  // Both entry points share one pending request. Never retry a build on reconnect.
+  type BuildRequest = {
+    readonly destination: 'here' | 'new';
+    readonly fromComposer: boolean;
+    readonly bid: typeof local.boardId;
+    readonly parent: typeof local.sessionId;
+    readonly scope: string;
+  };
+  const buildAction = createAsyncDecisionPreset<BuildRequest, string>({
+    id: 'chat-build-handoff',
+    autoRetryOnOnline: false,
+    run: async ({ destination, fromComposer, bid, parent, scope }, signal) => {
+      const current = () =>
+        !signal.aborted &&
+        parent === local.sessionId &&
+        bid === local.boardId &&
+        scope === buildScope();
+      if (!current()) return 'stale';
+      if (destination === 'here') return buildHereHandoff(fromComposer, signal);
+      if (!bid) throw new Error('Select a project before starting a new build chat.');
+      const planMarkdown = planMarkdownFromEvents(state.events());
+      const scopeIds = [...(local.scopeThoughtIds ?? [])];
+      const res = await api.canvasChatSpawnBuild({
+        board_id: bid,
+        scope_thought_ids: scopeIds.length > 0 ? scopeIds : null,
+        parent_session_id: local.sessionId ?? undefined,
+        plan_markdown: planMarkdown !== '' ? planMarkdown : undefined,
+        provider: state.provider(),
+        model: state.model() !== '' ? state.model() : undefined,
+        thinking_level: state.thinkingLevel(),
+        access_mode: state.accessMode(),
+        isolation: 'auto',
+        auto_start: true,
+        thread_kind: 'build',
+      });
+      if (!res.isOk()) throw res.error;
+      if (current()) local.onSessionCreated(bid, res.value.session);
+      return 'spawned';
+    },
+    onTransition: (entry, snap) => {
+      if (entry.eventType === '$OK' && snap.context.data === 'stale')
+        toast.message('Build canceled because the thread or plan changed.');
+      if (entry.eventType === '$OK' && snap.context.data === 'spawned')
+        toast.success('Build thread started');
+      if (snap.status === 'error') toast.error(snap.context.error ?? 'Build handoff failed');
+    },
+  });
+  const requestBuild = (destination: BuildRequest['destination'], fromComposer: boolean): void => {
+    if (buildAction.status() === 'loading' || buildAction.status() === 'revalidating') return;
+    buildAction.send({
+      type: 'LOAD',
+      force: true,
+      input: {
+        destination,
+        fromComposer,
+        bid: local.boardId,
+        parent: local.sessionId,
+        scope: buildScope(),
+      },
+    });
+  };
+  const handleBuildHere = (fromComposer = false): void => requestBuild('here', fromComposer);
+  const handleBuildInNewChat = (): void => requestBuild('new', false);
 
   const handleHeaderWorkbenchTab = (tab: ChatWorkbenchTab): void => {
     if (local.onWorkbenchTab !== undefined) {
@@ -556,6 +611,31 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
               }
               onSend={() => void actions.sendMessage()}
               onCancel={() => void stream.handleCancel()}
+              onChatCommand={(id, arg) => {
+                if (id === 'accept') {
+                  if (!planMarkdownFromEvents(state.events())) {
+                    toast.message('No plan to approve');
+                    return;
+                  }
+                  void stream.sendMessage(
+                    'I approve the plan above. Acknowledge only. Wait for a separate request to build, publish or track it.',
+                  );
+                } else if (id === 'link-files') {
+                  if (state.accessMode() === 'read-only') {
+                    toast.error('Read-only access prevents linking files');
+                    return;
+                  }
+                  void linkMentionedFilesToThought(
+                    local.thoughtId ?? '',
+                    arg,
+                    local.onBoardMutated ?? (() => {}),
+                  ).catch((err: unknown) => toast.error(String(err)));
+                } else if (arg === 'publish') {
+                  handleSyncToCanvas();
+                } else if (local.onFocusMiniCanvas) {
+                  local.onFocusMiniCanvas();
+                } else toast.message('Canvas is unavailable in this chat');
+              }}
               onSpinDiscuss={(topic) => void stream.handleSpinDiscuss(topic)}
               onRewind={() => {
                 actions.beginRewindLatest();

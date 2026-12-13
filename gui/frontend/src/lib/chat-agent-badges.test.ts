@@ -36,10 +36,10 @@ describe('extractUsedAgentsFromMessage slash commands', () => {
     expect(extractUsedAgentsFromMessage('/plan.md')).toEqual([]);
   });
 
-  it('resolves /idea, /discuss, and /visualize to the Discuss agent', () => {
+  it('keeps visualization separate from the Discuss agent', () => {
     expect(extractUsedAgentsFromMessage('/idea hi')[0]?.id).toBe('discuss');
     expect(extractUsedAgentsFromMessage('/discuss trade-offs')[0]?.id).toBe('discuss');
-    expect(extractUsedAgentsFromMessage('/visualize x')[0]?.id).toBe('discuss');
+    expect(extractUsedAgentsFromMessage('/visualize x')[0]?.id).not.toBe('discuss');
   });
 });
 

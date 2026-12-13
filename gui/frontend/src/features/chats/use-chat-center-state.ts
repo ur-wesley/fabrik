@@ -107,9 +107,9 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
     setLoadingProviders(new Set<string>());
   };
   const [model, setModel] = createSignal('');
-  const [defaultAgent, setDefaultAgent] = createSignal<CanvasChatAgentId>('build');
+  const [defaultAgent, setDefaultAgent] = createSignal<CanvasChatAgentId>('general');
   const [defaultAccessMode, setDefaultAccessMode] = createSignal<CanvasAccessMode>('full');
-  const [agent, setAgent] = createSignal<CanvasChatAgentId>('build');
+  const [agent, setAgent] = createSignal<CanvasChatAgentId>('general');
   const [accessMode, setAccessMode] = createSignal<CanvasAccessMode>('full');
   const [thinkingLevel, setThinkingLevel] = createSignal<ThinkingLevel>('auto');
   const [streamingId, setStreamingId] = createSignal<string | null>(null);

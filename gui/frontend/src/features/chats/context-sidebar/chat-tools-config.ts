@@ -115,21 +115,11 @@ export function applyToolsConfigOverride(input: ApplyToolsOverrideInput): string
       bucket[cleanKey] = input.nextEnabled;
     }
   }
-  const out: {
-    skills?: Record<string, boolean>;
-    mcp?: Record<string, boolean>;
-    subagent_models?: Record<string, string>;
-  } = {};
-  if (Object.keys(nextSkills).length > 0) {
-    out.skills = nextSkills;
-  }
-  if (Object.keys(nextMcp).length > 0) {
-    out.mcp = nextMcp;
-  }
-  if (Object.keys(parsed.subagentModels).length > 0) {
-    out.subagent_models = { ...parsed.subagentModels };
-  }
-  return JSON.stringify(out);
+  return serializeToolOverrides(input.raw, {
+    skills: nextSkills,
+    mcp: nextMcp,
+    subagentModels: parsed.subagentModels,
+  });
 }
 
 export interface ApplySubagentModelOverrideInput {
@@ -157,19 +147,49 @@ export function applySubagentModelOverride(input: ApplySubagentModelOverrideInpu
     }
   }
   const subagentModels = toSubagentRecord(normalizeSubagentModels(nextSubagentModels));
-  const out: {
-    skills?: Record<string, boolean>;
-    mcp?: Record<string, boolean>;
-    subagent_models?: Record<string, string>;
-  } = {};
-  if (Object.keys(parsed.skills).length > 0) {
-    out.skills = { ...parsed.skills };
+  return serializeToolOverrides(input.raw, { ...parsed, subagentModels });
+}
+
+/** Reset only the three tool settings owned by this panel. Ticket links and tracking belong to the thread. */
+export function resetToolOverrides(raw: string | null | undefined): string {
+  return serializeToolOverrides(raw, { skills: {}, mcp: {}, subagentModels: {} });
+}
+
+function serializeToolOverrides(raw: string | null | undefined, next: ParsedToolsConfig): string {
+  const doc = toolDocument(raw);
+  const settings = { skills: next.skills, mcp: next.mcp, subagent_models: next.subagentModels };
+  for (const [key, values] of Object.entries(settings)) {
+    // Reinsert in canonical order so equivalent settings serialize identically.
+    delete doc[key];
+    if (Object.keys(values).length > 0) doc[key] = values;
   }
-  if (Object.keys(parsed.mcp).length > 0) {
-    out.mcp = { ...parsed.mcp };
+  return JSON.stringify(doc);
+}
+
+function toolDocument(raw: string | null | undefined): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw ?? '{}');
+    return isPlainRecord(parsed) ? parsed : {};
+  } catch {
+    return {};
   }
-  if (Object.keys(subagentModels).length > 0) {
-    out.subagent_models = subagentModels;
-  }
-  return JSON.stringify(out);
+}
+export function linkedIssueIds(raw: string | null | undefined): readonly string[] {
+  const ids: unknown = toolDocument(raw)['linked_issues'];
+  return Array.isArray(ids)
+    ? [
+        ...new Set(
+          ids.filter(
+            (item: unknown): item is string =>
+              typeof item === 'string' && /^f-[a-z0-9-]+$/iu.test(item),
+          ),
+        ),
+      ]
+    : [];
+}
+export function withLinkedIssues(raw: string | null | undefined, ids: readonly string[]): string {
+  const doc = toolDocument(raw);
+  if (ids.length === 0) delete doc['linked_issues'];
+  else doc['linked_issues'] = [...new Set(ids)];
+  return JSON.stringify(doc);
 }

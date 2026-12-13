@@ -35,11 +35,11 @@ export function ChatContextLinks(props: ChatContextLinksProps): JSX.Element {
   createEffect(() => {
     const q = local.seedQuery.trim();
     const repo = (local.repoPath ?? '').trim();
-    if (q === '' || q === 'Untitled thread' || repo === '') {
+    const seq = ++searchSeq;
+    if (userOpen() !== true || q === '' || q === 'Untitled thread' || repo === '') {
       setMemories([]);
       return;
     }
-    const seq = ++searchSeq;
     void api.searchMemory(repo, q, { limit: 5, offset: 0 }).then((res) => {
       if (seq !== searchSeq) {
         return;
@@ -50,9 +50,7 @@ export function ChatContextLinks(props: ChatContextLinksProps): JSX.Element {
 
   const hasContent = (): boolean => issueIds().length > 0 || memories().length > 0;
 
-  // Empty links collapse; an explicit toggle always wins. Counts still fill in
-  // while collapsed because the memos and the memory search live above.
-  const isOpen = (): boolean => userOpen() ?? hasContent();
+  const isOpen = (): boolean => userOpen() ?? false;
 
   const summaryText = (): string => {
     if (!hasContent()) {

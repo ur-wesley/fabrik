@@ -159,3 +159,10 @@ describe('flow slash commands', () => {
     expect(flowSlashCommand('')).toBeNull();
   });
 });
+
+it('keeps diagrams in the current mode and runs board and approval commands locally', () => {
+  for (const text of ['/visualize', '/visualize this', '@visualize this'])
+    expect(slashSubmitDecision(text)).toEqual({ kind: 'send' });
+  for (const id of ['accept', 'canvas', 'link-files'])
+    expect(slashSubmitDecision('/' + id)).toEqual({ kind: 'local', id });
+});

@@ -11,6 +11,7 @@ import type { ContextArtifactItem } from './chat-artifacts-model';
 import type { ChatOutlineTurn } from '../../../components/agent-stream/chat-outline';
 import type { ChatLiveUsageSnapshot, ContextModelMeta } from './chat-context-helpers';
 import { ChatContextArtifacts } from './chat-context-artifacts';
+import { ChatTickets } from './chat-tickets';
 import { ChatContextLinks } from './chat-context-links';
 import { ChatContextOutline } from './chat-context-outline';
 import { ChatContextPlan } from './chat-context-plan';
@@ -134,6 +135,14 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
           turns={local.outlineTurns}
           activeAnchorId={local.activeOutlineAnchorId}
           onJump={(anchorId) => local.onJumpToOutline?.(anchorId)}
+        />
+        <ChatTickets
+          sessionId={local.sessionId}
+          repo={local.repoPath}
+          config={local.toolsConfigJSON}
+          messages={local.messages}
+          readOnly={local.session?.access_mode === 'read-only'}
+          onUpdated={local.onSessionUpdated}
         />
         <ChatContextPlan
           state={local.buildState}

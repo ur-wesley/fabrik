@@ -1,3 +1,4 @@
+import { livingPlanFromMarkdownBody } from '../../components/agent-stream/living-plan-card';
 import { createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
@@ -21,6 +22,7 @@ import {
   addAppliedPatchId,
   appliedKeysForPatch,
   collectLatestPendingPatches,
+  patchContentKey,
   pickPlanRoot,
 } from './build-flow/pending-patches';
 import type { ChatAttachment } from '../../lib/chat-attachments';
@@ -98,11 +100,18 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     eventId: string,
     { quiet, sid }: { readonly quiet: boolean; readonly sid: string | null },
   ): Promise<ApplyOutcome> => {
-    const res = await api.canvasThinkApplyEvent(boardId, rawPatchJSON);
-    if (!res.isOk()) {
-      return { ok: false, error: res.error.message };
+    if (state.accessMode() === 'read-only')
+      return { ok: false, error: 'Read-only access prevents publishing' };
+    let createdId: string;
+    try {
+      const res = await api.canvasThinkApplyEvent(boardId, rawPatchJSON);
+      if (!res.isOk()) {
+        return { ok: false, error: res.error.message };
+      }
+      createdId = res.value.trim();
+    } catch (error) {
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
     }
-    const createdId = res.value.trim();
     if (sid !== null) {
       addAppliedPatchId(sid, eventId, rawPatchJSON);
     }
@@ -151,31 +160,51 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     return outcome.createdId !== '' ? outcome.createdId : null;
   };
 
-  /** Applies every pending canvas patch in this thread, in order, and stops at the first failure. */
-  const handleAcceptPlan = async (): Promise<void> => {
+  /** Publish only on explicit request. Focus Canvas only after the whole publish succeeds. */
+  const handleSyncToCanvas = async (): Promise<boolean> => {
     if (acceptInFlight) {
-      return;
+      return false;
     }
     const bid = opts.boardId();
     if (bid === null || bid === '') {
       toast.error('No board selected');
-      return;
+      return false;
     }
     const sid = opts.sessionId();
-    const pending = collectLatestPendingPatches(state.events(), state.appliedPatchIds());
+    const events = state.events();
+    const latest = events.findLast(
+      (event) =>
+        event.kind === 'patch' ||
+        (event.kind === 'text' &&
+          event.role !== 'user' &&
+          event.label !== 'You' &&
+          livingPlanFromMarkdownBody(event.body) !== null),
+    );
+    const pending = [...collectLatestPendingPatches(events, state.appliedPatchIds())];
+    if (latest?.kind === 'text') {
+      const body = latest.body.trim();
+      const plan = livingPlanFromMarkdownBody(body);
+      const rawPatchJSON = JSON.stringify({
+        op: 'create',
+        payload: { kind: 'spec', title: plan?.title, body },
+      });
+      const key = patchContentKey(rawPatchJSON);
+      pending.length = 0;
+      if (plan && !state.appliedPatchIds().has(key)) pending.push({ eventId: key, rawPatchJSON });
+    }
     if (pending.length === 0) {
-      toast.message('No pending changes to accept');
-      return;
+      toast.message('No pending changes to publish');
+      return false;
     }
     // Once the user switches threads, stop quietly: the rest of the plan belongs to the old thread.
-    const isCurrent = (): boolean => opts.sessionId() === sid;
+    const isCurrent = (): boolean => opts.sessionId() === sid && opts.boardId() === bid;
     acceptInFlight = true;
     setAcceptingPlan(true);
     try {
       const created: string[] = [];
       for (const [index, patch] of pending.entries()) {
         if (!isCurrent()) {
-          return;
+          return false;
         }
         const outcome = await applyOne(bid, patch.rawPatchJSON, patch.eventId, {
           quiet: true,
@@ -183,26 +212,27 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
         });
         if (!outcome.ok) {
           if (isCurrent()) {
-            toast.error(`Accepted ${index} of ${pending.length} changes: ${outcome.error}`);
+            toast.error(`Published ${index} of ${pending.length} changes: ${outcome.error}`);
           }
-          return;
+          return false;
         }
         if (outcome.createdId !== '') {
           created.push(outcome.createdId);
         }
       }
       if (!isCurrent()) {
-        return;
+        return false;
       }
-      toast.success(`Plan accepted (${pending.length} changes)`);
+      toast.success(`Published to Canvas (${pending.length} changes)`);
       const thoughts = await api.canvasListThoughts(bid);
       if (!isCurrent()) {
-        return;
+        return false;
       }
       const rootId = pickPlanRoot(created, thoughts.isOk() ? thoughts.value : []);
       if (sid !== null && rootId !== null) {
         await anchorThread(sid, rootId, isCurrent);
       }
+      return isCurrent();
     } finally {
       acceptInFlight = false;
       setAcceptingPlan(false);
@@ -214,10 +244,6 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
   const handleRefinePatch = (prompt: string): void => {
     state.setDraft(prompt);
     focusComposerInput();
-  };
-
-  const handleSyncToCanvas = async (): Promise<void> => {
-    await handleAcceptPlan();
   };
 
   const handleThinkingChange = async (next: string): Promise<void> => {
@@ -235,6 +261,7 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
 
   const handleAgentChange = async (next: CanvasChatAgentId): Promise<void> => {
     state.flags.userTouchedAgent = true;
+    const previous = state.agent();
     state.setAgent(next);
     const target = opts.sessionId();
     if (target === null) {
@@ -242,12 +269,14 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     }
     const res = await api.canvasChatSetAgent(target, next);
     if (!res.isOk()) {
+      if (opts.sessionId() === target && state.agent() === next) state.setAgent(previous);
       toast.error(`Agent update failed: ${res.error.message}`);
     }
   };
 
   const handleAccessModeChange = async (next: CanvasAccessMode): Promise<void> => {
     const normalized = normalizeCanvasAccessMode(next);
+    const previous = state.accessMode();
     state.flags.userTouchedAccess = true;
     state.setAccessMode(normalized);
     const target = opts.sessionId();
@@ -256,6 +285,8 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     }
     const res = await api.canvasChatSetAccessMode(target, normalized);
     if (!res.isOk()) {
+      if (opts.sessionId() === target && state.accessMode() === normalized)
+        state.setAccessMode(previous);
       toast.error(`Access mode update failed: ${res.error.message}`);
     }
   };
@@ -383,7 +414,6 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     cancelRename,
     commitRename,
     handleApplyPatch,
-    handleAcceptPlan,
     handleSyncToCanvas,
     acceptingPlan,
     handleRefinePatch,

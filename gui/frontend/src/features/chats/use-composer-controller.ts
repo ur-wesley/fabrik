@@ -42,6 +42,8 @@ import {
   type MCPServerMention,
 } from './chats-types';
 
+import { slashArgument } from './slash-commands';
+import { askBody, isAskDraft } from './chat-ask-mode';
 export {
   SLASH_AGENT,
   SLASH_BUILD_FLOW,
@@ -73,6 +75,7 @@ export interface UseComposerControllerOptions {
   readonly canSend: () => boolean;
   readonly onSend: () => void;
   readonly onCancel: () => void;
+  readonly onChatCommand?: (id: string, arg: string) => void;
   readonly onSpinDiscuss: (topic?: string) => void;
   readonly onCopyTranscript: () => void;
   readonly onCommitRename: (title: string) => void;
@@ -101,6 +104,9 @@ export interface UseComposerControllerOptions {
  */
 const MUTATING_SLASH_CAPS: Readonly<Record<string, Capability>> = {
   ship: Capability.CapGitWrite,
+  'link-files': Capability.CapEdit,
+  'canvas publish': Capability.CapEdit,
+  canvas: Capability.CapChat,
   worktree: Capability.CapEdit,
   pause: Capability.CapRun,
   resume: Capability.CapRun,
@@ -351,6 +357,8 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     if (flow !== null) {
       opts.onBuildFlow?.(flow);
       opts.onDraftChange('');
+    } else if (id === 'accept' || id === 'canvas' || id === 'link-files') {
+      opts.onChatCommand?.(id, arg);
     } else if (id === 'tangent') {
       opts.onSpinDiscuss(arg);
     } else if (id === 'rename' && arg !== '') {
@@ -547,6 +555,13 @@ export function useComposerController(opts: UseComposerControllerOptions) {
    */
   const submitDraft = (): void => {
     const draft = opts.draft();
+    // Answer-only needs a question to answer: keep the draft and hint instead of spending a turn.
+    if (isAskDraft(draft) && askBody(draft) === '') {
+      toast.warning('Add the question after /ask.');
+      closeMenus();
+      opts.focusInput();
+      return;
+    }
     const flowCmd = flowSlashCommand(draft);
     if (flowCmd !== null) {
       opts.onFlowCommand?.(flowCmd);
@@ -556,6 +571,15 @@ export function useComposerController(opts: UseComposerControllerOptions) {
       return;
     }
     const decision = slashSubmitDecision(draft);
+    if (
+      decision.kind === 'local' &&
+      decision.id === 'canvas' &&
+      slashArgument(draft) === 'publish' &&
+      slashDenied('canvas publish')
+    ) {
+      closeMenus();
+      return;
+    }
     if (decision.kind !== 'send' && slashDenied(decision.id)) {
       closeMenus();
       return;

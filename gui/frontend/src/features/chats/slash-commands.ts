@@ -16,16 +16,14 @@ export const SLASH_BUILD_FLOW: Readonly<Record<string, BuildFlowActionName>> = {
   ship: 'archive_tree',
 };
 
-/** Message sent for a bare agent command that needs a turn (others only switch the agent). */
-export const BARE_AGENT_MESSAGES: Readonly<Record<string, string>> = {
-  visualize: '/visualize the current idea or plan',
-};
-
 export const VERIFY_INLINE_PROMPT =
   'Run the project test, lint, and build gates, report results and any failures.';
 
 const LOCAL_SLASH_IDS: ReadonlySet<string> = new Set([
   'tangent',
+  'accept',
+  'canvas',
+  'link-files',
   'rename',
   'copy',
   'clear',
@@ -150,7 +148,7 @@ export type SlashSubmitDecision =
  * What submitting `draft` does:
  * - bare build-flow command (`/build`) â†’ switch agent, run the flow in the app;
  * - agent command with text (`/plan dark mode`, `/discuss caching`) â†’ switch agent, send the text;
- * - bare agent-only command (`/discuss`, `/idea`) â†’ switch agent (`/visualize` also sends a turn);
+ * - bare agent-only command (`/discuss`, `/idea`) â†’ switch agent;
  * - utility command (`/rename x`, `/copy`) â†’ run locally;
  * - anything else â†’ send as typed.
  */
@@ -188,16 +186,20 @@ export function slashSubmitDecision(draft: string): SlashSubmitDecision {
       routeAgent = 'build';
     }
     if (bare) {
-      return { kind: 'agent', id, agent: routeAgent, message: own(BARE_AGENT_MESSAGES, id) };
+      return { kind: 'agent', id, agent: routeAgent, message: null };
     }
     return { kind: 'agent', id, agent: routeAgent, message: trimmed };
   }
   if (agent !== null) {
     if (bare) {
-      return { kind: 'agent', id, agent, message: own(BARE_AGENT_MESSAGES, id) };
+      return { kind: 'agent', id, agent, message: null };
     }
     return { kind: 'agent', id, agent, message: trimmed };
   }
+  // Answer-only is a one-turn prefix, not an agent switch: the literal `/ask …` text is
+  // sent unchanged so the backend can keep the turn read-only.
+  if (id === 'ask') return { kind: 'send' };
+  if (id === 'canvas' && !bare && slashArgument(trimmed) !== 'publish') return { kind: 'send' };
   if (LOCAL_SLASH_IDS.has(id)) {
     return { kind: 'local', id };
   }

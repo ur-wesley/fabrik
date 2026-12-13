@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { render } from 'solid-js/web';
 import type { AgentStreamEvent } from './agent-stream-console';
 import {
+  planMarkdownFromEvents,
   livingPlanFromMarkdownBody,
   livingPlanFromPatchEvents,
   LivingPlanCard,
@@ -142,4 +143,20 @@ describe('LivingPlanCard', () => {
     expect(livingPlanFromMarkdownBody('Just a thought, no steps here.')).toBeNull();
     expect(livingPlanFromMarkdownBody('')).toBeNull();
   });
+});
+
+test('handoff selects the most recent Markdown plan without exporting unrelated replies', () => {
+  const events: AgentStreamEvent[] = [
+    'First answer',
+    '1. Old plan',
+    '## Revision\n1. Implement\n2. Test',
+    'Acknowledged',
+  ].map((body, i) => ({
+    kind: 'text',
+    role: 'assistant',
+    id: String(i),
+    label: 'Assistant',
+    body,
+  }));
+  expect(planMarkdownFromEvents(events)).toEqual('## Revision\n1. Implement\n2. Test');
 });

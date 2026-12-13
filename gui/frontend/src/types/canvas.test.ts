@@ -13,23 +13,21 @@ import {
 } from './canvas';
 
 describe('canvas chat agents and access modes', () => {
-  it('defaults initial chat agent to build and maps legacy ids to the 3 modes', () => {
-    expect(CANVAS_CHAT_AGENTS.map((entry) => entry.id)).toEqual(['discuss', 'architect', 'build']);
-    expect(CANVAS_CHAT_AGENTS[0]?.id).toBe('discuss');
-    expect(CANVAS_CHAT_AGENTS[0]?.label).toBe('Discuss');
-    expect(CANVAS_CHAT_AGENTS[0]?.scope).toBe('ping-pong');
-    expect(CANVAS_CHAT_AGENTS[0]?.desc).toBe(
-      'Idea ping-pong, trade-offs & clarifying questions (read-only on code)',
-    );
-    expect(CANVAS_CHAT_AGENTS[1]?.id).toBe('architect');
-    expect(CANVAS_CHAT_AGENTS[1]?.label).toBe('Plan');
-    expect(CANVAS_CHAT_AGENTS[2]?.id).toBe('build');
-    expect(CANVAS_CHAT_AGENTS[2]?.label).toBe('Build');
-    expect(normalizeCanvasChatAgent(undefined)).toBe('build');
-    expect(normalizeCanvasChatAgent('')).toBe('build');
-    expect(normalizeCanvasChatAgent('unknown')).toBe('build');
-    expect(normalizeCanvasChatAgent('agent')).toBe('build');
-    expect(normalizeCanvasChatAgent('general')).toBe('build');
+  it('defaults new chats to Chat and preserves explicit roles', () => {
+    expect(CANVAS_CHAT_AGENTS.map((entry) => entry.id)).toEqual([
+      'general',
+      'discuss',
+      'architect',
+      'build',
+    ]);
+    expect(CANVAS_CHAT_AGENTS.map((entry) => entry.label)).toEqual([
+      'Chat',
+      'Discuss',
+      'Plan',
+      'Build',
+    ]);
+    for (const id of [undefined, '', 'unknown', 'agent', 'general'])
+      expect(normalizeCanvasChatAgent(id)).toBe('general');
     expect(normalizeCanvasChatAgent('dispatch')).toBe('build');
     expect(normalizeCanvasChatAgent('plan')).toBe('architect');
     expect(normalizeCanvasChatAgent('build')).toBe('build');

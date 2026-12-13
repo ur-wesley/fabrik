@@ -141,6 +141,13 @@ export interface CanvasChatAgentOption {
 
 export const CANVAS_CHAT_AGENTS: readonly CanvasChatAgentOption[] = [
   {
+    id: 'general',
+    label: 'Chat',
+    desc: 'Ask, plan or implement within your access settings',
+    scope: 'general',
+    tone: 'neutral',
+  },
+  {
     id: 'discuss',
     label: 'Discuss',
     desc: 'Idea ping-pong, trade-offs & clarifying questions (read-only on code)',
@@ -164,7 +171,6 @@ export const CANVAS_CHAT_AGENTS: readonly CanvasChatAgentOption[] = [
 ] as const;
 
 const LEGACY_CHAT_AGENT_IDS: ReadonlySet<string> = new Set([
-  'general',
   'canvas',
   'dispatch',
   'agent',
@@ -176,6 +182,7 @@ const LEGACY_CHAT_AGENT_IDS: ReadonlySet<string> = new Set([
 ]);
 
 export const CANVAS_CHAT_AGENT_ICONS: Readonly<Record<string, string>> = {
+  general: 'i-mdi-chat-outline',
   discuss: 'i-mdi-chat-processing-outline',
   architect: 'i-mdi-file-document-edit-outline',
   build: 'i-mdi-hammer-wrench',
@@ -197,7 +204,7 @@ export function normalizeCanvasChatAgent(value: string | null | undefined): Canv
   if (clean === 'discuss' || clean === 'architect' || clean === 'build') {
     return clean;
   }
-  if (clean === 'general' || clean === 'agent' || clean === 'dispatch' || clean === 'queue') {
+  if (clean === 'dispatch' || clean === 'queue') {
     return 'build';
   }
   if (clean === 'canvas' || clean === 'explore' || clean === 'reviewer' || clean === 'researcher') {
@@ -206,7 +213,7 @@ export function normalizeCanvasChatAgent(value: string | null | undefined): Canv
   if (clean === 'plan') {
     return 'architect';
   }
-  return 'build';
+  return 'general';
 }
 
 export type CanvasAccessMode = 'full' | 'auto' | 'ask' | 'read-only';

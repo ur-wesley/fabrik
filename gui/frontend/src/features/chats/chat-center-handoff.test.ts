@@ -95,6 +95,85 @@ describe('createChatHandoff build stays on build', () => {
   });
 });
 
+describe('createChatHandoff failed agent switches', () => {
+  it('does not send to a different thread with the requested mode', async () => {
+    let sid = 'first';
+    const sent: string[] = [];
+    const handoff = createChatHandoff({
+      getSessionId: () => sid,
+      getAgent: () => (sid === 'first' ? 'general' : 'build'),
+      setAgent: () => undefined,
+      handleAgentChange: async () => {
+        sid = 'second';
+      },
+      sendMessage: async (prompt) => {
+        sent.push(prompt);
+      },
+      runBuildStep: () => undefined,
+    });
+    const draft = '/build implement the selected plan';
+    expect(await handoff.runSlashDecision(slashSubmitDecision(draft), draft)).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  it('does not send the turn when the agent switch failed and left the previous agent', async () => {
+    const sent: string[] = [];
+    const handoff = createChatHandoff({
+      getAgent: () => 'discuss',
+      setAgent: () => undefined,
+      getSessionId: () => 'session-1',
+      // Mirrors useChatPaneActions: a failed SetAgent restores the previous agent.
+      handleAgentChange: () => Promise.resolve(),
+      sendMessage: (prompt) => {
+        sent.push(prompt);
+        return Promise.resolve();
+      },
+      runBuildStep: () => undefined,
+    });
+
+    expect(
+      await handoff.runSlashDecision(
+        slashSubmitDecision('/plan dark mode toggle'),
+        '/plan dark mode toggle',
+      ),
+    ).toBe(false);
+
+    expect(sent).toEqual([]);
+  });
+});
+
+describe('createChatHandoff delivery result', () => {
+  it('reports delivery for a plain turn so the caller keeps the draft cleared', async () => {
+    const sent: string[] = [];
+    const handoff = createChatHandoff({
+      getAgent: () => 'build',
+      setAgent: () => undefined,
+      getSessionId: () => 'session-1',
+      handleAgentChange: () => Promise.resolve(),
+      sendMessage: (prompt) => {
+        sent.push(prompt);
+        return Promise.resolve();
+      },
+      runBuildStep: () => undefined,
+    });
+    expect(
+      await handoff.runSlashDecision(
+        slashSubmitDecision('/ask is web possible?'),
+        '/ask is web possible?',
+      ),
+    ).toBe(true);
+    expect(sent).toEqual(['/ask is web possible?']);
+  });
+
+  it('reports a bare agent switch as handled without a turn', async () => {
+    const p = probe('build');
+    expect(await p.handoff.runSlashDecision(slashSubmitDecision('/discuss'), '/discuss')).toBe(
+      true,
+    );
+    expect(p.sent).toEqual([]);
+  });
+});
+
 describe('createChatHandoff specialist sessions still switch', () => {
   it('switches a discuss session on plan slash commands', async () => {
     const agent = probe('discuss');

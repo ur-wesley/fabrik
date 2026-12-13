@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'bun:test';
+import { describe, expect, it, spyOn } from 'bun:test';
 import { createRoot, createSignal } from 'solid-js';
+import { toast } from 'solid-sonner';
 import { BUILD_FLOW_ACTION_NAMES } from './build-flow/build-flow-actions';
 import {
   SLASH_AGENT,
@@ -69,7 +70,7 @@ describe('build-flow slash commands', () => {
       agent: 'build',
       message: 'Run the project test, lint, and build gates, report results and any failures.',
     });
-    expect(slashSubmitDecision('/canvas')).toEqual({ kind: 'send' });
+    expect(slashSubmitDecision('/canvas')).toEqual({ kind: 'local', id: 'canvas' });
   });
 
   it('hands an agent command with text to its agent and sends the text', () => {
@@ -99,19 +100,14 @@ describe('build-flow slash commands', () => {
     });
   });
 
-  it('switches agent only for bare agent commands, except visualize which asks for a diagram', () => {
+  it('switches agent only for bare agent commands, leaving visualization in the current mode', () => {
     expect(slashSubmitDecision('/discuss')).toEqual({
       kind: 'agent',
       id: 'discuss',
       agent: 'discuss',
       message: null,
     });
-    expect(slashSubmitDecision('/visualize')).toEqual({
-      kind: 'agent',
-      id: 'visualize',
-      agent: 'discuss',
-      message: '/visualize the current idea or plan',
-    });
+    expect(slashSubmitDecision('/visualize')).toEqual({ kind: 'send' });
   });
 
   it('runs utility commands locally and sends everything else', () => {
@@ -158,6 +154,7 @@ function harness(
   el.value = initial;
   el.setSelectionRange(caret, caret);
   const counts = { agent: 0, sent: 0, rewind: 0, cancelled: 0 };
+  const chatCommands: { readonly id: string; readonly arg: string }[] = [];
   let readDraft!: () => string;
   let ctrl!: ReturnType<typeof useComposerController>;
   const dispose = createRoot((d) => {
@@ -181,6 +178,9 @@ function harness(
       onCancel: () => {
         counts.cancelled += 1;
       },
+      onChatCommand: (id, arg) => {
+        chatCommands.push({ id, arg });
+      },
       onSpinDiscuss: () => {},
       onCopyTranscript: () => {},
       onCommitRename: () => {},
@@ -201,6 +201,7 @@ function harness(
   return {
     ctrl,
     counts,
+    chatCommands,
     draft: () => readDraft(),
     el,
     dispose: () => {
@@ -323,6 +324,104 @@ describe('smart list keys', () => {
       expect(h.draft()).toBe('- a');
     } finally {
       h.dispose();
+    }
+  });
+});
+
+describe('local chat commands run in the app and never send', () => {
+  it('routes /accept to the approval handler without a turn', () => {
+    const h = harness('/accept|');
+    try {
+      h.ctrl.submitDraft();
+      expect(h.chatCommands).toEqual([{ id: 'accept', arg: '' }]);
+      expect(h.counts.sent).toBe(0);
+      expect(h.draft()).toBe('');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('opens Canvas without publishing for a bare /canvas', () => {
+    const h = harness('/canvas|');
+    try {
+      h.ctrl.submitDraft();
+      expect(h.chatCommands).toEqual([{ id: 'canvas', arg: '' }]);
+      expect(h.counts.sent).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('treats /canvas publish as an explicit publish, not a plain open', () => {
+    const h = harness('/canvas publish|');
+    try {
+      h.ctrl.submitDraft();
+      expect(h.chatCommands).toEqual([{ id: 'canvas', arg: 'publish' }]);
+      expect(h.counts.sent).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('passes the file argument of /link-files to the card linking handler', () => {
+    const h = harness('/link-files @src/app.ts|');
+    try {
+      h.ctrl.submitDraft();
+      expect(h.chatCommands).toEqual([{ id: 'link-files', arg: '@src/app.ts' }]);
+      expect(h.counts.sent).toBe(0);
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('keeps /visualize and @visualize in the current mode and sends the draft', () => {
+    for (const draft of ['/visualize draw the flow', '@visualize draw the flow']) {
+      const h = harness(`${draft}|`);
+      try {
+        h.ctrl.submitDraft();
+        expect(h.counts.sent).toBe(1);
+        expect(h.counts.agent).toBe(0);
+        expect(h.chatCommands).toEqual([]);
+      } finally {
+        h.dispose();
+      }
+    }
+  });
+});
+
+describe('answer-only slash command', () => {
+  it('sends /ask as-is on the normal send path without switching agents', () => {
+    for (const draft of ['/ask would a web build be possible?', '/ASK would it work?']) {
+      const h = harness(`${draft}|`);
+      try {
+        h.ctrl.submitDraft();
+        expect(h.counts.sent).toBe(1);
+        expect(h.counts.agent).toBe(0);
+        expect(h.chatCommands).toEqual([]);
+      } finally {
+        h.dispose();
+      }
+    }
+  });
+
+  it('keeps a bare /ask in the composer and asks for the question instead of sending', () => {
+    const warn = spyOn(toast, 'warning').mockImplementation(() => '');
+    try {
+      for (const draft of ['/ask', '/ask ']) {
+        const h = harness(`${draft}|`);
+        try {
+          h.ctrl.submitDraft();
+          expect(h.counts.sent).toBe(0);
+          expect(h.draft().trim()).toBe('/ask');
+          expect(h.chatCommands).toEqual([]);
+        } finally {
+          h.dispose();
+        }
+      }
+      expect(warn).toHaveBeenCalledTimes(2);
+      expect(String(warn.mock.calls[0]?.[0])).toContain('/ask');
+    } finally {
+      warn.mockRestore();
     }
   });
 });

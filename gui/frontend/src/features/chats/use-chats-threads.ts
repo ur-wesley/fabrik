@@ -5,7 +5,6 @@ import { api } from '../../lib/api';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import { onPaletteCommand } from '../../lib/palette-events';
 import { useChatActivityStore } from '../../stores/chat-activity-store';
-import { useNotificationCenter } from '../../stores/notification-center-store';
 import type { CanvasACPSession, SessionDiffStat } from '../../types/canvas';
 import { fabrikRouter } from '../../router';
 import { subscribeChatListRefresh } from './chat-list-events';
@@ -59,7 +58,6 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     opts.initialSessionId() ?? null,
   );
   const { markWorking } = useChatActivityStore();
-  const notificationCenter = useNotificationCenter();
   const [resolvedRepoPath, setResolvedRepoPath] = createSignal<string>('');
   const [viewFilter, setViewFilter] = createSignal<ChatViewFilter>('active');
   const [searchQuery, setSearchQuery] = createSignal('');
@@ -346,13 +344,6 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
   });
 
   createEffect(() => {
-    const sid = selectedSessionId();
-    if (sid !== null && sid !== '' && isLiveScreen()) {
-      notificationCenter.markSessionRead(sid);
-    }
-  });
-
-  createEffect(() => {
     if (isLiveScreen() && threadsDirty) {
       threadsDirty = false;
       void fetchThreads();
@@ -417,7 +408,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     if (cached !== undefined) untrack(() => applyLoadedThreads(cached));
     // Hidden screens keep the new scope but skip the network: the dirty flush resumes it once shown.
     if (untrack(isLiveScreen)) {
-      untrack(() => void fetchThreads(false));
+      untrack(() => void fetchThreads(Boolean(opts.canvasSessionId() ?? opts.initialSessionId())));
     } else {
       threadsDirty = true;
     }

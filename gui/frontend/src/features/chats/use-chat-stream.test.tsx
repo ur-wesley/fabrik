@@ -876,3 +876,76 @@ describe('useChatStream board mutations refresh graph listeners', () => {
     }
   });
 });
+
+describe('useChatStream tangent forks real history', () => {
+  it('forks from the latest persisted message instead of starting a new card session', async () => {
+    const history = spyOn(api, 'canvasChatHistory').mockImplementation(() =>
+      okAsync([
+        {
+          id: 'm-last',
+          session_id: 'cas-tangent',
+          role: 'user',
+          body: 'the api question',
+          activity_json: '[]',
+          patch_json: '',
+          attachments_json: '[]',
+          created_at: '2026-12-02T10:00:00Z',
+        },
+      ] as never),
+    );
+    const fork = spyOn(api, 'canvasChatFork').mockImplementation(() =>
+      okAsync({ id: 'cas-fork' } as never),
+    );
+    const start = spyOn(api, 'canvasChatStartWithOptions').mockImplementation(() => {
+      throw new Error('a tangent must not start a brand-new session');
+    });
+    const thought = spyOn(api, 'canvasCreateThought').mockImplementation(() => {
+      throw new Error('a tangent must not create a card');
+    });
+    activeSpies.push(
+      history,
+      fork,
+      start,
+      thought,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const h = mountHarness('cas-tangent');
+    await flushMicrotasks();
+
+    await h.stream.handleSpinDiscuss('dig into the api');
+    await flushMicrotasks();
+
+    expect(fork.mock.calls).toEqual([['cas-tangent', 'm-last']]);
+    expect(start).not.toHaveBeenCalled();
+    expect(thought).not.toHaveBeenCalled();
+    expect(h.state.draft()).toBe('dig into the api');
+  });
+});
+
+describe('useChatStream file mentions stay read-only', () => {
+  it('sends an @file mention without mutating the linked card', async () => {
+    const send = spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+      okAsync({ session: { id: 'cas-mention' }, events: [] } as never),
+    );
+    const updateThought = spyOn(api, 'canvasUpdateThought').mockImplementation(() => {
+      throw new Error('a file mention must not mutate a card');
+    });
+    activeSpies.push(
+      send,
+      updateThought,
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const h = mountHarness('cas-mention');
+    await flushMicrotasks();
+
+    h.state.setDraft('look at @src/app.ts');
+    await h.stream.sendMessage();
+    await flushMicrotasks();
+
+    expect(updateThought).not.toHaveBeenCalled();
+    expect(send.mock.calls).toEqual([['cas-mention', 'look at @src/app.ts']]);
+  });
+});

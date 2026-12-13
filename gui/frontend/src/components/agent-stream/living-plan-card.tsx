@@ -206,7 +206,7 @@ export function LivingPlanCard(props: LivingPlanCardProps): JSX.Element {
           <Button
             variant="ghost"
             size="sm"
-            disabled={local.busy === true || local.disabled === true}
+            disabled={actionsDisabled()}
             onClick={() =>
               (local.onSyncToCanvas ?? local.onAcceptPlan ?? local.onFocusMiniCanvas)?.()
             }
@@ -377,13 +377,11 @@ export function livingPlanFromMarkdownEvents(
 }
 
 export function planMarkdownFromEvents(events: readonly AgentStreamEvent[]): string {
-  const parts: string[] = [];
-  for (const event of events) {
-    if (event.kind === 'text' && event.role !== 'user' && event.label !== 'You') {
-      const body = (event.body ?? '').trim();
-      if (body !== '') parts.push(body);
-    }
+  for (let i = events.length - 1; i >= 0; i -= 1) {
+    const event = events[i];
+    if (!event || event.kind !== 'text' || event.role === 'user' || event.label === 'You') continue;
+    const body = event.body.trim();
+    if (livingPlanFromMarkdownBody(body)) return body.slice(0, 12000);
   }
-  const joined = parts.join('\n\n').trim();
-  return joined.slice(0, 12000);
+  return '';
 }

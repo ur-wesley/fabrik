@@ -28,7 +28,6 @@ import {
   hasErrorSinceLastUser,
   historyStreamEvents,
   interruptOrRecoverIdleSession,
-  linkMentionedFilesToThought,
   makeInlineErrorEvent,
   mergeOptimisticUserEvents,
   replayAndDrainActiveTurn,
@@ -206,12 +205,13 @@ export function useChatStream(opts: UseChatStreamOptions) {
   const sendMessage = async (
     overrideText?: string,
     overrideAttachments?: readonly ChatAttachment[],
+    fromComposer = false,
   ): Promise<void> => {
     const text = (overrideText ?? state.draft()).trim();
     let pendingAttachments: readonly ChatAttachment[];
     if (overrideAttachments !== undefined) {
       pendingAttachments = [...overrideAttachments];
-    } else if (overrideText === undefined) {
+    } else if (overrideText === undefined || fromComposer) {
       pendingAttachments = state.attachments();
     } else {
       pendingAttachments = [];
@@ -221,7 +221,11 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
     // A turn is already running: queue the message for after it instead of sending.
     if (state.sending()) {
-      await queueWhileTurnRuns(text, pendingAttachments, overrideText !== undefined);
+      await queueWhileTurnRuns(
+        text,
+        pendingAttachments,
+        overrideText !== undefined && !fromComposer,
+      );
       return;
     }
     const target = await ensureSession();
@@ -254,13 +258,10 @@ export function useChatStream(opts: UseChatStreamOptions) {
         state.autoTitleMachine.send({ type: 'START', sessionId: target, baseline: derived });
       }
     }
-    if (overrideText === undefined && overrideAttachments === undefined) {
+    if (fromComposer || (overrideText === undefined && overrideAttachments === undefined)) {
       state.setDraft('');
       state.setAttachments([]);
     }
-    linkMentionedFilesToThought((opts.thoughtId() ?? '').trim(), text, () =>
-      opts.onBoardMutated()?.(),
-    );
     state.setSendingForSession(target, true);
     historyLoadEpoch += 1;
     loadingHistoryForSessionId = null;
@@ -380,47 +381,36 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
     state.setStarting(true);
     try {
-      const scope = [...(opts.scopeThoughtIds() ?? [])];
-      const cleanTopic = (topic ?? '').trim();
-      const parentThoughtId = (opts.thoughtId() ?? '').trim();
-      const thoughtRes = await api.canvasCreateThought(targetBoard, {
-        BranchID: '',
-        Kind: 'discuss',
-        Title: cleanTopic !== '' ? cleanTopic : 'Discuss tangent',
-        Body: '',
-        FileRefsJSON: '[]',
-        MetaJSON: '{}',
-      });
-      if (thoughtRes.isOk()) {
-        scope.unshift(thoughtRes.value.id);
-        if (parentThoughtId !== '') {
-          await api.canvasCreateEdge(targetBoard, parentThoughtId, thoughtRes.value.id, {
-            kind: 'relates',
-            autoLinked: false,
-            confidence: 1,
-          });
-        }
-        window.dispatchEvent(new CustomEvent('fabrik:graph-changed'));
-        opts.onBoardMutated()?.();
+      const sid = opts.sessionId();
+      const history = sid === null ? null : await api.canvasChatHistory(sid);
+      if (history !== null && !history.isOk()) {
+        toast.error(history.error.message);
+        return;
       }
-      const res = await api.canvasChatStartWithOptions({
-        boardID: targetBoard,
-        provider: state.provider(),
-        model: state.model(),
-        scopeJSON: scope.length > 0 ? JSON.stringify(scope) : '[]',
-        agent: state.agent(),
-        thinkingLevel: state.thinkingLevel(),
-        accessMode: state.accessMode(),
-      });
+      if (opts.sessionId() !== sid) return;
+      const last = history?.value.at(-1);
+      const res =
+        sid !== null && last !== undefined
+          ? await api.canvasChatFork(sid, last.id)
+          : await api.canvasChatStartWithOptions({
+              boardID: targetBoard,
+              provider: state.provider(),
+              model: state.model(),
+              scopeJSON: JSON.stringify(opts.scopeThoughtIds() ?? []),
+              agent: state.agent(),
+              thinkingLevel: state.thinkingLevel(),
+              accessMode: state.accessMode(),
+            });
       if (!res.isOk()) {
         toast.error(`Discuss start failed: ${res.error.message}`);
         return;
       }
-      state.flags.justCreatedSessionId = res.value.id;
+      if (opts.sessionId() !== sid) return;
       state.setEvents([]);
       state.setLoadError(null);
       opts.onSessionCreated(targetBoard, res.value);
-      toast.success('Discuss tangent ready');
+      state.setDraft((topic ?? '').trim());
+      toast.success('Tangent ready');
     } finally {
       state.setStarting(false);
     }

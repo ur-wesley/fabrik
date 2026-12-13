@@ -81,6 +81,11 @@ export function ChatContextMCPRow(props: ChatContextMCPRowProps): JSX.Element {
             <Show when={local.item.repo_local === true}>
               <Badge variant="warning">repo-local</Badge>
             </Show>
+            <Show when={local.item.enabled && local.item.available}>
+              <Badge variant="neutral">
+                {local.item.probe_state === 'ready' ? 'verified' : 'configured'}
+              </Badge>
+            </Show>
             <Show when={isUntrusted()}>
               <Badge variant="warning">untrusted</Badge>
             </Show>

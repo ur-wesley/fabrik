@@ -17,6 +17,7 @@ const MODE_STARTERS: readonly {
   readonly label: string;
   readonly icon: string;
 }[] = [
+  { mode: 'general', label: 'Ask about this project', icon: 'i-mdi-chat-outline' },
   { mode: 'discuss', label: 'Bounce an idea', icon: 'i-mdi-chat-processing-outline' },
   { mode: 'architect', label: 'Plan a feature', icon: 'i-mdi-file-document-edit-outline' },
   { mode: 'build', label: 'Build something now', icon: 'i-mdi-hammer-wrench' },

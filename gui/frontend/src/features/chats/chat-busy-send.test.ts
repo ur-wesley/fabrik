@@ -3,9 +3,9 @@ import { isTurnInFlightMessage } from './chat-busy-send';
 
 describe('isTurnInFlightMessage', () => {
   it('matches the new typed [turn_in_flight] prefix', () => {
-    expect(isTurnInFlightMessage('[turn_in_flight] fabrik: session already has an active turn')).toBe(
-      true,
-    );
+    expect(
+      isTurnInFlightMessage('[turn_in_flight] fabrik: session already has an active turn'),
+    ).toBe(true);
     expect(
       isTurnInFlightMessage(
         '[turn_in_flight] fabrik: session already has an active turn: session "cas-1"',

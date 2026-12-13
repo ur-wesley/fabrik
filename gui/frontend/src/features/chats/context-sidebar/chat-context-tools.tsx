@@ -19,6 +19,7 @@ import { Spinner } from '../../../components/ui/spinner';
 import { Switch } from '../../../components/ui/switch';
 import { api } from '../../../lib/api';
 import { BUILD_SUBAGENTS, type BuildSubagentId } from '../../../lib/build-orchestration';
+import { resetToolOverrides } from './chat-tools-config';
 import { createAsyncDecisionPreset } from '../../../lib/decision-machine';
 import { cn } from '../../../lib/utils';
 import type {
@@ -312,7 +313,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
   };
 
   const handleReset = (): void => {
-    void commitConfig('{}');
+    void commitConfig(resetToolOverrides(effectiveConfigJSON()));
   };
 
   const handleSubagentModelChange = (

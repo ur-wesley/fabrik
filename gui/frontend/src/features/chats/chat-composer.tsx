@@ -21,6 +21,7 @@ import { AgentPickerPopover } from './agent-picker-popover';
 import { TeammateStarterChips } from './teammate-starter-chips';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { CompressionPopover } from './compression-popover';
+import { ComposerAskChip } from './composer-ask-chip';
 import type { ChatAttachment } from './chat-attachments';
 import type { BuildFlowActionName } from './build-flow/build-flow-actions';
 import type { FlowSlashCommand, SlashSubmitDecision } from './slash-commands';
@@ -99,6 +100,7 @@ export interface ChatComposerProps {
   readonly onWorktreeNewThreadChange?: (value: boolean) => void;
   readonly onSend: () => void;
   readonly onCancel: () => void;
+  readonly onChatCommand?: (id: string, arg: string) => void;
   readonly onSpinDiscuss: (topic?: string) => void;
   readonly onCopyTranscript: () => void;
   readonly onCommitRename: (title: string) => void;
@@ -187,6 +189,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     canSend: () => submitAllowed(),
     onSend: () => props.onSend(),
     onCancel: () => props.onCancel(),
+    onChatCommand: (id, arg) => props.onChatCommand?.(id, arg),
     onSpinDiscuss: (topic) => props.onSpinDiscuss(topic),
     onCopyTranscript: () => props.onCopyTranscript(),
     onCommitRename: (t) => props.onCommitRename(t),
@@ -456,6 +459,11 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 capabilities={props.accessModeCapabilities}
                 provider={props.provider}
                 onCloseFocusInput={focusInput}
+              />
+              <ComposerAskChip
+                draft={props.draft}
+                onDraftChange={props.onDraftChange}
+                onFocusInput={focusInput}
               />
               <CompressionPopover disabled={composerBusy()} onCloseFocusInput={focusInput} />
             </div>
