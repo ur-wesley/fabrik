@@ -619,3 +619,51 @@ func TestMergeSessionSubagentModelsNormalizes(t *testing.T) {
 	require.NotNil(t, empty)
 	assert.Empty(t, empty)
 }
+
+// TestChatSessionToolCatalogDoesNotProbeLive: the picker/catalog path reports
+// configured vs verified without starting connector processes or health probes;
+// only an explicit refresh or the send path performs a live check.
+func TestChatSessionToolCatalogDoesNotProbeLive(t *testing.T) {
+	repo, b := setupToolsTestBoard(t)
+	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+
+	clearMCPProbeCache()
+	origProber := mcpHealthProber
+	var probedMu sync.Mutex
+	probeCalls := 0
+	mcpHealthProber = func(ctx context.Context, srv connectors.DiscoveredServer) error {
+		probedMu.Lock()
+		probeCalls++
+		probedMu.Unlock()
+		return errors.New("catalog must not probe")
+	}
+	t.Cleanup(func() {
+		mcpHealthProber = origProber
+		clearMCPProbeCache()
+	})
+
+	state, err := ChatSessionToolCatalog(sess.ID, repo)
+	require.NoError(t, err)
+	probedMu.Lock()
+	gotCalls := probeCalls
+	probedMu.Unlock()
+	assert.Zero(t, gotCalls, "catalog must not run live MCP probes")
+
+	byMCP := map[string]ChatMCPStatus{}
+	for _, m := range state.MCP {
+		byMCP[m.Name] = m
+	}
+	require.Contains(t, byMCP, "global-mcp")
+	assert.Equal(t, "configured", byMCP["global-mcp"].ProbeState)
+	assert.True(t, byMCP["global-mcp"].Available)
+	assert.Equal(t, "untrusted", byMCP["repo-mcp"].ProbeState)
+	assert.False(t, byMCP["repo-mcp"].Available)
+
+	// The explicit discovery path still performs the live check.
+	_, err = GetChatSessionTools(sess.ID, repo)
+	require.NoError(t, err)
+	probedMu.Lock()
+	defer probedMu.Unlock()
+	assert.Positive(t, probeCalls, "GetChatSessionTools verifies live availability")
+}

@@ -152,11 +152,21 @@ func GenerateTitle(ctx context.Context, sessionID, userMessage, heuristicTitle s
 		titleFailf(sid, sess.Provider, model, "provider", err)
 		return "", nil
 	}
+	// Title generation also sees the original request. Keep the local title
+	// when this transport cannot run a restricted background turn.
+	if !allowsRestrictedChat(prov) {
+		return "", nil
+	}
 	handle, err := prov.StartSession(ctx, sess.BoardID, model, nil)
 	if err != nil {
 		titleFailf(sid, sess.Provider, model, "start", err)
 		return "", nil
 	}
+	handle.TurnPolicy = "read"
+	handle.AccessMode = canvasstore.AccessModeReadOnly
+	handle.MCPOverrides = map[string]bool{"fabrik": false}
+	handle.NativeSubagentsBlocked = true
+	defer func() { _ = prov.Cancel(handle) }()
 	ch, err := prov.Send(ctx, handle, titlePromptFor(userMessage))
 	if err != nil {
 		titleFailf(sid, sess.Provider, model, "send", err)
@@ -169,8 +179,6 @@ func GenerateTitle(ctx context.Context, sessionID, userMessage, heuristicTitle s
 		}
 		sb.WriteString(ev.Reply)
 	}
-	//nolint:errcheck,gosec // best-effort: title session cleanup; the title result above carries success.
-	prov.Cancel(handle)
 	return persistGeneratedTitle(ctx, sid, sess.Provider, model, heuristic, sb.String())
 }
 

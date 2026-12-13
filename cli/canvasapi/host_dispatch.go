@@ -70,6 +70,15 @@ type hostDispatchRequest struct {
 	Draft          bool   `json:"draft"`
 	RemoveAfter    bool   `json:"remove_after"`
 	SkipSelf       bool   `json:"skip_self"`
+	// chat_action fields: the operation a live chat turn asks the host to
+	// execute, the user's exact words supporting it, the inspected snapshot and
+	// the proposed commit groups. The target checkout always comes from the
+	// authenticated session.
+	Operation  string            `json:"operation"`
+	Evidence   string            `json:"evidence"`
+	Target     string            `json:"target"`
+	SnapshotID string            `json:"snapshot_id"`
+	Groups     []chatActionGroup `json:"groups"`
 }
 
 // parseDispatchRequest decodes a host dispatch body. The action handlers
@@ -396,6 +405,13 @@ func hostCaller(
 	sess, err := canvasstore.GetACPSession(ctx, sid)
 	if err != nil {
 		return canvasstore.ACPSession{}, canvasstore.Board{}, false, "", err
+	}
+	mode, _, err := canvasstore.ChatPolicy(ctx, sid, dispatchTurnID(r))
+	if err != nil {
+		return canvasstore.ACPSession{}, canvasstore.Board{}, false, "", err
+	}
+	if mode == "read" || mode == "tools" {
+		return canvasstore.ACPSession{}, canvasstore.Board{}, false, "", fmt.Errorf("fabrik: this turn does not allow host dispatch")
 	}
 	bid := strings.TrimSpace(tokenBoardID)
 	if bid == "" {
@@ -904,9 +920,13 @@ type shipAction struct {
 	hasRepo bool
 }
 
-// handleHostShip serves POST /v1/ship.
+// handleHostShip serves POST /v1/ship. A chat_action body is intercepted first:
+// it rides the same authenticated route but has its own turn, evidence and
+// access checks, so it never inherits the ordinary ship handlers.
 func handleHostShip(deps HostDispatchDeps, sessionID, boardID string, admin bool, r hostDispatchRequest) (int, any) {
-	_ = deps
+	if shortAction(r.Action) == chatActionShipAction {
+		return handleHostChatAction(deps, sessionID, boardID, admin, r)
+	}
 	sess, board, hasRepo, _, herr := hostCaller(admin, sessionID, boardID, r)
 	if herr != nil {
 		return hostErr(http.StatusUnauthorized, herr)

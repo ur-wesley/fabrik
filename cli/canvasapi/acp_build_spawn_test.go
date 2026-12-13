@@ -187,3 +187,68 @@ func TestListSessionDiffStatsHomeBoardSafe(t *testing.T) {
 	require.Len(t, stats, 1)
 	assert.Equal(t, sess.ID, stats[0].SessionID)
 }
+
+// TestSpawnBuildChatInheritsPlanChatSettings: a build spawned from a plan chat
+// keeps the plan's ticket links, tool overrides and access level unless the
+// spawn explicitly overrides a mode.
+func TestSpawnBuildChatInheritsPlanChatSettings(t *testing.T) {
+	boardID, task, _ := setupBuildSpawnBoard(t, "")
+	ctx := context.Background()
+	parent, err := canvasstore.CreateACPSessionWithOptions(ctx, boardID, "opencode", "fake-default", "[]",
+		canvasstore.CreateACPSessionOptions{
+			Agent:           canvasstore.CanvasAgentGeneral,
+			ThinkingLevel:   "high",
+			AccessMode:      canvasstore.AccessModeReadOnly,
+			ToolsConfigJSON: `{"linked_issues":["f-parent"],"skills":{"custom-ws":true},"mcp":{"fabrik":false}}`,
+		})
+	require.NoError(t, err)
+
+	res, err := SpawnBuildChat(ctx, SpawnBuildChatInput{
+		BoardID: boardID, ParentSessionID: parent.ID, ScopeThoughtIDs: []string{task.ID},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, parent.ToolsConfigJSON, res.Session.ToolsConfigJSON)
+	assert.Equal(t, canvasstore.AccessModeReadOnly, res.Session.AccessMode)
+	assert.Equal(t, "high", res.Session.ThinkingLevel)
+	assert.Equal(t, parent.ID, res.Session.ParentSessionID)
+	assert.Equal(t, "build", res.Session.ThreadKind)
+
+	// Explicit spawn inputs win over the inherited modes.
+	override, err := SpawnBuildChat(ctx, SpawnBuildChatInput{
+		BoardID: boardID, ParentSessionID: parent.ID, ScopeThoughtIDs: []string{task.ID},
+		AccessMode: "auto", ThinkingLevel: "low",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, canvasstore.AccessModeAuto, override.Session.AccessMode)
+	assert.Equal(t, "low", override.Session.ThinkingLevel)
+	assert.Equal(t, parent.ToolsConfigJSON, override.Session.ToolsConfigJSON)
+}
+
+// TestSpawnBuildChatRejectsForeignOrMissingParent: a named parent that is gone or
+// belongs to another project fails the spawn instead of silently dropping its
+// links and access, and it leaves no orphan thread behind.
+func TestSpawnBuildChatRejectsForeignOrMissingParent(t *testing.T) {
+	boardID, task, _ := setupBuildSpawnBoard(t, "")
+	ctx := context.Background()
+	otherProject, err := canvasstore.CreateProject(ctx, "Other", "")
+	require.NoError(t, err)
+	otherBoard, err := canvasstore.CreateBoard(ctx, otherProject.ID, "Other board")
+	require.NoError(t, err)
+	foreign, err := canvasstore.CreateACPSession(ctx, otherBoard.ID, "opencode", "m", "[]")
+	require.NoError(t, err)
+
+	before, err := canvasstore.ListACPSessions(ctx, boardID)
+	require.NoError(t, err)
+	_, err = SpawnBuildChat(ctx, SpawnBuildChatInput{
+		BoardID: boardID, ParentSessionID: foreign.ID, ScopeThoughtIDs: []string{task.ID},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "another project")
+	_, err = SpawnBuildChat(ctx, SpawnBuildChatInput{
+		BoardID: boardID, ParentSessionID: "cas-missing", ScopeThoughtIDs: []string{task.ID},
+	})
+	require.Error(t, err)
+	after, err := canvasstore.ListACPSessions(ctx, boardID)
+	require.NoError(t, err)
+	assert.Len(t, after, len(before), "a rejected parent spawns no thread")
+}

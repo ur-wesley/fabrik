@@ -60,7 +60,7 @@ func TestBuildScopedContextIncludesTargetNeighborsAndOutcomes(t *testing.T) {
 	assert.Contains(t, got, "Offline sync")
 	assert.Contains(t, got, "@ (120, 240)")
 	assert.Contains(t, got, "@ (440, 240)")
-	assert.Contains(t, got, "Board layout:")
+	assert.NotContains(t, got, "next free slot")
 	assert.Contains(t, got, "Allow queued canvas notes when offline")
 	assert.Contains(t, got, "cli/canvasapi/acp.go")
 	assert.Contains(t, got, "Stdlib only")

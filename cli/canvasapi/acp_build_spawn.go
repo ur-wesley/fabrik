@@ -89,6 +89,11 @@ func SpawnBuildChat(ctx context.Context, in SpawnBuildChatInput) (SpawnBuildChat
 	if err != nil {
 		return SpawnBuildChatResult{}, err
 	}
+	parent, err := loadBuildParent(ctx, in.ParentSessionID, board)
+	if err != nil {
+		return SpawnBuildChatResult{}, err
+	}
+	thinkingLevel, accessMode, toolsConfigJSON := inheritBuildParentSettings(parent, thinkingLevel, accessMode)
 	brief, err := newBuildBrief(ctx, boardID, threadKind, in)
 	if err != nil {
 		return SpawnBuildChatResult{}, err
@@ -98,6 +103,7 @@ func SpawnBuildChat(ctx context.Context, in SpawnBuildChatInput) (SpawnBuildChat
 			Agent:           buildThreadAgent(threadKind),
 			ThinkingLevel:   thinkingLevel,
 			AccessMode:      accessMode,
+			ToolsConfigJSON: toolsConfigJSON,
 			ThreadKind:      threadKind,
 			ParentSessionID: strings.TrimSpace(in.ParentSessionID),
 			BuildStatus:     buildStatusOnSpawn(in.AutoStart),
@@ -149,6 +155,47 @@ func resolveBuildSpawnModes(in SpawnBuildChatInput) (thinkingLevel, accessMode s
 	return thinkingLevel, accessMode, nil
 }
 
+// loadBuildParent reads the session a build/verify thread is spawned from. An
+// empty parent id is allowed; a named but missing parent or one from another
+// project fails the spawn instead of silently dropping its links and settings.
+func loadBuildParent(ctx context.Context, parentSessionID string, target canvasstore.Board) (canvasstore.ACPSession, error) {
+	parentSessionID = strings.TrimSpace(parentSessionID)
+	if parentSessionID == "" {
+		return canvasstore.ACPSession{}, nil
+	}
+	sess, err := canvasstore.GetACPSession(ctx, parentSessionID)
+	if err != nil {
+		return canvasstore.ACPSession{}, fmt.Errorf("fabrik: parent chat %s not found: %w", parentSessionID, err)
+	}
+	parentBoard, err := canvasstore.GetBoard(ctx, sess.BoardID)
+	if err != nil {
+		return canvasstore.ACPSession{}, err
+	}
+	if strings.TrimSpace(parentBoard.ProjectID) != strings.TrimSpace(target.ProjectID) {
+		return canvasstore.ACPSession{}, fmt.Errorf("fabrik: parent chat belongs to another project")
+	}
+	return sess, nil
+}
+
+// inheritBuildParentSettings fills unset modes and the tool/link document from
+// the plan's chat. Explicit spawn inputs win, so the UI keeps control of mode
+// while linked issues, skills and tool overrides survive the handoff.
+func inheritBuildParentSettings(
+	parent canvasstore.ACPSession,
+	thinkingLevel, accessMode string,
+) (string, string, string) {
+	if parent.ID == "" {
+		return thinkingLevel, accessMode, ""
+	}
+	if accessMode == "" {
+		accessMode = strings.TrimSpace(parent.AccessMode)
+	}
+	if thinkingLevel == "" {
+		thinkingLevel = strings.TrimSpace(parent.ThinkingLevel)
+	}
+	return thinkingLevel, accessMode, strings.TrimSpace(parent.ToolsConfigJSON)
+}
+
 // boardRepoRoot resolves the linked repository of the board's project. It is
 // empty when the board has no project, the project has no repo path, or the
 // lookup fails: a board without a repo simply stays local.
@@ -173,11 +220,17 @@ type buildBrief struct {
 
 // newBuildBrief assembles the scoped brief from the board's canvas cards.
 func newBuildBrief(ctx context.Context, boardID, threadKind string, in SpawnBuildChatInput) (buildBrief, error) {
-	thoughts, edges, outcomes, err := loadBuildBriefInputs(ctx, boardID)
-	if err != nil {
-		return buildBrief{}, err
-	}
 	scopedIDs := dedupeIDs(in.ScopeThoughtIDs)
+	var thoughts []canvasstore.Thought
+	var edges []canvasstore.Edge
+	var outcomes []canvasstore.Outcome
+	if len(scopedIDs) > 0 {
+		var err error
+		thoughts, edges, outcomes, err = loadBuildBriefInputs(ctx, boardID)
+		if err != nil {
+			return buildBrief{}, err
+		}
+	}
 	subtreeIDs := expandBuildSubtree(thoughts, edges, scopedIDs)
 	planMarkdown := strings.TrimSpace(in.PlanMarkdown)
 	prompt := buildBuildBrief(threadKind, thoughts, edges, outcomes, scopedIDs, subtreeIDs,
@@ -424,8 +477,13 @@ func buildBuildBrief(
 		ids = scopedIDs
 	}
 	var sb strings.Builder
-	sb.WriteString("Build Brief — implement the scoped canvas work below. Keep the diff minimal and run the " +
-		"repo's tests/lint/build gates before finishing.\n")
+	if len(ids) > 0 {
+		sb.WriteString("Build Brief — implement the scoped work below. Keep the diff minimal and run the " +
+			"repo's tests/lint/build gates before finishing.\n")
+	} else {
+		sb.WriteString("Build Brief — implement the requested work. Keep the diff minimal and run the " +
+			"repo's tests/lint/build gates before finishing.\n")
+	}
 	if len(ids) > 0 {
 		sb.WriteString("\nScoped tasks:\n")
 		n := 0
@@ -492,8 +550,13 @@ func buildVerifyBrief(
 		ids = scopedIDs
 	}
 	var sb strings.Builder
-	sb.WriteString("Verify Brief — confirm the scoped work is green. Run tests, lint and build gates, " +
-		"report findings, fix only what the brief covers.\n")
+	if len(ids) > 0 {
+		sb.WriteString("Verify Brief — confirm the scoped work is green. Run tests, lint and build gates, " +
+			"report findings, fix only what the brief covers.\n")
+	} else {
+		sb.WriteString("Verify Brief — confirm the requested work is green. Run tests, lint and build gates, " +
+			"report findings, fix only what the brief covers.\n")
+	}
 	if len(ids) > 0 {
 		sb.WriteString("\nScoped checks:\n")
 		n := 0
@@ -764,7 +827,7 @@ func defaultBuildTitle(kind string, thoughts []canvasstore.Thought, scopedIDs []
 		first := singleLine(plan)
 		return prefix + truncateRunes(first, 80)
 	}
-	return prefix + "scoped work"
+	return strings.TrimSuffix(strings.TrimSpace(prefix), ":")
 }
 
 func buildBranchSlug(title, sessionID string) string {

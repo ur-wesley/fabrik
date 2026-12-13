@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"strings"
+	"sync"
 
 	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
@@ -46,11 +47,19 @@ var delegatedTurnRunner = func(ctx context.Context, childSessionID, prompt strin
 	return "done", nil
 }
 
-// SetDelegatedTurnRunnerForTest swaps the async child runner (tests only).
+//nolint:gochecknoglobals // paired with the test runner hook below
+var launchDelegatedTurn = func(run func()) { go run() }
+
+// SetDelegatedTurnRunnerForTest swaps the async child runner. Restore waits for
+// the child result and parent continuation to finish writing to the test store.
 func SetDelegatedTurnRunnerForTest(fn func(ctx context.Context, childSessionID, prompt string) (string, error)) func() {
-	prev := delegatedTurnRunner
-	delegatedTurnRunner = fn
-	return func() { delegatedTurnRunner = prev }
+	var turns sync.WaitGroup
+	prev, launch := delegatedTurnRunner, launchDelegatedTurn
+	delegatedTurnRunner, launchDelegatedTurn = fn, turns.Go
+	return func() {
+		turns.Wait()
+		delegatedTurnRunner, launchDelegatedTurn = prev, launch
+	}
 }
 
 // delegationDepth counts delegation ancestors of a session: 0 for a root
@@ -281,7 +290,7 @@ func createDelegatedChild(
 func startDelegatedRunner(ctx context.Context, taskID, childID, parentID, boardID, task string) {
 	runner := delegatedTurnRunner
 	prompt := task
-	go func() {
+	launchDelegatedTurn(func() {
 		bctx := context.WithoutCancel(ctx)
 		summary, rerr := runner(bctx, childID, prompt)
 		out := delegatedTaskOutcome{
@@ -294,7 +303,7 @@ func startDelegatedRunner(ctx context.Context, taskID, childID, parentID, boardI
 			out.errText = truncateFirstLine(rerr.Error(), 400)
 		}
 		finishDelegatedTask(bctx, out)
-	}()
+	})
 }
 
 // delegatedTaskOutcome is the terminal state written for a delegated task.

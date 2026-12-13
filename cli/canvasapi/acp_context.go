@@ -53,7 +53,8 @@ func hydrateHandle(ctx context.Context, sess canvasstore.ACPSession, handle Sess
 			}
 		}
 	}
-	handle.ScopeContext = buildScopedContext(ctx, sess.BoardID, scopeList(sess.ScopeJSON))
+	handle.Scope = scopeList(sess.ScopeJSON)
+	handle.ScopeContext = buildScopedContext(ctx, sess.BoardID, handle.Scope)
 	if !lookupOK {
 		// Fail-open: session tools are not applied on this path, so the
 		// Fabrik-MCP-disabled guard would read stale overrides and could
@@ -158,9 +159,6 @@ func buildScopedContext(ctx context.Context, boardID string, scopeIDs []string) 
 	writeScopedSubtreeTasks(&sb, thoughts, boardEdges, scoped)
 	writeScopedNeighbors(ctx, &sb, boardID, byID, posByID, scopedSet)
 	writeScopedOutcomes(ctx, &sb, boardID, scopedSet)
-	if summary, serr := canvasstore.BoardLayoutSummary(ctx, boardID); serr == nil {
-		writeBoardLayoutSummary(&sb, summary)
-	}
 
 	out := strings.TrimSpace(sb.String())
 	if utf8.RuneCountInString(out) > maxScopedContextRunes {
@@ -369,22 +367,6 @@ func formatNeighborLine(
 // isContextualKind reports whether a thought kind carries body context worth quoting.
 func isContextualKind(kind string) bool {
 	return kind == canvasstore.ThoughtKindContext || kind == canvasstore.ThoughtKindConstraint
-}
-
-func writeBoardLayoutSummary(sb *strings.Builder, summary canvasstore.BoardLayoutBounds) {
-	if summary.OccupiedCount == 0 {
-		fmt.Fprintf(sb, "Board layout: 0 active cards (~%.0fx%.0f), next free slot (%.0f, %.0f).\n",
-			summary.CardWidth, summary.CardHeight, summary.SuggestedNextX, summary.SuggestedNextY)
-		return
-	}
-	fmt.Fprintf(sb,
-		"Board layout: %d active cards (~%.0fx%.0f), bounds x=[%.0f..%.0f] y=[%.0f..%.0f], next free slot (%.0f, %.0f).\n",
-		summary.OccupiedCount, summary.CardWidth, summary.CardHeight,
-		summary.MinX, summary.MaxX, summary.MinY, summary.MaxY,
-		summary.SuggestedNextX, summary.SuggestedNextY)
-	fmt.Fprintf(sb,
-		"Pass parent_id or non-overlapping x/y (spacing >=%.0fx%.0f) when creating cards.\n",
-		canvasstore.PlacementStepX, canvasstore.PlacementStepY)
 }
 
 func writeScopedOutcomes(

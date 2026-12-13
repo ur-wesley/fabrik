@@ -53,7 +53,7 @@ type ChatMCPStatus struct {
 // probed session tools.
 func RecheckChatSessionMCP(sessionID, repoPath, serverName string) (ChatSessionToolsState, error) {
 	evictMCPProbeCache(serverName)
-	return getChatSessionToolsWithForce(sessionID, repoPath, strings.TrimSpace(serverName))
+	return getChatSessionToolsWithForce(sessionID, repoPath, strings.TrimSpace(serverName), true)
 }
 
 // ChatSessionToolsState is the resolved skill & MCP state for an active or draft chat session.
@@ -307,10 +307,15 @@ func resolveDiscoveredMCPStatuses(
 // GetChatSessionTools returns discovered skills & MCP servers with effective session state.
 // Empty sessionID returns workspace/local defaults for draft threads.
 func GetChatSessionTools(sessionID, repoPath string) (ChatSessionToolsState, error) {
-	return getChatSessionToolsWithForce(sessionID, repoPath, "")
+	return getChatSessionToolsWithForce(sessionID, repoPath, "", true)
 }
 
-func getChatSessionToolsWithForce(sessionID, repoPath, forceServerName string) (ChatSessionToolsState, error) {
+// ChatSessionToolCatalog never starts external connector processes.
+func ChatSessionToolCatalog(sessionID, repoPath string) (ChatSessionToolsState, error) {
+	return getChatSessionToolsWithForce(sessionID, repoPath, "", false)
+}
+
+func getChatSessionToolsWithForce(sessionID, repoPath, forceServerName string, live bool) (ChatSessionToolsState, error) {
 	ctx := background()
 	sid := strings.TrimSpace(sessionID)
 	toolsJSON := "{}"
@@ -323,7 +328,7 @@ func getChatSessionToolsWithForce(sessionID, repoPath, forceServerName string) (
 		toolsJSON = sess.ToolsConfigJSON
 		resolvedRepo = resolveSessionRepoPath(ctx, sess, resolvedRepo)
 	}
-	state, _, err := resolveToolsWithDiscovery(ctx, resolvedRepo, toolsJSON, forceServerName, true)
+	state, _, err := resolveToolsWithDiscovery(ctx, resolvedRepo, toolsJSON, forceServerName, live)
 	if err != nil {
 		return ChatSessionToolsState{}, err
 	}
@@ -391,6 +396,11 @@ func applySessionToolsToHandle(
 	}
 
 	for _, sk := range state.Skills {
+		if handle.TurnPolicy != "" {
+			// A question should not receive project workflow instructions,
+			// including non-native skills inlined into the scope context.
+			break
+		}
 		if sk.Enabled {
 			collectEnabledSkill(root, sk, &enabledSkills, skillBodies, &inlineExtraSkills)
 		} else if sk.Overridden {

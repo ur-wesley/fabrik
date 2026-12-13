@@ -14,8 +14,10 @@ import (
 	"strings"
 	"time"
 
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/memory"
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 // Mention expansion budgets (Wave 4 backend): every expansion is bounded so a
@@ -38,7 +40,7 @@ type MentionExpandOptions struct {
 	MaxTotalRunes int
 }
 
-var mentionPattern = regexp.MustCompile(`@(issue|memory|symbol|diff)(?::([A-Za-z0-9_.\-/]+))?`)
+var mentionPattern = regexp.MustCompile(`(?i)(?:^|[^\w@])@(issue|memory|symbol|diff)\b(?::([A-Za-z0-9_.\-/]*))?`)
 
 // ExpandChatMentions expands rich @mentions server-side with bounded output:
 // @issue:<id>, @memory:<id>, @symbol:<name>, @diff. Unknown stores, missing
@@ -61,7 +63,11 @@ func ExpandChatMentions(ctx context.Context, input string, opts MentionExpandOpt
 		if m == nil {
 			return match
 		}
-		kind, arg := strings.ToLower(m[1]), m[2]
+		prefix := match[:strings.IndexByte(match, '@')]
+		match = strings.TrimPrefix(match, prefix)
+		suffix := match[len(strings.TrimRight(match, ".")):]
+		match = strings.TrimSuffix(match, suffix)
+		kind, arg := strings.ToLower(m[1]), strings.TrimRight(m[2], ".")
 		var expanded string
 		switch kind {
 		case "issue":
@@ -76,7 +82,7 @@ func ExpandChatMentions(ctx context.Context, input string, opts MentionExpandOpt
 			return match
 		}
 		count++
-		return expanded
+		return prefix + expanded + suffix
 	})
 	if runeLen(out) > maxTotal {
 		out = string([]rune(out)[:maxTotal]) + "…"
@@ -109,10 +115,17 @@ func truncateRunes(s string, max int) string {
 
 func expandIssueMention(ctx context.Context, repoPath, id, fallback string) string {
 	id = strings.TrimSpace(id)
-	if id == "" || strings.TrimSpace(repoPath) == "" {
+	if id == "" {
+		return fallback + " (missing ticket id)"
+	}
+	if strings.TrimSpace(repoPath) == "" {
 		return fallback + " (unavailable: no linked repository)"
 	}
-	st, err := issuestore.Open(ctx, strings.TrimSpace(repoPath))
+	root, ok := store.RepoRootContext(ctx, repoPath)
+	if !ok {
+		return fallback + " (unavailable: no Fabrik issue store)"
+	}
+	st, err := issuestore.Open(ctx, root)
 	if err != nil {
 		return fallback + " (unavailable: " + truncateRunes(firstMentionLine(err.Error()), 120) + ")"
 	}
@@ -160,7 +173,7 @@ var symbolDeclPattern = regexp.MustCompile(
 func expandSymbolMention(repoPath, name, fallback string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return fallback
+		return fallback + " (missing symbol name)"
 	}
 	root := strings.TrimSpace(repoPath)
 	if root == "" {
@@ -322,6 +335,9 @@ func gitOutput(ctx context.Context, dir string, args ...string) (string, error) 
 	defer cancel()
 	//nolint:gosec // git binary with fixed diff args; dir comes from session records.
 	cmd := exec.CommandContext(cctx, "git", args...)
+	//nolint:contextcheck // cmd.Cancel runs after parent ctx cancellation; cleanup requires an uncancelled timeout.
+	iexec.ConfigureProcessTree(cmd)
+	cmd.Env = iexec.MergeEnv(os.Environ(), []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"})
 	cmd.Dir = dir
 	raw, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(raw)), err

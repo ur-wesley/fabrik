@@ -271,7 +271,7 @@ func probeOneServerFast(srv connectors.DiscoveredServer, cfg ChatToolsConfig) mc
 		return res
 	}
 	if isFabrik && os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
-		return mcpProbeResult{Available: true, ProbeState: "ready"}
+		return mcpProbeResult{Available: true, ProbeState: "configured"}
 	}
 	if verr := connectors.ValidateServer(srv); verr != nil {
 		return mcpProbeResult{
@@ -280,7 +280,7 @@ func probeOneServerFast(srv connectors.DiscoveredServer, cfg ChatToolsConfig) mc
 			Error:      summarizeMCPError(verr),
 		}
 	}
-	return mcpProbeResult{Available: true, ProbeState: "ready"}
+	return mcpProbeResult{Available: true, ProbeState: "configured"}
 }
 
 // probeDisabledStatus reports the untrusted/disabled result for a non-Fabrik
@@ -370,7 +370,11 @@ func probeAllMCPServers(
 			if strings.EqualFold(target.Name, "fabrik") {
 				res = probeMCPWithCache(ctx, target)
 			} else {
-				res = probeOneDiscoveredServer(ctx, target, cfg, forceServerName)
+				if forceServerName != "" && !strings.EqualFold(target.Name, forceServerName) {
+					res = probeOneServerFast(target, cfg)
+				} else {
+					res = probeOneDiscoveredServer(ctx, target, cfg, forceServerName)
+				}
 			}
 			mu.Lock()
 			out[strings.ToLower(strings.TrimSpace(target.Name))] = res
