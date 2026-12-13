@@ -32,7 +32,7 @@ export function dispatchAlert(
 
   if (deps.recordInbox !== undefined) {
     const viewed = deps.isDescriptorViewed?.(descriptor) ?? false;
-    deps.recordInbox(descriptor, viewed && descriptor.inboxKind === 'taskDone');
+    deps.recordInbox(descriptor, viewed);
   }
 
   const prefs = deps.getPrefs();

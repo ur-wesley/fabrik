@@ -1,7 +1,7 @@
-import { createEffect, createSignal, type Accessor, type Setter } from 'solid-js';
+import { createEffect, createSignal, onCleanup, type Accessor, type Setter } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AppActions } from '../../context/app-context';
-import { useNotificationCenter } from '../../stores/notification-center-store';
+import { useActiveView } from '../../stores/active-view';
 import type { CanvasACPSession, CanvasChatAgentId, CanvasThought } from '../../types/canvas';
 import {
   bindChatTabSession,
@@ -28,20 +28,22 @@ export interface UseGraphChatTabsOptions {
 }
 
 export function useGraphChatTabs(opts: UseGraphChatTabsOptions) {
-  const notificationCenter = useNotificationCenter();
+  const activeView = useActiveView();
   const [openChatTabs, setOpenChatTabs] = createSignal<readonly CanvasChatTab[]>([]);
   const [activePanelTab, setActivePanelTab] = createSignal<CanvasSidePanelTabId>('node');
 
+  // Share the active side-panel chat session so the shell can auto-read chat
+  // notifications viewed here. Cleared on non-chat tabs and on Graph unmount.
   createEffect(() => {
     const activeId = activePanelTab();
     if (activeId === 'node') {
+      activeView.setGraphChatSessionId(null);
       return;
     }
     const tab = openChatTabs().find((t) => t.tabId === activeId);
-    if (tab?.sessionId) {
-      notificationCenter.markSessionRead(tab.sessionId);
-    }
+    activeView.setGraphChatSessionId(tab?.sessionId ?? null);
   });
+  onCleanup(() => activeView.setGraphChatSessionId(null));
   const closedTabsByBoard = new Map<
     string,
     { readonly tab: CanvasChatTab; readonly index: number }[]

@@ -3,6 +3,7 @@ import { Events } from '@wailsio/runtime';
 import type { AppActions, AppState } from '../context/app-context';
 import { api, isWailsRuntime, onMockChange, onWailsRuntimeReady } from '../lib/api';
 import { mountAlertCoordinator } from '../lib/alert-coordinator';
+import { planAutoReadActions } from '../lib/alert-coordinator/alert-mount';
 import { ensureProjectBoardForRepo, normalizeProjectRepoPath } from '../lib/canvas-project';
 import { invalidateEntityCache } from '../lib/entity-cache';
 import { FABRIK_ISSUES_CHANGED } from '../lib/issue-events';
@@ -26,7 +27,9 @@ import type { createGraphStore } from '../stores/graph-store';
 import { mountQueueCanvasListeners, type QueueStore } from '../stores/queue-store';
 import { useNotificationCenter } from '../stores/notification-center-store';
 import { loadWorkflowBySlug } from '../stores/flow-store';
+import { useActiveView } from '../stores/active-view';
 import { useTerminalStore } from '../stores/terminal-store';
+import { isWindowFocused } from '../stores/window-focus';
 import type { useWorkbenchStore } from '../stores/workbench-prefs';
 import { CANVAS_EVENT_CHAT_BOARD_CHANGED } from '../types/canvas';
 import type { Issue } from '../types/issue';
@@ -51,6 +54,7 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
 
   const notificationCenter = useNotificationCenter();
   const terminalStore = useTerminalStore();
+  const activeView = useActiveView();
 
   let repoSwitchSeq = 0;
   let cancelIdlePrefetch: (() => void) | null = null;
@@ -81,6 +85,23 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
     boardId !== '' &&
     boardId === queueStore.state.boardId() &&
     queueStore.state.paused();
+
+  /** Terminal panes the user can actually see for the active repo's dock/sidebar tab. */
+  const visibleTerminalSessionIds = (repo: string | null): readonly string[] => {
+    if (repo === null || repo === '') {
+      return [];
+    }
+    const dock = terminalStore.dock();
+    const placement = dock.placement ?? 'bottom';
+    const panelVisible =
+      placement === 'bottom'
+        ? dock.open
+        : workbenchStore.prefsForScreen(state.screen).activeTab === 'terminal';
+    if (!panelVisible) {
+      return [];
+    }
+    return terminalStore.activeTabForRepo(repo)?.panes ?? [];
+  };
 
   const clearShellForRepoSwitch = (): void => {
     stopIdlePrefetch();
@@ -319,6 +340,9 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
       getCurrentRepo: () => untrack(() => state.currentRepo),
       getCurrentScreen: () => untrack(() => state.screen),
       getActiveSessionId: () => untrack(() => state.canvas.sessionId),
+      getActiveGraphSessionId: () => untrack(() => activeView.graphChatSessionId()),
+      getVisibleTerminalSessionIds: () =>
+        visibleTerminalSessionIds(untrack(() => state.currentRepo)),
       isTerminalSessionFocused,
     });
     const offChatActivity = mountChatActivityCoordinator();
@@ -385,13 +409,43 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
 
   let lastRepoForSwitch: string | null | undefined;
 
+  // Single source of truth for auto-read: whenever the window is focused and the
+  // user views an origin (chat, Graph chat tab, flow, terminal pane, Settings
+  // usage), mark its unread notifications read. Scoped RPCs only fire for
+  // matching unread rows, so repeat passes are no-ops.
   createEffect(() => {
-    const activeScreen = state.screen;
-    const activeRepo = state.currentRepo;
-    if (activeScreen === 'chats') {
-      notificationCenter.markSourceRead('queue', activeRepo);
-    } else if (activeScreen === 'flows') {
-      notificationCenter.markSourceRead('flow', activeRepo);
+    const focused = isWindowFocused();
+    if (!focused) {
+      return;
+    }
+    const items = notificationCenter.items();
+    if (items.length === 0) {
+      return;
+    }
+    const repo = state.currentRepo;
+    const autoReads = planAutoReadActions(items, {
+      screen: state.screen,
+      repo,
+      activeChatSessionId: state.canvas.sessionId,
+      activeGraphChatSessionId: activeView.graphChatSessionId(),
+      visibleTerminalSessionIds: visibleTerminalSessionIds(repo),
+      isFocused: focused,
+    });
+    for (const action of autoReads) {
+      switch (action.type) {
+        case 'sessionRead':
+          notificationCenter.markSessionRead(action.sessionId);
+          break;
+        case 'terminalRead':
+          notificationCenter.markTerminalSessionRead(action.terminalSessionId);
+          break;
+        case 'sourceRead':
+          notificationCenter.markSourceRead(action.source, action.repoPath);
+          break;
+        case 'markRead':
+          notificationCenter.markRead(action.notificationId);
+          break;
+      }
     }
   });
 

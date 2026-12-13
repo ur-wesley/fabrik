@@ -237,6 +237,58 @@ describe('NotificationCenter', () => {
     });
   });
 
+  test('clicking a quota notification opens Usage and marks it read', async () => {
+    const center = useNotificationCenter();
+    center.record({
+      kind: 'quota',
+      source: 'queue',
+      title: 'Claude quota low',
+      body: '12% left this window',
+      repoPath: 'C:\\Arbeit\\alpha',
+      screen: 'chats',
+      jobId: 'quota-1',
+    });
+
+    const openedSections: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const [state] = createStore<AppState>(createMockAppState());
+    const dispose = render(
+      () => (
+        <AppContext.Provider
+          value={[
+            state,
+            createMockAppActions({
+              openSettings: (section) => openedSections.push(section ?? ''),
+            }),
+          ]}
+        >
+          <NotificationCenter />
+        </AppContext.Provider>
+      ),
+      host,
+    );
+
+    try {
+      host.querySelector<HTMLButtonElement>('[data-testid="notification-center-trigger"]')?.click();
+      await flush();
+
+      const popover = document.body.querySelector('[data-testid="notification-center-popover"]');
+      const row = Array.from(
+        popover?.querySelectorAll('[data-testid^="notification-row-"]') ?? [],
+      ).find((el) => el.textContent?.includes('Claude quota low'));
+      expect(row).not.toBeUndefined();
+      row?.querySelector('button')?.click();
+      await flush();
+
+      expect(openedSections).toEqual(['usage']);
+      expect(center.unreadCount()).toBe(0);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   test('supports mark all read and clear all actions', async () => {
     const center = useNotificationCenter();
     center.record({

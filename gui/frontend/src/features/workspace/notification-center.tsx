@@ -123,6 +123,7 @@ export function NotificationCenter(): JSX.Element {
   const openNotificationTarget = (item: NotificationItem): void => {
     setOpen(false);
     if (item.kind === 'quota') {
+      center.markRead(item.id);
       actions.openSettings('usage');
       return;
     }
