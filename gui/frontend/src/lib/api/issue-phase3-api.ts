@@ -221,21 +221,29 @@ export const issuePhase3Api = {
     repo: string,
     issueID: string,
     assignee: string,
-  ): ResultAsync<{ session_id: string }, Error> {
-    return callResult<{ session_id: string }>(
+  ): ResultAsync<{ session_id: string; board_id?: string }, Error> {
+    return callResult<{ session_id: string; board_id?: string }>(
       async () => {
         const raw: unknown = await IssueService.OpenOrCreateIssueChat(repo, issueID, assignee);
-        const sessionID =
-          raw !== null && typeof raw === 'object'
-            ? String(Reflect.get(raw, 'session_id') ?? `issue-${issueID}`)
-            : `issue-${issueID}`;
-        const out: { session_id: string } = { session_id: sessionID };
+        if (raw === null || typeof raw !== 'object') throw new Error('Missing issue conversation');
+        const session_id: unknown = Reflect.get(raw, 'session_id');
+        const board_id: unknown = Reflect.get(raw, 'board_id');
+        if (
+          typeof session_id !== 'string' ||
+          !session_id ||
+          typeof board_id !== 'string' ||
+          !board_id
+        )
+          throw new Error('Missing issue conversation IDs');
+        const out = { session_id, board_id };
         return out;
       },
       'IssueOpenChat',
       () => {
         const raw = ISSUE_PHASE3_MOCK_HANDLERS.OpenOrCreateIssueChat([repo, issueID, assignee]);
-        const out: { session_id: string } = { session_id: String(raw.session_id) };
+        const out: { session_id: string; board_id?: string } = {
+          session_id: String(raw.session_id),
+        };
         return out;
       },
     );

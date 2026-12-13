@@ -84,6 +84,7 @@ type IssueDetail struct {
 
 // CreateInput holds parameters for creating a Fabrik issue.
 type CreateInput struct {
+	RequestKey string   `json:"request_key,omitempty"`
 	Title      string   `json:"title"`
 	Body       string   `json:"body"`
 	Acceptance string   `json:"acceptance"`

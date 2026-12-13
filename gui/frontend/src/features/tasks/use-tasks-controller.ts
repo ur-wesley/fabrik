@@ -336,7 +336,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
       toast.error('Chat failed: '.concat(res.error.message));
       return;
     }
-    actions.navigateCanvas({ sessionId: res.value.session_id });
+    actions.navigateCanvas({ sessionId: res.value.session_id, boardId: res.value.board_id });
     actions.setScreen('chats');
   };
 

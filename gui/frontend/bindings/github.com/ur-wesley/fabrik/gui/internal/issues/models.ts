@@ -22,6 +22,7 @@ export interface Comment {
  * CreateInput holds parameters for creating a Fabrik issue.
  */
 export interface CreateInput {
+    "request_key"?: string;
     "title": string;
     "body": string;
     "acceptance": string;

@@ -219,7 +219,14 @@ func (s *IssueService) GetRunContextReceipt(jobID string) (*canvasapi.RunContext
 
 // OpenOrCreateIssueChat returns a stable chat session anchor for an issue.
 func (s *IssueService) OpenOrCreateIssueChat(repo, issueID, assignee string) (map[string]any, error) {
-	out := map[string]any{"repo_path": repo, "issue_id": strings.TrimSpace(issueID), "assignee": strings.TrimSpace(assignee), "session_id": "issue-" + strings.TrimSpace(issueID)}
+	sess, created, err := canvasapi.OpenIssueChat(s.bgCtx(), repo, issueID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{"repo_path": repo, "issue_id": strings.TrimSpace(issueID), "assignee": strings.TrimSpace(assignee), "session_id": sess.ID, "board_id": sess.BoardID, "created": created}
+	if created && s.emit != nil {
+		s.emit.Emit(CanvasEventChatSessionCreated, CanvasChatSessionCreatedEvent{SessionID: sess.ID, BoardID: sess.BoardID, RepoPath: repo, Title: sess.Title, Provider: sess.Provider})
+	}
 	s.emitIssue(repo, "issue-updated", map[string]any{"issue_id": strings.TrimSpace(issueID), "chat_opened": true})
 	return out, nil
 }

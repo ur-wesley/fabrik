@@ -119,6 +119,7 @@ type IssueSlim struct {
 }
 
 type CreateInput struct {
+	RequestKey   string
 	Priority     *int
 	Title        string
 	Body         string

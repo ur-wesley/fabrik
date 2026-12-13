@@ -2,6 +2,7 @@ package issuestore
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -250,6 +251,10 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 	if err != nil {
 		return Issue{}, err
 	}
+	if in.RequestKey != "" {
+		digest := sha256.Sum256([]byte("issue:" + in.RequestKey))
+		id = fmt.Sprintf("f-%x", digest[:10])
+	}
 	ts := nowRFC3339()
 	priority := *in.Priority
 	labelsJSON := encodeLabelsJSON(in.Labels)
@@ -270,14 +275,22 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 			assigneeType = "human"
 		}
 	}
-	_, err = s.DB.ExecContext(ctx, `
+	res, err := s.DB.ExecContext(ctx, `
 		INSERT INTO issues (id, title, body, acceptance, status, priority, kind,
 			parent_id, labels, reporter, created_at, updated_at, closed_at, assignee, assignee_type, stage)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
 	`, id, in.Title, in.Body, in.Acceptance, in.Status, priority, in.Kind,
 		parentVal, labelsJSON, reporterVal, ts, ts, closedVal, assigneeVal, assigneeType, in.Stage)
 	if err != nil {
 		return Issue{}, err
+	}
+	if n, e := res.RowsAffected(); e != nil {
+		return Issue{}, e
+	} else if n == 0 {
+		if in.RequestKey == "" {
+			return Issue{}, fmt.Errorf("issue ID collision: %s", id)
+		}
+		return s.Get(ctx, id)
 	}
 	if cerr := s.Commit(ctx, fmt.Sprintf("issue create %s", id)); cerr != nil {
 		return Issue{}, cerr

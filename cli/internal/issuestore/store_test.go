@@ -27,6 +27,29 @@ func TestCreateRejectsEmptyTitle(t *testing.T) {
 	assert.Contains(t, err.Error(), "title is required")
 }
 
+// TestCreateWithRequestKeyIsIdempotent: a retried chat create with the same
+// request key resolves to the same deterministic f- id and never adds a second
+// issue, while a different key stays a distinct ticket.
+func TestCreateWithRequestKeyIsIdempotent(t *testing.T) {
+	st, ctx := openTestStore(t)
+
+	first, err := st.Create(ctx, CreateInput{Title: "Step one", RequestKey: "session/msg/step-one"})
+	require.NoError(t, err)
+	assert.Regexp(t, `^f-[0-9a-f]{20}$`, first.ID)
+
+	again, err := st.Create(ctx, CreateInput{Title: "Step one", RequestKey: "session/msg/step-one"})
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, again.ID)
+
+	other, err := st.Create(ctx, CreateInput{Title: "Step one", RequestKey: "session/msg/step-two"})
+	require.NoError(t, err)
+	assert.NotEqual(t, first.ID, other.ID)
+
+	list, err := st.List(ctx, "")
+	require.NoError(t, err)
+	assert.Len(t, list, 2)
+}
+
 func TestCreateDefaultPriority(t *testing.T) {
 	st, ctx := openTestStore(t)
 	iss, err := st.Create(ctx, CreateInput{Title: "Default priority", Kind: "task"})

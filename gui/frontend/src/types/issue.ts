@@ -112,6 +112,7 @@ export interface IssueDetail {
 }
 
 export interface CreateIssueInput {
+  readonly request_key?: string;
   readonly title: string;
   readonly body: string;
   readonly acceptance: string;

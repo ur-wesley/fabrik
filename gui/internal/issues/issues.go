@@ -107,6 +107,9 @@ func (c *Client) Create(repo string, in CreateInput) (*Issue, error) {
 		kind = "task"
 	}
 	args := []string{"issue", "create", in.Title, "--priority", fmt.Sprintf("%d", in.Priority), "--kind", kind, "--json"}
+	if in.RequestKey != "" {
+		args = append(args, "--request-key", in.RequestKey)
+	}
 	if in.Body != "" {
 		args = append(args, "--body", in.Body)
 	}

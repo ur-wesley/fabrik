@@ -83,6 +83,7 @@ export const issuesMemoryApi = {
           normalizeIssue(
             requireNonNull(
               await IssueService.CreateTicket(repo, {
+                request_key: input.request_key,
                 title: input.title,
                 body: input.body,
                 acceptance: input.acceptance,

@@ -170,7 +170,7 @@ func applyCreateTemplate(tpl string, cmd *cobra.Command, kind, status, body, acc
 
 func newIssueCreateCmd() *cobra.Command {
 	var asJSON, backlog bool
-	var body, acceptance, kind, status, parentID, reporter, template string
+	var requestKey, body, acceptance, kind, status, parentID, reporter, template string
 	var priority int
 	var labels []string
 	cmd := &cobra.Command{
@@ -197,6 +197,7 @@ func newIssueCreateCmd() *cobra.Command {
 			defer closeQuiet(st)
 			p := priority
 			iss, err := st.Create(cmd.Context(), issuestore.CreateInput{
+				RequestKey: requestKey,
 				Title:      title,
 				Body:       body,
 				Acceptance: acceptance,
@@ -221,6 +222,7 @@ func newIssueCreateCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
+	cmd.Flags().StringVar(&requestKey, "request-key", "", "reuse the created issue on retries of this request")
 	cmd.Flags().StringVar(&body, "body", "", "issue body")
 	cmd.Flags().StringVar(&acceptance, "acceptance", "", "acceptance criteria")
 	cmd.Flags().IntVar(&priority, "priority", 2, "priority 0-4")

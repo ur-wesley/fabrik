@@ -2,9 +2,11 @@ package mcpserver
 
 import (
 	"context"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
@@ -284,7 +286,19 @@ func handleIssueCreate(ctx context.Context,
 		return nil, issuestore.Issue{}, err
 	}
 	defer closeQuiet(st)
+	cfg := sessionConfigOrEnv(ctx)
+	key := ""
+	if cfg.RawTools == "chat" && cfg.SessionID != "" {
+		mid, _, e := canvasstore.LastChatRequest(ctx, cfg.SessionID)
+		if e != nil {
+			return nil, issuestore.Issue{}, e
+		}
+		if mid != "" {
+			key = cfg.SessionID + "/" + mid + "/" + strings.TrimSpace(in.Title)
+		}
+	}
 	iss, err := st.Create(ctx, issuestore.CreateInput{
+		RequestKey: key,
 		Title:      in.Title,
 		Body:       strVal(in.Body),
 		Acceptance: strVal(in.Acceptance),
@@ -297,6 +311,11 @@ func handleIssueCreate(ctx context.Context,
 	})
 	if err != nil {
 		return nil, issuestore.Issue{}, mapStoreErr(err)
+	}
+	if key != "" {
+		if e := canvasstore.LinkChatIssue(ctx, cfg.SessionID, iss.ID); e != nil {
+			return nil, issuestore.Issue{}, e
+		}
 	}
 	if err := afterIssueWrite(ctx, st, iss.ID, true); err != nil {
 		return nil, issuestore.Issue{}, err
