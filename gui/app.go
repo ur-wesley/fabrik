@@ -21,7 +21,6 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/workspace"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	wailsevents "github.com/wailsapp/wails/v3/pkg/events"
-	"github.com/wailsapp/wails/v3/pkg/services/dock"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -242,7 +241,7 @@ func (a *App) BindRuntime(
 	wailsApp *application.App,
 	win *application.WebviewWindow,
 	ns *notifications.NotificationService,
-	dockSvc *dock.DockService,
+	dockSvc desktop.DockBadgeService,
 	appIconPNG []byte,
 ) {
 	a.bindWailsServices(wailsApp, win)
