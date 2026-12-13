@@ -37,7 +37,9 @@ func newShellCmd(ctx context.Context, cmdLine, rtkBin string) *exec.Cmd {
 		fields[0] = rtkBin
 	}
 	// #nosec G204 -- fields[0] is validated non-empty; args come from the authored flow command.
-	return exec.CommandContext(ctx, fields[0], fields[1:]...)
+	cmd := exec.CommandContext(ctx, fields[0], fields[1:]...)
+	iexec.HideWindow(cmd)
+	return cmd
 }
 
 // shellMetaRunes covers pipes, chains, redirections, backgrounding, backticks and newlines.
@@ -69,12 +71,16 @@ func hasShellMeta(cmdLine string) bool {
 
 // newMetaShellCmd routes a metacharacter command through cmd/sh.
 func newMetaShellCmd(ctx context.Context, cmdLine string) *exec.Cmd {
+	var cmd *exec.Cmd
 	if runtime.GOOS == "windows" || os.Getenv("OS") == "Windows_NT" {
 		// #nosec G204 -- cmdLine is an authored flow shell string; metachars intentionally route via cmd.
-		return exec.CommandContext(ctx, "cmd", "/C", cmdLine)
+		cmd = exec.CommandContext(ctx, "cmd", "/C", cmdLine)
+	} else {
+		// #nosec G204 -- same: explicit shell routing for pipelines/conditionals in flow commands.
+		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", cmdLine)
 	}
-	// #nosec G204 -- same: explicit shell routing for pipelines/conditionals in flow commands.
-	return exec.CommandContext(ctx, "/bin/sh", "-c", cmdLine)
+	iexec.HideWindow(cmd)
+	return cmd
 }
 
 // Interpolate replaces {{dot.path}} and ${{dot.path}} tokens using vars (dot segments).

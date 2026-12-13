@@ -407,6 +407,8 @@ func runProviderAuthCmd(
 	}
 	//nolint:gosec // G204: no shell involved; binary comes from provider config and args are built internally.
 	cmd := osexec.CommandContext(ctx, bin, args...)
+	//nolint:contextcheck // ConfigureProcessTree has no ctx overload; it bounds its own process-tree kill.
+	exec.ConfigureProcessTree(cmd)
 	if len(env) > 0 {
 		cmd.Env = env
 	}

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ur-wesley/fabrik/gui/internal/proc"
 )
 
 // errBindPolicy is the message shown for any bind address outside the allowlist.
@@ -112,7 +114,9 @@ func AllowedPeer(remoteAddr string) bool {
 // runTailscaleIP executes `tailscale ip -4`. It is a package var so tests can
 // substitute the command output without a real Tailscale binary.
 var runTailscaleIP = func(ctx context.Context) ([]byte, error) {
-	return exec.CommandContext(ctx, "tailscale", "ip", "-4").Output()
+	cmd := exec.CommandContext(ctx, "tailscale", "ip", "-4")
+	proc.HideWindow(cmd)
+	return cmd.Output()
 }
 
 // DetectTailscaleIP returns this machine's Tailscale IPv4 address, as reported

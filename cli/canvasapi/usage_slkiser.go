@@ -804,6 +804,7 @@ func readClaudeKeychainCredentials(ctx context.Context) (claudeCredentialsInfo, 
 	defer cancel()
 	//nolint:gosec // G204: fixed security-tool invocation for the Claude Code keychain entry.
 	cmd := osexec.CommandContext(ctx, "security", "find-generic-password", "-s", "Claude Code-credentials", "-w")
+	exec.HideWindow(cmd)
 	out, err := cmd.Output()
 	if err != nil {
 		return claudeCredentialsInfo{}, false

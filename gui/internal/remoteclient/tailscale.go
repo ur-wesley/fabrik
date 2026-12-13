@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ur-wesley/fabrik/gui/internal/proc"
 )
 
 // ErrNoTailscale means the tailscale command is not installed or not on PATH.
@@ -48,7 +50,9 @@ func tailscaleCandidates(goos, programFiles string) []string {
 var runTailscaleStatus = func(ctx context.Context) ([]byte, error) {
 	var lastErr error
 	for _, bin := range tailscaleCandidates(runtime.GOOS, os.Getenv("ProgramFiles")) {
-		out, err := exec.CommandContext(ctx, bin, "status", "--json").Output()
+		cmd := exec.CommandContext(ctx, bin, "status", "--json")
+		proc.HideWindow(cmd)
+		out, err := cmd.Output()
 		if err == nil {
 			return out, nil
 		}

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ur-wesley/fabrik/gui/internal/proc"
 )
 
 // portCommandTimeout bounds the external lsof/netstat calls so a hung child cannot stall the watcher.
@@ -47,7 +49,9 @@ func listListeningPorts(excludePort int) ([]ListeningPort, error) {
 func runPortsCommand(name string, args ...string) ([]byte, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), portCommandTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, name, args...).Output()
+	cmd := exec.CommandContext(ctx, name, args...)
+	proc.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return nil, false
 	}

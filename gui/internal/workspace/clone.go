@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ur-wesley/fabrik/gui/internal/proc"
 )
 
 // CloneTimeout bounds one git clone.
@@ -64,6 +66,7 @@ func CloneRepo(ctx context.Context, url, parentDir, name string) (string, error)
 		return "", fmt.Errorf("clone: create temp folder: %w", err)
 	}
 	cmd := exec.CommandContext(runCtx, "git", "clone", "--", url, tmp)
+	proc.HideWindow(cmd)
 	cmd.Env = CloneEnv(os.Environ())
 	if out, err := cmd.CombinedOutput(); err != nil {
 		_ = os.RemoveAll(tmp)

@@ -10,6 +10,8 @@ import (
 	"runtime"
 
 	"github.com/spf13/cobra"
+
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 // Best-effort CLI output helpers.
@@ -103,6 +105,7 @@ func openBrowserBestEffort(rawURL string) {
 	case "windows":
 		//nolint:gosec // G204: opens local URL in system default browser
 		cmd = exec.CommandContext(context.Background(), "rundll32", "url.dll,FileProtocolHandler", rawURL)
+		iexec.HideWindow(cmd)
 	case "darwin":
 		//nolint:gosec // G204: opens local URL in system default browser
 		cmd = exec.CommandContext(context.Background(), "open", rawURL)

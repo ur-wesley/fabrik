@@ -15,12 +15,13 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 	"unicode/utf16"
 
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 	"golang.org/x/sys/windows/registry"
+
+	"github.com/ur-wesley/fabrik/gui/internal/proc"
 )
 
 const (
@@ -157,7 +158,7 @@ func (p *platformDelivery) requestPermission(
 
 func openPlatformNotificationSettings() error {
 	cmd := exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", "ms-settings:notifications")
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	proc.HideWindow(cmd)
 	return cmd.Start()
 }
 
@@ -382,7 +383,7 @@ func sendWindowsPowerShellToast(appName, iconPath string, req NotificationReques
 		"-WindowStyle", "Hidden",
 		"-EncodedCommand", encoded,
 	)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	proc.HideWindow(cmd)
 	if out, runErr := cmd.CombinedOutput(); runErr != nil {
 		return fmt.Errorf("%w: %s", runErr, strings.TrimSpace(string(out)))
 	}

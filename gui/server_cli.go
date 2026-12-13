@@ -24,6 +24,7 @@ import (
 	"github.com/mdp/qrterminal/v3"
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
+	"github.com/ur-wesley/fabrik/gui/internal/proc"
 	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 )
 
@@ -1263,7 +1264,9 @@ func gitIdentityLabel() string {
 
 // gitConfigValue returns one git config value, or "" when git is missing or the key is unset.
 func gitConfigValue(key string) string {
-	out, err := exec.Command("git", "config", "--get", key).Output()
+	cmd := exec.Command("git", "config", "--get", key)
+	proc.HideWindow(cmd)
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}
@@ -1354,7 +1357,9 @@ func cmdService(args []string) int {
 	}
 	for _, c := range pre {
 		// Best effort: the service may not be loaded yet, which is fine.
-		_ = exec.Command(c[0], c[1:]...).Run()
+		cmd := exec.Command(c[0], c[1:]...)
+		proc.HideWindow(cmd)
+		_ = cmd.Run()
 	}
 	if code := runCommands(cmds); code != 0 {
 		return code
@@ -1375,7 +1380,9 @@ func serviceUninstall(goos, path string) int {
 	}
 	for _, c := range cmds {
 		fmt.Fprintf(cliOut, "running: %s\n", strings.Join(c, " "))
-		if out, err := exec.Command(c[0], c[1:]...).CombinedOutput(); err != nil {
+		cmd := exec.Command(c[0], c[1:]...)
+		proc.HideWindow(cmd)
+		if out, err := cmd.CombinedOutput(); err != nil {
 			fmt.Fprintf(cliErr, "warning: %v: %s\n", err, strings.TrimSpace(string(out)))
 		}
 	}
@@ -1392,7 +1399,9 @@ func serviceUninstall(goos, path string) int {
 func runCommands(cmds [][]string) int {
 	for _, c := range cmds {
 		fmt.Fprintf(cliOut, "running: %s\n", strings.Join(c, " "))
-		out, err := exec.Command(c[0], c[1:]...).CombinedOutput()
+		cmd := exec.Command(c[0], c[1:]...)
+		proc.HideWindow(cmd)
+		out, err := cmd.CombinedOutput()
 		if err != nil {
 			fmt.Fprintf(cliErr, "fabrik-server: %v: %s\n", err, strings.TrimSpace(string(out)))
 			return 1

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 // ThreadWorktreeInfo describes a thread's isolated git worktree.
@@ -67,6 +68,9 @@ func gitRun(ctx context.Context, dir string, args ...string) (string, error) {
 	defer cancel()
 	//nolint:gosec // git binary with caller-controlled args; dir comes from board/session records.
 	cmd := exec.CommandContext(cctx, "git", args...)
+	//nolint:contextcheck // cmd.Cancel runs after parent ctx cancellation; cleanup requires an uncancelled timeout.
+	iexec.ConfigureProcessTree(cmd)
+	cmd.Env = iexec.MergeEnv(os.Environ(), []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"})
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	return strings.TrimSpace(string(out)), err

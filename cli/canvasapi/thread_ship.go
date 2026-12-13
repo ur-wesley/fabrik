@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 // Ship results and capabilities (E5).
@@ -202,9 +203,10 @@ func ShipCreatePR(
 	}
 	cctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
-	_ = cctx
 	//nolint:gosec // gh binary resolved via LookPath; args are caller PR fields.
-	cmd := exec.CommandContext(ctx, gh, args...)
+	cmd := exec.CommandContext(cctx, gh, args...)
+	//nolint:contextcheck // cmd.Cancel runs after parent ctx cancellation; cleanup requires an uncancelled timeout.
+	iexec.ConfigureProcessTree(cmd)
 	cmd.Dir = dir
 	raw, err := cmd.CombinedOutput()
 	out := strings.TrimSpace(string(raw))
