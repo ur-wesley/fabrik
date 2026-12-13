@@ -71,14 +71,22 @@ const (
 
 // DaemonInfo is the on-disk mcp-daemon.json discovery record.
 type DaemonInfo struct {
-	BaseURL       string `json:"base_url"`
-	URL           string `json:"url"`
-	SSEURL        string `json:"sse_url,omitempty"`
-	Token         string `json:"token"`
-	Version       string `json:"version"`
-	StartedAt     string `json:"started_at"`
-	PID           int    `json:"pid"`
-	SchemaVersion int    `json:"schema_version,omitempty"`
+	BaseURL        string `json:"base_url"`
+	URL            string `json:"url"`
+	SSEURL         string `json:"sse_url,omitempty"`
+	Token          string `json:"token"`
+	Version        string `json:"version"`
+	StartedAt      string `json:"started_at"`
+	PID            int    `json:"pid"`
+	SchemaVersion  int    `json:"schema_version,omitempty"`
+	ChatTools      bool   `json:"chat_tools,omitempty"`
+	ChatTurnPolicy bool   `json:"chat_turn_policy,omitempty"`
+	// ChatActions marks a daemon that serves the action surface an agent
+	// turn needs (git_inspect, git_commit, local_build, implement). The
+	// earlier chat flags stayed true across a release that lacked those
+	// tools, so they cannot prove an older live daemon can police an agent
+	// turn on their own.
+	ChatActions bool `json:"chat_actions,omitempty"`
 }
 
 // EnsureOptions configures EnsureRunning.

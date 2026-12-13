@@ -65,11 +65,33 @@ func hostCallTimeout(endpoint string) time.Duration {
 	}
 }
 
+// hostDispatchError is a live host answering without success. It keeps the
+// decoded body so a caller that owns the effect (a validated chat action) can
+// report the work that actually ran instead of discarding it. The error text is
+// the historical "host dispatch failed: <cause>" message, and the error is not
+// an offline failure, so no fallback is triggered.
+type hostDispatchError struct {
+	Status int
+	Body   map[string]any
+	msg    string
+}
+
+func (e *hostDispatchError) Error() string { return e.msg }
+
 // callHostThread dispatches one action to the live Fabrik host over hostipc,
 // authenticating with FABRIK_HOST_TOKEN. It fails closed with an explicit,
 // actionable error when the host is offline or the token is missing — it never
 // fakes success or spawns an uncoordinated second scheduler.
 func callHostThread(ctx context.Context, endpoint string, payload map[string]any) (map[string]any, error) {
+	return callHostThreadWithTimeout(ctx, endpoint, payload, hostCallTimeout(endpoint))
+}
+
+// callHostThreadWithTimeout is callHostThread with an explicit per-call cap, so
+// a long host operation can use its own budget instead of the generic endpoint
+// cap.
+func callHostThreadWithTimeout(
+	ctx context.Context, endpoint string, payload map[string]any, timeout time.Duration,
+) (map[string]any, error) {
 	cfg := sessionConfigOrEnv(ctx)
 	token := strings.TrimSpace(cfg.HostToken)
 	if token == "" {
@@ -106,7 +128,7 @@ func callHostThread(ctx context.Context, endpoint string, payload map[string]any
 	if err != nil {
 		return nil, err
 	}
-	call, cancel := context.WithTimeout(ctx, hostCallTimeout(endpoint))
+	call, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	respRaw, status, err := c.WithToken(token).Post(call, endpoint, raw)
 	if err != nil {
@@ -121,7 +143,11 @@ func callHostThread(ctx context.Context, endpoint string, payload map[string]any
 		if e := stringField(decoded, "error"); strings.TrimSpace(e) != "" {
 			msg = e
 		}
-		return nil, fmt.Errorf("fabrik: host dispatch failed: %s", msg)
+		return nil, &hostDispatchError{
+			Status: status,
+			Body:   decoded,
+			msg:    fmt.Sprintf("fabrik: host dispatch failed: %s", msg),
+		}
 	}
 	return decoded, nil
 }

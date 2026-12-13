@@ -2,11 +2,13 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/trim2"
 	"github.com/ur-wesley/fabrik/cli/internal/trimproxy"
 	"github.com/ur-wesley/fabrik/cli/internal/usage"
@@ -29,6 +31,22 @@ func wrapToolWithConfig[T any, U any](name string, cfg SessionConfig,
 ) func(context.Context, *mcp.CallToolRequest, T) (*mcp.CallToolResult, U, error) {
 	return func(ctx context.Context, req *mcp.CallToolRequest, in T) (*mcp.CallToolResult, U, error) {
 		ctx = WithSessionConfig(ctx, cfg)
+		// Recheck at dispatch, including direct tool registrations left over
+		// from an earlier runtime and the inner fabrik_call transport.
+		if cfg.SessionID != "" && name != "fabrik_search" && name != "fabrik_call" {
+			mode, _, err := canvasstore.ChatPolicy(ctx, cfg.SessionID, cfg.TurnID)
+			if err != nil {
+				var zero U
+				return nil, zero, err
+			}
+			if mode == "read" || mode == "tools" {
+				p, err := currentChatPolicy(ctx)
+				if err != nil || p.turnPolicy != mode || !p.allows(name) {
+					var zero U
+					return nil, zero, fmt.Errorf("operation %q is unavailable for this turn", name)
+				}
+			}
+		}
 		start := time.Now()
 		res, out, err := h(ctx, req, in)
 		isErr := err != nil

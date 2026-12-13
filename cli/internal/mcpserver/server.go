@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"os"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -36,6 +37,11 @@ func NewServer() *mcp.Server {
 // different configs can run concurrently in one process.
 func NewServerWithConfig(cfg SessionConfig) *mcp.Server {
 	impl := &mcp.Implementation{Name: "fabrik", Version: version.Get()}
+	if len(cfg.Tools) == 0 && strings.EqualFold(strings.TrimSpace(cfg.RawTools), "chat") {
+		srv := mcp.NewServer(impl, &mcp.ServerOptions{Instructions: chatInstructions})
+		registerChatTools(srv, cfg)
+		return srv
+	}
 	srv := mcp.NewServer(impl, &mcp.ServerOptions{Instructions: serverInstructions})
 	registerToolsWithConfig(srv, enabledToolNamesForConfig(cfg), cfg)
 	registerWikiResourcesWithConfig(srv, cfg)

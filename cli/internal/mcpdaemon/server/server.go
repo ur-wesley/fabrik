@@ -155,14 +155,17 @@ func handOver(opts Options, infoPath string) error {
 func newDaemonInfo(ln net.Listener, token string) mcpdaemon.DaemonInfo {
 	base := "http://" + ln.Addr().String()
 	return mcpdaemon.DaemonInfo{
-		PID:           os.Getpid(),
-		BaseURL:       base,
-		URL:           base + mcpdaemon.MCPPath,
-		SSEURL:        base + mcpdaemon.SSEPath,
-		Token:         token,
-		Version:       version.Get(),
-		SchemaVersion: mcpdaemon.SchemaVersion(),
-		StartedAt:     time.Now().UTC().Format(time.RFC3339Nano),
+		PID:            os.Getpid(),
+		BaseURL:        base,
+		URL:            base + mcpdaemon.MCPPath,
+		SSEURL:         base + mcpdaemon.SSEPath,
+		Token:          token,
+		Version:        version.Get(),
+		SchemaVersion:  mcpdaemon.SchemaVersion(),
+		ChatTools:      true,
+		ChatTurnPolicy: true,
+		ChatActions:    true,
+		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
 	}
 }
 

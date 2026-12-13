@@ -138,6 +138,46 @@ func toolText(res *mcp.CallToolResult) string {
 	return b.String()
 }
 
+func TestChatToolDiscoveryThroughDaemon(t *testing.T) {
+	isolateEnv(t)
+	srv, _ := startTestDaemon(t, Options{})
+	info := srv.Info()
+	cfg := mcpsession.SessionConfig{RawTools: "chat"}
+	const list = `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`
+	stdin := strings.NewReader(strings.Join([]string{initializeFrame, initializedFrame, list}, "\n") + "\n")
+	var stdout bytes.Buffer
+	require.NoError(t, mcpdaemon.ConnectStdioProxy(t.Context(), info, cfg, stdin, &stdout))
+	responses := responsesByID(t, stdout.String())
+	require.Contains(t, responses, "2")
+	raw := mustJSON(t, responses["2"])
+	require.Contains(t, raw, "fabrik_search")
+	require.Contains(t, raw, "fabrik_call")
+	require.NotContains(t, raw, "canvas_patch")
+
+	// Older daemons at the same release and issue schema silently return zero
+	// tools for the chat spec. Model their discovery record with no capability.
+	legacy := mcpdaemon.DaemonInfo{BaseURL: info.BaseURL, Token: info.Token, Version: info.Version, SchemaVersion: info.SchemaVersion}
+	_, err := mcpdaemon.RegisterSession(t.Context(), legacy, cfg)
+	require.ErrorContains(t, err, "chat tools")
+	// The current daemon advertises what an ordinary agent-led chat turn needs:
+	// the deferred discovery surface and the per-turn policy that gates every
+	// requested chat action.
+	require.True(t, info.ChatTools)
+	require.True(t, info.ChatTurnPolicy)
+	legacy.ChatTools = true
+	cfg.SessionID, cfg.TurnID = "session", "turn"
+	_, err = mcpdaemon.RegisterSession(t.Context(), legacy, cfg)
+	require.ErrorContains(t, err, "per-turn chat permissions")
+	require.Zero(t, srv.sessionCount())
+
+	// Once both capabilities are present the same agent chat session registers.
+	legacy.ChatTurnPolicy = true
+	reg, err := mcpdaemon.RegisterSession(t.Context(), legacy, cfg)
+	require.NoError(t, err)
+	require.NotEmpty(t, reg.SessionToken)
+	require.Equal(t, 1, srv.sessionCount())
+}
+
 func TestConnectStdioProxyScopedSessionRoundTrip(t *testing.T) {
 	isolateEnv(t)
 	repo := initTestRepo(t, "proxy ready issue")

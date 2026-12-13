@@ -229,6 +229,20 @@ func spawnDaemon(infoPath string, opts EnsureOptions) error {
 func RegisterSession(
 	ctx context.Context, info DaemonInfo, cfg mcpsession.SessionConfig,
 ) (SessionRegisterResponse, error) {
+	// Older daemons accept an unknown tool spec as an empty list. Decline
+	// before registration so both Canvas and the stdio proxy can use the
+	// current local server without restarting a daemon used by other clients.
+	if !info.ChatTools && len(cfg.Tools) == 0 && strings.EqualFold(strings.TrimSpace(cfg.RawTools), "chat") {
+		return SessionRegisterResponse{}, errors.New("fabrik mcp: running daemon lacks chat tools")
+	}
+	if cfg.SessionID != "" && cfg.TurnID != "" && !info.ChatTurnPolicy {
+		// An ordinary agent-led chat turn needs the daemon's per-turn policy to
+		// gate every requested chat action (git_inspect/git_commit/local_build/
+		// implement). An older daemon that lacks it would silently serve the
+		// session without those validated operations, so refuse the session and
+		// let the caller keep a matching local server.
+		return SessionRegisterResponse{}, errors.New("fabrik mcp: running daemon lacks per-turn chat permissions")
+	}
 	body, err := json.Marshal(cfg)
 	if err != nil {
 		return SessionRegisterResponse{}, err
