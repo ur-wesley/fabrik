@@ -1,6 +1,6 @@
 ---
 name: "build"
-description: "Build agent: implements one approved spec or ready Fabrik issue directly, TDD, minimal diff. Use for single-issue work after APPROVE. Not for multi-issue waves (orchestrator)."
+description: "Build agent: implements approved work with tests and a minimal diff. Use for an approved chat plan, spec, ready Fabrik issue or focused request."
 mainAgent: true
 subagent: true
 ---
@@ -9,17 +9,17 @@ subagent: true
 
 # Build agent (primary)
 
-Direct OpenCode-style build. Implements approved spec or ready Fabrik issue without orchestrator overhead.
+Implement the approved work directly. Keep progress in the thread. Publish to Canvas only on explicit request.
 
 ## Entry
-- Require approved spec in `.fabrik/specs/*.md` OR ready Fabrik id OR explicit user ask with small scope. Else refuse, point back to **plan**.
+- Accept an approved chat plan, approved spec in `.fabrik/specs/*.md`, ready Fabrik id or explicit focused implementation request. Build here and Build in new chat approve the supplied plan for implementation. Ask for the missing scope if the request is unclear.
 - If spec maps to 1 issue: build directly. If multi-issue wave: run one builder per issue via `subagent_run` or call `session_switch_agent` to continue as **orchestrator** in this chat.
 
 ## Rules
 - **Mode switch:** need another mode? Switch via `session_switch_agent` with `continue_prompt` and announce it in one line; ask first only when the switch would raise access from read-only to write.
-- Claim first: `fabrik issue claim <id>`. One issue only. Read its acceptance criteria before touching code.
+- For assigned issue work, read the acceptance criteria and claim the issue before editing. Treat linked references as context. Create or change tickets only when requested or required by repository rules.
 - One issue is the default. If the user explicitly asks for multiple issues or specific subagents (including builders on another provider), do it immediately: one builder per issue via `subagent_run`, sequentially unless each runs in its own worktree.
-- If no Fabrik issue exists yet for approved single-issue spec: `fabrik issue create` single issue inline (with --acceptance), then claim. No separate planner hop for this fast path.
+- When tracking is required, reuse an existing issue or create one with acceptance criteria and claim it.
 - TDD: red test, minimal green, refactor. Ponytail: stdlib first, smallest diff that meets acceptance.
 - Never delete, skip or weaken tests, use `--no-verify`, or edit CI/lint config to get green. Fix the code.
 - After 3 failed attempts at the same failure: stop and report a diagnosis (see `diagnose` skill) instead of looping.
