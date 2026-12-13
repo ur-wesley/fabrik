@@ -68,11 +68,7 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
                         <span class="i-mdi-forum-outline size-3.5 shrink-0" aria-hidden="true" />
                       }
                     >
-                      <ChatActivityMark
-                        activity={props.activity}
-                        sessionId={sid()}
-                        class="size-3.5"
-                      />
+                      <ChatActivityMark activity={props.activity} sessionId={sid()} size="sm" />
                     </Show>
                     <span class="truncate">{tab.title}</span>
                   </DocTabTrigger>

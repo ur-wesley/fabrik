@@ -1,4 +1,14 @@
-import { For, createSignal, onCleanup, Show, type JSX } from 'solid-js';
+/* oxlint-disable eslint/max-lines -- AssistantTurnParts owns the copy/action buttons, the part rows, the work folds and the interleaved segment builder in one cohesive module. */
+import {
+  For,
+  createMemo,
+  createRenderEffect,
+  createSignal,
+  onCleanup,
+  Show,
+  type JSX,
+} from 'solid-js';
+import { createStore, reconcile } from 'solid-js/store';
 import { toast } from 'solid-sonner';
 import { Button } from '../../components/ui/button';
 import { FastTip } from '../ui/action-tooltip';
@@ -15,6 +25,7 @@ import { TurnChangesCard } from './turn-changes-card';
 import { api } from '../../lib/api';
 import type { TurnActions } from './turn-actions';
 import { AssistantTurnWorkFold } from './assistant-turn-work-fold';
+import { maxIsoTimestamp, minIsoTimestamp } from './work-summary';
 
 export function CopyMessageButton(props: {
   readonly body: string;
@@ -398,17 +409,94 @@ export function PinToCanvasButton(props: {
   );
 }
 
+/** One contiguous run of a turn: folded work (steps, activity) or visible output. */
+interface TurnWorkSegment {
+  readonly kind: 'work';
+  readonly id: string;
+  readonly parts: readonly StreamDisplayItem[];
+  readonly startedAt?: string;
+  readonly endedAt?: string;
+}
+
+interface TurnOutputSegment {
+  readonly kind: 'output';
+  readonly id: string;
+  readonly parts: readonly StreamDisplayItem[];
+}
+
+export type TurnSegment = TurnWorkSegment | TurnOutputSegment;
+
+/** A work segment's own span, so a fold settles the moment output follows it. */
+function workSegmentSpan(parts: readonly StreamDisplayItem[]): {
+  readonly startedAt?: string;
+  readonly endedAt?: string;
+} {
+  let startedAt: string | undefined;
+  let endedAt: string | undefined;
+  for (const part of parts) {
+    const start = isStepGroup(part) ? part.startedAt : part.timestamp;
+    const end = isStepGroup(part) ? part.endedAt : part.timestamp;
+    startedAt = minIsoTimestamp(startedAt, start);
+    endedAt = maxIsoTimestamp(endedAt, end);
+  }
+  return { startedAt, endedAt };
+}
+
+/**
+ * Splits a turn into contiguous work and output runs so every work fold and every reply
+ * block renders in the order the provider produced them. The coalescer already flushes a
+ * step group before each text, patch or compaction, so a run is already one fold.
+ */
+export function buildTurnSegments(parts: readonly StreamDisplayItem[]): readonly TurnSegment[] {
+  const segments: TurnSegment[] = [];
+  let run: StreamDisplayItem[] = [];
+  let runIsWork = false;
+  const flush = (): void => {
+    const first = run[0];
+    if (first !== undefined) {
+      segments.push(
+        runIsWork
+          ? { kind: 'work', id: first.id, parts: run, ...workSegmentSpan(run) }
+          : { kind: 'output', id: first.id, parts: run },
+      );
+    }
+    run = [];
+  };
+  for (const part of parts) {
+    const isWork = isStreamWorkPart(part);
+    if (run.length > 0 && isWork !== runIsWork) {
+      flush();
+    }
+    runIsWork = isWork;
+    run.push(part);
+  }
+  flush();
+  return segments;
+}
+
 export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element {
-  const hasStepGroup = (): boolean => props.turn.parts.some((part) => isStepGroup(part));
-  const showFold = (): boolean => props.turn.isLive || hasStepGroup();
-  const workParts = (): readonly StreamDisplayItem[] =>
-    props.turn.parts.filter((part) => isStreamWorkPart(part));
-  const replyParts = (): readonly StreamDisplayItem[] =>
-    props.turn.parts.filter((part) => !isStreamWorkPart(part));
-  // Stays undefined until the user toggles the fold, so the default is collapsed while
-  // live and after completion. A failed step only adds a count to the fold line.
-  const [userOpen, setUserOpen] = createSignal<boolean | undefined>(undefined);
-  const workOpen = (): boolean => userOpen() ?? false;
+  const segments = createMemo((): readonly TurnSegment[] => buildTurnSegments(props.turn.parts));
+
+  // Reconcile by segment id so a streaming update grows the same fold and row nodes
+  // instead of remounting them and collapsing what the user expanded.
+  const [segmentStore, setSegmentStore] = createStore<{ list: TurnSegment[] }>({ list: [] });
+  createRenderEffect(() => {
+    setSegmentStore('list', reconcile([...segments()], { key: 'id' }));
+  });
+
+  // Each fold keeps its own toggle state, so opening one leaves the others alone.
+  const [openSegments, setOpenSegments] = createSignal<Record<string, boolean>>({});
+  const segmentOpen = (id: string): boolean => openSegments()[id] === true;
+  const setSegmentOpen = (id: string, next: boolean): void => {
+    setOpenSegments((prev) => ({ ...prev, [id]: next }));
+  };
+
+  /** Only the trailing work run of a live turn keeps the ticking timer and activity. */
+  const trailingWorkId = (): string | undefined => {
+    const list = segmentStore.list;
+    const last = list[list.length - 1];
+    return last !== undefined && last.kind === 'work' ? last.id : undefined;
+  };
 
   const rowProps = (): Omit<AssistantTurnPartRowsProps, 'parts' | 'forceOpenGroups'> => ({
     provider: props.provider,
@@ -445,30 +533,47 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
   return (
     <>
       <div class="flex flex-col gap-2">
-        {/* A live turn shows its timer line even before any step; a finished one shows it only with steps. */}
-        <Show when={showFold()}>
+        <For each={segmentStore.list}>
+          {(segment) => (
+            <Show
+              when={segment.kind === 'work' ? segment : undefined}
+              fallback={<AssistantTurnPartRows parts={segment.parts} {...rowProps()} />}
+            >
+              {(work) => (
+                <AssistantTurnWorkFold
+                  parts={work().parts}
+                  isLive={props.turn.isLive && work().id === trailingWorkId()}
+                  hasWork={work().parts.length > 0}
+                  startedAt={work().startedAt}
+                  endedAt={work().endedAt}
+                  open={segmentOpen(work().id)}
+                  onOpenChange={(next: boolean) => setSegmentOpen(work().id, next)}
+                >
+                  <AssistantTurnPartRows
+                    parts={work().parts}
+                    forceOpenGroups={segmentOpen(work().id)}
+                    containInParentScroll={true}
+                    {...rowProps()}
+                  />
+                </AssistantTurnWorkFold>
+              )}
+            </Show>
+          )}
+        </For>
+        {/* A live turn with no work at the tail still ticks; the line goes on completion. */}
+        <Show when={props.turn.isLive && trailingWorkId() === undefined}>
           <AssistantTurnWorkFold
-            parts={props.turn.parts}
-            isLive={props.turn.isLive}
-            hasWork={workParts().length > 0}
+            parts={[]}
+            isLive={true}
+            hasWork={false}
             startedAt={props.turn.startedAt}
             endedAt={props.turn.endedAt}
-            open={workOpen()}
-            onOpenChange={(next: boolean) => setUserOpen(next)}
+            open={false}
+            onOpenChange={() => {}}
           >
-            <AssistantTurnPartRows
-              parts={workParts()}
-              forceOpenGroups={workOpen()}
-              containInParentScroll={true}
-              {...rowProps()}
-            />
+            {null}
           </AssistantTurnWorkFold>
         </Show>
-        {/* One rows instance either way, so reply text is not remounted when the fold appears or goes. */}
-        <AssistantTurnPartRows
-          parts={showFold() ? replyParts() : props.turn.parts}
-          {...rowProps()}
-        />
       </div>
       <Show when={artifactsCard()}>
         {(card) => (

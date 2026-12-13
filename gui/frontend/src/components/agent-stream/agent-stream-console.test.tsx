@@ -349,19 +349,29 @@ describe('AgentStreamConsole live working view', () => {
     try {
       expect(host.querySelectorAll('.animate-spin').length).toBe(0);
       expect(host.querySelector('[data-testid="turn-live-indicator"]')).toBeNull();
-      // Steps stay folded while live; expanding the fold reveals them.
+      // Work between replies gets its own fold, in order: fold, reply, fold, reply, fold.
+      const folds = [...host.querySelectorAll<HTMLElement>('[aria-expanded]')];
+      expect(folds.length).toBe(3);
+      expect(folds.every((f) => f.getAttribute('aria-expanded') === 'false')).toBe(true);
+      const text = host.textContent ?? '';
+      expect(text.indexOf('Scoping the minimap request now.')).toBeLessThan(
+        text.indexOf('Worked for 1s'),
+      );
+      expect(text.indexOf('Worked for 1s')).toBeLessThan(text.indexOf('Pulling board state now.'));
+      expect(text.indexOf('Pulling board state now.')).toBeLessThan(text.indexOf('Working for'));
+
+      // Earlier runs settle once a reply follows; only the trailing run stays live.
+      expect(folds[1]?.textContent).toContain('Worked for 1s');
+      expect(folds[2]?.textContent).toContain('Working for');
+
+      // Steps stay folded; opening the middle fold reveals only its own steps.
       expect(host.textContent).not.toContain('fabrik.canvas_state(cb-211596fd)');
-      const fold = host.querySelector<HTMLElement>('[aria-expanded]');
-      expect(fold?.getAttribute('aria-expanded')).toBe('false');
-      fold?.click();
+      folds[1]?.click();
       expect(host.textContent).toContain('fabrik.canvas_state(cb-211596fd)');
       expect(host.textContent).not.toContain('{"code":');
-
-      // Fold trigger first, then the step groups, which an open fold forces open.
-      const triggers = [...host.querySelectorAll<HTMLElement>('[aria-expanded]')];
-      expect(triggers.length).toBe(4);
-      expect(triggers[0]?.getAttribute('aria-expanded')).toBe('true');
-      expect(triggers.slice(1).every((t) => t.getAttribute('aria-expanded') === 'true')).toBe(true);
+      expect(folds[1]?.getAttribute('aria-expanded')).toBe('true');
+      expect(folds[0]?.getAttribute('aria-expanded')).toBe('false');
+      expect(folds[2]?.getAttribute('aria-expanded')).toBe('false');
     } finally {
       dispose();
       host.remove();

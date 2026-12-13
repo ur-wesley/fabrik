@@ -34,7 +34,7 @@ export function countFailedSteps(parts: readonly StreamDisplayItem[]): number {
 }
 
 export interface AssistantTurnWorkFoldProps {
-  /** All turn parts; only step groups feed the summary and the live activity line. */
+  /** The work run this fold covers; only step groups feed the summary and live activity line. */
   readonly parts: readonly StreamDisplayItem[];
   readonly isLive: boolean;
   /** False for a turn that has no work steps yet; the line then shows the timer but cannot expand. */
@@ -47,8 +47,8 @@ export interface AssistantTurnWorkFoldProps {
 }
 
 /**
- * The turn's work log, folded into one trigger line. The same instance serves the live
- * and finished states, so the open signal and the timer never remount on completion.
+ * One work run folded into a trigger line. The same instance serves the live and finished
+ * states, so the open state and the timer never reset when output follows the run.
  */
 export function AssistantTurnWorkFold(props: AssistantTurnWorkFoldProps): JSX.Element {
   const [nowIso, setNowIso] = createSignal(new Date().toISOString());
