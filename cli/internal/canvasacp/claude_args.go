@@ -234,6 +234,19 @@ func claudeRunArgsForTurn(
 	enabled, level := ResolveThinking(h.ThinkingLevel, opts)
 	model := strings.TrimSpace(h.Model)
 
+	if h.turnRestricted() {
+		// Use a fresh tool-free process. Never inherit approval flags, a
+		// plugin, an MCP server, or a previous session on this path.
+		args := []string{"--bare", "--strict-mcp-config", "--tools", "", "--disallowedTools", "*",
+			"--output-format", "stream-json", "--verbose", "--include-partial-messages"}
+		if model != "" && !strings.EqualFold(model, "default") {
+			args = append(args, "--model", model)
+		}
+		if interactive {
+			return append(args, "--input-format", "stream-json")
+		}
+		return append(args, "-p", buildClaudePrompt(h, userMsg, agentChanged))
+	}
 	args := []string{
 		"--plugin-dir", runtimeDir,
 		"--mcp-config", filepath.Join(runtimeDir, "mcp.json"),
@@ -273,6 +286,10 @@ func claudeRunArgsForTurn(
 }
 
 func buildClaudePrompt(h SessionHandle, userMsg string, agentChanged ...bool) string {
+	if h.turnRestricted() {
+		return "Answer using only the supplied context. No tools are available. Explain when inspection is needed.\n\n" +
+			h.ScopeContext + "\n\n" + userMsg
+	}
 	if strings.TrimSpace(h.ProviderSessionID) != "" {
 		return buildResumePrompt(h, userMsg, agentChanged...)
 	}

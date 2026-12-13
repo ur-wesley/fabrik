@@ -6,7 +6,7 @@ import (
 
 // delegationRulesBlock is the provider-independent subagent contract: the one
 // place that tells an agent how to reach a subagent it cannot spawn natively.
-const delegationRulesBlock = "\n\n## Delegation rules\n" +
+const delegationRulesBlock = "## Delegation rules\n" +
 	"- Same-provider subagents: use your native subagent tool.\n" +
 	"- Any other target (another provider, another model, or an external agent app such as \"vibe\"): " +
 	"call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", " +
@@ -24,7 +24,7 @@ const delegationRulesBlock = "\n\n## Delegation rules\n" +
 // subagent tools are disabled, so every delegation goes through Fabrik MCP
 // subagent_run. It keeps the shared target/suggestion line and the Task 7
 // approval/switch lines, and drops the same-provider native-tool line.
-const delegationRulesPoolBlock = "\n\n## Delegation rules\n" +
+const delegationRulesPoolBlock = "## Delegation rules\n" +
 	"- Delegation always goes through Fabrik MCP `subagent_run`; native subagent tools are disabled in this session.\n" +
 	"- When the user asks for subagents, parallel agents, a second opinion or delegation without naming a target, " +
 	"call `subagent_run` WITHOUT target: Fabrik routes it to the cross-provider pool. " +
@@ -40,26 +40,43 @@ const delegationRulesPoolBlock = "\n\n## Delegation rules\n" +
 	"Ask first only when it would raise access from read-only to write.\n"
 
 // appendSubagentContract writes every subagent instruction a session prompt
-// carries: the build orchestration allowlist for coordinator agents, the
-// cross-provider note for chat agents, and the delegation rules for all of them
-// while the built-in Fabrik MCP is available. While a cross-provider pool is
-// active the pool-mode block replaces the same-provider block, since native
+// carries: the build orchestration allowlist plus the delegation rules for
+// coordinator roles, and only the explicit targeting guidance for chat roles.
+// Chat sessions without explicit targets or an active pool get nothing, so an
+// unrelated turn carries no delegation boilerplate. While a cross-provider pool
+// is active the pool-mode block replaces the same-provider block, since native
 // subagent tools are disabled for the session.
 func appendSubagentContract(sb *strings.Builder, h SessionHandle) {
-	switch strings.ToLower(strings.TrimSpace(h.Agent)) {
+	if h.turnRestricted() {
+		// A restricted turn may not delegate: naming subagents would only invite
+		// a denied tool call.
+		return
+	}
+	resolved := resolveOpenCodeTurnAgent(h)
+	var parts []string
+	switch resolved {
 	case "orchestrator", "build", "queue-build":
-		appendBuildOrchestrationPrompt(sb, h)
+		if orchestration := buildOrchestrationText(h, resolved); orchestration != "" {
+			parts = append(parts, orchestration)
+		}
 	default:
-		appendCrossProviderSubagentNote(sb, h)
+		// Chat and Plan roles: delegation guidance only when the session
+		// actually has explicit targets or a pool that blocks native tools.
+		if !h.NativeSubagentsBlocked && len(h.SubagentModels) == 0 {
+			return
+		}
+		if note := crossProviderSubagentNoteText(h, resolved); note != "" {
+			parts = append(parts, note)
+		}
 	}
-	if fabrikMCPDisabled(h) {
-		return
+	if !fabrikMCPDisabled(h) {
+		if h.NativeSubagentsBlocked {
+			parts = append(parts, delegationRulesPoolBlock)
+		} else {
+			parts = append(parts, delegationRulesBlock)
+		}
 	}
-	if h.NativeSubagentsBlocked {
-		sb.WriteString(delegationRulesPoolBlock)
-		return
-	}
-	sb.WriteString(delegationRulesBlock)
+	writePromptBlock(sb, strings.Join(parts, "\n\n"))
 }
 
 // FabrikMCPDisabled reports whether this session turned the built-in Fabrik
@@ -98,9 +115,11 @@ func appendExecutionMode(sb *strings.Builder, h SessionHandle) {
 // canvas prompt, resumed turns the scoped resume prompt plus the active-agent
 // reminder the provider session cannot switch by itself.
 func acpPromptText(h SessionHandle, userMsg string, resumed bool) string {
-	if !resumed {
+	if !resumed || h.turnRestricted() {
+		// A restricted turn always sends the full prompt: it starts a fresh
+		// provider session with the host's bounded context.
 		return buildOpenCodePrompt(h, userMsg)
 	}
-	directive := agentTurnDirective(resolveOpenCodeAgent(h.Agent, h.AccessMode))
+	directive := agentTurnDirective(resolveOpenCodeTurnAgent(h))
 	return directive + "\n\n" + buildResumePrompt(h, userMsg)
 }

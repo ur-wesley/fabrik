@@ -360,7 +360,9 @@ func TestOpenCodeAccessModeAndTimeoutOptions(t *testing.T) {
 		BoardID: "b1", Model: "m1", Agent: "canvas", AccessMode: "read-only",
 	}, AdapterOptions{}, "inspect")
 	assert.NotContains(t, roArgs, "--auto")
-	assert.Contains(t, roArgs, "discuss")
+	// Access no longer rewrites the role; the read-only guard is stated instead.
+	assert.Contains(t, strings.Join(roArgs, " "), "Access is read-only for this session")
+	assert.Contains(t, roArgs, "canvas")
 
 	askArgs := openCodeRunArgsWithOptions(SessionHandle{
 		BoardID: "b1", Model: "m1", Agent: "build", AccessMode: "ask",

@@ -1,11 +1,13 @@
 package canvasacp
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
 
 // characterizationAgents is the union of the agentTurnDirective switch cases
@@ -19,15 +21,18 @@ var characterizationAgents = []string{
 }
 
 // goldenAgentDirective records the exact agentTurnDirective output per agent
-// name. Values are baked in from the pre-refactor implementation; the test
-// proves the Task 13 table refactor stays byte-identical.
+// name. The Chat, Discuss and Plan roles carry the rewritten conversational
+// framing from the chat-first gap report; the queue agents keep their
+// specialized headless prompts.
 var goldenAgentDirective = map[string]string{
-	"":              "Be the full-capability general partner: handle chat, board cards, planning, code edits, commands, and subagent delegation directly per Access Mode.",
-	"general":       "Be the full-capability general partner: handle chat, board cards, planning, code edits, commands, and subagent delegation directly per Access Mode.",
-	"agent":         "Be the full-capability general partner: handle chat, board cards, planning, code edits, commands, and subagent delegation directly per Access Mode.",
-	"canvas":        "Be the Canvas orchestrator: shape the board and delegate board work; never edit code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.",
-	"discuss":       "Be the Discuss partner: explore trade-offs, record decisions, and never edit code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.",
-	"architect":     "Be the Architect: produce spec, constraint, and task cards; never edit code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.",
+	"":        "Be the Chat partner: handle the user's request directly in this thread — answer, inspect, or implement as asked and permitted — and leave Canvas board state untouched unless the user asks.",
+	"general": "Be the Chat partner: handle the user's request directly in this thread — answer, inspect, or implement as asked and permitted — and leave Canvas board state untouched unless the user asks.",
+	"agent":   "Be the Chat partner: handle the user's request directly in this thread — answer, inspect, or implement as asked and permitted — and leave Canvas board state untouched unless the user asks.",
+	"canvas":  "Be the Canvas orchestrator: shape the board and delegate board work; never edit code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.",
+	"discuss": "Be the Discuss partner: think the question through with the user in this thread and never edit code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.",
+	"architect": "Be the Plan agent: return an ordered Markdown plan in the reply and never edit code. " +
+		"If the user asks for code changes, call session_switch_agent with agent general and " +
+		"continue_prompt set to the request, announce it in one line, and continue.",
 	"dispatch":      "Be the Dispatch agent: promote tasks and manage the build queue; never edit code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.",
 	"build":         "Be the Build agent: implement approved work directly with TDD and minimal diffs.",
 	"orchestrator":  "Be the Orchestrator: coordinate enabled subagents and never edit code directly.",
@@ -36,43 +41,214 @@ var goldenAgentDirective = map[string]string{
 	"unknown-agent": "Follow your active primary agent instructions for this turn.",
 }
 
-// goldenAgentPrompt records the exact buildOpenCodePrompt output per agent
-// name for a fixed SessionHandle with user text "MSG". Values are baked in
-// from the pre-refactor implementation.
-var goldenAgentPrompt = map[string]string{
-	"":              "Board \"board-1\".\n\nMSG\n\nFollow your General agent instructions: handle what the user asks directly in this turn — answer questions, inspect or edit code and run commands (per Access Mode), create/update Canvas board cards (canvas_state, canvas_patch, canvas_decide), manage issues/memory/graph, use host controls (canvas_queue, thread_worktree, thread_delegate, git_ship), or delegate to Canvas/Build subagents when helpful. Do not hand off to another agent just to perform work you can do directly.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"general":       "Board \"board-1\".\n\nMSG\n\nFollow your General agent instructions: handle what the user asks directly in this turn — answer questions, inspect or edit code and run commands (per Access Mode), create/update Canvas board cards (canvas_state, canvas_patch, canvas_decide), manage issues/memory/graph, use host controls (canvas_queue, thread_worktree, thread_delegate, git_ship), or delegate to Canvas/Build subagents when helpful. Do not hand off to another agent just to perform work you can do directly.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"agent":         "Board \"board-1\".\n\nMSG\n\nFollow your General agent instructions: handle what the user asks directly in this turn — answer questions, inspect or edit code and run commands (per Access Mode), create/update Canvas board cards (canvas_state, canvas_patch, canvas_decide), manage issues/memory/graph, use host controls (canvas_queue, thread_worktree, thread_delegate, git_ship), or delegate to Canvas/Build subagents when helpful. Do not hand off to another agent just to perform work you can do directly.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"canvas":        "Board \"board-1\".\n\nMSG\n\nFollow your canvas agent instructions: read board state directly when simple, delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via mcp_discover/mcp_list_tools/mcp_call_tool) to canvas-planner, canvas-tasks, canvas-writer, canvas-context, canvas-queue, or visualize (or canvas-fabrik), and emit confirm cards only for gated operations.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"discuss":       "Board \"board-1\".\n\nMSG\n\nFollow your Canvas Discuss instructions: explore this tangent in isolation, read/update the Canvas board (canvas_state, canvas_patch, canvas_think, canvas_decide, or delegate to canvas-writer/canvas-planner/canvas-context/canvas-tasks/canvas-fabrik/visualize), and distill a roll-up Outcome summary without editing code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"architect":     "Board \"board-1\".\n\nMSG\n\nFollow your Canvas Architect instructions: synthesize Blueprint spec, constraint, and task cards with verified project file_refs on the Canvas board without editing code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"dispatch":      "Board \"board-1\".\n\nMSG\n\nFollow your Canvas Dispatch instructions: materialize task cards into Fabrik issues (canvas_promote / canvas-tasks), compile handoff packets (canvas_handoff), and enqueue sequential build jobs (canvas_queue) without editing code. If the user asks for code changes, call session_switch_agent with agent general and continue_prompt set to the request, announce it in one line, and continue.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"build":         "Board \"board-1\".\n\nMSG\n\nFollow your Build agent instructions: implement the compiled execution context directly with TDD and minimal diffs, using only enabled scouting subagents when needed.\n\n## Active Build Orchestration\n- Execution Mode: Interactive chat (follow your agent's entry rules; the user can approve in chat).\n- Active Orchestrator: build\n- Enabled Subagents: explore\n- Disabled Subagents (forbidden): researcher, planner, builder, tester, reviewer, style-smells, security, briefer\n\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"orchestrator":  "Board \"board-1\".\n\nMSG\n\nFollow your Orchestrator instructions: treat this headless Build Queue packet as pre-approved, coordinate only the enabled subagents below, enforce single-writer invariants and independent verification, and never edit or commit directly.\n\n## Active Build Orchestration\n- Execution Mode: Interactive chat (follow your agent's entry rules; the user can approve in chat).\n- Active Orchestrator: orchestrator\n- Enabled Subagents: explore, builder, tester, reviewer\n- Disabled Subagents (forbidden): researcher, planner, style-smells, security, briefer\n\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"queue-build":   "Board \"board-1\".\n\nMSG\n\nFollow your Canvas Queue Build instructions: implement the compiled execution context directly in the linked repository.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"queue-verify":  "Board \"board-1\".\n\nMSG\n\nFollow your Canvas Queue Verify instructions: run test/lint/build gates and report evidence without editing files.\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
-	"unknown-agent": "Board \"board-1\".\n\nMSG\n\n## Delegation rules\n- Same-provider subagents: use your native subagent tool.\n- Any other target (another provider, another model, or an external agent app such as \"vibe\"): call Fabrik MCP `subagent_run` with `agent` and `target` (\"<instance>[:<model>]\", e.g. \"vibe\", \"vibe:devstral-2\", \"opencode:opencode-go/deepseek-v4-flash\"). Call `subagent_targets` to list valid targets.\n- When the user names a target, use exactly that target. If it fails, report the error to the user. Never silently fall back to a different model or provider.\n- An explicit user request for subagents, parallel agents or specific targets is the approval: act on it immediately.\n- If the user's request needs a different primary agent (e.g. code edits in a non-code agent), call session_switch_agent with continue_prompt and announce the switch in one line. Ask first only when it would raise access from read-only to write.\n",
+// isCoordinatorRole reports whether the resolved role keeps the build
+// orchestration prompt and the delegation contract on every turn.
+func isCoordinatorRole(resolved string) bool {
+	switch resolved {
+	case "orchestrator", "build", "queue-build":
+		return true
+	default:
+		return false
+	}
 }
 
-// TestAgentPromptGoldens guards the Task 13 refactor: every agent name in the
-// union of both prompt switches must keep byte-identical output.
-func TestAgentPromptGoldens(t *testing.T) {
+// TestAgentPromptFirstTurnShape locks the intended first-turn frame: the user
+// message comes last, agent instructions lead it, and board/delegation blocks
+// appear only where the role or the session needs them.
+func TestAgentPromptFirstTurnShape(t *testing.T) {
 	for _, agent := range characterizationAgents {
-		require.Equal(t, goldenAgentDirective[agent], agentTurnDirective(agent), "directive %q", agent)
 		h := SessionHandle{BoardID: "board-1", Model: "m", Agent: agent}
-		require.Equal(t, goldenAgentPrompt[agent], buildOpenCodePrompt(h, "MSG"), "prompt %q", agent)
+		p := buildOpenCodePrompt(h, "MSG")
+		resolved := resolveOpenCodeAgent(agent, "")
+
+		require.True(t, strings.HasSuffix(p, "MSG"), agent)
+		require.Equal(t, 1, strings.Count(p, "MSG"), agent)
+		if suffix := agentPromptSuffix(resolved); suffix != "" {
+			require.Contains(t, p, suffix, agent)
+		}
+		require.Equal(t, boardContextWanted(h, resolved), strings.Contains(p, `Board "board-1".`), agent)
+		require.Equal(t, isCoordinatorRole(resolved), strings.Contains(p, "## Delegation rules"), agent)
+		// Storage ids and scope refs never leak as prompt scaffolding.
+		require.NotContains(t, p, "Scope thought refs", agent)
 	}
-	// The old switches normalized case and padding before matching; the table
-	// key must preserve that.
+	// Case and padding normalize to the same role.
 	require.Equal(t, goldenAgentDirective["general"], agentTurnDirective("  General "))
 	require.Equal(t, goldenAgentDirective["build"], agentTurnDirective("BUILD"))
-	require.Equal(t,
-		goldenAgentPrompt["queue-verify"],
-		buildOpenCodePrompt(SessionHandle{BoardID: "board-1", Model: "m", Agent: " Queue-Verify "}, "MSG"),
-	)
 }
 
-// TestAgentPromptSpecsCoverAllAgents guards the Task 13 table: every primary
+// TestAgentPromptDirectives pins the exact turn reminder for every role.
+func TestAgentPromptDirectives(t *testing.T) {
+	for _, agent := range characterizationAgents {
+		require.Equal(t, goldenAgentDirective[agent], agentTurnDirective(agent), "directive %q", agent)
+	}
+}
+
+// TestChatPromptHasNoBoardOrDelegationBoilerplate covers the regression scenario:
+// a plain question must not carry a board reference, card instructions, or the
+// delegation contract.
+func TestChatPromptHasNoBoardOrDelegationBoilerplate(t *testing.T) {
+	h := SessionHandle{BoardID: "board-1", Model: "m", Agent: "general"}
+	p := buildOpenCodePrompt(h, "What is a mutex?")
+
+	for _, banned := range []string{
+		`Board "board-1".`,
+		"Scope thought refs",
+		"canvas_state", "canvas_patch", "canvas_decide",
+		"## Delegation rules", "subagent_run", "subagent_targets",
+	} {
+		require.NotContains(t, p, banned)
+	}
+	require.Contains(t, p, "Follow your Chat agent instructions")
+	require.Contains(t, p, "What is a mutex?")
+	// The unscoped Chat frame stays small enough to leave the request visible.
+	require.Less(t, len(p), 900, "unscoped chat prompt grew back into boilerplate")
+}
+
+// TestScopedPromptCarriesBoardButNoScopeRefs keeps explicit scoped work
+// working without leaking the raw storage-id list.
+func TestScopedPromptCarriesBoardButNoScopeRefs(t *testing.T) {
+	h := SessionHandle{
+		BoardID:      "board-7",
+		Model:        "m",
+		Agent:        "general",
+		Scope:        []string{"ct-1"},
+		ScopeContext: "- ct-1 [idea] \"Offline queue\": sync notes",
+	}
+	p := buildOpenCodePrompt(h, "refine this")
+	require.Contains(t, p, `Board "board-7".`)
+	// The scope block keeps a neutral heading: the same block carries Home
+	// context and skills, so it must not read as canvas work.
+	require.Contains(t, p, "Thread context (reference only):")
+	require.Contains(t, p, "Offline queue")
+	require.NotContains(t, p, "Scope thought refs")
+	require.True(t, strings.HasSuffix(p, "refine this"))
+}
+
+// TestUnscopedHostContextDoesNotAddBoard keeps a scratch/primer session free of
+// a board id: host context without a pinned scope is not a board thread.
+func TestUnscopedHostContextDoesNotAddBoard(t *testing.T) {
+	h := SessionHandle{
+		BoardID:      "board-9",
+		Model:        "m",
+		Agent:        "general",
+		ScopeContext: "Home context: this is a scratch thread.",
+	}
+	p := buildOpenCodePrompt(h, "hi")
+	require.NotContains(t, p, `Board "board-9".`)
+	require.Contains(t, p, "Home context: this is a scratch thread.")
+}
+
+func TestBuildAcceptsThreadPlanWithoutCanvasOrTicket(t *testing.T) {
+	p := buildOpenCodePrompt(SessionHandle{BoardID: "board-9", Agent: "build"}, "Implement the plan above")
+	require.Contains(t, p, "approved chat plan")
+	require.NotContains(t, p, "compiled execution context")
+	require.NotContains(t, p, `Board "board-9".`)
+	template := tmpl.MustRead("agents/build.md")
+	require.Contains(t, template, "approved chat plan")
+	require.Contains(t, template, "only when requested or required by repository rules")
+}
+
+// TestCanvasRolesKeepBoardID keeps explicit Canvas workflows working: the
+// board-owning roles keep the board id unscoped, any pinned scope keeps it for
+// every role, and unscoped Discuss/Plan threads stay board-free.
+func TestCanvasRolesKeepBoardID(t *testing.T) {
+	for _, agent := range []string{"canvas", "dispatch"} {
+		p := buildOpenCodePrompt(SessionHandle{BoardID: "board-3", Model: "m", Agent: agent}, "hi")
+		require.Contains(t, p, `Board "board-3".`, agent)
+	}
+	for _, agent := range []string{"discuss", "architect"} {
+		p := buildOpenCodePrompt(SessionHandle{BoardID: "board-3", Model: "m", Agent: agent}, "hi")
+		require.NotContains(t, p, `Board "board-3".`, agent)
+	}
+	for _, agent := range []string{"general", "discuss", "architect"} {
+		p := buildOpenCodePrompt(SessionHandle{
+			BoardID: "board-3", Model: "m", Agent: agent, Scope: []string{"ct-1"},
+		}, "hi")
+		require.Contains(t, p, `Board "board-3".`, agent)
+	}
+}
+
+// TestReadOnlyKeepsRoleAndStatesGuard proves access no longer rewrites the role
+// and that the real read-only limit is stated in the prompt instead.
+func TestReadOnlyKeepsRoleAndStatesGuard(t *testing.T) {
+	for _, agent := range []string{"general", "build", "orchestrator", "queue-build"} {
+		require.NotEqual(t, "discuss", resolveOpenCodeAgent(agent, "read-only"), agent)
+	}
+	h := SessionHandle{
+		BoardID: "b", Model: "m", Agent: "build", AccessMode: "read-only",
+		HasAllowedSubagents: true,
+	}
+	p := buildOpenCodePrompt(h, "implement it")
+	require.Contains(t, p, "Access is read-only for this session")
+	require.Contains(t, p, "Follow your Build agent instructions")
+	require.NotContains(t, p, "Follow your Discuss")
+
+	resumed := buildResumePrompt(h, "next step", true)
+	require.Contains(t, resumed, "Access is read-only for this session")
+	require.Contains(t, resumed, "Be the Build agent:")
+	require.True(t, strings.HasSuffix(resumed, "next step"))
+}
+
+// TestPlainResumePromptIsJustTheUserMessage removes the repeated delegation
+// boilerplate the gap report measured on follow-ups.
+func TestPlainResumePromptIsJustTheUserMessage(t *testing.T) {
+	h := SessionHandle{BoardID: "b", Model: "m", Agent: "general"}
+	require.Equal(t, "next", buildResumePrompt(h, "next"))
+}
+
+// TestResumePromptKeepsExplicitSubagentTargets preserves targeting settings:
+// a session with configured subagent models still routes them correctly.
+func TestResumePromptKeepsExplicitSubagentTargets(t *testing.T) {
+	h := SessionHandle{
+		BoardID: "b", Model: "m", Agent: "general", Provider: ProviderOpenCode,
+		SubagentModels: map[string]string{"builder": "cursor:composer-1"},
+	}
+	p := buildResumePrompt(h, "next")
+	require.Contains(t, p, "## Delegation rules")
+	require.Contains(t, p, "builder=cursor:composer-1")
+	require.NotContains(t, p, `Board "b".`)
+	require.True(t, strings.HasSuffix(p, "next"))
+
+	pool := h
+	pool.NativeSubagentsBlocked = true
+	pool.SubagentModels = nil
+	pp := buildResumePrompt(pool, "next")
+	require.Contains(t, pp, "native subagent tools are disabled in this session")
+	require.Equal(t, 1, strings.Count(pp, "## Delegation rules"))
+}
+
+// TestCanvasTemplatesStayChatFirst guards the primary agent bodies that ship
+// with the runtime: neutral Chat, Markdown Plan, conversational Discuss, and
+// inline Mermaid/widget visuals without board-first framing.
+func TestCanvasTemplatesStayChatFirst(t *testing.T) {
+	for _, role := range []string{"general", "discuss", "architect"} {
+		prompt := buildOpenCodePrompt(SessionHandle{Agent: role, BoardID: "board-1"}, "Track steps 1 and 2")
+		require.Contains(t, prompt, "Fabrik issues", role)
+		require.NotContains(t, prompt, "publish or track", role)
+		body := tmpl.MustRead("agents/canvas-" + role + ".md")
+		require.Contains(t, body, "Fabrik issues", role)
+		require.NotContains(t, body, "publish or track", role)
+	}
+	chat := tmpl.MustRead("agents/canvas-general.md")
+	require.Contains(t, chat, "Address the user's current request in this thread")
+	require.Contains(t, chat, "fabrik_search")
+	require.Contains(t, chat, "fabrik_call")
+	require.Contains(t, chat, "fabrik-widget")
+	require.NotContains(t, chat, "Board \"")
+	require.NotContains(t, chat, "create/update Canvas board cards")
+
+	plan := tmpl.MustRead("agents/canvas-architect.md")
+	require.Contains(t, plan, "Markdown plan")
+	require.Contains(t, plan, "only when the user explicitly asks")
+	require.NotContains(t, plan, "Ground every turn")
+
+	discuss := tmpl.MustRead("agents/canvas-discuss.md")
+	require.Contains(t, discuss, "conversational")
+	require.Contains(t, discuss, "unless the user asks")
+	require.NotContains(t, discuss, "Ground every turn in board state")
+}
+
+// TestAgentPromptSpecsCoverAllAgents guards the prompt table: every primary
 // chat agent constant in canvasstore must have an entry in agentPromptSpecs,
 // and the ""/"agent" aliases must resolve to the general entry.
 func TestAgentPromptSpecsCoverAllAgents(t *testing.T) {
@@ -93,7 +269,8 @@ func TestAgentPromptSpecsCoverAllAgents(t *testing.T) {
 		_, ok = agentPromptSpecs[target]
 		require.True(t, ok, "alias %q must resolve to an agentPromptSpecs entry", alias)
 	}
-	// Unknown names keep the old default behaviour: default directive, no suffix.
+	// Unknown names keep the old table behaviour: default directive, no suffix
+	// from the table itself. The builder still resolves them to Chat.
 	require.Equal(t, defaultAgentDirective, agentTurnDirective("unknown-agent"))
 	require.Empty(t, agentPromptSuffix("unknown-agent"))
 }

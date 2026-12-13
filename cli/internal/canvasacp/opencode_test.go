@@ -287,8 +287,9 @@ func scriptedRun(t *testing.T, session SessionHandle, userMsg, stdout string) (*
 func TestOpenCodePromptScopesBoard(t *testing.T) {
 	h := SessionHandle{ID: "x", Provider: ProviderOpenCode, BoardID: "board-7", Model: "m", Scope: []string{"t1"}}
 	p := buildOpenCodePrompt(h, "split this")
+	// A scoped thread keeps the board id, but the raw scope refs stay in the host.
 	assert.Contains(t, p, "board-7")
-	assert.Contains(t, p, "t1")
+	assert.NotContains(t, p, "Scope thought refs")
 	assert.Contains(t, p, "split this")
 	assert.NotContains(t, p, "canvas-writer")
 	assert.NotContains(t, p, "canvas-fabrik")
@@ -302,8 +303,13 @@ func TestOpenCodePromptScopesBoard(t *testing.T) {
 	sh := h
 	sh.ScopeContext = "- ct-1 [idea] \"Offline queue\": sync notes"
 	sp := buildOpenCodePrompt(sh, "refine this")
-	assert.Contains(t, sp, "Scoped canvas context:")
+	assert.Contains(t, sp, "Thread context (reference only):")
 	assert.Contains(t, sp, "Offline queue")
+
+	// An unscoped thread carries no board id at all.
+	uh := SessionHandle{ID: "u", Provider: ProviderOpenCode, BoardID: "board-7", Model: "m"}
+	up := buildOpenCodePrompt(uh, "split this")
+	assert.NotContains(t, up, "board-7")
 
 	oh := h
 	oh.Agent = "orchestrator"
@@ -340,10 +346,14 @@ func TestResolveOpenCodeAgent(t *testing.T) {
 	assert.Equal(t, "discuss", resolveOpenCodeAgent("briefer", "full"))
 	assert.Equal(t, "discuss", resolveOpenCodeAgent("style-smells", "full"))
 	assert.Equal(t, "discuss", resolveOpenCodeAgent("security", "full"))
-	// Write-capable agents downgrade to discuss under read-only access.
-	assert.Equal(t, "discuss", resolveOpenCodeAgent("build", "read-only"))
-	assert.Equal(t, "discuss", resolveOpenCodeAgent("queue-build", "read-only"))
-	assert.Equal(t, "discuss", resolveOpenCodeAgent("orchestrator", "read-only"))
+	// Access mode never rewrites the role: read-only keeps the chosen job and
+	// the provider flags enforce the limit.
+	assert.Equal(t, "build", resolveOpenCodeAgent("build", "read-only"))
+	assert.Equal(t, "queue-build", resolveOpenCodeAgent("queue-build", "read-only"))
+	assert.Equal(t, "orchestrator", resolveOpenCodeAgent("orchestrator", "read-only"))
+	assert.Equal(t, "general", resolveOpenCodeAgent("general", "read-only"))
+	assert.Equal(t, "canvas", resolveOpenCodeAgent("canvas", "read-only"))
+	assert.Equal(t, "discuss", resolveOpenCodeAgent("discuss", "read-only"))
 }
 
 type dirCaptureRunner struct {
@@ -568,25 +578,30 @@ func TestBuildResumePromptIncludesScopeContext(t *testing.T) {
 		ScopeContext: "  - ct-2 [build] \"Done\": ok  \n",
 	}
 	p := buildResumePrompt(h, "next step")
-	assert.Contains(t, p, "Scoped canvas context (current):\n- ct-2 [build] \"Done\": ok\n\n")
-	assert.Contains(t, p, "## Delegation rules")
+	assert.Contains(t, p, "Thread context (current, reference only):\n- ct-2 [build] \"Done\": ok")
+	// Plain chat follow-ups carry no delegation boilerplate.
+	assert.NotContains(t, p, "## Delegation rules")
 	assert.True(t, strings.HasSuffix(p, "next step"))
 
 	h.ScopeContext = "   "
 	bare := buildResumePrompt(h, "next step")
-	assert.NotContains(t, bare, "Scoped canvas context")
-	assert.True(t, strings.HasSuffix(bare, "next step"))
+	assert.NotContains(t, bare, "Thread context")
+	assert.Equal(t, "next step", bare)
 }
 
 func TestGeneralAgentDirectFirstPrompt(t *testing.T) {
-	// The general turn directive is full-capability, not a handoff router.
+	// The general turn directive is a neutral Chat partner, not a handoff router
+	// and not a board or build prompt.
 	for _, agent := range []string{"", "general", "agent"} {
-		assert.Contains(t, agentTurnDirective(agent), "full-capability", agent)
-		assert.NotContains(t, agentTurnDirective(agent), "handoff", agent)
+		d := agentTurnDirective(agent)
+		assert.Contains(t, d, "Chat partner", agent)
+		assert.NotContains(t, d, "handoff", agent)
 	}
 	for _, agent := range []string{"general", ""} {
 		p := buildOpenCodePrompt(SessionHandle{BoardID: "b", Model: "m", Agent: agent}, "hi")
-		assert.Contains(t, p, "Do not hand off to another agent just to perform work you can do directly.", agent)
+		assert.Contains(t, p, "Follow your Chat agent instructions", agent)
+		assert.Contains(t, p, "Change Canvas only on an explicit board request", agent)
+		assert.NotContains(t, p, "create/update Canvas board cards", agent)
 		assert.NotContains(t, p, "Never edit code directly.", agent)
 		assert.NotContains(t, p, "emit a fenced", agent)
 	}
@@ -601,7 +616,9 @@ func TestGeneralAgentOpenCodePermissions(t *testing.T) {
 		}
 	}
 	require.NotNil(t, general, "general spec must exist")
-	assert.Contains(t, general.desc, "full-capability")
+	// Chat is the code-capable primary role: the permission shape below is the
+	// invariant, not the description wording.
+	assert.NotEmpty(t, general.desc)
 	assert.Equal(t, "allow", general.perm["edit"])
 	assert.Equal(t, "allow", general.perm["bash"])
 	task, ok := general.perm["task"].(map[string]any)

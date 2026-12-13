@@ -85,7 +85,8 @@ func TestMaterializeRuntimeWithSharedDaemon(t *testing.T) {
 	fabrikLocal := requireEntry(t, localMCP, "fabrik")
 	assert.NotContains(t, fabrikLocal, "url", "no daemon: stdio server")
 	require.Contains(t, fabrikLocal, "command")
-	assert.Equal(t, []any{"mcp"}, fabrikLocal["args"])
+	assert.Equal(t, []any{"mcp", "--standalone"}, fabrikLocal["args"],
+		"the stdio fallback pins --standalone so it cannot proxy to the stopped daemon")
 	env, ok := fabrikLocal["env"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, "all", env["FABRIK_MCP_TOOLS"])

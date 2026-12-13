@@ -36,6 +36,9 @@ type OpenCodeAdapter struct {
 	servers      map[string]*openCodeServerClient
 	sessions     map[string]SessionHandle
 	sessionState map[string]openCodeSessionState
+	// turnProvider holds the provider session id of a restricted turn, which is
+	// private to the turn and never reused as a resumable session id.
+	turnProvider map[string]string
 	stopReaper   chan struct{}
 	opts         AdapterOptions
 	nextID       int
@@ -69,6 +72,7 @@ func NewOpenCodeAdapterWithOptions(runner exec.Runner, opts AdapterOptions) *Ope
 		servers:      make(map[string]*openCodeServerClient),
 		sessionWork:  make(map[string]string),
 		sessionState: make(map[string]openCodeSessionState),
+		turnProvider: make(map[string]string),
 	}
 }
 
@@ -205,11 +209,18 @@ func (a *OpenCodeAdapter) sendInternal(
 	serverKey := openCodeServerKey(workDir, cfgDir)
 	useServe := a.useServe || a.servers[serverKey] != nil || a.servers[workDir] != nil
 	a.sessionWork[handle.ID] = serverKey
+	restricted := effectiveHandle.turnRestricted()
 	a.mu.Unlock()
 
 	go func() {
 		defer close(outCh)
 		defer a.clearActive(handle.ID, turn)
+		if restricted {
+			// A restricted turn owns an isolated runtime and provider session for
+			// this turn only: drop the slot and stop its server so a question turn
+			// never occupies the server cache a warm regular session needs.
+			defer a.releaseRestrictedRuntime(handle.ID)
+		}
 
 		var runErr error
 		if useServe {
@@ -223,13 +234,32 @@ func (a *OpenCodeAdapter) sendInternal(
 			runErr = parseACPStreamLive(streamExecRequest{
 				runner: a.runner, ctx: sendCtx, dir: workDir, bin: optsCopy.binaryName("opencode"),
 				env:      append(append([]string(nil), env...), optsCopy.envSlice()...),
-				args:     append(append([]string(nil), optsCopy.ExtraArgs...), args...),
+				args:     append(openCodeExtraArgs(effectiveHandle, optsCopy), args...),
 				provider: ProviderOpenCode,
 			}, emit)
 		}
 		emitTerminalError(ctx, sendCtx, outCh, runErr, sendTimeoutForWithOptions(effectiveHandle.Agent, optsCopy))
 	}()
 	return outCh, nil
+}
+
+// releaseRestrictedRuntime drops the runtime slot of a finished restricted turn
+// and stops its isolated server. The provider session of that turn is discarded
+// with the server, so keeping the slot would only keep a cold server resident.
+func (a *OpenCodeAdapter) releaseRestrictedRuntime(id string) {
+	a.mu.Lock()
+	key, hasServer := a.sessionWork[id]
+	srv := a.servers[key]
+	if hasServer {
+		delete(a.servers, key)
+	}
+	delete(a.sessionWork, id)
+	delete(a.runtime, id)
+	delete(a.turnProvider, id)
+	a.mu.Unlock()
+	if srv != nil {
+		srv.Close()
+	}
 }
 
 func beginTurnSend(
@@ -335,6 +365,9 @@ func mergeHandleScalars(stored *SessionHandle, override SessionHandle) {
 	mergeScalar(&stored.HostTurnID, override.HostTurnID)
 	mergeScalar(&stored.HostBoardID, override.HostBoardID)
 	mergeScalar(&stored.AccessMode, override.AccessMode)
+	// The host decides the policy of every turn: an empty override is a regular
+	// turn, so a previous restricted turn never sticks to the session.
+	stored.TurnPolicy = override.TurnPolicy
 	mergeScalar(&stored.RepoPath, override.RepoPath)
 	mergeScalar(&stored.ProviderSessionID, override.ProviderSessionID)
 	mergeScalar(&stored.ScopeContext, override.ScopeContext)

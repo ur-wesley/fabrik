@@ -39,7 +39,8 @@ func promptForProvider(provider string, h SessionHandle, userMsg string, resumed
 }
 
 // TestDelegationContractEveryProviderAndTurn guards the single subagent
-// contract: every provider, every turn, every agent carries it.
+// contract: every provider and every turn carries it whenever the session has
+// explicit targets (chat roles) or is a coordinator role.
 func TestDelegationContractEveryProviderAndTurn(t *testing.T) {
 	providers := []string{"opencode", "claude", "cursor", "antigravity", "acp"}
 	turns := map[string]bool{"first": false, "resumed": true}
@@ -55,6 +56,7 @@ func TestDelegationContractEveryProviderAndTurn(t *testing.T) {
 					AccessMode:          "full",
 					AllowedSubagents:    []string{"explore", "builder"},
 					HasAllowedSubagents: true,
+					SubagentModels:      map[string]string{"builder": "cursor:composer-1"},
 					MaxRetries:          2,
 				}
 				p := promptForProvider(provider, h, "do the work", resumed)
@@ -107,9 +109,23 @@ func TestDelegationContractSkippedWithoutFabrikMCP(t *testing.T) {
 		assert.NotContains(t, p, "subagent_targets")
 	}
 
-	// Third-party overrides leave the contract in place.
+	// Third-party overrides leave the contract in place when targets are set.
 	h.MCPOverrides = map[string]bool{"playwright": false}
+	h.SubagentModels = map[string]string{"builder": "cursor:composer-1"}
 	assert.Contains(t, buildOpenCodePrompt(h, "hi"), "## Delegation rules")
+}
+
+// TestDelegationContractOnlyWhenRelevant keeps an unrelated chat turn free of
+// the delegation boilerplate (gap report section 4).
+func TestDelegationContractOnlyWhenRelevant(t *testing.T) {
+	plain := SessionHandle{
+		ID: "s1", Provider: ProviderOpenCode, BoardID: "b", Model: "m", Agent: "general",
+		AccessMode: "full",
+	}
+	for _, p := range []string{buildOpenCodePrompt(plain, "what is a mutex?"), buildResumePrompt(plain, "an example")} {
+		assert.NotContains(t, p, "## Delegation rules")
+		assert.NotContains(t, p, "subagent_run")
+	}
 }
 
 // TestSessionToolsDirectiveNamesFabrikCarveOut makes the disabled-MCP line
@@ -169,10 +185,12 @@ func TestDelegationRulesPoolMode(t *testing.T) {
 	cursor := buildCursorPrompt(blocked, "do the work")
 	assert.Contains(t, cursor, "native subagent tools are disabled in this session.")
 
-	// Without the flag the default block keeps the same-provider line.
+	// Without the flag the default block keeps the same-provider line when the
+	// session has explicit targets.
 	plain := SessionHandle{
 		ID: "s2", Provider: ProviderOpenCode, BoardID: "b", Model: "m",
 		Agent: "general", AccessMode: "full",
+		SubagentModels: map[string]string{"builder": "cursor:composer-1"},
 	}
 	assert.Contains(t, buildOpenCodePrompt(plain, "hi"),
 		"Same-provider subagents: use your native subagent tool.")

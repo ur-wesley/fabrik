@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
 	"github.com/ur-wesley/fabrik/cli/internal/exec"
@@ -62,19 +63,25 @@ var CanvasSubagents = []string{
 // and per-session skill/MCP enablement overrides plus parent-session context propagated to
 // the Fabrik MCP server.
 type RuntimeProfile struct {
-	SubagentModels      map[string]string
-	SkillBodies         map[string]string
-	MCPOverrides        map[string]bool
-	RepoPath            string
-	HostToken           string
-	BoardID             string
-	TurnID              string
-	SessionID           string
-	FastModel           string
-	ParentProvider      string
-	ParentAgent         string
-	AccessMode          string
-	Agent               string
+	SubagentModels map[string]string
+	SkillBodies    map[string]string
+	MCPOverrides   map[string]bool
+	RepoPath       string
+	HostToken      string
+	BoardID        string
+	TurnID         string
+	SessionID      string
+	FastModel      string
+	ParentProvider string
+	ParentAgent    string
+	AccessMode     string
+	Agent          string
+	// TurnPolicy is the per-turn restriction (TurnPolicyRead / TurnPolicyTools /
+	// TurnPolicyAgent) or "" for a regular turn. It changes the materialized
+	// runtime, never the stored session, so an ordinary turn cannot inherit an
+	// earlier Full runtime.
+	TurnPolicy          string
+	Headless            bool
 	MCPServers          []RuntimeMCPServer
 	DisabledSkills      []string
 	EnabledSkills       []string
@@ -127,8 +134,18 @@ func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
 	if parentAgent == "" {
 		parentAgent = strings.TrimSpace(h.Agent)
 	}
+	policy := h.turnPolicy()
+	enabledSkills := append([]string(nil), h.EnabledSkills...)
+	if policy != TurnPolicyRegular {
+		// A restricted turn never loads skill instructions: they carry project
+		// procedures that assume the right to act.
+		enabledSkills = nil
+		skillBodies = nil
+	}
 	return RuntimeProfile{
 		Agent:                  strings.TrimSpace(h.Agent),
+		Headless:               h.Headless,
+		TurnPolicy:             policy,
 		ParentProvider:         parentProvider,
 		ParentAgent:            parentAgent,
 		AccessMode:             strings.TrimSpace(h.AccessMode),
@@ -142,7 +159,7 @@ func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
 		HasAllowedSubagents:    h.HasAllowedSubagents,
 		FastModel:              strings.TrimSpace(h.FastModel),
 		SubagentModels:         models,
-		EnabledSkills:          append([]string(nil), h.EnabledSkills...),
+		EnabledSkills:          enabledSkills,
 		DisabledSkills:         append([]string(nil), h.DisabledSkills...),
 		SkillBodies:            skillBodies,
 		MCPOverrides:           mcpOv,
@@ -168,7 +185,7 @@ func profileKey(p RuntimeProfile) string {
 	fm := strings.TrimSpace(p.FastModel)
 	if !p.HasAllowedSubagents && fm == "" && len(p.SubagentModels) == 0 &&
 		len(p.EnabledSkills) == 0 && len(p.DisabledSkills) == 0 && len(p.MCPOverrides) == 0 &&
-		!p.NativeSubagentsBlocked {
+		!p.NativeSubagentsBlocked && p.SessionID == "" && p.turnPolicy() == TurnPolicyRegular {
 		return ""
 	}
 	subs := append([]string(nil), normalizeProfileSubagents(p.AllowedSubagents)...)
@@ -197,7 +214,15 @@ func profileKey(p RuntimeProfile) string {
 	if p.NativeSubagentsBlocked {
 		blocked = "1"
 	}
+	// Provider servers freeze their environment and MCP registration at launch.
+	// Pin every interactive profile to the host turn, including consecutive
+	// implementation turns. Native history is carried by ProviderSessionID.
+	turnKey := ""
+	if p.restricted() || p.interactive() {
+		turnKey = p.TurnID
+	}
 	payload := strings.Join([]string{
+		p.SessionID, p.AccessMode, p.Agent, p.RepoPath, p.toolSpec(), p.turnPolicy(), turnKey,
 		strings.Join(subs, ","),
 		fm,
 		strings.Join(modelPairs, ","),
@@ -317,6 +342,24 @@ func MaterializeRuntimeWithProfile(
 func materializeProviderRuntime(
 	root, key string, provider Provider, boardID, repoPath string, profile RuntimeProfile,
 ) (string, error) {
+	dir, err := writeProviderRuntime(root, key, provider, boardID, repoPath, profile)
+	if err != nil {
+		return "", err
+	}
+	// Generic ACP returns the user's workspace itself, never a generated
+	// profile. Only manage children of our OpenCode profile directory.
+	if provider == ProviderOpenCode && key != "" && filepath.Dir(dir) == filepath.Join(root, "opencode-profiles") {
+		// Per-turn (restricted) profiles create one directory per turn: keep the
+		// newest few and touch this one so it is never mistaken for stale.
+		finishProfileDir(dir)
+	}
+	return dir, nil
+}
+
+// writeProviderRuntime writes the provider-specific runtime layout.
+func writeProviderRuntime(
+	root, key string, provider Provider, boardID, repoPath string, profile RuntimeProfile,
+) (string, error) {
 	switch provider {
 	case ProviderOpenCode:
 		dir := profileDir(root, "opencode", "opencode-profiles", key)
@@ -354,6 +397,73 @@ func profileDir(root, baseName, profilesName, key string) string {
 		return filepath.Join(root, baseName)
 	}
 	return filepath.Join(root, profilesName, key)
+}
+
+// Retain recent profiles for concurrent turns, plus a bounded older history.
+const maxRuntimeProfiles = 16
+
+// finishProfileDir marks a freshly materialized profile as the newest one and
+// drops the oldest profiles beyond maxRuntimeProfiles. It is best-effort: a
+// failed touch or prune costs disk space, never a turn.
+func finishProfileDir(dir string) {
+	if strings.TrimSpace(dir) == "" {
+		return
+	}
+	now := time.Now()
+	//nolint:errcheck // best effort: the profile is already written.
+	os.Chtimes(dir, now, now)
+	pruneRuntimeProfiles(filepath.Dir(dir), dir)
+}
+
+// pruneRuntimeProfiles keeps the newest maxRuntimeProfiles sibling profile
+// directories and removes the rest. current is never touched, so the profile a
+// turn just materialized always survives.
+func pruneRuntimeProfiles(parent, current string) {
+	if filepath.Base(parent) != "opencode-profiles" || filepath.Dir(current) != parent {
+		return
+	}
+	baseInfo, err := os.Lstat(parent)
+	if err != nil || !baseInfo.IsDir() || baseInfo.Mode()&os.ModeSymlink != 0 {
+		return
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return
+	}
+	cleanCurrent := filepath.Clean(current)
+	type profileDirEntry struct {
+		name string
+		mod  time.Time
+	}
+	dirs := make([]profileDirEntry, 0, len(entries))
+	for _, entry := range entries {
+		if !entry.IsDir() || len(entry.Name()) != 12 {
+			continue
+		}
+		if _, decodeErr := hex.DecodeString(entry.Name()); decodeErr != nil {
+			continue
+		}
+		full := filepath.Join(parent, entry.Name())
+		if filepath.Clean(full) == cleanCurrent {
+			continue
+		}
+		info, ierr := entry.Info()
+		if ierr != nil {
+			continue
+		}
+		if time.Since(info.ModTime()) < 24*time.Hour {
+			continue
+		}
+		dirs = append(dirs, profileDirEntry{name: entry.Name(), mod: info.ModTime()})
+	}
+	if len(dirs)+1 <= maxRuntimeProfiles {
+		return
+	}
+	sort.Slice(dirs, func(i, j int) bool { return dirs[i].mod.After(dirs[j].mod) })
+	for i := maxRuntimeProfiles - 1; i < len(dirs); i++ {
+		//nolint:errcheck,gosec // best effort: a failed prune only costs disk space.
+		os.RemoveAll(filepath.Join(parent, dirs[i].name))
+	}
 }
 
 // acpRuntimeWorkspace resolves the workspace used by the generic ACP provider.
@@ -471,6 +581,44 @@ func resolveFabrikMCPBin(repoPath string) string {
 	return "fabrik"
 }
 
+// toolSpec selects the Fabrik MCP surface for this runtime. Interactive chat
+// uses deferred discovery (fabrik_search/fabrik_call); board-owning roles keep
+// their direct board tools. A restricted turn always gets the narrow discovery
+// surface, whatever role it runs as. The full contract stays for headless queue
+// jobs, delegated children and standalone Canvas runtimes.
+func (p RuntimeProfile) toolSpec() string {
+	if p.restricted() {
+		return "chat"
+	}
+	if p.interactive() && !p.boardOwnedRole() {
+		return "chat"
+	}
+	return "all"
+}
+
+// turnPolicy reports the normalized per-turn restriction of the profile.
+func (p RuntimeProfile) turnPolicy() string { return normalizeTurnPolicy(p.TurnPolicy) }
+
+// restricted reports whether this profile belongs to a restricted turn.
+func (p RuntimeProfile) restricted() bool { return p.turnPolicy() != TurnPolicyRegular }
+
+// interactive reports whether this profile is a user-facing chat session
+// rather than a headless queue job or a delegated child.
+func (p RuntimeProfile) interactive() bool {
+	return p.SessionID != "" && !p.Headless && p.SubagentDepth == 0
+}
+
+// boardOwnedRole reports whether the role's job is the Canvas board itself, so
+// it keeps direct canvas tools instead of deferred discovery.
+func (p RuntimeProfile) boardOwnedRole() bool {
+	switch strings.ToLower(strings.TrimSpace(p.Agent)) {
+	case "canvas", "dispatch":
+		return true
+	default:
+		return false
+	}
+}
+
 func fabrikMCPEntry(repoPath string) map[string]any {
 	return fabrikMCPEntryWithEnabled(repoPath, true)
 }
@@ -488,8 +636,7 @@ func fabrikMCPEntryWithProfile(repoPath string, profile RuntimeProfile, enabled 
 			"enabled": enabled,
 		}
 	}
-	bin := resolveFabrikMCPBin(repoPath)
-	mcpEnv := map[string]string{"FABRIK_MCP_TOOLS": "all", FabrikMCPAgentEnv: "1"}
+	mcpEnv := map[string]string{"FABRIK_MCP_TOOLS": profile.toolSpec(), FabrikMCPAgentEnv: "1"}
 	if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
 		mcpEnv["FABRIK_CANVAS_DIR"] = canvasDir
 	}
@@ -499,10 +646,21 @@ func fabrikMCPEntryWithProfile(repoPath string, profile RuntimeProfile, enabled 
 	applyProfileMCPEnv(mcpEnv, repoPath, profile)
 	return map[string]any{
 		"type":        "local",
-		"command":     []string{bin, "mcp"},
+		"command":     append([]string{resolveFabrikMCPBin(repoPath)}, fabrikMCPCLIArgs()...),
 		"enabled":     enabled,
 		"environment": mcpEnv,
 	}
+}
+
+// fabrikMCPCLIArgs is the argv of the stdio fallback Fabrik MCP server. The
+// Canvas runtime already registers a scoped remote session whenever a
+// compatible shared daemon is running, so a stdio fallback means the daemon is
+// missing, isolated, or incompatible with this build. A bare `fabrik mcp` would
+// then auto-proxy to that very daemon (for example an older build whose canvas
+// schema is behind this checkout) and fail the turn with a schema error;
+// --standalone pins the in-process server built from the same binary instead.
+func fabrikMCPCLIArgs() []string {
+	return []string{"mcp", "--standalone"}
 }
 
 // applyProfileMCPEnv propagates the parent build-session context to the Fabrik
@@ -572,6 +730,14 @@ func buildStandardMCPServersMap(repoPath string, profile RuntimeProfile) map[str
 		}
 	}
 	for _, srv := range profile.MCPServers {
+		if profile.toolSpec() == "chat" && isFabrikMCPEnabled(profile) {
+			continue
+		}
+		if profile.restricted() {
+			// Restricted turns keep no external MCP surface: the Fabrik
+			// discovery pair is the only tool source for the turn.
+			continue
+		}
 		name := strings.TrimSpace(srv.Name)
 		if name == "" || strings.EqualFold(name, "fabrik") {
 			continue
@@ -591,12 +757,13 @@ func buildStandardMCPServersMap(repoPath string, profile RuntimeProfile) map[str
 }
 
 // standardFabrikMCPServerEntry is the Cursor/Claude/Pi/Gemini/Antigravity stdio
-// entry for the Fabrik server: a bare `fabrik mcp` command that reuses a live
-// daemon when one appears and serves stdio itself otherwise.
+// entry for the Fabrik server. It always runs standalone: the remote path above
+// already serves a live compatible daemon, so this entry must never re-proxy to
+// a daemon the runtime skipped as missing, isolated, or stale.
 func standardFabrikMCPServerEntry(repoPath string, profile RuntimeProfile) map[string]any {
 	bin := resolveFabrikMCPBin(repoPath)
 	envMap := map[string]string{
-		"FABRIK_MCP_TOOLS": "all",
+		"FABRIK_MCP_TOOLS": profile.toolSpec(),
 		FabrikMCPAgentEnv:  "1",
 	}
 	if canvasDir, err := store.CanvasDir(); err == nil && strings.TrimSpace(canvasDir) != "" {
@@ -605,7 +772,7 @@ func standardFabrikMCPServerEntry(repoPath string, profile RuntimeProfile) map[s
 	applyProfileMCPEnv(envMap, repoPath, profile)
 	return map[string]any{
 		"command": bin,
-		"args":    []string{"mcp"},
+		"args":    fabrikMCPCLIArgs(),
 		"env":     envMap,
 	}
 }
@@ -691,8 +858,34 @@ func writeFileIfChanged(path string, data []byte, perm os.FileMode) error {
 // runtimeEnvFor is runtimeEnv plus the resolved fabrik CLI pin for repoPath, so
 // agent subprocesses and their MCP configs never fall back to a stale `fabrik`
 // earlier on PATH (which may have an older canvas schema than this build).
-func runtimeEnvFor(provider Provider, dir, repoPath string) []string {
-	return append(runtimeEnv(provider, dir), fabrikBinEnvOverrides(repoPath)...)
+func runtimeEnvFor(provider Provider, dir, repoPath string, profiles ...RuntimeProfile) []string {
+	env := runtimeEnv(provider, dir)
+	if len(profiles) > 0 && (profiles[0].SessionID != "" || profiles[0].restricted()) {
+		// Host-bound turns carry their session, turn, board and access state in
+		// the child environment so every provider backend and its Fabrik MCP
+		// registration answer for this thread and this turn only.
+		p := profiles[0]
+		spec := p.toolSpec()
+		if !isFabrikMCPEnabled(p) {
+			spec = "none"
+		}
+		replaced := false
+		for i, kv := range env {
+			if strings.HasPrefix(kv, "FABRIK_MCP_TOOLS=") {
+				env[i] = "FABRIK_MCP_TOOLS=" + spec
+				replaced = true
+			}
+		}
+		if !replaced {
+			env = append([]string{"FABRIK_MCP_TOOLS=" + spec}, env...)
+		}
+		vars := map[string]string{}
+		applyProfileMCPEnv(vars, repoPath, p)
+		for k, v := range vars {
+			env = append(env, k+"="+v)
+		}
+	}
+	return append(env, fabrikBinEnvOverrides(repoPath)...)
 }
 
 // fabrikBinEnvOverrides returns FABRIK_BIN and a PATH prefix for the fabrik CLI

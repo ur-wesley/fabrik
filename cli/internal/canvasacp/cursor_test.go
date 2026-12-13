@@ -179,11 +179,16 @@ func TestCursorPromptScopesBoard(t *testing.T) {
 	h := SessionHandle{ID: "x", Provider: ProviderCursor, BoardID: "board-7", Model: "m", Scope: []string{"t1"}}
 	p := buildCursorPrompt(h, "split this")
 	assert.Contains(t, p, "board-7")
-	assert.Contains(t, p, "t1")
+	// Raw scope refs stay in the host; only host-built context is sent.
+	assert.NotContains(t, p, "scope thought refs")
 	assert.Contains(t, p, "split this")
 	assert.NotContains(t, p, "canvas-writer")
 	assert.NotContains(t, p, "canvas-fabrik")
 	assert.NotContains(t, p, "Active primary agent mode")
+
+	// An unscoped chat prompt carries no board id.
+	unscoped := SessionHandle{ID: "y", Provider: ProviderCursor, BoardID: "board-7", Model: "m"}
+	assert.NotContains(t, buildCursorPrompt(unscoped, "split this"), "board-7")
 
 	ch := h
 	ch.Agent = "canvas"

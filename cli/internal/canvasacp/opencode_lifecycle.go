@@ -189,7 +189,7 @@ func (a *OpenCodeAdapter) interactiveTarget(handle SessionHandle) (*openCodeServ
 	if !ok {
 		return nil, "", fmt.Errorf("fabrik: unknown session %q", handle.ID)
 	}
-	psid := firstNonEmpty(handle.ProviderSessionID, stored.ProviderSessionID)
+	psid := firstNonEmpty(a.turnProvider[handle.ID], handle.ProviderSessionID, stored.ProviderSessionID)
 	if psid == "" {
 		return nil, "", fmt.Errorf("fabrik: session %q has no active provider session", handle.ID)
 	}
@@ -316,7 +316,9 @@ func (a *OpenCodeAdapter) Interrupt(handle SessionHandle) error {
 	if turn, ok := a.active[handle.ID]; ok && turn != nil && turn.cancel != nil {
 		turn.cancel()
 	}
-	psid := firstNonEmpty(stored.ProviderSessionID, handle.ProviderSessionID)
+	// A restricted turn runs its own provider session on its own isolated
+	// server; interrupt that one, not the regular session's.
+	psid := firstNonEmpty(a.turnProvider[handle.ID], stored.ProviderSessionID, handle.ProviderSessionID)
 	srv := a.servers[a.sessionWork[handle.ID]]
 	a.mu.Unlock()
 	if srv != nil && psid != "" {
@@ -345,12 +347,13 @@ func (a *OpenCodeAdapter) Cancel(handle SessionHandle) error {
 	if hasActive && turn != nil && turn.cancel != nil {
 		turn.cancel()
 	}
-	psid := firstNonEmpty(stored.ProviderSessionID, handle.ProviderSessionID)
+	psid := firstNonEmpty(a.turnProvider[handle.ID], stored.ProviderSessionID, handle.ProviderSessionID)
 	srv := a.servers[a.sessionWork[handle.ID]]
 	delete(a.sessions, handle.ID)
 	delete(a.runtime, handle.ID)
 	delete(a.sessionWork, handle.ID)
 	delete(a.sessionState, handle.ID)
+	delete(a.turnProvider, handle.ID)
 	if !hasActive {
 		delete(a.cancelled, handle.ID)
 	}
@@ -391,7 +394,7 @@ func (a *OpenCodeAdapter) runtimeFor(ctx context.Context, h SessionHandle) (dir 
 	if err != nil {
 		return "", nil, err
 	}
-	env = runtimeEnvFor(ProviderOpenCode, dir, h.RepoPath)
+	env = runtimeEnvFor(ProviderOpenCode, dir, h.RepoPath, runtimeProfileFromHandle(h))
 	a.mu.Lock()
 	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: key}
 	a.mu.Unlock()

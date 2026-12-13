@@ -210,6 +210,12 @@ func (a *ClaudeAdapter) sendInternal(
 		return nil, err
 	}
 	effectiveHandle := mergeSessionHandleOverrides(stored, handle)
+	effectiveHandle.TurnPolicy = handle.TurnPolicy
+	if effectiveHandle.turnRestricted() {
+		effectiveHandle.ProviderSessionID = ""
+		effectiveHandle.MCPOverrides = map[string]bool{"fabrik": false}
+		optsCopy.ExtraArgs = nil
+	}
 	runtimeDir, workspace, env, err := a.runtimeFor(sendCtx, effectiveHandle)
 	if err != nil {
 		a.clearActive(handle.ID, turn)
@@ -774,7 +780,7 @@ func (a *ClaudeAdapter) runtimeFor(
 		return "", "", nil, err
 	}
 	workspace = claudeWorkspaceDir(dir)
-	env = runtimeEnvFor(ProviderClaude, dir, h.RepoPath)
+	env = runtimeEnvFor(ProviderClaude, dir, h.RepoPath, runtimeProfileFromHandle(h))
 	a.mu.Lock()
 	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: workspace}
 	a.mu.Unlock()

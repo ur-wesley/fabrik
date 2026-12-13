@@ -634,8 +634,9 @@ func (a *StdioACPAdapter) openAgentSession(
 	resumeID := a.resumeSessionID(handle)
 	if resumeID != "" && loadSupport {
 		res, err := a.acpRequest(ctx, st, acpMethodSessionLoad, map[string]any{
-			"sessionId": resumeID,
-			"cwd":       st.workspace,
+			"sessionId":  resumeID,
+			"mcpServers": acpSessionServers(handle),
+			"cwd":        st.workspace,
 		})
 		if err != nil {
 			return "", err
@@ -651,7 +652,7 @@ func (a *StdioACPAdapter) openAgentSession(
 	}
 	res, err := a.acpRequest(ctx, st, acpMethodSessionNew, map[string]any{
 		"cwd":        st.workspace,
-		"mcpServers": acpConvertMCPServers(handle.MCPServers),
+		"mcpServers": acpSessionServers(handle),
 	})
 	if err != nil {
 		return "", err
@@ -1027,6 +1028,30 @@ func acpBuildPromptParts(text string, attachments []Attachment) []map[string]any
 		})
 	}
 	return parts
+}
+
+func acpSessionServers(handle SessionHandle) []map[string]any {
+	p := runtimeProfileFromHandle(handle)
+	if p.toolSpec() != "chat" {
+		return acpConvertMCPServers(handle.MCPServers)
+	}
+	if !isFabrikMCPEnabled(p) {
+		var enabled []RuntimeMCPServer
+		for _, s := range handle.MCPServers {
+			if s.Enabled && !strings.EqualFold(s.Name, "fabrik") {
+				enabled = append(enabled, s)
+			}
+		}
+		return acpConvertMCPServers(enabled)
+	}
+	entry := standardFabrikMCPServerEntry(handle.RepoPath, p)
+	entry["name"] = "fabrik"
+	env := []map[string]string{}
+	for name, value := range entry["env"].(map[string]string) {
+		env = append(env, map[string]string{"name": name, "value": value})
+	}
+	entry["env"] = env
+	return []map[string]any{entry}
 }
 
 func acpConvertMCPServers(servers []RuntimeMCPServer) []map[string]any {

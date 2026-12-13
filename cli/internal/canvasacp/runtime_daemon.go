@@ -70,6 +70,16 @@ func tryRegisterDaemonSession(repoPath string, profile RuntimeProfile) (mcpURL, 
 	if strings.TrimSpace(info.Token) == "" {
 		return "", "", false
 	}
+	if profile.turnPolicy() == TurnPolicyAgent && (!info.ChatTools || !info.ChatTurnPolicy || !info.ChatActions) {
+		// An agent-policy turn needs the daemon's deferred discovery surface,
+		// its per-turn policy to gate each requested action, and the action
+		// tools themselves (git_inspect, git_commit, local_build,
+		// implement). The older chat flags stayed true across a release that
+		// had none of those tools, so ChatActions is the only flag that
+		// proves this daemon can serve the turn. Without it keep the bundled
+		// stdio server that matches this build.
+		return "", "", false
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), canvasDaemonTimeout)
 	defer cancel()
 	reg, err := mcpdaemon.RegisterSession(ctx, info, sessionConfigForCanvas(repoPath, profile))
@@ -111,7 +121,7 @@ func sessionConfigForCanvas(repoPath string, profile RuntimeProfile) mcpsession.
 	cfg := mcpsession.SessionConfig{
 		Cwd:                 repo,
 		RepoPath:            repo,
-		RawTools:            "all",
+		RawTools:            profile.toolSpec(),
 		IsMCPAgent:          true,
 		HostToken:           strings.TrimSpace(profile.HostToken),
 		BoardID:             strings.TrimSpace(profile.BoardID),

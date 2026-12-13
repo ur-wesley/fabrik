@@ -72,6 +72,12 @@ func startFakeDaemon(t *testing.T) *fakeDaemon {
 		Token:         "daemon-token",
 		Version:       "test",
 		SchemaVersion: mcpdaemon.SchemaVersion(),
+		// A current daemon serves the narrow chat surface, honors the
+		// per-turn policy a Canvas session registers with, and carries the
+		// action tools an agent turn requests.
+		ChatTools:      true,
+		ChatTurnPolicy: true,
+		ChatActions:    true,
 	}
 	require.NoError(t, mcpdaemon.WriteInfo(d.infoPath, d.info))
 	t.Setenv(mcpdaemon.InfoPathEnv, d.infoPath)
@@ -205,7 +211,8 @@ func TestStandardMCPServersMapUsesDaemonSession(t *testing.T) {
 
 // TestCanvasMCPEntriesFallBackToStdio proves both entry builders keep a working
 // stdio server when the daemon is gone: the record may still be on disk, but a
-// dead owner is treated as absent.
+// dead owner is treated as absent. The fallback always runs --standalone so a
+// bare `fabrik mcp` cannot re-proxy to a daemon this runtime already skipped.
 func TestCanvasMCPEntriesFallBackToStdio(t *testing.T) {
 	daemon := startFakeDaemon(t)
 	daemon.stop()
@@ -214,7 +221,7 @@ func TestCanvasMCPEntriesFallBackToStdio(t *testing.T) {
 
 	entry := fabrikMCPEntryWithProfile(repo, hostProfile(), true)
 	assert.Equal(t, "local", entry["type"], "a stopped daemon falls back to the stdio server")
-	assert.Equal(t, []string{bin, "mcp"}, entry["command"])
+	assert.Equal(t, []string{bin, "mcp", "--standalone"}, entry["command"])
 	env, ok := entry["environment"].(map[string]string)
 	require.True(t, ok)
 	assert.Equal(t, "all", env["FABRIK_MCP_TOOLS"])
@@ -225,7 +232,7 @@ func TestCanvasMCPEntriesFallBackToStdio(t *testing.T) {
 	fabrik, ok := servers["fabrik"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, bin, fabrik["command"])
-	assert.Equal(t, []string{"mcp"}, fabrik["args"])
+	assert.Equal(t, []string{"mcp", "--standalone"}, fabrik["args"])
 	assert.NotContains(t, fabrik, "url")
 }
 
@@ -242,6 +249,73 @@ func TestCanvasMCPSessionIsolated(t *testing.T) {
 
 	t.Setenv(mcpdaemon.InfoPathEnv, filepath.Join(t.TempDir(), mcpdaemon.InfoFileName))
 	assert.False(t, canvasMCPSessionIsolated(), "an explicit discovery file opts the test in")
+}
+
+// TestAgentTurnAvoidsOldDaemon proves an older daemon cannot break an agent turn:
+// without the chat surface and per-turn policy it is skipped, so discovery uses
+// the bundled stdio server that matches this build — pinned with --standalone so
+// the child CLI never auto-proxies back to the daemon that was just rejected.
+func TestAgentTurnAvoidsOldDaemon(t *testing.T) {
+	daemon := startFakeDaemon(t)
+	repo := t.TempDir()
+	profile := runtimeProfileFromHandle(SessionHandle{
+		HostSessionID: "sess-1", HostTurnID: "turn-1", Agent: "build",
+		AccessMode: "full", TurnPolicy: TurnPolicyAgent,
+	})
+	standalone := []string{resolveFabrikMCPBin(repo), "mcp", "--standalone"}
+
+	// A current daemon registers the agent turn on its own scoped session.
+	entry := fabrikMCPEntryWithProfile(repo, profile, true)
+	assert.Equal(t, "remote", entry["type"], "a current daemon serves the agent turn")
+	pinned, ok := daemon.lastSession()
+	require.True(t, ok)
+	assert.Equal(t, "chat", pinned.RawTools)
+	assert.Equal(t, "turn-1", pinned.TurnID)
+
+	// The previous release advertised the chat surface and per-turn policy but
+	// never served the action tools an agent turn requests. Its live daemon must
+	// be skipped too: the older flags alone cannot prove the tools exist.
+	previous := daemon.info
+	previous.ChatActions = false
+	require.NoError(t, mcpdaemon.WriteInfo(daemon.infoPath, previous))
+	before := daemon.sessionCount()
+	fallback := fabrikMCPEntryWithProfile(repo, profile, true)
+	assert.Equal(t, "local", fallback["type"], "a daemon without the action surface falls back to stdio")
+	assert.Equal(t, standalone, fallback["command"], "the fallback never re-proxies to the rejected daemon")
+	assert.Equal(t, before, daemon.sessionCount(), "a daemon without the action surface must not receive the agent session")
+
+	// The Cursor/Claude entry has the same guard: its stdio command is
+	// standalone too, so it cannot proxy to the stale daemon.
+	cursorEntry, ok := buildStandardMCPServersMap(repo, profile)["fabrik"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, []string{"mcp", "--standalone"}, cursorEntry["args"])
+	assert.NotContains(t, cursorEntry, "url")
+
+	// A read turn stays backwards compatible: it needs neither the action
+	// surface nor a per-turn policy, so the same daemon still serves it.
+	readProfile := runtimeProfileFromHandle(SessionHandle{
+		HostSessionID: "sess-1", HostTurnID: "turn-2", Agent: "build",
+		AccessMode: "full", TurnPolicy: TurnPolicyRead,
+	})
+	assert.Equal(t, "remote", fabrikMCPEntryWithProfile(repo, readProfile, true)["type"],
+		"a read turn still uses the daemon without the action surface")
+
+	// An older daemon without the per-turn chat policy is skipped entirely.
+	old := daemon.info
+	old.ChatTurnPolicy = false
+	require.NoError(t, mcpdaemon.WriteInfo(daemon.infoPath, old))
+	before = daemon.sessionCount()
+	fallback = fabrikMCPEntryWithProfile(repo, profile, true)
+	assert.Equal(t, "local", fallback["type"], "an old daemon falls back to the bundled stdio server")
+	assert.Equal(t, []string{resolveFabrikMCPBin(repo), "mcp", "--standalone"}, fallback["command"],
+		"the stdio fallback must pin --standalone so it cannot auto-proxy to the stale daemon")
+	assert.Equal(t, before, daemon.sessionCount(), "an old daemon must not receive the agent session")
+
+	// A current daemon without the chat discovery surface is skipped too.
+	older := daemon.info
+	older.ChatTools = false
+	require.NoError(t, mcpdaemon.WriteInfo(daemon.infoPath, older))
+	assert.Equal(t, "local", fabrikMCPEntryWithProfile(repo, profile, true)["type"])
 }
 
 // TestTryRegisterDaemonSessionRequiresDaemon proves a missing daemon is not

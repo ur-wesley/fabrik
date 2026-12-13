@@ -377,7 +377,8 @@ func TestClaudeResultPermissionDenialsSurfaceAsError(t *testing.T) {
 	}
 }
 
-// Resumed turns re-send the scoped canvas context, since the board changes between turns.
+// Resumed turns re-send the thread's reference context, since the scope can
+// change between turns.
 func TestClaudeResumedPromptCarriesScopeContext(t *testing.T) {
 	h := SessionHandle{
 		ID:                "claude-1",
@@ -391,10 +392,11 @@ func TestClaudeResumedPromptCarriesScopeContext(t *testing.T) {
 	assert.Contains(t, p, "Ship build results")
 	assert.Contains(t, p, "what changed?")
 
-	// Without a scope context a resumed turn carries only the delegation contract.
+	// Without a scope context a resumed turn carries only the user text: plain
+	// chat follow-ups stay free of board and delegation boilerplate.
 	h.ScopeContext = ""
 	bare := buildClaudePrompt(h, "what changed?")
-	assert.NotContains(t, bare, "Scoped canvas context")
-	assert.Contains(t, bare, "## Delegation rules")
+	assert.NotContains(t, bare, "Thread context")
+	assert.NotContains(t, bare, "## Delegation rules")
 	assert.True(t, strings.HasSuffix(bare, "what changed?"))
 }

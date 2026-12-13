@@ -18,49 +18,48 @@ var agentPromptAliases = map[string]string{
 
 // agentPromptSpecs is the single per-agent prompt table behind
 // agentTurnDirective and the buildOpenCodePrompt suffix. Directive is the
-// one-line resumed-turn reminder, Suffix the first-turn prompt trailer
-// (including its leading blank line). Either may be empty: an empty
-// Directive falls back to defaultAgentDirective, an empty Suffix appends
-// nothing, matching the old switches which covered different agent sets.
+// one-line resumed-turn reminder, Suffix the first-turn instruction block
+// placed before the user message. Either may be empty: an empty Directive
+// falls back to defaultAgentDirective, an empty Suffix appends nothing.
 //
 //nolint:gochecknoglobals // prompt table is intentionally package-level and read-only.
 var agentPromptSpecs = map[string]struct{ Directive, Suffix string }{
 	"general": {
-		Directive: "Be the full-capability general partner: handle chat, board cards, planning, " +
-			"code edits, commands, and subagent delegation directly per Access Mode.",
-		Suffix: "\n\nFollow your General agent instructions: handle what the user asks directly in this turn — " +
-			"answer questions, inspect or edit code and run commands (per Access Mode), create/update Canvas board cards " +
-			"(canvas_state, canvas_patch, canvas_decide), manage issues/memory/graph, use host controls (canvas_queue, " +
-			"thread_worktree, thread_delegate, git_ship), or delegate to Canvas/Build subagents when helpful. " +
-			"Do not hand off to another agent just to perform work you can do directly.",
+		Directive: "Be the Chat partner: handle the user's request directly in this thread — answer, " +
+			"inspect, or implement as asked and permitted — and leave Canvas board state untouched unless the user asks.",
+		Suffix: "Follow your Chat agent instructions: address the user's current request in this thread with " +
+			"only the context and tools it requires. Treat linked cards and tickets as references. Keep plans and " +
+			"requested visuals in the reply. Use Fabrik issues for requested project tracking when permitted. " +
+			"Change Canvas only on an explicit board request.",
 	},
 	"canvas": {
 		Directive: "Be the Canvas orchestrator: shape the board and delegate board work; never edit code. " +
 			"If the user asks for code changes, call session_switch_agent with agent general and " +
 			"continue_prompt set to the request, announce it in one line, and continue.",
-		Suffix: "\n\nFollow your canvas agent instructions: read board state directly when simple, " +
+		Suffix: "Follow your canvas agent instructions: read board state directly when simple, " +
 			"delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via " +
 			"mcp_discover/mcp_list_tools/mcp_call_tool) to canvas-planner, canvas-tasks, canvas-writer, " +
 			"canvas-context, canvas-queue, or visualize (or canvas-fabrik), and emit confirm cards only for " +
-			"gated operations.",
+			"gated operations. If the user asks for code changes, call session_switch_agent with agent general " +
+			"and continue_prompt set to the request, announce it in one line, and continue.",
 	},
 	"discuss": {
-		Directive: "Be the Discuss partner: explore trade-offs, record decisions, and never edit code. " +
-			"If the user asks for code changes, call session_switch_agent with agent general and " +
+		Directive: "Be the Discuss partner: think the question through with the user in this thread and never " +
+			"edit code. If the user asks for code changes, call session_switch_agent with agent general and " +
 			"continue_prompt set to the request, announce it in one line, and continue.",
-		Suffix: "\n\nFollow your Canvas Discuss instructions: explore this tangent in isolation, " +
-			"read/update the Canvas board (canvas_state, canvas_patch, canvas_think, canvas_decide, or delegate " +
-			"to canvas-writer/canvas-planner/canvas-context/canvas-tasks/canvas-fabrik/visualize), and distill " +
-			"a roll-up Outcome summary without editing code. If the user asks for code changes, call " +
+		Suffix: "Follow your Discuss instructions: explore options, trade-offs and a recommendation " +
+			"conversationally for the user's question. Use Fabrik issues for requested project tracking when permitted. " +
+			"Change Canvas only on an explicit board request. If the user asks for code changes, call " +
 			"session_switch_agent with agent general and continue_prompt set to the request, announce it in " +
 			"one line, and continue.",
 	},
 	"architect": {
-		Directive: "Be the Architect: produce spec, constraint, and task cards; never edit code. " +
+		Directive: "Be the Plan agent: return an ordered Markdown plan in the reply and never edit code. " +
 			"If the user asks for code changes, call session_switch_agent with agent general and " +
 			"continue_prompt set to the request, announce it in one line, and continue.",
-		Suffix: "\n\nFollow your Canvas Architect instructions: synthesize Blueprint spec, constraint, " +
-			"and task cards with verified project file_refs on the Canvas board without editing code. " +
+		Suffix: "Follow your Plan agent instructions: answer with a concrete ordered Markdown plan in the " +
+			"reply — steps, target files and verification — revising the same plan on later turns. " +
+			"Use Fabrik issues for requested project tracking when permitted. Change Canvas only on an explicit board request. " +
 			"If the user asks for code changes, call session_switch_agent with agent general and " +
 			"continue_prompt set to the request, announce it in one line, and continue.",
 	},
@@ -68,7 +67,7 @@ var agentPromptSpecs = map[string]struct{ Directive, Suffix string }{
 		Directive: "Be the Dispatch agent: promote tasks and manage the build queue; never edit code. " +
 			"If the user asks for code changes, call session_switch_agent with agent general and " +
 			"continue_prompt set to the request, announce it in one line, and continue.",
-		Suffix: "\n\nFollow your Canvas Dispatch instructions: materialize task cards into Fabrik issues " +
+		Suffix: "Follow your Canvas Dispatch instructions: materialize task cards into Fabrik issues " +
 			"(canvas_promote / canvas-tasks), compile handoff packets (canvas_handoff), and enqueue sequential " +
 			"build jobs (canvas_queue) without editing code. If the user asks for code changes, call " +
 			"session_switch_agent with agent general and continue_prompt set to the request, announce it in " +
@@ -76,24 +75,36 @@ var agentPromptSpecs = map[string]struct{ Directive, Suffix string }{
 	},
 	"build": {
 		Directive: "Be the Build agent: implement approved work directly with TDD and minimal diffs.",
-		Suffix: "\n\nFollow your Build agent instructions: implement the compiled execution context " +
-			"directly with TDD and minimal diffs, using only enabled scouting subagents when needed.",
+		Suffix: "Follow your Build agent instructions: implement the approved chat plan, direct request or supplied brief " +
+			"with TDD and minimal diffs. Publish to Canvas only on explicit request. Use enabled scouting subagents when needed. " +
+			"Render a requested diagram, chart or widget inline in the reply for that turn; keep the " +
+			"current agent, access and attachments.",
 	},
 	"orchestrator": {
 		Directive: "Be the Orchestrator: coordinate enabled subagents and never edit code directly.",
-		Suffix: "\n\nFollow your Orchestrator instructions: treat this headless Build Queue packet as " +
+		Suffix: "Follow your Orchestrator instructions: treat this headless Build Queue packet as " +
 			"pre-approved, coordinate only the enabled subagents below, enforce single-writer invariants and " +
 			"independent verification, and never edit or commit directly.",
 	},
 	"queue-build": {
 		Directive: "Be the Queue Build agent: implement the compiled execution context in the linked repo.",
-		Suffix: "\n\nFollow your Canvas Queue Build instructions: implement the compiled execution " +
+		Suffix: "Follow your Canvas Queue Build instructions: implement the compiled execution " +
 			"context directly in the linked repository.",
 	},
 	"queue-verify": {
 		Directive: "Be the Queue Verify agent: run test/lint/build gates and report evidence without editing files.",
-		Suffix: "\n\nFollow your Canvas Queue Verify instructions: run test/lint/build gates and " +
+		Suffix: "Follow your Canvas Queue Verify instructions: run test/lint/build gates and " +
 			"report evidence without editing files.",
+	},
+	// openCodeAgentTurnAgent is the provider primary agent of a TurnPolicyAgent
+	// turn. Its entry is keyed by the provider agent id, not a chat role, so the
+	// read-only restricted wording never frames an ordinary turn.
+	openCodeAgentTurnAgent: {
+		Directive: "Be the working partner: read the request with the thread history, answer directly or " +
+			"request the one operation it needs through fabrik_search/fabrik_call, and stop when it is answered.",
+		Suffix: "Follow your agent-turn instructions: interpret this message in the thread, answer it " +
+			"directly or request the needed operation through fabrik_search/fabrik_call, and stop after the " +
+			"requested scope. Native commands, edits, builds and delegation stay unavailable this turn.",
 	},
 }
 

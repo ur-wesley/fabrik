@@ -12,13 +12,20 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
 
-func openCodeCanvasPermissions() (primaryPerm, subagentReadPerm, subagentCanvasOnlyPerm map[string]any) {
-	readSecretsRule := map[string]any{
+// readSecretsRule is the bounded native read policy: project files are readable,
+// local secret files need an explicit approval, and the checked-in examples stay
+// readable so an agent can describe configuration without touching a secret.
+func readSecretsRule() map[string]any {
+	return map[string]any{
 		"*":             "allow",
 		"*.env":         "ask",
 		"*.env.*":       "ask",
 		"*.env.example": "allow",
 	}
+}
+
+func openCodeCanvasPermissions() (primaryPerm, subagentReadPerm, subagentCanvasOnlyPerm map[string]any) {
+	readRule := readSecretsRule()
 	allowedSubagents := map[string]any{
 		"*":              "deny",
 		"canvas-planner": "allow",
@@ -31,7 +38,7 @@ func openCodeCanvasPermissions() (primaryPerm, subagentReadPerm, subagentCanvasO
 	}
 	primaryPerm = map[string]any{
 		"*":                  "allow",
-		"read":               readSecretsRule,
+		"read":               readRule,
 		"glob":               "allow",
 		"grep":               "allow",
 		"list":               "allow",
@@ -42,7 +49,7 @@ func openCodeCanvasPermissions() (primaryPerm, subagentReadPerm, subagentCanvasO
 	}
 	subagentReadPerm = map[string]any{
 		"*":                  "allow",
-		"read":               readSecretsRule,
+		"read":               readRule,
 		"glob":               "allow",
 		"grep":               "allow",
 		"list":               "allow",
@@ -60,12 +67,7 @@ func openCodeCanvasPermissions() (primaryPerm, subagentReadPerm, subagentCanvasO
 }
 
 func openCodeGeneralPermissions(allowedBuildDelegates []string) map[string]any {
-	readSecretsRule := map[string]any{
-		"*":             "allow",
-		"*.env":         "ask",
-		"*.env.*":       "ask",
-		"*.env.example": "allow",
-	}
+	readRule := readSecretsRule()
 	taskPerm := map[string]any{
 		"*":              "deny",
 		"canvas-planner": "allow",
@@ -84,7 +86,7 @@ func openCodeGeneralPermissions(allowedBuildDelegates []string) map[string]any {
 	}
 	return map[string]any{
 		"*":                  "allow",
-		"read":               readSecretsRule,
+		"read":               readRule,
 		"glob":               "allow",
 		"grep":               "allow",
 		"list":               "allow",
@@ -96,12 +98,7 @@ func openCodeGeneralPermissions(allowedBuildDelegates []string) map[string]any {
 }
 
 func openCodeQueueExecutorPermissions(editAllow bool, allowedDelegates []string) map[string]any {
-	readSecretsRule := map[string]any{
-		"*":             "allow",
-		"*.env":         "ask",
-		"*.env.*":       "ask",
-		"*.env.example": "allow",
-	}
+	readRule := readSecretsRule()
 	edit := "deny"
 	if editAllow {
 		edit = "allow"
@@ -115,7 +112,7 @@ func openCodeQueueExecutorPermissions(editAllow bool, allowedDelegates []string)
 	}
 	return map[string]any{
 		"*":                  "allow",
-		"read":               readSecretsRule,
+		"read":               readRule,
 		"glob":               "allow",
 		"grep":               "allow",
 		"list":               "allow",
@@ -132,11 +129,51 @@ type openCodeAgentSpec struct {
 	mode     string
 	perm     map[string]any
 	template string
+	// body is an inline prompt used instead of reading template. It lets a
+	// package-local agent (the restricted-turn agent) ship without a template
+	// file the other providers would also have to install.
+	body string
 }
 
 func openCodeCanvasAgentSpecs(boardID string, provider Provider, profile RuntimeProfile) []openCodeAgentSpec {
 	specs := openCodePrimaryAgentSpecs(boardID, provider, profile)
+	if provider == ProviderOpenCode {
+		// The restricted and agent-policy agents exist only where this adapter
+		// can enforce them: the OpenCode server and CLI both honor a
+		// deny-by-default agent.
+		specs = append(specs, openCodeRestrictedAgentSpec(), openCodeAgentTurnAgentSpec())
+	}
 	return append(specs, openCodeSubagentAgentSpecs()...)
+}
+
+// openCodeRestrictedAgentSpec is the provider primary agent for a restricted
+// (answer/inspect/plan/clarify or ticket/board-only) turn. Its permission map
+// denies everything except bounded native reads and the Fabrik discovery pair,
+// so a session that was created with broader rights can still answer safely.
+func openCodeRestrictedAgentSpec() openCodeAgentSpec {
+	return openCodeAgentSpec{
+		name: openCodeRestrictedAgent,
+		desc: "Restricted turn: answers, inspects and explains with bounded reads; " +
+			"no edits, commands, tasks, plugins or external tools.",
+		mode: "primary",
+		perm: openCodeRestrictedPermission(),
+		body: openCodeRestrictedPrompt,
+	}
+}
+
+// openCodeAgentTurnAgentSpec is the provider primary agent of an ordinary
+// agent-policy turn. It keeps the restricted permission envelope and carries a
+// distinct prompt: understand the request, answer or request the operation
+// through Fabrik discovery, and never plan work the provider will deny.
+func openCodeAgentTurnAgentSpec() openCodeAgentSpec {
+	return openCodeAgentSpec{
+		name: openCodeAgentTurnAgent,
+		desc: "Agent turn: reads the request in context with the thread, answers directly or " +
+			"requests the operation through Fabrik discovery; no native commands, edits or delegation.",
+		mode: "primary",
+		perm: openCodeRestrictedPermission(),
+		body: openCodeAgentTurnPrompt,
+	}
 }
 
 // profileFabrikMCPDisabled mirrors fabrikMCPDisabled for a materialized
@@ -166,9 +203,8 @@ func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile Runtim
 	generalDelegates := nativeAllowed
 	specs := []openCodeAgentSpec{
 		{
-			name: "general",
-			desc: "Default full-capability partner for board " + boardID +
-				" (chat, board, planning, code, commands & subagents per Access Mode).",
+			name:     "general",
+			desc:     "Default chat partner: answers, inspects or implements the current request per Access Mode.",
 			mode:     "primary",
 			perm:     openCodeGeneralPermissions(generalDelegates),
 			template: "agents/canvas-general.md",
@@ -182,14 +218,14 @@ func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile Runtim
 		},
 		{
 			name:     "discuss",
-			desc:     "Canvas parallel tangent explorer & roll-up outcome distiller (non-code).",
+			desc:     "Discuss partner: conversational options, trade-offs and a recommendation (non-code).",
 			mode:     "primary",
 			perm:     primaryPerm,
 			template: "agents/canvas-discuss.md",
 		},
 		{
 			name:     "architect",
-			desc:     "Canvas blueprint spec, constraint & task card architect (non-code).",
+			desc:     "Plan partner: an ordered Markdown plan in the reply (non-code).",
 			mode:     "primary",
 			perm:     primaryPerm,
 			template: "agents/canvas-architect.md",
@@ -226,6 +262,19 @@ func openCodePrimaryAgentSpecs(boardID string, provider Provider, profile Runtim
 		}
 	}
 	return specs
+}
+
+// agentSpecBody returns the prompt body of an agent spec: an inline body wins
+// over the packaged template.
+func agentSpecBody(spec openCodeAgentSpec) (string, error) {
+	if inline := strings.TrimSpace(spec.body); inline != "" {
+		return inline, nil
+	}
+	body, err := tmpl.Read(spec.template)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(body), nil
 }
 
 func openCodeSubagentAgentSpecs() []openCodeAgentSpec {
@@ -292,7 +341,7 @@ func openCodeCanvasAgentMaps(
 	overrideAgents := make(map[string]any, len(CanvasPrimaryAgents)+4)
 
 	for _, spec := range specs {
-		body, err := tmpl.Read(spec.template)
+		body, err := agentSpecBody(spec)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -300,15 +349,21 @@ func openCodeCanvasAgentMaps(
 			"description": spec.desc,
 			"mode":        spec.mode,
 			"permission":  spec.perm,
-			"prompt":      strings.TrimSpace(body),
+			"prompt":      body,
 		}
 		fullAgents[spec.name] = entry
 		if spec.mode == "primary" {
-			overrideAgents[spec.name] = map[string]any{
+			compact := map[string]any{
 				"description": spec.desc,
 				"mode":        spec.mode,
 				"permission":  spec.perm,
 			}
+			if strings.TrimSpace(spec.body) != "" {
+				// An inline agent has no template file to fall back to, so the
+				// env-supplied override must carry its prompt too.
+				compact["prompt"] = body
+			}
+			overrideAgents[spec.name] = compact
 		}
 	}
 
@@ -402,6 +457,18 @@ func openCodeMCPMaps(repoPath string, profile RuntimeProfile) (fullMCP, override
 		if name == "" || strings.EqualFold(name, "fabrik") {
 			continue
 		}
+		if profile.toolSpec() == "chat" && isFabrikMCPEnabled(profile) {
+			disabled := map[string]any{"enabled": false}
+			fullMCP[name], overrideMCP[name] = disabled, disabled
+			continue
+		}
+		if profile.restricted() {
+			// A restricted turn never reaches an external MCP server or plugin,
+			// even when the Fabrik MCP is switched off.
+			disabled := map[string]any{"enabled": false}
+			fullMCP[name], overrideMCP[name] = disabled, disabled
+			continue
+		}
 		ov, hasOv := profile.MCPOverrides[name]
 		enabled := srv.Enabled
 		if hasOv {
@@ -483,7 +550,7 @@ func writeOpenCodeCanvasRuntime(dir, boardID, repoPath string, profile RuntimePr
 		return err
 	}
 	for _, spec := range openCodeCanvasAgentSpecs(boardID, ProviderOpenCode, profile) {
-		body, err := tmpl.Read(spec.template)
+		body, err := agentSpecBody(spec)
 		if err != nil {
 			return err
 		}

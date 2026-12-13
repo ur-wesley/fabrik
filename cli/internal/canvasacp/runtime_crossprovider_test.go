@@ -229,7 +229,7 @@ func TestResumePromptAgentSwitchDirective(t *testing.T) {
 	h := SessionHandle{ID: "x", Provider: ProviderOpenCode, BoardID: "b", Agent: "architect"}
 	p := buildResumePrompt(h, "next", true)
 	assert.Contains(t, p, "Active primary agent switched to architect for this turn.")
-	assert.Contains(t, p, "Be the Architect:")
+	assert.Contains(t, p, "Be the Plan agent:")
 	assert.Contains(t, p, "next")
 
 	// Unchanged agent keeps the resumed prompt clean.
@@ -323,11 +323,11 @@ func TestBuildResumePromptCrossProviderNote(t *testing.T) {
 	assert.Contains(t, p, "not native task/Agent")
 	assert.True(t, strings.HasSuffix(p, "next"))
 
-	// No overrides -> only the shared delegation contract, no cross-provider note.
+	// No overrides -> no cross-provider note and no delegation boilerplate.
 	clean := SessionHandle{ID: "s2", Provider: ProviderOpenCode, BoardID: "b1", Agent: "general"}
 	cleanPrompt := buildResumePrompt(clean, "next")
 	assert.NotContains(t, cleanPrompt, "Cross-provider subagents: invoke these")
-	assert.Contains(t, cleanPrompt, "## Delegation rules")
+	assert.NotContains(t, cleanPrompt, "## Delegation rules")
 	assert.True(t, strings.HasSuffix(cleanPrompt, "next"))
 
 	// Same-provider overrides stay native and add no note.

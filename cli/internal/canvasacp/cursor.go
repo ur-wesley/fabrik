@@ -340,7 +340,7 @@ func (a *CursorAdapter) runtimeFor(
 		return "", "", nil, err
 	}
 	workspace = cursorWorkspaceDir(dir)
-	env = runtimeEnvFor(ProviderCursor, dir, h.RepoPath)
+	env = runtimeEnvFor(ProviderCursor, dir, h.RepoPath, runtimeProfileFromHandle(h))
 	a.mu.Lock()
 	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: workspace}
 	a.mu.Unlock()

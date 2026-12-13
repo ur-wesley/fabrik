@@ -220,10 +220,11 @@ func TestStdioACPHandshakeAndPromptStreaming(t *testing.T) {
 		require.Equal(t, "sess-123", pp.SessionID)
 		require.NotEmpty(t, pp.Prompt)
 		// The ACP prompt path wraps the raw user text with the session
-		// directives + delegation contract, like OpenCode's first turn.
+		// directives, like OpenCode's first turn. A plain chat turn carries no
+		// board reference or delegation boilerplate.
 		require.Contains(t, pp.Prompt[0].Text, "hello acp")
-		require.Contains(t, pp.Prompt[0].Text, "## Delegation rules")
-
+		require.Contains(t, pp.Prompt[0].Text, "Follow your Chat agent instructions")
+		require.NotContains(t, pp.Prompt[0].Text, "## Delegation rules")
 		// Stream a thought + message + plan + tool calls + mode update.
 		mustWrite(t, serverT, sessionUpdateNotif(t, "sess-123", map[string]any{
 			"sessionUpdate": "agent_thought_chunk",

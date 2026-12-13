@@ -143,8 +143,9 @@ func (a *ExecAdapter) Send(
 		return nil, err
 	}
 	workDir := execWorkDir(handle, stored)
+	effective := mergeSessionHandleOverrides(stored, handle)
 	plan, perr := buildExecTurnPlan(cfg, execTurnValues{
-		Prompt:   userMsg,
+		Prompt:   execTurnPrompt(effective, userMsg),
 		Model:    execTurnModel(handle, stored, cfg),
 		WorkDir:  workDir,
 		Thinking: firstNonEmptyTrimmed(handle.ThinkingLevel, stored.ThinkingLevel),
@@ -346,6 +347,18 @@ func emitEvent(ctx context.Context, out chan<- PatchEvent, ev PatchEvent) bool {
 	}
 }
 
+// execTurnPrompt hydrates the outgoing text for a hosted interactive session.
+// An exec CLI keeps no provider session between turns, so every interactive
+// turn is a first turn and must carry the same host context, access guard and
+// agent frame as the other adapters. Headless queue packets and delegated child
+// prompts pass through unchanged.
+func execTurnPrompt(effective SessionHandle, userMsg string) string {
+	if p := runtimeProfileFromHandle(effective); !p.interactive() && !p.restricted() {
+		return userMsg
+	}
+	return buildOpenCodePrompt(effective, userMsg)
+}
+
 // execWorkDir is the turn's working directory: the handle repo path, else the
 // process working directory.
 func execWorkDir(handle, stored SessionHandle) string {
@@ -414,6 +427,14 @@ func execTurnEnv(cfgEnv map[string]string, handle, stored SessionHandle) []strin
 // values are exported, so a plain session keeps the CLI's own environment.
 func execHandleEnv(handle, stored SessionHandle) map[string]string {
 	env := map[string]string{}
+	if p := runtimeProfileFromHandle(handle); p.toolSpec() == "chat" {
+		env["FABRIK_MCP_TOOLS"] = p.toolSpec()
+		if fabrikMCPDisabled(handle) {
+			env["FABRIK_MCP_TOOLS"] = "none"
+		}
+		env[FabrikMCPAgentEnv] = "1"
+		applyProfileMCPEnv(env, handle.RepoPath, p)
+	}
 	if board := firstNonEmptyTrimmed(handle.BoardID, stored.BoardID); board != "" {
 		env["FABRIK_BOARD_ID"] = board
 	}

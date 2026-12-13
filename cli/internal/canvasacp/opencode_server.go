@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -24,6 +25,16 @@ import (
 
 const maxOpenCodeStderrBytes = 64 << 10
 
+const (
+	// managedProcessShutdownTimeout bounds how long Close waits for the reaper
+	// after asking the process tree to terminate. ConfigureProcessTree allows
+	// taskkill up to 3s on Windows, so 5s covers a slow but successful kill.
+	managedProcessShutdownTimeout = 5 * time.Second
+	// managedProcessReapTimeout bounds the extra wait after a last-resort
+	// single-PID kill, so Close never blocks a caller indefinitely.
+	managedProcessReapTimeout = 2 * time.Second
+)
+
 // openCodeServerClient talks to a running `opencode serve` HTTP+SSE instance.
 // Separated from subprocess management so httptest.Server can test it directly.
 type openCodeServerClient struct {
@@ -32,6 +43,7 @@ type openCodeServerClient struct {
 	cmd         *exec.Cmd
 	http        *http.Client
 	reaped      chan struct{}
+	closeDone   chan struct{}
 	sseHTTP     *http.Client
 	baseURL     string
 	authHdr     string
@@ -40,7 +52,7 @@ type openCodeServerClient struct {
 	activeTurns int
 	mu          sync.Mutex
 	closed      bool
-	exited      bool
+	closing     bool
 }
 
 type lockedBuffer struct {
@@ -131,31 +143,21 @@ func startOpenCodeServer(
 	addr := fmt.Sprintf("127.0.0.1:%d", port)
 	baseURL := "http://" + addr
 
+	stderr := lockedBuffer{max: maxOpenCodeStderrBytes}
+
 	// The server outlives the start call (Close stops it via procCancel + process tree kill),
 	// so the command is detached from request cancellation.
-	procCtx, procCancel := context.WithCancel(context.Background())
-	//nolint:gosec,contextcheck // G204: fixed server binary/args; detached ctx outlives the call.
-	cmd := exec.CommandContext(
-		procCtx, bin,
-		"serve", "--hostname", "127.0.0.1", "--port", fmt.Sprintf("%d", port),
+	cmd, procCancel, reaped, waitDone, err := startManagedCommand(
+		bin,
+		[]string{"serve", "--hostname", "127.0.0.1", "--port", fmt.Sprintf("%d", port)},
+		workDir,
+		iexec.MergeEnv(os.Environ(), append(append([]string(nil), env...), "OPENCODE_SERVER_PASSWORD="+pw)),
+		&stderr,
 	)
-	//nolint:contextcheck // ConfigureProcessTree's cmd.Cancel intentionally runs after ctx cancellation.
-	iexec.ConfigureProcessTree(cmd)
-	cmd.Dir = workDir
-	merged := iexec.MergeEnv(os.Environ(), append(append([]string(nil), env...), "OPENCODE_SERVER_PASSWORD="+pw))
-	cmd.Env = merged
-
-	stderr := lockedBuffer{max: maxOpenCodeStderrBytes}
-	cmd.Stdout = io.Discard
-	cmd.Stderr = &stderr
-
-	if err := cmd.Start(); err != nil {
-		procCancel()
+	if err != nil {
 		return nil, fmt.Errorf("fabrik: start opencode serve: %w", err)
 	}
 
-	waitDone := make(chan error, 1)
-	reaped := make(chan struct{})
 	client := newOpenCodeServerClient(baseURL, pw)
 	client.cmd = cmd
 	client.cancelProc = procCancel
@@ -163,20 +165,43 @@ func startOpenCodeServer(
 	client.cfgDir = cfgDir
 	client.reaped = reaped
 
-	go func() {
-		werr := cmd.Wait()
-		client.mu.Lock()
-		client.exited = true
-		client.mu.Unlock()
-		close(reaped)
-		waitDone <- werr
-	}()
-
 	if err := client.waitReady(ctx, waitDone, &stderr); err != nil {
 		client.Close()
 		return nil, err
 	}
 	return client, nil
+}
+
+// startManagedCommand starts a long-lived child process that must outlive this
+// call. The process is placed in its own process group/console by
+// iexec.ConfigureProcessTree, so cancelling the detached context (or Close)
+// terminates the whole tree instead of leaving pipe-holding grandchildren
+// behind. The returned channel is closed once cmd.Wait has reaped the process.
+func startManagedCommand(
+	bin string, args []string, dir string, env []string, stderr io.Writer,
+) (*exec.Cmd, context.CancelFunc, chan struct{}, chan error, error) {
+	procCtx, procCancel := context.WithCancel(context.Background())
+	//nolint:gosec,contextcheck // G204: fixed server binary/args; detached ctx outlives the call.
+	cmd := exec.CommandContext(procCtx, bin, args...)
+	//nolint:contextcheck // ConfigureProcessTree's cmd.Cancel intentionally runs after ctx cancellation.
+	iexec.ConfigureProcessTree(cmd)
+	cmd.Dir = dir
+	cmd.Env = env
+	cmd.Stdout = io.Discard
+	cmd.Stderr = stderr
+	if err := cmd.Start(); err != nil {
+		procCancel()
+		return nil, nil, nil, nil, err
+	}
+
+	reaped := make(chan struct{})
+	waitDone := make(chan error, 1)
+	go func() {
+		werr := cmd.Wait()
+		close(reaped)
+		waitDone <- werr
+	}()
+	return cmd, procCancel, reaped, waitDone, nil
 }
 
 func (c *openCodeServerClient) waitReady(ctx context.Context, waitDone <-chan error, stderr *lockedBuffer) error {
@@ -234,39 +259,100 @@ func (c *openCodeServerClient) waitReady(ctx context.Context, waitDone <-chan er
 	return fmt.Errorf("fabrik: opencode serve readiness timeout (%s)", strings.TrimSpace(stderr.String()))
 }
 
+// Close terminates the managed server and waits (bounded) until its process
+// tree has been reaped. It is idempotent and safe under concurrent callers:
+// later callers block until the first shutdown attempt finished.
 func (c *openCodeServerClient) Close() {
 	c.mu.Lock()
-	if c.closed {
+	if c.closeDone == nil {
+		c.closeDone = make(chan struct{})
+	}
+	if c.closing {
+		done := c.closeDone
 		c.mu.Unlock()
+		<-done
 		return
 	}
+	c.closing = true
 	c.closed = true
 	cmd := c.cmd
 	cancelProc := c.cancelProc
 	reaped := c.reaped
+	done := c.closeDone
 	c.mu.Unlock()
+
+	// Kill the tree while the parent is still alive: ConfigureProcessTree's
+	// cmd.Cancel enumerates children (taskkill /T /F) or kills the process
+	// group. A bare cmd.Process.Kill here would only remove the parent and
+	// orphan grandchildren, which keeps the wait blocked and the checkout
+	// undeletable. The kill runs before cancelProc so the exec watcher's
+	// asynchronous Cancel cannot win with a partial tree.
+	c.terminateProcessTree(cmd, reaped)
 	if cancelProc != nil {
 		cancelProc()
 	}
-	if cmd != nil && cmd.Process != nil {
-		//nolint:errcheck,gosec // best effort: the server may have exited already; Close has nowhere to report this.
-		cmd.Process.Kill()
+	if !waitReaped(reaped, managedProcessShutdownTimeout) && cmd != nil && cmd.Process != nil {
+		//nolint:errcheck,gosec // last resort: reap the direct child so Close still returns.
+		_ = cmd.Process.Kill()
+		waitReaped(reaped, managedProcessReapTimeout)
+	}
+	close(done)
+}
+
+// terminateProcessTree asks the configured tree killer to end cmd's whole
+// process tree, falling back to a direct kill when no cancel hook is installed.
+// It does nothing when the process was already reaped, which also keeps a
+// recycled PID out of reach.
+func (c *openCodeServerClient) terminateProcessTree(cmd *exec.Cmd, reaped <-chan struct{}) {
+	if cmd == nil || cmd.Process == nil {
+		return
 	}
 	if reaped != nil {
-		timer := time.NewTimer(5 * time.Second)
-		defer timer.Stop()
 		select {
 		case <-reaped:
-		case <-timer.C:
+			return
+		default:
 		}
+	}
+	if cmd.Cancel != nil {
+		//nolint:errcheck,gosec // best effort: the exec watcher may run the same cancel concurrently.
+		_ = cmd.Cancel()
+		return
+	}
+	//nolint:errcheck,gosec // best effort: the server may have exited already.
+	_ = cmd.Process.Kill()
+}
+
+// waitReaped reports whether reaped closed within d. A nil channel means the
+// caller never started a process, so there is nothing to wait for.
+func waitReaped(reaped <-chan struct{}, d time.Duration) bool {
+	if reaped == nil {
+		return true
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-reaped:
+		return true
+	case <-timer.C:
+		return false
 	}
 }
 
 func (c *openCodeServerClient) alive() bool {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed || c.exited {
+	closed := c.closed
+	reaped := c.reaped
+	c.mu.Unlock()
+	if closed {
 		return false
+	}
+	if reaped != nil {
+		select {
+		case <-reaped:
+			return false
+		default:
+		}
 	}
 	return true
 }
@@ -275,6 +361,34 @@ func (c *openCodeServerClient) applyAuth(req *http.Request) {
 	if c.authHdr != "" {
 		req.Header.Set("Authorization", c.authHdr)
 	}
+}
+
+// openCodeAPIError is a non-2xx answer from the opencode server. Callers can
+// tell a missing session (404) from a real failure, so a reaped provider server
+// falls back to a fresh session instead of failing the turn.
+type openCodeAPIError struct {
+	Method string
+	Path   string
+	Body   string
+	Status int
+}
+
+func (e *openCodeAPIError) Error() string {
+	msg := strings.TrimSpace(e.Body)
+	if msg == "" {
+		msg = http.StatusText(e.Status)
+	}
+	return fmt.Sprintf("fabrik: opencode %s %s: %s", e.Method, e.Path, msg)
+}
+
+// isOpenCodeSessionGone reports whether err means the provider server does not
+// know the session id (reaped server, restarted server or a deleted session).
+func isOpenCodeSessionGone(err error) bool {
+	var apiErr *openCodeAPIError
+	if !errors.As(err, &apiErr) {
+		return false
+	}
+	return apiErr.Status == http.StatusNotFound
 }
 
 func (c *openCodeServerClient) doJSON(ctx context.Context, method, path string, body any, out any) error {
@@ -307,11 +421,12 @@ func (c *openCodeServerClient) doJSON(ctx context.Context, method, path string, 
 		return err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg := strings.TrimSpace(string(rawResp))
-		if msg == "" {
-			msg = resp.Status
+		return &openCodeAPIError{
+			Method: method,
+			Path:   path,
+			Status: resp.StatusCode,
+			Body:   strings.TrimSpace(string(rawResp)),
 		}
-		return fmt.Errorf("fabrik: opencode %s %s: %s", method, path, msg)
 	}
 	if out != nil && len(rawResp) > 0 {
 		if err := json.Unmarshal(rawResp, out); err != nil {
@@ -359,11 +474,20 @@ func parseOpenCodeModelRef(model string, opts AdapterOptions, thinkingLevel stri
 func (c *openCodeServerClient) createSession(
 	ctx context.Context, modelRef *openCodeModelRef, agent, workDir string,
 ) (string, error) {
-	return c.createSessionWithAccess(ctx, modelRef, agent, workDir, "")
+	return c.createSessionWithPermission(ctx, modelRef, agent, workDir, nil)
 }
 
 func (c *openCodeServerClient) createSessionWithAccess(
 	ctx context.Context, modelRef *openCodeModelRef, agent, workDir, accessMode string,
+) (string, error) {
+	return c.createSessionWithPermission(ctx, modelRef, agent, workDir, openCodeAccessPermission(accessMode))
+}
+
+// createSessionWithPermission creates a provider session with an explicit
+// permission payload. A restricted turn passes the deny-by-default map, so the
+// session itself cannot execute what the restricted agent does not offer.
+func (c *openCodeServerClient) createSessionWithPermission(
+	ctx context.Context, modelRef *openCodeModelRef, agent, workDir string, permission map[string]any,
 ) (string, error) {
 	payload := map[string]any{}
 	if strings.TrimSpace(agent) != "" {
@@ -375,8 +499,8 @@ func (c *openCodeServerClient) createSessionWithAccess(
 	if strings.TrimSpace(workDir) != "" {
 		payload["location"] = map[string]string{"directory": workDir}
 	}
-	if perms := openCodePermissionPolicy(accessMode); len(perms) > 0 {
-		payload["permission"] = perms
+	if len(permission) > 0 {
+		payload["permission"] = permission
 	}
 	var resp struct {
 		ID   string `json:"id"`
