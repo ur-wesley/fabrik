@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -67,7 +68,7 @@ func TestChatServiceRewindRoundTrip(t *testing.T) {
 	home := watchHomeChanges(app)
 
 	for _, body := range []string{"first", "second"} {
-		if _, err := app.Chat.Send(sess.ID, body); err != nil {
+		if _, err := app.Chat.Send(context.Background(), sess.ID, body); err != nil {
 			t.Fatalf("Chat.Send %q: %v", body, err)
 		}
 	}
@@ -129,7 +130,7 @@ func TestChatServiceRewindWithFilesEmitsHomeChanged(t *testing.T) {
 	app, _, sess := rewindTestApp(t)
 	home := watchHomeChanges(app)
 
-	if _, err := app.Chat.Send(sess.ID, "only turn"); err != nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "only turn"); err != nil {
 		t.Fatalf("Chat.Send: %v", err)
 	}
 	hist, err := app.Chat.History(sess.ID, -1)
@@ -155,7 +156,7 @@ func TestChatServiceRewindWithFilesEmitsHomeChanged(t *testing.T) {
 // provider marks the session for a replay instead of leaving the stale provider conversation in place.
 func TestChatServiceForkAndSetProvider(t *testing.T) {
 	app, _, sess := rewindTestApp(t)
-	if _, err := app.Chat.Send(sess.ID, "fork me"); err != nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "fork me"); err != nil {
 		t.Fatalf("Chat.Send: %v", err)
 	}
 	hist, err := app.Chat.History(sess.ID, -1)
@@ -196,7 +197,7 @@ func TestChatServiceForkAndSetProvider(t *testing.T) {
 func TestChatServiceUndoTurnRejectsBadPathsJSON(t *testing.T) {
 	app, _, sess := rewindTestApp(t)
 	watchHomeChanges(app)
-	if _, err := app.Chat.Send(sess.ID, "turn"); err != nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "turn"); err != nil {
 		t.Fatalf("Chat.Send: %v", err)
 	}
 	hist, err := app.Chat.History(sess.ID, -1)
@@ -281,7 +282,7 @@ func TestRewindAndProviderSwitchAnnounceSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Chat.Start: %v", err)
 	}
-	if _, err := app.Chat.Send(sess.ID, "turn"); err != nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "turn"); err != nil {
 		t.Fatalf("Chat.Send: %v", err)
 	}
 	hist, err := app.Chat.History(sess.ID, -1)
@@ -310,7 +311,7 @@ func TestRewindAndProviderSwitchAnnounceSession(t *testing.T) {
 // running afterwards, and the rewind announces the pause so the chips show it.
 func TestRewindPausesQueuedMessage(t *testing.T) {
 	app, rec, sess := chatQueueTestApp(t)
-	if _, err := app.Chat.Send(sess.ID, "first"); err != nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "first"); err != nil {
 		t.Fatalf("Chat.Send: %v", err)
 	}
 	hist, err := app.Chat.History(sess.ID, -1)
@@ -424,7 +425,7 @@ func TestChatServiceRewindPreviewCountsTurns(t *testing.T) {
 		t.Fatalf("Chat.Start: %v", err)
 	}
 	for _, body := range []string{"first", "second"} {
-		if _, err := app.Chat.Send(sess.ID, body); err != nil {
+		if _, err := app.Chat.Send(context.Background(), sess.ID, body); err != nil {
 			t.Fatalf("Chat.Send %q: %v", body, err)
 		}
 	}
@@ -483,7 +484,7 @@ func TestChatServiceRestoreFilesFromKeepsHistory(t *testing.T) {
 	app, _, sess := rewindTestApp(t)
 	home := watchHomeChanges(app)
 
-	if _, err := app.Chat.Send(sess.ID, "only turn"); err != nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "only turn"); err != nil {
 		t.Fatalf("Chat.Send: %v", err)
 	}
 	hist, err := app.Chat.History(sess.ID, -1)
@@ -530,7 +531,7 @@ func TestChatServiceRewindEmitsArtifactsAndHistory(t *testing.T) {
 		t.Fatalf("Chat.Start: %v", err)
 	}
 	for _, body := range []string{"first", "second"} {
-		if _, err := app.Chat.Send(sess.ID, body); err != nil {
+		if _, err := app.Chat.Send(context.Background(), sess.ID, body); err != nil {
 			t.Fatalf("Chat.Send %q: %v", body, err)
 		}
 	}

@@ -235,3 +235,92 @@ func TestPauseSessionsWithQueuedItems(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, gotEmpty.QueuePaused, "a session with an empty queue is left alone")
 }
+
+// TestChatQueueGitWriteCeilingSurvivesMovePopAndEdit: the per-send Git ceiling is stored with the queued row, so it
+// survives a move and a pop, and an edit can only keep or lower it. The old entry points remain trusted (enabled)
+// for local messages.
+func TestChatQueueGitWriteCeilingSurvivesMovePopAndEdit(t *testing.T) {
+	ctx, board := setupBoard(t)
+	sess, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	sid := sess.ID
+
+	trusted, err := EnqueueChatMessage(ctx, sid, "trusted", "")
+	require.NoError(t, err)
+	assert.True(t, trusted.GitWrite, "the old local enqueue defaults the ceiling to enabled")
+
+	denied, _, err := EnqueueChatMessageWithGitAccess(ctx, sid, "denied", "", "user", "", false)
+	require.NoError(t, err)
+	assert.False(t, denied.GitWrite)
+
+	require.NoError(t, MoveChatQueueItemToFront(ctx, denied.ID))
+	head, ok, err := PopChatQueue(ctx, sid)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, denied.ID, head.ID)
+	assert.False(t, head.GitWrite, "a pop keeps the denial the row was enqueued with")
+
+	edited, err := UpdateChatQueueItemWithGitAccess(ctx, trusted.ID, "trusted edit", true)
+	require.NoError(t, err)
+	assert.True(t, edited.GitWrite, "an edit may keep an existing grant")
+
+	edited, err = UpdateChatQueueItemWithGitAccess(ctx, trusted.ID, "narrowed", false)
+	require.NoError(t, err)
+	assert.False(t, edited.GitWrite, "an edit may lower the ceiling")
+
+	edited, err = UpdateChatQueueItemWithGitAccess(ctx, trusted.ID, "raised again", true)
+	require.NoError(t, err)
+	assert.False(t, edited.GitWrite, "an edit must never raise the stored ceiling")
+
+	edited, err = UpdateChatQueueItem(ctx, trusted.ID, "old edit")
+	require.NoError(t, err)
+	assert.False(t, edited.GitWrite, "the old edit keeps the stored ceiling")
+}
+
+// TestChatQueueGitWriteDedupeKeepsFirstCeiling: a repeat dedupe enqueue returns the existing row untouched, so it
+// cannot raise the ceiling of the row that already owns the dedupe key.
+func TestChatQueueGitWriteDedupeKeepsFirstCeiling(t *testing.T) {
+	ctx, board := setupBoard(t)
+	sess, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	sid := sess.ID
+
+	first, inserted, err := EnqueueChatMessageWithGitAccess(ctx, sid, "work", "", "continuation", "dedupe-1", false)
+	require.NoError(t, err)
+	require.True(t, inserted)
+	require.False(t, first.GitWrite)
+
+	again, inserted, err := EnqueueChatMessageWithGitAccess(ctx, sid, "work", "", "continuation", "dedupe-1", true)
+	require.NoError(t, err)
+	assert.False(t, inserted)
+	assert.Equal(t, first.ID, again.ID)
+	assert.False(t, again.GitWrite, "the deduped row keeps its original denial")
+
+	list, err := ListChatQueue(ctx, sid)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.False(t, list[0].GitWrite)
+}
+
+// TestChatQueueLegacyRowDeniesGitWrite: a row that predates the git_write column (or was written without provenance)
+// is denied by the schema default rather than inheriting trust.
+func TestChatQueueLegacyRowDeniesGitWrite(t *testing.T) {
+	ctx, board := setupBoard(t)
+	sess, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+
+	db, err := ensureDB(ctx)
+	require.NoError(t, err)
+	defer releaseDB(db)
+	_, err = db.ExecContext(ctx, `
+		INSERT INTO canvas_chat_queue
+			(id, session_id, body, attachments_json, position, created_at, source, dedupe_key)
+		VALUES ('ccq-legacy', ?, 'legacy', '', 1, ?, 'user', '')`,
+		sess.ID, nowRFC3339())
+	require.NoError(t, err)
+
+	items, err := ListChatQueue(ctx, sess.ID)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.False(t, items[0].GitWrite, "an unknown-provenance row defaults to deny")
+}

@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"sync"
 	"testing"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
+	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 )
 
 // chatQueueRecorder records the chat events a window would receive.
@@ -81,6 +83,7 @@ func TestQueuedMessageRunsAfterTurnAndEmitsStartedID(t *testing.T) {
 	useTempCanvasDir(t)
 	rec := &chatQueueRecorder{}
 	app := NewApp(rec.emitter())
+	waitQueueDrainsOnCleanup(t, app)
 	p, err := app.Canvas.CreateProject("Queue", "")
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
@@ -94,7 +97,7 @@ func TestQueuedMessageRunsAfterTurnAndEmitsStartedID(t *testing.T) {
 		t.Fatalf("Chat.Start: %v", err)
 	}
 
-	first, err := app.Chat.Enqueue(sess.ID, "first", "")
+	first, err := app.Chat.Enqueue(context.Background(), sess.ID, "first", "")
 	if err != nil {
 		t.Fatalf("Chat.Enqueue first: %v", err)
 	}
@@ -110,7 +113,7 @@ func TestQueuedMessageRunsAfterTurnAndEmitsStartedID(t *testing.T) {
 		return false
 	}, "the drain must emit "+CanvasEventChatQueue+" with started_id "+first.ID)
 
-	second, err := app.Chat.Enqueue(sess.ID, "second", "")
+	second, err := app.Chat.Enqueue(context.Background(), sess.ID, "second", "")
 	if err != nil {
 		t.Fatalf("Chat.Enqueue second: %v", err)
 	}
@@ -141,6 +144,7 @@ func TestDrainStopsWhenPaused(t *testing.T) {
 	useTempCanvasDir(t)
 	rec := &chatQueueRecorder{}
 	app := NewApp(rec.emitter())
+	waitQueueDrainsOnCleanup(t, app)
 	p, err := app.Canvas.CreateProject("Queue", "")
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
@@ -156,11 +160,11 @@ func TestDrainStopsWhenPaused(t *testing.T) {
 
 	// The fake provider rejects an empty prompt, so an attachments-only message fails its turn. A failed turn pauses
 	// the queue, which is what must keep the message behind it queued.
-	boom, err := app.Chat.Enqueue(sess.ID, "", `[{"name":"boom.txt","mime_type":"text/plain","kind":"file"}]`)
+	boom, err := app.Chat.Enqueue(context.Background(), sess.ID, "", `[{"name":"boom.txt","mime_type":"text/plain","kind":"file"}]`)
 	if err != nil {
 		t.Fatalf("Chat.Enqueue boom: %v", err)
 	}
-	after, err := app.Chat.Enqueue(sess.ID, "after", "")
+	after, err := app.Chat.Enqueue(context.Background(), sess.ID, "after", "")
 	if err != nil {
 		t.Fatalf("Chat.Enqueue after: %v", err)
 	}
@@ -209,6 +213,7 @@ func TestDrainRequeuesItemWhenTurnIsInFlight(t *testing.T) {
 	useTempCanvasDir(t)
 	rec := &chatQueueRecorder{}
 	app := NewApp(rec.emitter())
+	waitQueueDrainsOnCleanup(t, app)
 	p, err := app.Canvas.CreateProject("Queue", "")
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
@@ -237,7 +242,7 @@ func TestDrainRequeuesItemWhenTurnIsInFlight(t *testing.T) {
 	}
 
 	sends := 0
-	app.Chat.drainQueueWith(sess.ID, func(_, _, _ string) error {
+	app.Chat.drainQueueWith(sess.ID, func(_, _, _ string, _ bool) error {
 		sends++
 		return fmt.Errorf("fabrik: send: %w", canvasapi.ErrTurnInFlight)
 	})
@@ -291,6 +296,7 @@ func TestInterruptEmitsPausedQueueEvent(t *testing.T) {
 	useTempCanvasDir(t)
 	rec := &chatQueueRecorder{}
 	app := NewApp(rec.emitter())
+	waitQueueDrainsOnCleanup(t, app)
 	p, err := app.Canvas.CreateProject("Queue", "")
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
@@ -331,6 +337,7 @@ func chatQueueTestApp(t *testing.T) (*App, *chatQueueRecorder, *CanvasACPSession
 	useTempCanvasDir(t)
 	rec := &chatQueueRecorder{}
 	app := NewApp(rec.emitter())
+	waitQueueDrainsOnCleanup(t, app)
 	p, err := app.Canvas.CreateProject("Queue", "")
 	if err != nil {
 		t.Fatalf("CreateProject: %v", err)
@@ -344,6 +351,13 @@ func chatQueueTestApp(t *testing.T) (*App, *chatQueueRecorder, *CanvasACPSession
 		t.Fatalf("Chat.Start: %v", err)
 	}
 	return app, rec, sess
+}
+
+// waitQueueDrainsOnCleanup blocks test teardown until the app's background queue drains finished. A drain still reading
+// the temp canvas store while it is removed fails the test's TempDir cleanup on Windows with a non-empty directory.
+func waitQueueDrainsOnCleanup(t *testing.T, app *App) {
+	t.Helper()
+	t.Cleanup(app.Chat.waitQueueDrains)
 }
 
 // chatUserBodies lists the user messages of a session, in order.
@@ -375,7 +389,7 @@ func TestSteerRunsSteeredItemNext(t *testing.T) {
 		t.Fatalf("canvasapi.EnqueueChat second: %v", err)
 	}
 
-	if err := app.Chat.Steer(sess.ID, second.ID); err != nil {
+	if err := app.Chat.Steer(context.Background(), sess.ID, second.ID); err != nil {
 		t.Fatalf("Chat.Steer: %v", err)
 	}
 	waitFor(t, 5*time.Second, func() bool { return rec.doneCount() >= 2 },
@@ -401,7 +415,7 @@ func TestResumeStartsDrain(t *testing.T) {
 		t.Fatalf("canvasapi.PauseQueuedSessionsOnStartup: %v", err)
 	}
 
-	if err := app.Chat.ResumeQueue(sess.ID); err != nil {
+	if err := app.Chat.ResumeQueue(context.Background(), sess.ID); err != nil {
 		t.Fatalf("Chat.ResumeQueue: %v", err)
 	}
 	waitFor(t, 5*time.Second, func() bool { return rec.doneCount() >= 1 },
@@ -410,5 +424,234 @@ func TestResumeStartsDrain(t *testing.T) {
 	bodies := chatUserBodies(t, app, sess.ID)
 	if len(bodies) != 1 || bodies[0] != parked.Body {
 		t.Fatalf("user history = %v, want [%s]", bodies, parked.Body)
+	}
+}
+
+// gitSeamCall is one turn the Git-ceiling seam observed: the message it started and the ceiling it was handed.
+type gitSeamCall struct {
+	body     string
+	gitWrite bool
+}
+
+// gitCeilingSeam replaces streamChatWithGitAccess with a fake turn starter that records the Git ceiling of every turn
+// it is asked to start, so a test can prove which permission a queued message really ran with.
+type gitCeilingSeam struct {
+	mu    sync.Mutex
+	calls []gitSeamCall
+	err   error
+}
+
+// installGitCeilingSeam swaps the stream seam for a recorder. err, when set, is the outcome of every faked turn.
+func installGitCeilingSeam(t *testing.T, err error) *gitCeilingSeam {
+	t.Helper()
+	seam := &gitCeilingSeam{err: err}
+	orig := streamChatWithGitAccess
+	t.Cleanup(func() { streamChatWithGitAccess = orig })
+	streamChatWithGitAccess = func(
+		_, body, _ string, _ func(canvasapi.PatchEvent, int, string), gitWrite bool,
+	) (canvasapi.ChatSendOut, error) {
+		seam.mu.Lock()
+		seam.calls = append(seam.calls, gitSeamCall{body: body, gitWrite: gitWrite})
+		err := seam.err
+		seam.mu.Unlock()
+		return canvasapi.ChatSendOut{}, err
+	}
+	return seam
+}
+
+// setErr changes the outcome of the faked turns and drops the calls recorded so far.
+func (s *gitCeilingSeam) setErr(err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.err = err
+	s.calls = nil
+}
+
+// snapshot returns the turns recorded so far.
+func (s *gitCeilingSeam) snapshot() []gitSeamCall {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]gitSeamCall(nil), s.calls...)
+}
+
+// waitForCalls waits until want turns were started and returns them.
+func (s *gitCeilingSeam) waitForCalls(t *testing.T, want int) []gitSeamCall {
+	t.Helper()
+	waitFor(t, 5*time.Second, func() bool { return len(s.snapshot()) >= want },
+		fmt.Sprintf("want %d queued turns started", want))
+	return s.snapshot()
+}
+
+// parkQueued appends a message straight to the queue with an explicit Git ceiling and no drain, so a test controls when
+// the queue runs.
+func parkQueued(t *testing.T, sessionID, body string, gitWrite bool) canvasapi.ChatQueueItem {
+	t.Helper()
+	item, _, err := canvasapi.EnqueueChatWithGitAccess(sessionID, body, "", gitWrite)
+	if err != nil {
+		t.Fatalf("canvasapi.EnqueueChatWithGitAccess %q: %v", body, err)
+	}
+	return item
+}
+
+// TestDrainUsesEachItemsOwnGitCeiling: a drain started by one local request runs a mixed queue, and every message keeps
+// the ceiling it was queued with instead of inheriting the drain trigger's permission.
+func TestDrainUsesEachItemsOwnGitCeiling(t *testing.T) {
+	app, _, sess := chatQueueTestApp(t)
+	seam := installGitCeilingSeam(t, nil)
+	parkQueued(t, sess.ID, "local-1", true)
+	parkQueued(t, sess.ID, "remote-1", false)
+	parkQueued(t, sess.ID, "local-2", true)
+
+	if err := app.Chat.ResumeQueue(context.Background(), sess.ID); err != nil {
+		t.Fatalf("Chat.ResumeQueue: %v", err)
+	}
+	calls := seam.waitForCalls(t, 3)
+	want := []gitSeamCall{
+		{body: "local-1", gitWrite: true},
+		{body: "remote-1", gitWrite: false},
+		{body: "local-2", gitWrite: true},
+	}
+	if len(calls) != len(want) {
+		t.Fatalf("drained turns = %v, want %v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("drained turns = %v, want %v", calls, want)
+		}
+	}
+}
+
+// TestLocalResumeRunsDeniedItemWithoutGitWrite: a denied message stays denied when a trusted local request starts the
+// drain, so a denial cannot be laundered through another sender's permission.
+func TestLocalResumeRunsDeniedItemWithoutGitWrite(t *testing.T) {
+	app, _, sess := chatQueueTestApp(t)
+	seam := installGitCeilingSeam(t, nil)
+	parkQueued(t, sess.ID, "denied", false)
+
+	if err := app.Chat.ResumeQueue(context.Background(), sess.ID); err != nil {
+		t.Fatalf("Chat.ResumeQueue: %v", err)
+	}
+	calls := seam.waitForCalls(t, 1)
+	if len(calls) != 1 || calls[0].gitWrite {
+		t.Fatalf("drained turns = %v, want the denied item without Git writes", calls)
+	}
+}
+
+// TestSteerDoesNotApplyTriggerGitCeiling: steering only reorders the queue. The steered message runs with the ceiling it
+// was queued with, not the permission of the request that pressed Send now.
+func TestSteerDoesNotApplyTriggerGitCeiling(t *testing.T) {
+	app, _, sess := chatQueueTestApp(t)
+	seam := installGitCeilingSeam(t, nil)
+	item := parkQueued(t, sess.ID, "steered", true)
+
+	remoteCtx := remoteserver.WithRemoteGitWrite(context.Background(), false)
+	if err := app.Chat.Steer(remoteCtx, sess.ID, item.ID); err != nil {
+		t.Fatalf("Chat.Steer: %v", err)
+	}
+	calls := seam.waitForCalls(t, 1)
+	if len(calls) != 1 || calls[0].body != "steered" || !calls[0].gitWrite {
+		t.Fatalf("drained turns = %v, want the steered item with its own Git write ability", calls)
+	}
+}
+
+// TestEditQueuedGitCeilingOnlyNarrows: an edit can keep or lower a queued message's ceiling, never raise it. A remote
+// edit without CapGitWrite narrows a local message; a local or Git-allowed remote edit leaves a denied message denied.
+func TestEditQueuedGitCeilingOnlyNarrows(t *testing.T) {
+	app, _, sess := chatQueueTestApp(t)
+	seam := installGitCeilingSeam(t, nil)
+
+	local := parkQueued(t, sess.ID, "local", true)
+	remoteDenied := remoteserver.WithRemoteGitWrite(context.Background(), false)
+	edited, err := app.Chat.EditQueued(remoteDenied, sess.ID, local.ID, "local edited")
+	if err != nil {
+		t.Fatalf("Chat.EditQueued remote: %v", err)
+	}
+	if edited.GitWrite {
+		t.Fatal("a remote edit without CapGitWrite must narrow the stored ceiling")
+	}
+
+	denied := parkQueued(t, sess.ID, "denied", false)
+	kept, err := app.Chat.EditQueued(context.Background(), sess.ID, denied.ID, "denied edited")
+	if err != nil {
+		t.Fatalf("Chat.EditQueued local: %v", err)
+	}
+	if kept.GitWrite {
+		t.Fatal("a local edit must not raise a denied ceiling")
+	}
+	widened, err := app.Chat.EditQueued(
+		remoteserver.WithRemoteGitWrite(context.Background(), true), sess.ID, denied.ID, "denied again")
+	if err != nil {
+		t.Fatalf("Chat.EditQueued remote with git_write: %v", err)
+	}
+	if widened.GitWrite {
+		t.Fatal("a remote edit with Git access must not raise a denied ceiling")
+	}
+
+	if err := app.Chat.ResumeQueue(context.Background(), sess.ID); err != nil {
+		t.Fatalf("Chat.ResumeQueue: %v", err)
+	}
+	calls := seam.waitForCalls(t, 2)
+	want := []gitSeamCall{
+		{body: "local edited", gitWrite: false},
+		{body: "denied again", gitWrite: false},
+	}
+	if len(calls) != len(want) {
+		t.Fatalf("drained turns = %v, want %v", calls, want)
+	}
+	for i := range want {
+		if calls[i] != want[i] {
+			t.Fatalf("drained turns = %v, want %v", calls, want)
+		}
+	}
+}
+
+// TestDrainRequeuePreservesDeniedGitCeiling: a denied message that lost the turn to a direct send goes back to the head
+// with its denial, and the next local drain still runs it without Git writes.
+func TestDrainRequeuePreservesDeniedGitCeiling(t *testing.T) {
+	app, rec, sess := chatQueueTestApp(t)
+	seam := installGitCeilingSeam(t, fmt.Errorf("fabrik: send: %w", canvasapi.ErrTurnInFlight))
+	denied := parkQueued(t, sess.ID, "denied", false)
+	rest := parkQueued(t, sess.ID, "rest", true)
+
+	app.Chat.drainQueue(sess.ID)
+	calls := seam.snapshot()
+	if len(calls) != 1 || calls[0].body != "denied" || calls[0].gitWrite {
+		t.Fatalf("drained turns = %v, want the denied item without Git writes", calls)
+	}
+	if n := rec.errorCount(); n != 0 {
+		t.Fatalf("chat errors = %d, want none for a message that never ran", n)
+	}
+
+	queue, err := app.Chat.ListQueue(sess.ID)
+	if err != nil {
+		t.Fatalf("Chat.ListQueue: %v", err)
+	}
+	if len(queue.Items) != 2 {
+		t.Fatalf("queue items = %+v, want both messages back in the queue", queue.Items)
+	}
+	head := queue.Items[0]
+	if head.Body != denied.Body || head.GitWrite {
+		t.Fatalf("queue head = %+v, want %q re-queued with its denial", head, denied.Body)
+	}
+	if queue.Items[1].ID != rest.ID {
+		t.Fatalf("queue tail = %+v, want %s second", queue.Items[1], rest.ID)
+	}
+
+	seam.setErr(nil)
+	if err := app.Chat.ResumeQueue(context.Background(), sess.ID); err != nil {
+		t.Fatalf("Chat.ResumeQueue: %v", err)
+	}
+	next := seam.waitForCalls(t, 2)
+	want := []gitSeamCall{
+		{body: "denied", gitWrite: false},
+		{body: "rest", gitWrite: true},
+	}
+	if len(next) != len(want) {
+		t.Fatalf("drained turns after resume = %v, want %v", next, want)
+	}
+	for i := range want {
+		if next[i] != want[i] {
+			t.Fatalf("drained turns after resume = %v, want %v", next, want)
+		}
 	}
 }

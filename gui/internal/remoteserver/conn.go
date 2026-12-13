@@ -345,7 +345,10 @@ func (c *conn) handleCall(call Call) {
 		allow = func(repo string) bool { return repoAllowed(c.s.guard, perms, repo) }
 	}
 
-	ctx, cancel := context.WithCancel(c.ctx)
+	// Carry the device's Git-write ceiling on the per-call context. Services that
+	// start agent-led turns read it to cap host-side Git writes for this request
+	// only; client arguments and shared state cannot widen it.
+	ctx, cancel := context.WithCancel(WithRemoteGitWrite(c.ctx, perms.Has(CapGitWrite)))
 	c.callsMu.Lock()
 	if _, dup := c.calls[call.ID]; dup {
 		c.callsMu.Unlock()

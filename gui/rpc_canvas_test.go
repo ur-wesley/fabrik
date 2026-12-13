@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -413,10 +414,10 @@ func TestCanvasChatSendHistory(t *testing.T) {
 	fx := newCanvasChatFixture(t)
 	app, sess := fx.app, fx.sess
 
-	if _, err := app.Chat.Send(sess.ID, "   "); err == nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "   "); err == nil {
 		t.Error("expected empty message to fail")
 	}
-	send, opErr := app.Chat.Send(sess.ID, "hello board")
+	send, opErr := app.Chat.Send(context.Background(), sess.ID, "hello board")
 	if opErr != nil || len(send.Events) == 0 || len(send.Replies) == 0 {
 		t.Fatalf("Chat.Send: %v", opErr)
 	}
@@ -434,7 +435,7 @@ func TestCanvasChatCancelClose(t *testing.T) {
 	fx := newCanvasChatFixture(t)
 	app, b, sess := fx.app, fx.b, fx.sess
 
-	if _, err := app.Chat.Send(sess.ID, "hello board"); err != nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "hello board"); err != nil {
 		t.Fatalf("Chat.Send: %v", err)
 	}
 	if err := app.Chat.Cancel(sess.ID); err != nil {
@@ -443,10 +444,10 @@ func TestCanvasChatCancelClose(t *testing.T) {
 	if err := app.Chat.Cancel(sess.ID); err == nil {
 		t.Error("expected double-cancel to fail")
 	}
-	if _, err := app.Chat.Send(sess.ID, "after cancel"); err == nil {
+	if _, err := app.Chat.Send(context.Background(), sess.ID, "after cancel"); err == nil {
 		t.Error("expected send after cancel to fail")
 	}
-	if _, err := app.Chat.Send("cas-missing", "hi"); err == nil {
+	if _, err := app.Chat.Send(context.Background(), "cas-missing", "hi"); err == nil {
 		t.Error("expected unknown session send to fail")
 	}
 	if err := app.Chat.Interrupt(sess.ID); err != nil {

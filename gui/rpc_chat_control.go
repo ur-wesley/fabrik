@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
@@ -147,7 +148,7 @@ func (s *ChatService) ReplyForwardedPermission(boardID, sessionID, requestID, ou
 }
 
 // SpawnBuildChat creates an inline build/verify thread.
-func (s *ChatService) SpawnBuildChat(in canvasapi.SpawnBuildChatInput) (*canvasapi.SpawnBuildChatResult, error) {
+func (s *ChatService) SpawnBuildChat(ctx context.Context, in canvasapi.SpawnBuildChatInput) (*canvasapi.SpawnBuildChatResult, error) {
 	res, err := canvasapi.SpawnBuildChat(s.bgCtx(), in)
 	if err != nil {
 		return nil, err
@@ -161,9 +162,10 @@ func (s *ChatService) SpawnBuildChat(in canvasapi.SpawnBuildChatInput) (*canvasa
 		if strings.TrimSpace(res.InitialPrompt) != "" {
 			sid := res.Session.ID
 			prompt := res.InitialPrompt
+			gitWrite := allowAgentGitWrite(ctx)
 			go func() {
 				defer func() { _ = recover() }()
-				if _, serr := s.sendStream(sid, prompt, "", sendFromUser); serr != nil {
+				if _, serr := s.sendStream(sid, prompt, "", sendFromUser, gitWrite); serr != nil {
 					boardID, repoPath, title := resolveChatSessionContext(sid)
 					s.emit.Emit(CanvasEventChatError, chatErrorPayload(sid, boardID, repoPath, title, "", serr.Error()))
 				}

@@ -60,14 +60,25 @@ func chatQueueID(queueID string) (string, error) {
 }
 
 // EnqueueChat stores the message at the tail of a session's queue. startNow is true when no turn is active and
-// the queue is not paused: the caller must start draining immediately.
+// the queue is not paused: the caller must start draining immediately. It is a trusted local user message, so its
+// per-send Git ceiling defaults to enabled.
 func EnqueueChat(sessionID, message, attachmentsJSON string) (item ChatQueueItem, startNow bool, err error) {
+	return EnqueueChatWithGitAccess(sessionID, message, attachmentsJSON, true)
+}
+
+// EnqueueChatWithGitAccess stores the message at the tail of a session's queue with an explicit per-send remote Git
+// ceiling. A queued gitWrite=false message keeps denying commits and pushes even when a later drain is started by a
+// different sender with Git access: the ceiling is persisted with the row and survives restarts.
+func EnqueueChatWithGitAccess(
+	sessionID, message, attachmentsJSON string, gitWrite bool,
+) (item ChatQueueItem, startNow bool, err error) {
 	ctx := background()
 	sid, err := chatQueueSessionID(sessionID)
 	if err != nil {
 		return ChatQueueItem{}, false, err
 	}
-	queued, err := canvasstore.EnqueueChatMessage(ctx, sid, message, attachmentsJSON)
+	queued, _, err := canvasstore.EnqueueChatMessageWithGitAccess(
+		ctx, sid, message, attachmentsJSON, "user", "", gitWrite)
 	if err != nil {
 		return ChatQueueItem{}, false, err
 	}
@@ -89,8 +100,15 @@ func ListChatQueue(sessionID string) ([]ChatQueueItem, error) {
 	return canvasstore.ListChatQueue(background(), sid)
 }
 
-// EditQueuedChat rewrites a queued message body, keeping its place in the queue.
+// EditQueuedChat rewrites a queued message body, keeping its place in the queue and its original Git ceiling.
 func EditQueuedChat(sessionID, queueID, message string) (ChatQueueItem, error) {
+	return EditQueuedChatWithGitAccess(sessionID, queueID, message, true)
+}
+
+// EditQueuedChatWithGitAccess rewrites a queued message body and narrows its per-send Git ceiling. An edit can only
+// keep or lower the ceiling: passing gitWrite=true never raises the ceiling the message was enqueued with, so an edit
+// must not widen a queued message's access.
+func EditQueuedChatWithGitAccess(sessionID, queueID, message string, gitWrite bool) (ChatQueueItem, error) {
 	ctx := background()
 	sid, err := chatQueueSessionID(sessionID)
 	if err != nil {
@@ -103,7 +121,7 @@ func EditQueuedChat(sessionID, queueID, message string) (ChatQueueItem, error) {
 	if err := requireQueuedChatInSession(ctx, sid, qid); err != nil {
 		return ChatQueueItem{}, err
 	}
-	return canvasstore.UpdateChatQueueItem(ctx, qid, message)
+	return canvasstore.UpdateChatQueueItemWithGitAccess(ctx, qid, message, gitWrite)
 }
 
 // RemoveQueuedChat drops a single queued message.
@@ -170,14 +188,16 @@ func ResumeChatQueue(sessionID string) (bool, error) {
 }
 
 // RequeueChatAtFront puts an item a drain popped but could not start back at the head of its session's queue, so the
-// next drain sends it first. Body and attachments carry over unchanged; the re-queued row gets a new id.
+// next drain sends it first. Body, attachments and the per-send Git ceiling carry over unchanged; the re-queued row
+// gets a new id. A ceiling that was denied stays denied across the requeue.
 func RequeueChatAtFront(sessionID string, item ChatQueueItem) (ChatQueueItem, error) {
 	ctx := background()
 	sid, err := chatQueueSessionID(sessionID)
 	if err != nil {
 		return ChatQueueItem{}, err
 	}
-	queued, err := canvasstore.EnqueueChatMessage(ctx, sid, item.Body, item.AttachmentsJSON)
+	queued, _, err := canvasstore.EnqueueChatMessageWithGitAccess(
+		ctx, sid, item.Body, item.AttachmentsJSON, "user", "", item.GitWrite)
 	if err != nil {
 		return ChatQueueItem{}, err
 	}

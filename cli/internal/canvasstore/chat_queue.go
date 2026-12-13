@@ -20,12 +20,18 @@ type ChatQueueItem struct {
 	DedupeKey       string `json:"dedupe_key,omitempty"`
 	CreatedAt       string `json:"created_at"`
 	Position        int    `json:"position"`
+	// GitWrite is the per-send remote Git ceiling this queued message was
+	// enqueued with. It is internal trusted state and never crosses the JSON
+	// boundary: a caller must use the explicit *WithGitAccess operations.
+	GitWrite bool `json:"-"`
 }
 
 func chatQueueItemFromRow(row interface{ Scan(...any) error }) (ChatQueueItem, error) {
 	var it ChatQueueItem
+	var gitWrite int
 	err := row.Scan(&it.ID, &it.SessionID, &it.Body, &it.AttachmentsJSON, &it.Position, &it.CreatedAt,
-		&it.Source, &it.DedupeKey)
+		&it.Source, &it.DedupeKey, &gitWrite)
+	it.GitWrite = gitWrite != 0
 	return it, err
 }
 
@@ -42,7 +48,7 @@ func scanChatQueueRows(rows *sql.Rows) ([]ChatQueueItem, error) {
 	return out, rows.Err()
 }
 
-const chatQueueSelectCols = `id, session_id, body, attachments_json, position, created_at, source, dedupe_key`
+const chatQueueSelectCols = `id, session_id, body, attachments_json, position, created_at, source, dedupe_key, git_write`
 
 func chatQueueSessionID(ctx context.Context, sessionID string) (string, error) {
 	sessionID = strings.TrimSpace(sessionID)
@@ -66,18 +72,37 @@ func getChatQueueItemTx(ctx context.Context, tx *sql.Tx, id string) (ChatQueueIt
 }
 
 // EnqueueChatMessage appends a message to the tail of a session's queue.
-// A message needs a non-empty body or non-empty attachments JSON.
+// A message needs a non-empty body or non-empty attachments JSON. It is a
+// trusted local message, so its per-send Git ceiling defaults to enabled.
 func EnqueueChatMessage(ctx context.Context, sessionID, body, attachmentsJSON string) (ChatQueueItem, error) {
-	item, _, err := EnqueueChatMessageWithOptions(ctx, sessionID, body, attachmentsJSON, "user", "")
+	item, _, err := enqueueChatMessage(ctx, sessionID, body, attachmentsJSON, "user", "", true)
 	return item, err
 }
 
 // EnqueueChatMessageWithOptions appends a message with source/dedupe tracking.
 // source is "user" or "continuation" (defaults to "user" when blank). When
 // dedupeKey is non-empty, a repeat enqueue for the same (session_id, dedupe_key)
-// is a clean no-op returning the existing row with inserted=false.
+// is a clean no-op returning the existing row with inserted=false, including its
+// original Git ceiling. It is a trusted local message, so gitWrite defaults to
+// enabled.
 func EnqueueChatMessageWithOptions(
 	ctx context.Context, sessionID, body, attachmentsJSON, source, dedupeKey string,
+) (item ChatQueueItem, inserted bool, err error) {
+	return enqueueChatMessage(ctx, sessionID, body, attachmentsJSON, source, dedupeKey, true)
+}
+
+// EnqueueChatMessageWithGitAccess appends a message with an explicit per-send
+// remote Git ceiling. gitWrite=false keeps the queued message from committing
+// or pushing even when a different sender with Git access later starts the
+// drain, so the ceiling survives restarts with the row.
+func EnqueueChatMessageWithGitAccess(
+	ctx context.Context, sessionID, body, attachmentsJSON, source, dedupeKey string, gitWrite bool,
+) (item ChatQueueItem, inserted bool, err error) {
+	return enqueueChatMessage(ctx, sessionID, body, attachmentsJSON, source, dedupeKey, gitWrite)
+}
+
+func enqueueChatMessage(
+	ctx context.Context, sessionID, body, attachmentsJSON, source, dedupeKey string, gitWrite bool,
 ) (item ChatQueueItem, inserted bool, err error) {
 	sessionID, err = chatQueueSessionID(ctx, sessionID)
 	if err != nil {
@@ -136,8 +161,9 @@ func EnqueueChatMessageWithOptions(
 		return ChatQueueItem{}, false, scanErr
 	}
 	if _, execErr := tx.ExecContext(ctx, `
-		INSERT INTO canvas_chat_queue (id, session_id, body, attachments_json, position, created_at, source, dedupe_key)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, sessionID, body, attachments, position, ts, source, dedupeKey); execErr != nil {
+		INSERT INTO canvas_chat_queue (id, session_id, body, attachments_json, position, created_at, source, dedupe_key, git_write)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id, sessionID, body, attachments, position, ts, source, dedupeKey,
+		boolToInt(gitWrite)); execErr != nil {
 		if isDedupeConflict(dedupeKey, execErr) {
 			rollbackQuiet(tx)
 			cleanup()
@@ -160,6 +186,7 @@ func EnqueueChatMessageWithOptions(
 		CreatedAt:       ts,
 		Source:          source,
 		DedupeKey:       dedupeKey,
+		GitWrite:        gitWrite,
 	}, true, nil
 }
 
@@ -211,8 +238,21 @@ func ListChatQueue(ctx context.Context, sessionID string) ([]ChatQueueItem, erro
 	return out, nil
 }
 
-// UpdateChatQueueItem rewrites a queued message body in place, keeping its position.
+// UpdateChatQueueItem rewrites a queued message body in place, keeping its
+// position and its original Git ceiling.
 func UpdateChatQueueItem(ctx context.Context, id, body string) (ChatQueueItem, error) {
+	return updateChatQueueItem(ctx, id, body, nil)
+}
+
+// UpdateChatQueueItemWithGitAccess rewrites a queued message body and narrows
+// its Git ceiling. An edit can only keep or lower the ceiling stored with the
+// row: passing gitWrite=true never raises a deny that the item was enqueued
+// with, so an edit can never widen a queued message's access.
+func UpdateChatQueueItemWithGitAccess(ctx context.Context, id, body string, gitWrite bool) (ChatQueueItem, error) {
+	return updateChatQueueItem(ctx, id, body, &gitWrite)
+}
+
+func updateChatQueueItem(ctx context.Context, id, body string, requested *bool) (ChatQueueItem, error) {
 	id, err := requireID(id, "chat queue item")
 	if err != nil {
 		return ChatQueueItem{}, err
@@ -236,14 +276,20 @@ func UpdateChatQueueItem(ctx context.Context, id, body string) (ChatQueueItem, e
 	if strings.TrimSpace(body) == "" && strings.TrimSpace(current.AttachmentsJSON) == "" {
 		return ChatQueueItem{}, errors.New("fabrik: message is required")
 	}
+	nextGitWrite := current.GitWrite
+	if requested != nil {
+		nextGitWrite = current.GitWrite && *requested
+	}
 	if _, execErr := tx.ExecContext(ctx,
-		`UPDATE canvas_chat_queue SET body = ? WHERE id = ?`, body, id); execErr != nil {
+		`UPDATE canvas_chat_queue SET body = ?, git_write = ? WHERE id = ?`,
+		body, boolToInt(nextGitWrite), id); execErr != nil {
 		return ChatQueueItem{}, execErr
 	}
 	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
 		return ChatQueueItem{}, commitErr
 	}
 	current.Body = body
+	current.GitWrite = nextGitWrite
 	return current, nil
 }
 

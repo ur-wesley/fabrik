@@ -101,6 +101,9 @@ type ChatService struct {
 	// queueMu guards queueLocks, the per-session drain mutexes that keep one session's queue drains from overlapping.
 	queueMu    sync.Mutex
 	queueLocks map[string]*sync.Mutex
+	// drainWG counts the background drains in flight, so a host shutdown or a test can wait for them to finish before
+	// tearing down the canvas store they read.
+	drainWG sync.WaitGroup
 }
 
 func (s *ChatService) bgCtx() context.Context {
@@ -272,7 +275,7 @@ func (s *ChatService) ListActiveSessions() ([]ActiveChatSession, error) {
 }
 
 func (s *ChatService) GetSessionTools(sessionID, repoPath string) (*canvasapi.ChatSessionToolsState, error) {
-	return derefResult(canvasapi.GetChatSessionTools(sessionID, repoPath))
+	return derefResult(canvasapi.ChatSessionToolCatalog(sessionID, repoPath))
 }
 
 // RecheckSessionMCP evicts cached MCP probes for serverName (all when empty) and re-probes session tools.
@@ -288,8 +291,17 @@ func (s *ChatService) Warmup(boardID, provider string) {
 	canvasapi.WarmupChat(boardID, provider)
 }
 
-func (s *ChatService) Send(sessionID, message string) (*CanvasChatSend, error) {
-	out, err := canvasapi.SendChat(sessionID, message)
+// streamChatWithGitAccess is the per-turn entry point, with a test seam so the
+// Git-write ceiling handed to canvasapi can be asserted without a provider.
+//
+//nolint:gochecknoglobals // test seam for the Git-write ceiling.
+var streamChatWithGitAccess = canvasapi.StreamChatWithGitAccess
+
+// Send starts a turn synchronously without streaming patches. Git writes the
+// agent requests are capped by the caller's remote CapGitWrite; a local desktop
+// caller keeps full local Git write ability.
+func (s *ChatService) Send(ctx context.Context, sessionID, message string) (*CanvasChatSend, error) {
+	out, err := streamChatWithGitAccess(sessionID, message, "", nil, allowAgentGitWrite(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -298,8 +310,8 @@ func (s *ChatService) Send(sessionID, message string) (*CanvasChatSend, error) {
 	return &out, nil
 }
 
-func (s *ChatService) SendStream(sessionID, message string) (*CanvasChatSend, error) {
-	return s.SendStreamWithAttachments(sessionID, message, "")
+func (s *ChatService) SendStream(ctx context.Context, sessionID, message string) (*CanvasChatSend, error) {
+	return s.SendStreamWithAttachments(ctx, sessionID, message, "")
 }
 
 func isDelegationTool(name string) bool {
@@ -332,8 +344,8 @@ func resolveChatSessionContext(sessionID string) (boardID, repoPath, title strin
 	return boardID, repoPath, title
 }
 
-func (s *ChatService) SendStreamWithAttachments(sessionID, message, attachmentsJSON string) (*CanvasChatSend, error) {
-	return s.sendStream(sessionID, message, attachmentsJSON, sendFromUser)
+func (s *ChatService) SendStreamWithAttachments(ctx context.Context, sessionID, message, attachmentsJSON string) (*CanvasChatSend, error) {
+	return s.sendStream(sessionID, message, attachmentsJSON, sendFromUser, allowAgentGitWrite(ctx))
 }
 
 // chatSendKind separates a send a window started from one the queue drain started.
@@ -348,16 +360,17 @@ const (
 )
 
 // sendStream streams one turn. After it emits done or error, drain starts the session's queue unless the turn came
-// from the drain itself, which loops over the queue on its own.
+// from the drain itself, which loops over the queue on its own. gitWrite caps the host-side Git writes the agent may
+// request in this turn; it never changes ordinary chat access.
 func (s *ChatService) sendStream(
-	sessionID, message, attachmentsJSON string, kind chatSendKind,
+	sessionID, message, attachmentsJSON string, kind chatSendKind, gitWrite bool,
 ) (*CanvasChatSend, error) {
 	sid := strings.TrimSpace(sessionID)
 	boardID, repoPath, title := resolveChatSessionContext(sid)
 	var sawDelegation, sawBoardRefresh, sawArtifact bool
 	// turnID is the turn the stream belongs to. Every patch carries it, and done or error carry the last one seen.
 	var turnID string
-	out, err := canvasapi.StreamChatWithAttachments(sid, message, attachmentsJSON, func(ev CanvasPatchEvent, index int, tid string) {
+	out, err := streamChatWithGitAccess(sid, message, attachmentsJSON, func(ev CanvasPatchEvent, index int, tid string) {
 		turnID = tid
 		s.emit.Emit(CanvasEventChatPatch, CanvasChatPatchEvent{
 			SessionID: sid,
@@ -384,7 +397,7 @@ func (s *ChatService) sendStream(
 				Event:     ev,
 			})
 		}
-	})
+	}, gitWrite)
 	if err != nil {
 		if kind == sendFromDrain && errors.Is(err, canvasapi.ErrTurnInFlight) {
 			// The queued message never ran: the drain puts it back at the head and announces the queue, so only the

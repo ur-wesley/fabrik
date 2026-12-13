@@ -506,3 +506,97 @@ func TestCancelChatPausesNonEmptyQueue(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, stored.QueuePaused, "a cancel pauses a queue that still holds messages")
 }
+
+// TestEnqueueChatWithGitAccessMixedQueuePreservesCeilings: the sender that starts a drain can differ from the sender of
+// a queued message. Each row keeps the ceiling it was enqueued with, and popping returns that exact flag in order.
+func TestEnqueueChatWithGitAccessMixedQueuePreservesCeilings(t *testing.T) {
+	sess := setupQueueTestSession(t)
+
+	trusted, _, err := EnqueueChat(sess.ID, "trusted", "")
+	require.NoError(t, err)
+	denied, _, err := EnqueueChatWithGitAccess(sess.ID, "denied", "", false)
+	require.NoError(t, err)
+	allowed, _, err := EnqueueChatWithGitAccess(sess.ID, "allowed", "", true)
+	require.NoError(t, err)
+
+	assert.True(t, trusted.GitWrite, "the old enqueue is a trusted local message")
+	assert.False(t, denied.GitWrite)
+	assert.True(t, allowed.GitWrite)
+
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 3)
+	assert.Equal(t, []bool{true, false, true},
+		[]bool{list[0].GitWrite, list[1].GitWrite, list[2].GitWrite})
+
+	first, ok, err := NextQueuedTurn(sess.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, trusted.ID, first.ID)
+	assert.True(t, first.GitWrite)
+
+	second, ok, err := NextQueuedTurn(sess.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, denied.ID, second.ID)
+	assert.False(t, second.GitWrite, "a drain started later must not raise a queued denial")
+
+	third, ok, err := NextQueuedTurn(sess.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, allowed.ID, third.ID)
+	assert.True(t, third.GitWrite)
+}
+
+// TestRequeueChatAtFrontPreservesGitDenial: a popped denial that is requeued keeps denying, even though the requeue
+// goes through the local enqueue path.
+func TestRequeueChatAtFrontPreservesGitDenial(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	_, _, err := EnqueueChatWithGitAccess(sess.ID, "denied", "", false)
+	require.NoError(t, err)
+	tail, _, err := EnqueueChat(sess.ID, "trusted tail", "")
+	require.NoError(t, err)
+
+	head, ok, err := NextQueuedTurn(sess.ID)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.False(t, head.GitWrite)
+
+	requeued, err := RequeueChatAtFront(sess.ID, head)
+	require.NoError(t, err)
+	assert.False(t, requeued.GitWrite, "a requeue must not raise the ceiling")
+
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 2)
+	assert.Equal(t, requeued.ID, list[0].ID)
+	assert.False(t, list[0].GitWrite)
+	assert.Equal(t, tail.ID, list[1].ID)
+	assert.True(t, list[1].GitWrite)
+}
+
+// TestEditQueuedChatNeverRaisesGitCeiling: an edit can narrow a ceiling but never widen one, through both the old and
+// the explicit API.
+func TestEditQueuedChatNeverRaisesGitCeiling(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	denied, _, err := EnqueueChatWithGitAccess(sess.ID, "denied", "", false)
+	require.NoError(t, err)
+	trusted, _, err := EnqueueChat(sess.ID, "trusted", "")
+	require.NoError(t, err)
+
+	edited, err := EditQueuedChatWithGitAccess(sess.ID, denied.ID, "denied edited", true)
+	require.NoError(t, err)
+	assert.False(t, edited.GitWrite, "an edit must not raise a denied ceiling")
+
+	edited, err = EditQueuedChat(sess.ID, denied.ID, "denied edited again")
+	require.NoError(t, err)
+	assert.False(t, edited.GitWrite, "the old edit keeps the denied ceiling")
+
+	edited, err = EditQueuedChatWithGitAccess(sess.ID, trusted.ID, "trusted narrowed", false)
+	require.NoError(t, err)
+	assert.False(t, edited.GitWrite, "an edit may narrow a granted ceiling")
+
+	edited, err = EditQueuedChat(sess.ID, trusted.ID, "trusted kept")
+	require.NoError(t, err)
+	assert.False(t, edited.GitWrite, "the old edit keeps the narrowed ceiling")
+}

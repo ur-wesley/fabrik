@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"log"
 	"strings"
@@ -18,10 +19,11 @@ type CanvasChatQueueEvent struct {
 	StartedID string                `json:"started_id,omitempty"`
 }
 
-// Enqueue appends a message to a session's queue and starts draining it when no turn is running.
-func (s *ChatService) Enqueue(sessionID, message, attachmentsJSON string) (*CanvasChatQueueItem, error) {
+// Enqueue appends a message to a session's queue and starts draining it when no turn is running. The request's
+// trusted Git ceiling is stored with the row, so this message keeps it no matter which sender's drain pops it later.
+func (s *ChatService) Enqueue(ctx context.Context, sessionID, message, attachmentsJSON string) (*CanvasChatQueueItem, error) {
 	sid := strings.TrimSpace(sessionID)
-	item, startNow, err := canvasapi.EnqueueChat(sid, message, attachmentsJSON)
+	item, startNow, err := canvasapi.EnqueueChatWithGitAccess(sid, message, attachmentsJSON, allowAgentGitWrite(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -41,10 +43,11 @@ func (s *ChatService) ListQueue(sessionID string) (*CanvasChatQueueEvent, error)
 	return &ev, nil
 }
 
-// EditQueued rewrites a queued message body, keeping its place in the queue.
-func (s *ChatService) EditQueued(sessionID, queueID, message string) (*CanvasChatQueueItem, error) {
+// EditQueued rewrites a queued message body, keeping its place in the queue. The edit can only keep or narrow the
+// item's stored Git ceiling: a trusted local edit keeps it, a remote edit without CapGitWrite lowers it.
+func (s *ChatService) EditQueued(ctx context.Context, sessionID, queueID, message string) (*CanvasChatQueueItem, error) {
 	sid := strings.TrimSpace(sessionID)
-	item, err := canvasapi.EditQueuedChat(sid, queueID, message)
+	item, err := canvasapi.EditQueuedChatWithGitAccess(sid, queueID, message, allowAgentGitWrite(ctx))
 	if err != nil {
 		return nil, err
 	}
@@ -62,8 +65,9 @@ func (s *ChatService) RemoveQueued(sessionID, queueID string) error {
 	return nil
 }
 
-// Steer moves a queued message to the head and interrupts the running turn without pausing the queue.
-func (s *ChatService) Steer(sessionID, queueID string) error {
+// Steer moves a queued message to the head and interrupts the running turn without pausing the queue. ctx is the
+// caller's request context only: the drain runs each message with its own stored Git ceiling.
+func (s *ChatService) Steer(ctx context.Context, sessionID, queueID string) error {
 	sid := strings.TrimSpace(sessionID)
 	// Live steering: when the session's provider advertises ActiveSteering,
 	// attempt in-turn injection first; any failure falls back cleanly to
@@ -93,8 +97,9 @@ func (s *ChatService) Steer(sessionID, queueID string) error {
 	return nil
 }
 
-// ResumeQueue clears the queue pause and drains the queue when the session is idle.
-func (s *ChatService) ResumeQueue(sessionID string) error {
+// ResumeQueue clears the queue pause and drains the queue when the session is idle. ctx is the caller's request context
+// only: every drained message keeps the Git ceiling it was queued with.
+func (s *ChatService) ResumeQueue(ctx context.Context, sessionID string) error {
 	sid := strings.TrimSpace(sessionID)
 	startNow, err := canvasapi.ResumeChatQueue(sid)
 	if err != nil {
@@ -137,13 +142,24 @@ func (s *ChatService) emitQueue(sessionID, startedID string) {
 	s.emit.Emit(CanvasEventChatQueue, ev)
 }
 
-// drainQueueAsync starts the session's drain loop in the background.
+// drainQueueAsync starts the session's drain loop in the background. The drain reads each popped item's stored Git
+// ceiling, never the permission of the request that happened to start it.
 func (s *ChatService) drainQueueAsync(sessionID string) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return
 	}
-	go s.drainQueue(sid)
+	s.drainWG.Add(1)
+	go func() {
+		defer s.drainWG.Done()
+		s.drainQueue(sid)
+	}()
+}
+
+// waitQueueDrains blocks until every background drain started so far has finished. Tests use it before tearing down the
+// canvas store a drain still reads; production never calls it.
+func (s *ChatService) waitQueueDrains() {
+	s.drainWG.Wait()
 }
 
 // drainQueuedAfterChange starts the session's drain when a queued message is still waiting. A history change holds the
@@ -173,14 +189,15 @@ func (s *ChatService) drainQueue(sessionID string) {
 	lock := s.queueLock(sessionID)
 	lock.Lock()
 	defer lock.Unlock()
-	s.drainQueueWith(sessionID, func(sid, body, attachmentsJSON string) error {
-		_, err := s.sendStream(sid, body, attachmentsJSON, sendFromDrain)
+	s.drainQueueWith(sessionID, func(sid, body, attachmentsJSON string, gitWrite bool) error {
+		_, err := s.sendStream(sid, body, attachmentsJSON, sendFromDrain, gitWrite)
 		return err
 	})
 }
 
-// queueSendFunc starts the turn of one queued message and reports its outcome.
-type queueSendFunc func(sessionID, body, attachmentsJSON string) error
+// queueSendFunc starts the turn of one queued message, with that message's own stored Git ceiling, and reports its
+// outcome.
+type queueSendFunc func(sessionID, body, attachmentsJSON string, gitWrite bool) error
 
 // drainQueueWith runs the drain loop with send as its turn starter. The caller holds the session's drain lock.
 func (s *ChatService) drainQueueWith(sessionID string, send queueSendFunc) {
@@ -194,7 +211,7 @@ func (s *ChatService) drainQueueWith(sessionID string, send queueSendFunc) {
 			return
 		}
 		s.emitQueue(sessionID, item.ID)
-		if sendErr := send(sessionID, item.Body, item.AttachmentsJSON); sendErr != nil {
+		if sendErr := send(sessionID, item.Body, item.AttachmentsJSON, item.GitWrite); sendErr != nil {
 			if errors.Is(sendErr, canvasapi.ErrTurnInFlight) {
 				// A direct send grabbed the turn after the pop, so this message never ran. Put it back at the head and
 				// let the running turn's end trigger the next drain.
