@@ -74,14 +74,16 @@ export function CreateWorktree(boardID: string, sessionID: string, branchSlug: s
 }
 
 /**
- * EditQueued rewrites a queued message body, keeping its place in the queue.
+ * EditQueued rewrites a queued message body, keeping its place in the queue. The edit can only keep or narrow the
+ * item's stored Git ceiling: a trusted local edit keeps it, a remote edit without CapGitWrite lowers it.
  */
 export function EditQueued(sessionID: string, queueID: string, message: string): $CancellablePromise<$models.CanvasChatQueueItem | null> {
     return $Call.ByID(2669821750, sessionID, queueID, message);
 }
 
 /**
- * Enqueue appends a message to a session's queue and starts draining it when no turn is running.
+ * Enqueue appends a message to a session's queue and starts draining it when no turn is running. The request's
+ * trusted Git ceiling is stored with the row, so this message keeps it no matter which sender's drain pops it later.
  */
 export function Enqueue(sessionID: string, message: string, attachmentsJSON: string): $CancellablePromise<$models.CanvasChatQueueItem | null> {
     return $Call.ByID(3020119739, sessionID, message, attachmentsJSON);
@@ -304,7 +306,8 @@ export function ResumeAutoContinue(sessionID: string): $CancellablePromise<void>
 }
 
 /**
- * ResumeQueue clears the queue pause and drains the queue when the session is idle.
+ * ResumeQueue clears the queue pause and drains the queue when the session is idle. ctx is the caller's request context
+ * only: every drained message keeps the Git ceiling it was queued with.
  */
 export function ResumeQueue(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(2607313815, sessionID);
@@ -330,6 +333,11 @@ export function RewindPreview(sessionID: string, userMessageID: string): $Cancel
     return $Call.ByID(732004196, sessionID, userMessageID);
 }
 
+/**
+ * Send starts a turn synchronously without streaming patches. Git writes the
+ * agent requests are capped by the caller's remote CapGitWrite; a local desktop
+ * caller keeps full local Git write ability.
+ */
 export function Send(sessionID: string, message: string): $CancellablePromise<$models.CanvasChatSend | null> {
     return $Call.ByID(2164379061, sessionID, message);
 }
@@ -456,7 +464,8 @@ export function StartWithToolsOptions(boardID: string, provider: string, model: 
 }
 
 /**
- * Steer moves a queued message to the head and interrupts the running turn without pausing the queue.
+ * Steer moves a queued message to the head and interrupts the running turn without pausing the queue. ctx is the
+ * caller's request context only: the drain runs each message with its own stored Git ceiling.
  */
 export function Steer(sessionID: string, queueID: string): $CancellablePromise<void> {
     return $Call.ByID(2814745672, sessionID, queueID);

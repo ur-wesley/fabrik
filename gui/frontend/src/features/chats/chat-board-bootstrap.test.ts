@@ -1,7 +1,14 @@
 import { describe, expect, it } from 'bun:test';
 import type { ResolvedProjectBoard } from '../../lib/canvas-project';
 import type { CanvasBoard, CanvasProject } from '../../types/canvas';
-import { pickScratchProject, resolveChatBoard, type ChatBoardDeps } from './chat-board-bootstrap';
+import {
+  pickScratchProject,
+  resolveChatBoard,
+  resolveChatBoardDetailed,
+  type ChatBoardCall,
+  type ChatBoardDeps,
+  type DetailedChatBoardDeps,
+} from './chat-board-bootstrap';
 
 function project(id: string, title: string, repoPath: string | null): CanvasProject {
   return { id, title, repo_path: repoPath, last_opened_at: '', created_at: '' };
@@ -178,5 +185,193 @@ describe('resolveChatBoard', () => {
       boardId: 'b-new-2',
     });
     expect(state.calls).toContain('createProject:Scratch:');
+  });
+});
+
+const SCHEMA_ERROR = 'fabrik: canvas schema 38 is newer than this fabrik (max 36); upgrade fabrik';
+
+type FailureKey =
+  | 'ensureRepoBoard'
+  | 'listProjects'
+  | 'createProject'
+  | 'listBoards'
+  | 'createBoard';
+
+interface DetailedFake {
+  projects: CanvasProject[];
+  boards: Record<string, CanvasBoard[]>;
+  repoBoard: ResolvedProjectBoard | null;
+  failures: Partial<Record<FailureKey, string>>;
+  throws: Partial<Record<FailureKey, string>>;
+  calls: FailureKey[];
+}
+
+/** Drops the error text for the plain (null-on-failure) deps. */
+function plain<T>(result: ChatBoardCall<T>): T | null {
+  return result.ok ? result.value : null;
+}
+
+/** Records a fake canvas call, honouring the configured throw/failure for `key`. */
+async function fakeCall<T>(
+  state: DetailedFake,
+  key: FailureKey,
+  compute: () => T,
+): Promise<ChatBoardCall<T>> {
+  state.calls.push(key);
+  const thrown = state.throws[key];
+  if (thrown !== undefined) {
+    throw new Error(thrown);
+  }
+  const failure = state.failures[key];
+  return failure === undefined ? { ok: true, value: compute() } : { ok: false, error: failure };
+}
+
+function makeDetailedDeps(overrides: Partial<DetailedFake> = {}): {
+  deps: DetailedChatBoardDeps;
+  state: DetailedFake;
+} {
+  const state: DetailedFake = {
+    projects: [],
+    boards: {},
+    repoBoard: null,
+    failures: {},
+    throws: {},
+    calls: [],
+    ...overrides,
+  };
+  let seq = 0;
+  const ensureRepoBoardDetailed = (): Promise<ChatBoardCall<ResolvedProjectBoard | null>> =>
+    fakeCall(state, 'ensureRepoBoard', () => state.repoBoard);
+  const listProjectsDetailed = (): Promise<ChatBoardCall<readonly CanvasProject[]>> =>
+    fakeCall(state, 'listProjects', () => [...state.projects]);
+  const createProjectDetailed = (
+    title: string,
+    repoPath: string,
+  ): Promise<ChatBoardCall<CanvasProject>> =>
+    fakeCall(state, 'createProject', () => {
+      seq += 1;
+      const created = project(`p-new-${seq}`, title, repoPath);
+      state.projects.push(created);
+      return created;
+    });
+  const listBoardsDetailed = (projectId: string): Promise<ChatBoardCall<readonly CanvasBoard[]>> =>
+    fakeCall(state, 'listBoards', () => state.boards[projectId] ?? []);
+  const createBoardDetailed = (
+    projectId: string,
+    title: string,
+  ): Promise<ChatBoardCall<CanvasBoard>> =>
+    fakeCall(state, 'createBoard', () => {
+      seq += 1;
+      const created = board(`b-new-${seq}`, projectId, title);
+      state.boards[projectId] = [...(state.boards[projectId] ?? []), created];
+      return created;
+    });
+
+  const deps: DetailedChatBoardDeps = {
+    ensureRepoBoard: async () => plain(await ensureRepoBoardDetailed()),
+    ensureRepoBoardDetailed,
+    listProjects: async () => plain(await listProjectsDetailed()),
+    listProjectsDetailed,
+    createProject: async (title, repoPath) => plain(await createProjectDetailed(title, repoPath)),
+    createProjectDetailed,
+    listBoards: async (projectId) => plain(await listBoardsDetailed(projectId)),
+    listBoardsDetailed,
+    createBoard: async (projectId, title) => plain(await createBoardDetailed(projectId, title)),
+    createBoardDetailed,
+  };
+  return { deps, state };
+}
+
+describe('resolveChatBoardDetailed', () => {
+  it('uses the repo board when it resolves', async () => {
+    const { deps } = makeDetailedDeps({
+      repoBoard: { projectId: 'rp', projectTitle: 'Repo', boardId: 'rb', boardTitle: 'Main' },
+    });
+    expect(await resolveChatBoardDetailed('/repo/x', deps)).toEqual({
+      ok: true,
+      target: { projectId: 'rp', boardId: 'rb' },
+    });
+  });
+
+  it('propagates the repo board backend error without falling back to Scratch', async () => {
+    const { deps, state } = makeDetailedDeps({ failures: { ensureRepoBoard: SCHEMA_ERROR } });
+    expect(await resolveChatBoardDetailed('/repo/x', deps)).toEqual({
+      ok: false,
+      error: SCHEMA_ERROR,
+    });
+    expect(state.calls).toEqual(['ensureRepoBoard']);
+    expect(state.projects).toHaveLength(0);
+  });
+
+  it('reports an empty error when a repo path resolves to no board', async () => {
+    const { deps, state } = makeDetailedDeps();
+    expect(await resolveChatBoardDetailed('/repo/x', deps)).toEqual({ ok: false, error: '' });
+    expect(state.calls).toEqual(['ensureRepoBoard']);
+  });
+
+  it('propagates a listProjects backend error', async () => {
+    const { deps } = makeDetailedDeps({
+      failures: { listProjects: 'canvas: projects unreadable' },
+    });
+    expect(await resolveChatBoardDetailed(null, deps)).toEqual({
+      ok: false,
+      error: 'canvas: projects unreadable',
+    });
+  });
+
+  it('propagates a createProject backend error', async () => {
+    const { deps } = makeDetailedDeps({
+      failures: { createProject: 'canvas: project create denied' },
+    });
+    expect(await resolveChatBoardDetailed(null, deps)).toEqual({
+      ok: false,
+      error: 'canvas: project create denied',
+    });
+  });
+
+  it('propagates a listBoards backend error', async () => {
+    const { deps } = makeDetailedDeps({
+      projects: [project('s1', 'Scratch', '')],
+      failures: { listBoards: 'canvas: boards unreadable' },
+    });
+    expect(await resolveChatBoardDetailed(null, deps)).toEqual({
+      ok: false,
+      error: 'canvas: boards unreadable',
+    });
+  });
+
+  it('propagates a createBoard backend error', async () => {
+    const { deps } = makeDetailedDeps({
+      projects: [project('s1', 'Scratch', '')],
+      failures: { createBoard: 'canvas: board create denied' },
+    });
+    expect(await resolveChatBoardDetailed(null, deps)).toEqual({
+      ok: false,
+      error: 'canvas: board create denied',
+    });
+  });
+
+  it('propagates a thrown repo-board error as the outcome error', async () => {
+    const { deps } = makeDetailedDeps({ throws: { ensureRepoBoard: 'canvas: bridge down' } });
+    expect(await resolveChatBoardDetailed('/repo/x', deps)).toEqual({
+      ok: false,
+      error: 'canvas: bridge down',
+    });
+  });
+
+  it('propagates a thrown Scratch error as the outcome error', async () => {
+    const { deps } = makeDetailedDeps({ throws: { listProjects: 'canvas: bridge down' } });
+    expect(await resolveChatBoardDetailed(null, deps)).toEqual({
+      ok: false,
+      error: 'canvas: bridge down',
+    });
+  });
+
+  it('still creates a Scratch project and board through the detailed deps', async () => {
+    const { deps } = makeDetailedDeps();
+    expect(await resolveChatBoardDetailed(null, deps)).toEqual({
+      ok: true,
+      target: { projectId: 'p-new-1', boardId: 'b-new-2' },
+    });
   });
 });

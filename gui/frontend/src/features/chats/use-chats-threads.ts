@@ -8,7 +8,7 @@ import { useChatActivityStore } from '../../stores/chat-activity-store';
 import type { CanvasACPSession, SessionDiffStat } from '../../types/canvas';
 import { fabrikRouter } from '../../router';
 import { subscribeChatListRefresh } from './chat-list-events';
-import { resolveChatBoard } from './chat-board-bootstrap';
+import { resolveChatBoardDetailed } from './chat-board-bootstrap';
 import { chatBoardDeps } from './chat-board-deps';
 import { consumeNewHomeChatRequest, startNewHomeChat } from './home-chat-intent';
 import { interruptOrRecoverIdleSession } from './chat-stream-helpers';
@@ -265,12 +265,16 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     void (async () => {
       try {
         const repo = resolvedRepoPath() || opts.repoPath() || null;
-        const target = await resolveChatBoard(repo, chatBoardDeps);
-        if (target === null) {
-          toast.error('Could not create a board for this chat');
+        const outcome = await resolveChatBoardDetailed(repo, chatBoardDeps);
+        if (!outcome.ok) {
+          toast.error(
+            outcome.error !== ''
+              ? `Could not create a board for this chat: ${outcome.error}`
+              : 'Could not create a board for this chat',
+          );
           return;
         }
-        openBlankThreadOnBoard(target.boardId);
+        openBlankThreadOnBoard(outcome.target.boardId);
         markDirtyOrRefresh();
       } finally {
         newThreadInFlight = false;
@@ -279,13 +283,17 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
   };
 
   const createHomeChat = async (): Promise<void> => {
-    const target = await resolveChatBoard(null, chatBoardDeps);
-    if (target === null) {
-      toast.error('Could not create a Home chat');
+    const outcome = await resolveChatBoardDetailed(null, chatBoardDeps);
+    if (!outcome.ok) {
+      toast.error(
+        outcome.error !== ''
+          ? `Could not create a Home chat: ${outcome.error}`
+          : 'Could not create a Home chat',
+      );
       return;
     }
-    home.addHomeBoardId(target.boardId);
-    openBlankThreadOnBoard(target.boardId);
+    home.addHomeBoardId(outcome.target.boardId);
+    openBlankThreadOnBoard(outcome.target.boardId);
     markDirtyOrRefresh();
   };
   const handleNewHomeThread = (): Promise<void> => startNewHomeChat(createHomeChat);
