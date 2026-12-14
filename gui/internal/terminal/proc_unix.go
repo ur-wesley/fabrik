@@ -20,25 +20,35 @@ func terminateTerminalPIDTree(pid int) {
 	_ = syscall.Kill(-pid, syscall.SIGKILL)
 }
 
-func detectChildTask(shellPID int) (bool, string) {
-	if shellPID <= 0 {
-		return false, ""
-	}
-	if runtime.GOOS == "linux" {
-		if ok, name := detectLinuxProc(shellPID); ok {
-			return true, name
-		}
-	}
-	return detectUnixPS(shellPID)
+// processTable is one point-in-time snapshot of the local process table. A
+// manager reuses a single snapshot for every open terminal session within one
+// poll tick, so N shells cost one /proc or `ps` read instead of N.
+type processTable struct {
+	children map[int][]int
+	names    map[int]string
 }
 
-func detectLinuxProc(rootPID int) (bool, string) {
-	childrenMap := make(map[int][]int)
+// snapshotProcessTable reads the whole process table once. On Linux /proc is
+// authoritative even when the scanned shell has no child; `ps` is only a
+// fallback for /proc-less systems and non-Linux Unix.
+func snapshotProcessTable() (*processTable, bool) {
+	if runtime.GOOS == "linux" {
+		if table, ok := readLinuxProcTable(); ok {
+			return table, true
+		}
+	}
+	return readUnixPSTable()
+}
+
+func readLinuxProcTable() (*processTable, bool) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return false, ""
+		return nil, false
 	}
-	names := make(map[int]string)
+	table := &processTable{
+		children: make(map[int][]int, len(entries)),
+		names:    make(map[int]string, len(entries)),
+	}
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -55,10 +65,43 @@ func detectLinuxProc(rootPID int) (bool, string) {
 		if !ok {
 			continue
 		}
-		childrenMap[ppid] = append(childrenMap[ppid], pid)
-		names[pid] = comm
+		table.children[ppid] = append(table.children[ppid], pid)
+		table.names[pid] = comm
 	}
-	return walkUnixChildren(rootPID, childrenMap, names)
+	return table, true
+}
+
+func readUnixPSTable() (*processTable, bool) {
+	out, err := exec.Command("ps", "-axo", "pid=,ppid=,comm=").Output()
+	if err != nil {
+		return nil, false
+	}
+	table := &processTable{
+		children: make(map[int][]int),
+		names:    make(map[int]string),
+	}
+	for _, line := range bytes.Split(out, []byte{'\n'}) {
+		fields := strings.Fields(string(line))
+		if len(fields) < 3 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(fields[0])
+		ppid, err2 := strconv.Atoi(fields[1])
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		table.children[ppid] = append(table.children[ppid], pid)
+		table.names[pid] = filepath.Base(fields[2])
+	}
+	return table, true
+}
+
+// childTask reports the deepest running descendant of rootPID in this snapshot.
+func (t *processTable) childTask(rootPID int) (bool, string) {
+	if t == nil || rootPID <= 0 {
+		return false, ""
+	}
+	return walkUnixChildren(rootPID, t.children, t.names)
 }
 
 func parseLinuxStat(raw string) (ppid int, comm string, ok bool) {
@@ -77,29 +120,6 @@ func parseLinuxStat(raw string) (ppid int, comm string, ok bool) {
 		return 0, "", false
 	}
 	return parsed, comm, true
-}
-
-func detectUnixPS(rootPID int) (bool, string) {
-	out, err := exec.Command("ps", "-axo", "pid=,ppid=,comm=").Output()
-	if err != nil {
-		return false, ""
-	}
-	childrenMap := make(map[int][]int)
-	names := make(map[int]string)
-	for _, line := range bytes.Split(out, []byte{'\n'}) {
-		fields := strings.Fields(string(line))
-		if len(fields) < 3 {
-			continue
-		}
-		pid, err1 := strconv.Atoi(fields[0])
-		ppid, err2 := strconv.Atoi(fields[1])
-		if err1 != nil || err2 != nil {
-			continue
-		}
-		childrenMap[ppid] = append(childrenMap[ppid], pid)
-		names[pid] = filepath.Base(fields[2])
-	}
-	return walkUnixChildren(rootPID, childrenMap, names)
 }
 
 func walkUnixChildren(rootPID int, childrenMap map[int][]int, names map[int]string) (bool, string) {

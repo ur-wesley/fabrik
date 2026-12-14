@@ -41,14 +41,28 @@ func synthesizeUntrackedPatch(relPath string, data []byte) (patch string, adds i
 	return b.String(), len(lines), false
 }
 
-func parseGitNumstat(raw string) map[string][2]int {
+// parseGitNumstat maps path -> {additions, deletions} and reports which paths
+// git rendered as binary ("-\t-\t<path>"), so binary detection is O(1) per file
+// instead of scanning the whole diff text.
+func parseGitNumstat(raw string) (map[string][2]int, map[string]bool) {
 	out := map[string][2]int{}
+	binary := map[string]bool{}
 	for _, line := range strings.Split(raw, "\n") {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
 		parts := strings.SplitN(line, "\t", 3)
 		if len(parts) < 3 {
+			continue
+		}
+		path := strings.TrimSpace(parts[2])
+		if strings.Contains(path, " => ") {
+			idx := strings.LastIndex(path, " => ")
+			path = strings.TrimSpace(strings.TrimSuffix(path[idx+4:], "}"))
+		}
+		if strings.TrimSpace(parts[0]) == "-" && strings.TrimSpace(parts[1]) == "-" {
+			binary[path] = true
+			out[path] = [2]int{0, 0}
 			continue
 		}
 		adds, addsErr := strconv.Atoi(parts[0])
@@ -59,14 +73,21 @@ func parseGitNumstat(raw string) map[string][2]int {
 		if delsErr != nil {
 			dels = 0
 		}
-		path := strings.TrimSpace(parts[2])
-		if strings.Contains(path, " => ") {
-			idx := strings.LastIndex(path, " => ")
-			path = strings.TrimSpace(strings.TrimSuffix(path[idx+4:], "}"))
-		}
 		out[path] = [2]int{adds, dels}
 	}
-	return out
+	return out, binary
+}
+
+// markBinaryFiles flags numstat-reported binary paths on the parsed file list.
+func markBinaryFiles(files []FileStat, binary map[string]bool) {
+	if len(binary) == 0 {
+		return
+	}
+	for i := range files {
+		if binary[files[i].Path] {
+			files[i].Binary = true
+		}
+	}
 }
 
 func parseGitNameStatus(raw string, numstat map[string][2]int, staged bool) []FileStat {

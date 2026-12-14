@@ -213,7 +213,7 @@ func pumpOutput(sess *session, emit events.Emitter) {
 	}
 }
 
-func monitorProcess(sess *session, emit events.Emitter) {
+func monitorProcess(sess *session, emit events.Emitter, detect func(pid int) (bool, string)) {
 	waitCh := make(chan error, 1)
 	go func() {
 		waitCh <- sess.cmd.Wait()
@@ -258,7 +258,7 @@ func monitorProcess(sess *session, emit events.Emitter) {
 			if status != "running" || pid <= 0 {
 				continue
 			}
-			procRunning, procCmd := detectChildTask(pid)
+			procRunning, procCmd := detect(pid)
 			sess.mu.Lock()
 			sess.procRunning = procRunning
 			sess.procCommand = procCmd

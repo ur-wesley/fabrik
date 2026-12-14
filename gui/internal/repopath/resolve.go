@@ -100,13 +100,58 @@ func Resolve(repoPath, filePath string) (string, error) {
 	return abs, err
 }
 
+// Resolver resolves many file refs inside one repository while evaluating the
+// repository's own absolute path and symlinks only once, instead of per ref.
+type Resolver struct {
+	absRepo  string
+	realRepo string
+	realErr  error
+}
+
+// NewResolver prepares a resolver rooted at repoPath.
+func NewResolver(repoPath string) (*Resolver, error) {
+	repo := strings.TrimSpace(repoPath)
+	if repo == "" {
+		return nil, errors.New("no repository path")
+	}
+	absRepo, err := filepath.Abs(repo)
+	if err != nil {
+		return nil, err
+	}
+	realRepo, realErr := evalSymlinksWithMissingTail(absRepo)
+	return &Resolver{absRepo: absRepo, realRepo: realRepo, realErr: realErr}, nil
+}
+
+// Resolve resolves filePath within the resolver's repository.
+func (r *Resolver) Resolve(filePath string) (string, error) {
+	abs, _, err := r.ResolveWithRel(filePath)
+	return abs, err
+}
+
+// ResolveWithRel resolves filePath within the resolver's repository, falling
+// back to a unique basename or suffix match.
+func (r *Resolver) ResolveWithRel(filePath string) (abs string, rel string, err error) {
+	return resolveInRepo(r.absRepo, r.realRepo, r.realErr, filePath)
+}
+
 // ResolveWithRel resolves filePath within repoPath, falling back to a unique basename or suffix match.
 func ResolveWithRel(repoPath, filePath string) (abs string, rel string, err error) {
 	repo := strings.TrimSpace(repoPath)
-	relIn := strings.TrimSpace(filePath)
 	if repo == "" {
 		return "", "", errors.New("no repository path")
 	}
+	absRepo, err := filepath.Abs(repo)
+	if err != nil {
+		return "", "", err
+	}
+	realRepo, realErr := evalSymlinksWithMissingTail(absRepo)
+	return resolveInRepo(absRepo, realRepo, realErr, filePath)
+}
+
+// resolveInRepo is the shared body of Resolve/ResolveWithRel with the repo path
+// and its symlink target already computed.
+func resolveInRepo(absRepo, realRepo string, realErr error, filePath string) (abs string, rel string, err error) {
+	relIn := strings.TrimSpace(filePath)
 	if relIn == "" {
 		return "", "", errors.New("empty file path")
 	}
@@ -115,10 +160,6 @@ func ResolveWithRel(repoPath, filePath string) (abs string, rel string, err erro
 	relSlash := strings.ReplaceAll(relIn, "\\", "/")
 	relOS := filepath.FromSlash(relSlash)
 
-	absRepo, err := filepath.Abs(repo)
-	if err != nil {
-		return "", "", err
-	}
 	absPath := relOS
 	if !filepath.IsAbs(relOS) {
 		absPath = filepath.Join(absRepo, relOS)
@@ -134,7 +175,7 @@ func ResolveWithRel(repoPath, filePath string) (abs string, rel string, err erro
 	if strings.HasPrefix(relOut, ".."+string(filepath.Separator)) || relOut == ".." {
 		return "", "", errors.New("path escapes repository")
 	}
-	if symErr := VerifyContainedSymlinks(absRepo, absPath); symErr != nil {
+	if symErr := verifyContained(realRepo, realErr, absPath); symErr != nil {
 		return "", "", symErr
 	}
 	relOutSlash := filepath.ToSlash(relOut)
@@ -144,7 +185,7 @@ func ResolveWithRel(repoPath, filePath string) (abs string, rel string, err erro
 	}
 	if resolved, ok := defaultIndex.FindUnique(absRepo, relSlash); ok {
 		absResolved := filepath.Join(absRepo, filepath.FromSlash(resolved))
-		if symErr := VerifyContainedSymlinks(absRepo, absResolved); symErr == nil {
+		if symErr := verifyContained(realRepo, realErr, absResolved); symErr == nil {
 			if st, statErr := os.Stat(absResolved); statErr == nil && !st.IsDir() {
 				return absResolved, resolved, nil
 			}
@@ -159,6 +200,14 @@ func VerifyContainedSymlinks(absRepo, absTarget string) error {
 	realRepo, err := evalSymlinksWithMissingTail(absRepo)
 	if err != nil {
 		return err
+	}
+	return verifyContained(realRepo, nil, absTarget)
+}
+
+// verifyContained checks absTarget against an already-resolved repo root.
+func verifyContained(realRepo string, realErr error, absTarget string) error {
+	if realErr != nil {
+		return realErr
 	}
 	realTarget, err := evalSymlinksWithMissingTail(absTarget)
 	if err != nil {

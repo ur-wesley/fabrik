@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
@@ -38,25 +39,62 @@ func (s *Service) GetDiffContext(
 		return &Snapshot{Scope: plan.normScope, Files: []FileStat{}}, nil
 	}
 
-	rawDiffBytes, diffTruncated, err := runGitLimited(ctx, repo, maxDiffBytes, plan.diffArgs...)
-	if err != nil {
-		return nil, err
+	// diff, diff --numstat, diff --name-status and ls-files are independent git
+	// reads; run them concurrently instead of paying four process starts in series.
+	var diffRun struct {
+		raw       []byte
+		truncated bool
+		err       error
 	}
-	numRaw, err := runGit(ctx, repo, plan.statArgs...)
-	if err != nil {
-		return nil, err
+	var (
+		numRaw, nameRaw, untrackedRaw string
+		numErr, nameErr, untrackedErr error
+	)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		diffRun.raw, diffRun.truncated, diffRun.err = runGitLimited(
+			ctx, repo, maxDiffBytes, plan.diffArgs...,
+		)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		numRaw, numErr = runGit(ctx, repo, plan.statArgs...)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		nameRaw, nameErr = runGit(ctx, repo, plan.nameArgs...)
+	}()
+	if plan.includeUntracked {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			untrackedRaw, untrackedErr = runGit(ctx, repo, "ls-files", "--others", "--exclude-standard")
+		}()
 	}
-	nameRaw, err := runGit(ctx, repo, plan.nameArgs...)
-	if err != nil {
-		return nil, err
+	wg.Wait()
+	if diffRun.err != nil {
+		return nil, diffRun.err
 	}
-	files := parseGitNameStatus(nameRaw, parseGitNumstat(numRaw), plan.staged)
+	if numErr != nil {
+		return nil, numErr
+	}
+	if nameErr != nil {
+		return nil, nameErr
+	}
+	diffTruncated := diffRun.truncated
+	numstat, binaryPaths := parseGitNumstat(numRaw)
+	files := parseGitNameStatus(nameRaw, numstat, plan.staged)
+	markBinaryFiles(files, binaryPaths)
 
 	var diffBuf strings.Builder
-	diffBuf.Write(rawDiffBytes)
+	diffBuf.Write(diffRun.raw)
 
 	if plan.includeUntracked && !diffTruncated {
-		files = appendUntrackedFiles(ctx, repo, files, &diffBuf)
+		files = appendUntrackedFiles(ctx, repo, files, &diffBuf, untrackedRaw, untrackedErr)
 	}
 
 	fullRaw := diffBuf.String()
@@ -64,10 +102,6 @@ func (s *Service) GetDiffContext(
 	for i := range files {
 		totalAdds += files[i].Additions
 		totalDels += files[i].Deletions
-		if !files[i].Binary && (strings.Contains(fullRaw, "Binary files a/"+files[i].Path) ||
-			strings.Contains(fullRaw, "Binary files /dev/null and b/"+files[i].Path)) {
-			files[i].Binary = true
-		}
 	}
 	if files == nil {
 		files = []FileStat{}
@@ -152,9 +186,15 @@ func resolveDiffScope(
 	return plan
 }
 
-func appendUntrackedFiles(ctx context.Context, repo string, files []FileStat, diffBuf *strings.Builder) []FileStat {
-	untrackedRaw, err := runGit(ctx, repo, "ls-files", "--others", "--exclude-standard")
-	if err != nil || strings.TrimSpace(untrackedRaw) == "" {
+func appendUntrackedFiles(
+	ctx context.Context,
+	repo string,
+	files []FileStat,
+	diffBuf *strings.Builder,
+	untrackedRaw string,
+	untrackedErr error,
+) []FileStat {
+	if untrackedErr != nil || strings.TrimSpace(untrackedRaw) == "" {
 		return files
 	}
 	seen := make(map[string]bool, len(files))

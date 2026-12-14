@@ -142,7 +142,9 @@ func (s *Service) CommitDetailContext(ctx context.Context, repoPath, sha string)
 	if err != nil {
 		return nil, err
 	}
-	files := parseGitNameStatus(nameRaw, parseGitNumstat(numRaw), false)
+	numstat, binaryPaths := parseGitNumstat(numRaw)
+	files := parseGitNameStatus(nameRaw, numstat, false)
+	markBinaryFiles(files, binaryPaths)
 	if files == nil {
 		files = []FileStat{}
 	}

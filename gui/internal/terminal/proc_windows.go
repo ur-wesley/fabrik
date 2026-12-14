@@ -41,13 +41,18 @@ var ignoredConsoleHelpers = map[string]bool{
 	"wlclipboard.exe": true,
 }
 
-func detectChildTask(shellPID int) (bool, string) {
-	if shellPID <= 0 || shellPID > math.MaxUint32 {
-		return false, ""
-	}
+// processTable is one point-in-time snapshot of the local process table. A
+// manager reuses a single snapshot for every open terminal session within one
+// poll tick, so N shells cost one toolhelp snapshot instead of N.
+type processTable struct {
+	children map[uint32][]procNode
+}
+
+// snapshotProcessTable walks the process table once.
+func snapshotProcessTable() (*processTable, bool) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
-		return false, ""
+		return nil, false
 	}
 	defer func() {
 		if err := windows.CloseHandle(snap); err != nil {
@@ -59,26 +64,32 @@ func detectChildTask(shellPID int) (bool, string) {
 	var entry windows.ProcessEntry32
 	entry.Size = uint32(unsafe.Sizeof(entry))
 	if err := windows.Process32First(snap, &entry); err != nil {
-		return false, ""
+		return nil, false
 	}
 
-	childrenOf := make(map[uint32][]procNode)
+	table := &processTable{children: make(map[uint32][]procNode)}
 	for {
 		exe := windows.UTF16ToString(entry.ExeFile[:])
 		lower := strings.ToLower(exe)
 		if !ignoredConsoleHelpers[lower] && entry.ProcessID != 0 {
-			childrenOf[entry.ParentProcessID] = append(childrenOf[entry.ParentProcessID], procNode{
-				pid:  entry.ProcessID,
-				ppid: entry.ParentProcessID,
-				name: exe,
-			})
+			table.children[entry.ParentProcessID] = append(
+				table.children[entry.ParentProcessID],
+				procNode{pid: entry.ProcessID, ppid: entry.ParentProcessID, name: exe},
+			)
 		}
 		if err := windows.Process32Next(snap, &entry); err != nil {
 			break
 		}
 	}
+	return table, true
+}
 
-	return resolveDeepestChild(uint32(shellPID), childrenOf)
+// childTask reports the deepest running descendant of rootPID in this snapshot.
+func (t *processTable) childTask(rootPID int) (bool, string) {
+	if t == nil || rootPID <= 0 || rootPID > math.MaxUint32 {
+		return false, ""
+	}
+	return resolveDeepestChild(uint32(rootPID), t.children)
 }
 
 func resolveDeepestChild(rootPID uint32, childrenOf map[uint32][]procNode) (bool, string) {

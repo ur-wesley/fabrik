@@ -34,9 +34,14 @@ var ignoredDirs = map[string]bool{
 	"obj":          true,
 }
 
+// indexEntry is one repo's path table. byLower and byBase are built once per
+// directory walk and never mutated, so FindUnique answers exact and basename
+// lookups in O(1) instead of scanning (and re-lowercasing) every path per ref.
 type indexEntry struct {
-	at    time.Time
-	paths []string
+	at      time.Time
+	paths   []string
+	byLower map[string]string   // lowercase slash path -> original rel path
+	byBase  map[string][]string // lowercase basename -> original rel paths
 }
 
 type indexFlight struct {
@@ -65,6 +70,22 @@ func NewFileIndex(ttl time.Duration) *FileIndex {
 	}
 }
 
+// newIndexEntry builds the lookup maps for one walked directory listing.
+func newIndexEntry(at time.Time, paths []string) indexEntry {
+	byLower := make(map[string]string, len(paths))
+	byBase := make(map[string][]string, len(paths))
+	for _, p := range paths {
+		lower := strings.ToLower(p)
+		byLower[lower] = p
+		base := lower
+		if slash := strings.LastIndexByte(lower, '/'); slash >= 0 {
+			base = lower[slash+1:]
+		}
+		byBase[base] = append(byBase[base], p)
+	}
+	return indexEntry{at: at, paths: paths, byLower: byLower, byBase: byBase}
+}
+
 func (idx *FileIndex) pruneLocked(now time.Time) {
 	for k, entry := range idx.entries {
 		if now.Sub(entry.at) > idx.ttl {
@@ -89,16 +110,24 @@ func (idx *FileIndex) pruneLocked(now time.Time) {
 
 // Files returns the cached or freshly walked relative slash-separated file paths under absRepo.
 func (idx *FileIndex) Files(absRepo string) ([]string, error) {
-	absRepo, err := filepath.Abs(absRepo)
+	entry, err := idx.lookup(absRepo)
 	if err != nil {
 		return nil, err
+	}
+	return entry.paths, nil
+}
+
+// lookup returns the cached or freshly built index entry for absRepo.
+func (idx *FileIndex) lookup(absRepo string) (indexEntry, error) {
+	absRepo, err := filepath.Abs(absRepo)
+	if err != nil {
+		return indexEntry{}, err
 	}
 	now := time.Now()
 	idx.mu.Lock()
 	if hit, ok := idx.entries[absRepo]; ok && now.Sub(hit.at) <= idx.ttl {
-		paths := hit.paths
 		idx.mu.Unlock()
-		return paths, nil
+		return hit, nil
 	}
 	if idx.inflight == nil {
 		idx.inflight = make(map[string]*indexFlight)
@@ -106,7 +135,18 @@ func (idx *FileIndex) Files(absRepo string) ([]string, error) {
 	if flight, ok := idx.inflight[absRepo]; ok {
 		idx.mu.Unlock()
 		<-flight.done
-		return flight.paths, flight.err
+		if flight.err != nil {
+			return indexEntry{}, flight.err
+		}
+		idx.mu.Lock()
+		entry, cached := idx.entries[absRepo]
+		idx.mu.Unlock()
+		if cached {
+			return entry, nil
+		}
+		// The entry was pruned between the flight finishing and this read; the
+		// walked paths are still valid for this caller.
+		return newIndexEntry(time.Now(), flight.paths), nil
 	}
 	flight := &indexFlight{done: make(chan struct{})}
 	idx.inflight[absRepo] = flight
@@ -115,16 +155,18 @@ func (idx *FileIndex) Files(absRepo string) ([]string, error) {
 	paths, err := walkRepoFiles(absRepo)
 	finishedAt := time.Now()
 	idx.mu.Lock()
+	var entry indexEntry
 	if err == nil {
 		idx.pruneLocked(finishedAt)
-		idx.entries[absRepo] = indexEntry{at: finishedAt, paths: paths}
+		entry = newIndexEntry(finishedAt, paths)
+		idx.entries[absRepo] = entry
 	}
 	delete(idx.inflight, absRepo)
 	flight.paths = paths
 	flight.err = err
 	close(flight.done)
 	idx.mu.Unlock()
-	return paths, err
+	return entry, err
 }
 
 // FindUnique returns the sole relative path matching query by exact path, suffix, or basename.
@@ -136,23 +178,32 @@ func (idx *FileIndex) FindUnique(absRepo, query string) (string, bool) {
 	if query == "" {
 		return "", false
 	}
-	qLower := strings.ToLower(query)
-	paths, err := idx.Files(absRepo)
+	entry, err := idx.lookup(absRepo)
 	if err != nil {
 		return "", false
 	}
-	var matches []string
-	for _, p := range paths {
-		pLower := strings.ToLower(p)
-		if pLower == qLower {
-			matches = append(matches, p)
-			continue
+	qLower := strings.ToLower(query)
+	exact, hasExact := entry.byLower[qLower]
+	slash := strings.LastIndexByte(qLower, '/')
+	if slash < 0 {
+		// Exact, suffix and basename matches collapse into "every path whose
+		// basename equals the query", which byBase holds directly.
+		matches := entry.byBase[qLower]
+		if len(matches) != 1 {
+			return "", false
 		}
-		if strings.HasSuffix(pLower, "/"+qLower) {
-			matches = append(matches, p)
-			continue
-		}
-		if !strings.Contains(query, "/") && strings.ToLower(filepath.Base(p)) == qLower {
+		return matches[0], true
+	}
+	// A suffix match must end in "/"+query, so its basename is the query's
+	// basename; only those candidates can match.
+	candidates := entry.byBase[qLower[slash+1:]]
+	suffix := "/" + qLower
+	matches := make([]string, 0, len(candidates)+1)
+	if hasExact {
+		matches = append(matches, exact)
+	}
+	for _, p := range candidates {
+		if strings.HasSuffix(strings.ToLower(p), suffix) {
 			matches = append(matches, p)
 		}
 	}

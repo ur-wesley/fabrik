@@ -12,6 +12,9 @@ const (
 	flushInterval   = 16 * time.Millisecond
 	maxBatchBytes   = 64 * 1024
 	pollInterval    = 400 * time.Millisecond
+	// procTableTTL matches the poll cadence: one manager-wide process-table
+	// snapshot serves every open terminal session per tick.
+	procTableTTL = pollInterval
 	defaultCols     = 80
 	defaultRows     = 24
 )

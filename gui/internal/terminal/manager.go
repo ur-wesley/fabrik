@@ -23,6 +23,9 @@ type Manager struct {
 	extraEnvFn func() []string
 	order      []string
 	counter    atomic.Uint64
+	procSnap   *processTable
+	procAt     time.Time
+	procMu     sync.Mutex
 	mu         sync.RWMutex
 }
 
@@ -114,6 +117,29 @@ func (m *Manager) DetectShells() ([]ShellProfile, error) {
 }
 
 const maxExitedSessionsPerRepo = 8
+
+// detectChildTask reports the running child task of pid from a process-table
+// snapshot shared by every open session for one poll tick. Without the cache
+// each session's 400ms monitor would take its own snapshot/`ps` call, so N
+// terminals cost N full process-table walks per tick.
+func (m *Manager) detectChildTask(pid int) (bool, string) {
+	m.procMu.Lock()
+	now := time.Now()
+	if m.procSnap == nil || now.Sub(m.procAt) >= procTableTTL {
+		if table, ok := snapshotProcessTable(); ok {
+			m.procSnap = table
+			m.procAt = now
+		} else {
+			m.procSnap = nil
+		}
+	}
+	table := m.procSnap
+	m.procMu.Unlock()
+	if table == nil {
+		return false, ""
+	}
+	return table.childTask(pid)
+}
 
 func (m *Manager) pruneExitedLocked(repoKey string, keep int) {
 	if keep < 0 {
@@ -231,7 +257,7 @@ func (m *Manager) Create(req CreateRequest) (*SessionInfo, error) {
 	m.mu.Unlock()
 
 	go pumpOutput(sess, m.emit)
-	go monitorProcess(sess, m.emit)
+	go monitorProcess(sess, m.emit, m.detectChildTask)
 
 	if initialCmd := strings.TrimSpace(req.Command); initialCmd != "" {
 		go func() {

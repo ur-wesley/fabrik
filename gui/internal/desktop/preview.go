@@ -44,6 +44,12 @@ func ExistingRepoFiles(repoPath string, fileRefs []string) []string {
 	if repoPath == "" {
 		return []string{}
 	}
+	// One resolver per call: the repo's absolute path and symlink target are
+	// evaluated once instead of on every ref.
+	resolver, err := repopath.NewResolver(repoPath)
+	if err != nil {
+		return []string{}
+	}
 	seen := make(map[string]struct{})
 	out := make([]string, 0, len(fileRefs))
 	for _, ref := range fileRefs {
@@ -56,7 +62,7 @@ func ExistingRepoFiles(repoPath string, fileRefs []string) []string {
 		}
 		seen[ref] = struct{}{}
 		filePart, _, _ := repopath.SplitFileRef(ref)
-		abs, err := repopath.Resolve(repoPath, filePart)
+		abs, err := resolver.Resolve(filePart)
 		if err != nil {
 			continue
 		}
