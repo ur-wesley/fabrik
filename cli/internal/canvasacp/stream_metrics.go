@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 func parseTimeNumber(raw json.RawMessage) (float64, bool) {
@@ -69,6 +70,7 @@ type tokenMetrics struct {
 	think      float64
 	cacheRead  float64
 	cacheWrite float64
+	cacheTTLMS int
 	costUSD    float64
 }
 
@@ -109,7 +111,67 @@ func parseTokenMetrics(raw json.RawMessage) (tokenMetrics, bool) {
 	if cw := num("cacheWrite", "cache_write_input_tokens", "cache_creation_input_tokens", "cache_write_tokens"); cw > 0 {
 		tm.cacheWrite = cw
 	}
+	if rawCC, ok := m["cache_creation"]; ok {
+		tm.cacheTTLMS = parseCacheCreationTTL(rawCC)
+	}
+	if tm.cacheTTLMS == 0 {
+		if cr, ok := m["cache"]; ok {
+			tm.cacheTTLMS = parseCacheTTLFromCacheObject(cr)
+		}
+	}
+	if tm.cacheTTLMS == 0 {
+		tm.cacheTTLMS = parseCacheCreationTTL(raw)
+	}
+	if tm.cacheTTLMS == 0 && tm.cacheWrite > 0 {
+		tm.cacheTTLMS = 300_000
+	}
 	return tm, true
+}
+
+// parseCacheCreationTTL extracts the cache TTL from Claude's cache_creation
+// object (or a usage object carrying the ephemeral fields directly). A 1h
+// bucket wins over a 5m bucket.
+func parseCacheCreationTTL(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return 0
+	}
+	num := func(keys ...string) float64 {
+		for _, k := range keys {
+			if rv, ok := m[k]; ok {
+				if f, ok := parseTimeNumber(rv); ok && f > 0 {
+					return f
+				}
+			}
+		}
+		return 0
+	}
+	if num("ephemeral_1h_input_tokens", "ephemeral_1h_tokens", "ephemeral1hInputTokens") > 0 {
+		return 3_600_000
+	}
+	if num("ephemeral_5m_input_tokens", "ephemeral_5m_tokens", "ephemeral5mInputTokens") > 0 {
+		return 300_000
+	}
+	return 0
+}
+
+// parseCacheTTLFromCacheObject looks for a nested cache_creation object inside
+// the generic cache payload.
+func parseCacheTTLFromCacheObject(raw json.RawMessage) int {
+	if len(raw) == 0 {
+		return 0
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return 0
+	}
+	if cc, ok := m["cache_creation"]; ok {
+		return parseCacheCreationTTL(cc)
+	}
+	return 0
 }
 
 // parseCacheMetrics folds cache read/write signals from a cache payload
@@ -160,10 +222,32 @@ func applyUsageToPatchEvent(ev *PatchEvent, raw json.RawMessage, extraCost float
 	ev.ReasoningTokens = int(tm.think)
 	ev.CacheReadTokens = int(tm.cacheRead)
 	ev.CacheWriteTokens = int(tm.cacheWrite)
+	if tm.cacheTTLMS > 0 {
+		ev.PromptCacheTTLMS = tm.cacheTTLMS
+		ev.PromptCacheExpiresAt = time.Now().UTC().
+			Add(time.Duration(tm.cacheTTLMS) * time.Millisecond).
+			Format(time.RFC3339)
+	}
 	if tm.costUSD > 0 {
 		ev.CostUSD = tm.costUSD
 	}
 	return tokIn > 0 || tokOut > 0 || tm.costUSD > 0
+}
+
+// claudeAutoCompactThreshold returns the token count at which Claude Code
+// auto-compacts: the effective context window minus a 33k headroom. An explicit
+// auto-compact window above the headroom wins; otherwise 200k (or 1M for the
+// 1m-context variants) is used.
+func claudeAutoCompactThreshold(modelID string, autoCompactWindow int) int {
+	if autoCompactWindow > 33_000 {
+		return autoCompactWindow - 33_000
+	}
+	window := 200_000
+	id := strings.ToLower(strings.TrimSpace(modelID))
+	if strings.Contains(id, "[1m]") || strings.Contains(id, "-1m") {
+		window = 1_000_000
+	}
+	return window - 33_000
 }
 
 // formatTokensDetail renders e.g. "in 1.2k · out 240 · think 85".

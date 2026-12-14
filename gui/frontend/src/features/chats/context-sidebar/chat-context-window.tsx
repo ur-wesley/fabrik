@@ -1,6 +1,6 @@
 import { Show, createMemo, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { TruncateTip } from '../../../components/ui/action-tooltip';
+import { FastTip, TruncateTip } from '../../../components/ui/action-tooltip';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { IconButton } from '../../../components/ui/icon-button';
@@ -10,6 +10,7 @@ import { cn } from '../../../lib/utils';
 import { formatCompactTokens } from '../../../stores/provider-usage-store';
 import type { CanvasACPSession, CanvasChatMessage, CanvasThought } from '../../../types/canvas';
 import { providerBadgeVariant } from '../chats-types';
+import { formatAutoCompactHint } from '../compaction-logic';
 import {
   computeSessionUsageSummary,
   formatUsdCost,
@@ -33,6 +34,8 @@ export interface ChatContextWindowProps {
   readonly messageCount: number;
   readonly onCompact?: () => void;
   readonly compacting?: boolean;
+  /** False when the provider has no native /compact and compaction resets and replays instead. */
+  readonly supportsNativeCompact?: boolean;
 }
 
 function copyProviderSessionId(id: string): void {
@@ -58,6 +61,7 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
     'messageCount',
     'onCompact',
     'compacting',
+    'supportsNativeCompact',
   ]);
 
   const modelLimits = createMemo(() => {
@@ -249,7 +253,7 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
                       summary().fillPct >= 90 ? 'text-danger' : 'text-warning',
                     )}
                   >
-                    Near context limit — consider starting a fresh thread.
+                    {formatAutoCompactHint(sess().auto_compact_threshold)}
                   </p>
                 </Show>
                 <Show
@@ -259,17 +263,41 @@ export function ChatContextWindow(props: ChatContextWindowProps): JSX.Element {
                     (summary().fillPct >= 65 || local.messageCount >= 4)
                   }
                 >
-                  <Button
-                    type="button"
-                    variant={summary().fillPct >= 80 ? 'primary' : 'secondary'}
-                    size="sm"
-                    disabled={local.compacting === true}
-                    onClick={() => local.onCompact?.()}
-                    class="w-full"
+                  <Show
+                    when={local.supportsNativeCompact !== false}
+                    fallback={
+                      <FastTip
+                        label="This provider has no native /compact command. Resets the provider session and replays recent turns."
+                        triggerClass="inline-flex w-full"
+                      >
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          disabled={local.compacting === true}
+                          onClick={() => local.onCompact?.()}
+                          class="w-full"
+                        >
+                          <span class="i-mdi-refresh size-4" aria-hidden="true" />
+                          <span>
+                            {local.compacting === true ? 'Compacting…' : 'Reset & replay context'}
+                          </span>
+                        </Button>
+                      </FastTip>
+                    }
                   >
-                    <span class="i-mdi-compress size-4" aria-hidden="true" />
-                    <span>{local.compacting === true ? 'Compacting…' : 'Compact context'}</span>
-                  </Button>
+                    <Button
+                      type="button"
+                      variant={summary().fillPct >= 80 ? 'primary' : 'secondary'}
+                      size="sm"
+                      disabled={local.compacting === true}
+                      onClick={() => local.onCompact?.()}
+                      class="w-full"
+                    >
+                      <span class="i-mdi-compress size-4" aria-hidden="true" />
+                      <span>{local.compacting === true ? 'Compacting…' : 'Compact context'}</span>
+                    </Button>
+                  </Show>
                 </Show>
               </div>
 

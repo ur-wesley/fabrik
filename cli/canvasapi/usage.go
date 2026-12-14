@@ -141,7 +141,7 @@ func computeChatTurnUsage(userMsg, replyBody string, events []PatchEvent) canvas
 
 	inTok := max(acc.stepIn, acc.sumIn)
 	outTok := max(acc.stepOut, acc.sumOut)
-	if inTok == 0 && strings.TrimSpace(userMsg) != "" {
+	if inTok == 0 && strings.TrimSpace(userMsg) != "" && !acc.compactedInTurn {
 		inTok = max(1, (len(userMsg)+3)/4)
 		acc.lastCtx = inTok
 		acc.lastIn = inTok
@@ -151,18 +151,22 @@ func computeChatTurnUsage(userMsg, replyBody string, events []PatchEvent) canvas
 		acc.lastOut = outTok
 	}
 	return canvasstore.ACPSessionTurnUsage{
-		TokensIn:          inTok,
-		TokensOut:         outTok,
-		ReasoningTokens:   max(acc.stepReason, acc.sumReason),
-		CacheReadTokens:   max(acc.stepCR, acc.sumCR),
-		CacheWriteTokens:  max(acc.stepCW, acc.sumCW),
-		CostUSD:           max(acc.stepCost, acc.sumCost),
-		LastContextTokens: acc.lastCtx,
-		LastInputTokens:   acc.lastIn,
-		LastOutputTokens:  acc.lastOut,
-		LastReasoning:     acc.lastReason,
-		LastCacheRead:     acc.lastCR,
-		LastCacheWrite:    acc.lastCW,
+		TokensIn:             inTok,
+		TokensOut:            outTok,
+		ReasoningTokens:      max(acc.stepReason, acc.sumReason),
+		CacheReadTokens:      max(acc.stepCR, acc.sumCR),
+		CacheWriteTokens:     max(acc.stepCW, acc.sumCW),
+		CostUSD:              max(acc.stepCost, acc.sumCost),
+		LastContextTokens:    acc.lastCtx,
+		LastInputTokens:      acc.lastIn,
+		LastOutputTokens:     acc.lastOut,
+		LastReasoning:        acc.lastReason,
+		LastCacheRead:        acc.lastCR,
+		LastCacheWrite:       acc.lastCW,
+		PromptCacheExpiresAt: acc.promptCacheExpiresAt,
+		PromptCacheTTLMS:     acc.promptCacheTTLMS,
+		AutoCompactThreshold: acc.autoCompactThreshold,
+		CompactedInTurn:      acc.compactedInTurn,
 	}
 }
 
@@ -174,15 +178,49 @@ type turnUsageAcc struct {
 	sumCost                                     float64
 	lastCtx, lastIn, lastOut                    int
 	lastReason, lastCR, lastCW                  int
+	promptCacheExpiresAt                        string
+	promptCacheTTLMS                            int
+	autoCompactThreshold                        int
 	hasStepFinish                               bool
+	compactedInTurn                             bool
 }
 
 func (a *turnUsageAcc) add(ev PatchEvent) {
+	if exp := strings.TrimSpace(ev.PromptCacheExpiresAt); exp != "" {
+		a.promptCacheExpiresAt = exp
+	}
+	if ev.PromptCacheTTLMS > 0 {
+		a.promptCacheTTLMS = ev.PromptCacheTTLMS
+	}
+	if ev.AutoCompactThreshold > 0 {
+		a.autoCompactThreshold = ev.AutoCompactThreshold
+	}
+	if ev.Kind == canvasacp.EventKindCompaction &&
+		canvasacp.NormalizeStatus(ev.Kind, ev.Status) == canvasacp.StatusCompleted {
+		a.compactedInTurn = true
+		a.resetFootprint()
+		// Compaction invalidates the warm prompt cache; a later usage event can
+		// record a new expiry.
+		a.promptCacheExpiresAt = ""
+		a.promptCacheTTLMS = 0
+		if ev.PostCompactTokens > 0 {
+			a.lastCtx = ev.PostCompactTokens
+		}
+		return
+	}
 	if ev.Kind == canvasacp.EventKindActivity && ev.Status == "finish" {
 		a.addFinish(ev)
 		return
 	}
 	a.addRunning(ev)
+}
+
+// resetFootprint clears the latest-step context footprint so the next usage
+// after a compaction describes the post-compaction context, not the peak.
+func (a *turnUsageAcc) resetFootprint() {
+	a.lastCtx, a.lastIn, a.lastOut = 0, 0, 0
+	a.lastReason, a.lastCR, a.lastCW = 0, 0, 0
+	a.hasStepFinish = false
 }
 
 func (a *turnUsageAcc) addFinish(ev PatchEvent) {

@@ -82,6 +82,11 @@ type ACPConfig struct {
 	MaxAutoContinue int `json:"max_auto_continue"`
 	// QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
 	QuotaAlertsDisabled bool `json:"quota_alerts_disabled,omitempty"`
+	// IdleCompaction controls when a long-lived chat session compacts its
+	// context: off, on_return, or before_cache_expires. Defaults to on_return.
+	IdleCompaction string `json:"idle_compaction,omitempty"`
+	// BackgroundCompaction runs compaction without blocking the turn. On by default.
+	BackgroundCompaction bool `json:"background_compaction"`
 }
 
 // ProviderInstanceConfig is one named provider instance (e.g. "claude:work").
@@ -126,6 +131,12 @@ type ACPProviderConfig struct {
 	// QuotaGuardMinPercent pauses queued jobs for this provider while a quota window
 	// is below this percent left. 0 disables the guard; valid values are 1..50.
 	QuotaGuardMinPercent int `json:"quota_guard_min_percent,omitempty"`
+	// IdleCompaction overrides the global idle compaction policy. "" or
+	// "default" inherits the global setting.
+	IdleCompaction string `json:"idle_compaction,omitempty"`
+	// AutoCompactWindow is the provider context-window budget (tokens) for auto
+	// compaction. 0 uses the provider/model default.
+	AutoCompactWindow int `json:"auto_compact_window,omitempty"`
 }
 
 // Quota guard bounds for ACPProviderConfig.QuotaGuardMinPercent.
@@ -136,6 +147,75 @@ const (
 // DefaultMaxAutoContinue caps consecutive automatic continuation turns without
 // a human message (circuit breaker). 0 means unlimited.
 const DefaultMaxAutoContinue = 3
+
+// Idle compaction policies.
+const (
+	IdleCompactionOff                = "off"
+	IdleCompactionOnReturn           = "on_return"
+	IdleCompactionBeforeCacheExpires = "before_cache_expires"
+	IdleCompactionDefault            = "default"
+)
+
+// NormalizeIdleCompaction canonicalizes an idle compaction policy. "" and
+// "default" resolve to IdleCompactionOnReturn.
+func NormalizeIdleCompaction(s string) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(s))
+	switch k {
+	case "", IdleCompactionDefault, IdleCompactionOnReturn:
+		return IdleCompactionOnReturn, nil
+	case IdleCompactionOff:
+		return IdleCompactionOff, nil
+	case IdleCompactionBeforeCacheExpires:
+		return IdleCompactionBeforeCacheExpires, nil
+	default:
+		return "", fmt.Errorf(
+			"fabrik: invalid idle compaction %q (want off|on_return|before_cache_expires)", s)
+	}
+}
+
+// NormalizeOptionalIdleCompaction canonicalizes a provider idle compaction
+// override. "" and "default" mean inherit the global setting and are preserved
+// as "".
+func NormalizeOptionalIdleCompaction(s string) (string, error) {
+	k := strings.ToLower(strings.TrimSpace(s))
+	if k == "" || k == IdleCompactionDefault {
+		return "", nil
+	}
+	return NormalizeIdleCompaction(k)
+}
+
+// ResolveIdleCompaction returns the effective idle compaction policy for a
+// provider: its explicit override, else the global policy, else on_return.
+func ResolveIdleCompaction(cfg ACPConfig, provider string) string {
+	p := strings.ToLower(strings.TrimSpace(provider))
+	if v, ok := providerIdleCompactionOverride(cfg, p); ok {
+		return v
+	}
+	if base, _, found := strings.Cut(p, ":"); found {
+		if v, ok := providerIdleCompactionOverride(cfg, strings.TrimSpace(base)); ok {
+			return v
+		}
+	}
+	if v, err := NormalizeIdleCompaction(cfg.IdleCompaction); err == nil {
+		return v
+	}
+	return IdleCompactionOnReturn
+}
+
+func providerIdleCompactionOverride(cfg ACPConfig, key string) (string, bool) {
+	if key == "" {
+		return "", false
+	}
+	pc, ok := cfg.Providers[key]
+	if !ok {
+		return "", false
+	}
+	v, err := NormalizeOptionalIdleCompaction(pc.IdleCompaction)
+	if err != nil || v == "" {
+		return "", false
+	}
+	return v, true
+}
 
 // QuotaGuardMin returns the effective guard threshold: 0 (off) for unset or
 // non-positive values, clamped to QuotaGuardMinPercentMax otherwise.
@@ -348,12 +428,14 @@ func defaultProviderConfig(binaryPath string) ACPProviderConfig {
 func DefaultCanvasConfig() CanvasConfig {
 	return CanvasConfig{
 		ACP: ACPConfig{
-			DefaultProvider:   ACPProviderOpenCode,
-			DefaultAgent:      DefaultCanvasAgent,
-			DefaultAccessMode: AccessModeFull,
-			TimeoutSeconds:    600,
-			MaxAutoContinue:   DefaultMaxAutoContinue,
-			AutoFailover:      true,
+			DefaultProvider:      ACPProviderOpenCode,
+			DefaultAgent:         DefaultCanvasAgent,
+			DefaultAccessMode:    AccessModeFull,
+			TimeoutSeconds:       600,
+			MaxAutoContinue:      DefaultMaxAutoContinue,
+			AutoFailover:         true,
+			IdleCompaction:       IdleCompactionOnReturn,
+			BackgroundCompaction: true,
 			Providers: map[string]ACPProviderConfig{
 				ACPProviderOpenCode:    defaultProviderConfig("opencode"),
 				ACPProviderCursor:      defaultProviderConfig("cursor-agent"),

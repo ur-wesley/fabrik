@@ -384,6 +384,148 @@ func TestBuildOrchestrationConfigDefaultsAndExplicitZero(t *testing.T) {
 	assert.Equal(t, 0, reloaded.Build.MaxRetries)
 }
 
+func TestIdleCompactionConfigDefaultsAndNormalize(t *testing.T) {
+	def := DefaultCanvasConfig()
+	assert.Equal(t, IdleCompactionOnReturn, def.ACP.IdleCompaction)
+	assert.True(t, def.ACP.BackgroundCompaction)
+
+	for in, want := range map[string]string{
+		"":                     IdleCompactionOnReturn,
+		"default":              IdleCompactionOnReturn,
+		"DEFAULT":              IdleCompactionOnReturn,
+		"off":                  IdleCompactionOff,
+		" ON_RETURN ":          IdleCompactionOnReturn,
+		"before_cache_expires": IdleCompactionBeforeCacheExpires,
+	} {
+		got, err := NormalizeIdleCompaction(in)
+		require.NoError(t, err, in)
+		assert.Equal(t, want, got, in)
+	}
+	_, err := NormalizeIdleCompaction("bogus")
+	require.Error(t, err)
+
+	opt, err := NormalizeOptionalIdleCompaction("")
+	require.NoError(t, err)
+	assert.Equal(t, "", opt)
+	opt, err = NormalizeOptionalIdleCompaction("default")
+	require.NoError(t, err)
+	assert.Equal(t, "", opt)
+	opt, err = NormalizeOptionalIdleCompaction("off")
+	require.NoError(t, err)
+	assert.Equal(t, IdleCompactionOff, opt)
+	opt, err = NormalizeOptionalIdleCompaction("before_cache_expires")
+	require.NoError(t, err)
+	assert.Equal(t, IdleCompactionBeforeCacheExpires, opt)
+	_, err = NormalizeOptionalIdleCompaction("bogus")
+	require.Error(t, err)
+
+	cfg := DefaultCanvasConfig()
+	cfg.ACP.IdleCompaction = IdleCompactionBeforeCacheExpires
+	assert.Equal(t, IdleCompactionBeforeCacheExpires, ResolveIdleCompaction(cfg.ACP, ACPProviderOpenCode))
+	op := cfg.ACP.Providers[ACPProviderOpenCode]
+	op.IdleCompaction = IdleCompactionOff
+	cfg.ACP.Providers[ACPProviderOpenCode] = op
+	assert.Equal(t, IdleCompactionOff, ResolveIdleCompaction(cfg.ACP, ACPProviderOpenCode))
+	assert.Equal(t, IdleCompactionBeforeCacheExpires, ResolveIdleCompaction(cfg.ACP, ACPProviderCursor))
+}
+
+func TestResolveIdleCompactionNamedProviderInstance(t *testing.T) {
+	cfg := DefaultCanvasConfig()
+	cfg.ACP.IdleCompaction = IdleCompactionBeforeCacheExpires
+	claude := cfg.ACP.Providers[ACPProviderClaude]
+	claude.IdleCompaction = IdleCompactionOff
+	cfg.ACP.Providers[ACPProviderClaude] = claude
+
+	// A named instance without its own override inherits its base provider.
+	assert.Equal(t, IdleCompactionOff, ResolveIdleCompaction(cfg.ACP, "claude:work"))
+	assert.Equal(t, IdleCompactionOff, ResolveIdleCompaction(cfg.ACP, " Claude:Work "))
+
+	// An exact named instance override wins over the base provider.
+	work := claude
+	work.IdleCompaction = IdleCompactionOnReturn
+	cfg.ACP.Providers["claude:work"] = work
+	assert.Equal(t, IdleCompactionOnReturn, ResolveIdleCompaction(cfg.ACP, "claude:work"))
+
+	// Unknown named instance still resolves the base provider override.
+	assert.Equal(t, IdleCompactionOff, ResolveIdleCompaction(cfg.ACP, "claude:other"))
+	// An explicit "default" override on the exact key inherits base too.
+	defaulted := claude
+	defaulted.IdleCompaction = "default"
+	cfg.ACP.Providers["claude:default"] = defaulted
+	assert.Equal(t, IdleCompactionOff, ResolveIdleCompaction(cfg.ACP, "claude:default"))
+
+	// No base provider override falls back to the global policy.
+	noBase := DefaultCanvasConfig()
+	noBase.ACP.IdleCompaction = IdleCompactionBeforeCacheExpires
+	assert.Equal(t, IdleCompactionBeforeCacheExpires, ResolveIdleCompaction(noBase.ACP, "claude:work"))
+}
+
+func TestBackgroundCompactionLegacyDefaultTrueWhenMissing(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	writeRaw := func(raw string) CanvasConfig {
+		t.Helper()
+		db, err := ensureDB(ctx)
+		require.NoError(t, err)
+		_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+		releaseDB(db)
+		require.NoError(t, err)
+		loaded, err := GetCanvasConfig(ctx)
+		require.NoError(t, err)
+		return loaded
+	}
+	missing := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{}}` +
+		`,"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}}` + legacyClassifierJSON
+	assert.True(t, writeRaw(missing).ACP.BackgroundCompaction, "stored configs without the key load as true")
+
+	explicitOff := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"background_compaction":false,` +
+		`"providers":{}},"decision":{"default_model":"local","auto_fallback_to_local":true,"models":{}}` + legacyClassifierJSON
+	assert.False(t, writeRaw(explicitOff).ACP.BackgroundCompaction, "explicit false is honored")
+
+	cfg := DefaultCanvasConfig()
+	cfg.ACP.BackgroundCompaction = false
+	cfg.ACP.IdleCompaction = IdleCompactionOff
+	op := cfg.ACP.Providers[ACPProviderOpenCode]
+	op.IdleCompaction = IdleCompactionBeforeCacheExpires
+	op.AutoCompactWindow = 90000
+	cfg.ACP.Providers[ACPProviderOpenCode] = op
+	saved, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{Config: cfg})
+	require.NoError(t, err)
+	assert.False(t, saved.ACP.BackgroundCompaction)
+	assert.Equal(t, IdleCompactionOff, saved.ACP.IdleCompaction)
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.False(t, loaded.ACP.BackgroundCompaction)
+	assert.Equal(t, IdleCompactionOff, loaded.ACP.IdleCompaction)
+	pc := loaded.ACP.Providers[ACPProviderOpenCode]
+	assert.Equal(t, IdleCompactionBeforeCacheExpires, pc.IdleCompaction)
+	assert.Equal(t, 90000, pc.AutoCompactWindow)
+}
+
+func TestNormalizeCanvasConfigCompactionFields(t *testing.T) {
+	cfg := DefaultCanvasConfig()
+	cfg.ACP.IdleCompaction = "bogus"
+	op := cfg.ACP.Providers[ACPProviderOpenCode]
+	op.IdleCompaction = "bogus"
+	op.AutoCompactWindow = -50
+	cfg.ACP.Providers[ACPProviderOpenCode] = op
+	normalizeCanvasConfig(&cfg)
+	assert.Equal(t, IdleCompactionOnReturn, cfg.ACP.IdleCompaction)
+	pc := cfg.ACP.Providers[ACPProviderOpenCode]
+	assert.Equal(t, "", pc.IdleCompaction)
+	assert.Equal(t, 0, pc.AutoCompactWindow)
+
+	cfg.ACP.IdleCompaction = IdleCompactionBeforeCacheExpires
+	op = cfg.ACP.Providers[ACPProviderOpenCode]
+	op.IdleCompaction = "default"
+	op.AutoCompactWindow = 12000
+	cfg.ACP.Providers[ACPProviderOpenCode] = op
+	normalizeCanvasConfig(&cfg)
+	assert.Equal(t, IdleCompactionBeforeCacheExpires, cfg.ACP.IdleCompaction)
+	assert.Equal(t, "", cfg.ACP.Providers[ACPProviderOpenCode].IdleCompaction)
+	assert.Equal(t, 12000, cfg.ACP.Providers[ACPProviderOpenCode].AutoCompactWindow)
+}
+
 func TestRTKConfigLegacyDefaultsAndExplicitFalse(t *testing.T) {
 	useTempCanvas(t)
 	ctx := context.Background()

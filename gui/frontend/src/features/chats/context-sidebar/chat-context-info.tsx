@@ -35,6 +35,7 @@ export interface ChatContextInfoProps {
   readonly messageCount: number;
   readonly onCompact?: () => void;
   readonly compacting?: boolean;
+  readonly supportsNativeCompact?: boolean;
   readonly artifacts: readonly ContextArtifactItem[];
   readonly onOpenArtifact: (item: ContextArtifactItem) => void;
   readonly sessionId: string | null;
@@ -87,6 +88,7 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
     'messageCount',
     'onCompact',
     'compacting',
+    'supportsNativeCompact',
     'artifacts',
     'onOpenArtifact',
     'sessionId',
@@ -128,6 +130,7 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
         messageCount={local.messageCount}
         onCompact={local.onCompact}
         compacting={local.compacting}
+        supportsNativeCompact={local.supportsNativeCompact}
       />
 
       <div class="flex flex-col gap-3" data-testid="chat-context-active-group">

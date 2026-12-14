@@ -137,6 +137,71 @@ describe('ChatContextWindow component', () => {
     }
   });
 
+  test('shows the auto-compact hint instead of a near-limit warning and labels native compact', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <ChatContextWindow
+          session={makeSession({ last_context_tokens: 170_000, auto_compact_threshold: 150_000 })}
+          messages={[]}
+          models={[{ id: 'anthropic/claude-sonnet-4', contextWindow: 200_000, maxOutput: 64_000 }]}
+          estimatedPromptTokens={0}
+          messageCount={5}
+          supportsNativeCompact={true}
+          onCompact={() => {}}
+        />
+      ),
+      host,
+    );
+    try {
+      const text = host.textContent ?? '';
+      expect(text).toContain('Compacts automatically at about 150,000 tokens.');
+      expect(text).not.toContain('Near context limit');
+      const buttons = Array.from(host.querySelectorAll('button'));
+      expect(buttons.some((b) => (b.textContent ?? '').includes('Compact context'))).toBe(true);
+      expect(buttons.some((b) => (b.textContent ?? '').includes('Reset & replay context'))).toBe(
+        false,
+      );
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('labels the fallback compact action as Reset & replay context when native compact is unsupported', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let compactCalls = 0;
+    const dispose = render(
+      () => (
+        <ChatContextWindow
+          session={makeSession({ last_context_tokens: 140_000 })}
+          messages={[]}
+          models={[{ id: 'anthropic/claude-sonnet-4', contextWindow: 200_000, maxOutput: 64_000 }]}
+          estimatedPromptTokens={0}
+          messageCount={5}
+          supportsNativeCompact={false}
+          onCompact={() => {
+            compactCalls += 1;
+          }}
+        />
+      ),
+      host,
+    );
+    try {
+      const buttons = Array.from(host.querySelectorAll('button'));
+      const compact = buttons.find((b) => (b.textContent ?? '').includes('Reset & replay context'));
+      expect(compact).toBeDefined();
+      expect(buttons.some((b) => (b.textContent ?? '').includes('Compact context'))).toBe(false);
+      (compact as HTMLButtonElement).click();
+      expect(compactCalls).toBe(1);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   test('shows Compacting state while compacting', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);

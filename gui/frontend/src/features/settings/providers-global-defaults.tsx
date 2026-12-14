@@ -3,12 +3,14 @@ import { toast } from 'solid-sonner';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { SelectField } from '../../components/ui/select';
+import { Switch } from '../../components/ui/switch';
 import {
   CANVAS_ACCESS_MODES,
   CANVAS_CHAT_AGENTS,
   normalizeCanvasACPProvider,
   normalizeCanvasAccessMode,
   normalizeCanvasChatAgent,
+  type IdleCompactionMode,
 } from '../../types/canvas';
 import { providerConfigOf, type ProviderId } from './provider-config-helpers';
 import { PROVIDERS, useSettingsConfigStore } from './settings-config-store';
@@ -16,6 +18,23 @@ import { GroupLabel, SettingCard, SettingRow } from './settings-ui';
 
 interface ProvidersGlobalDefaultsProps {
   readonly onSelectProvider: (provider: ProviderId) => void;
+}
+
+const IDLE_COMPACTION_OPTIONS: readonly {
+  readonly value: IdleCompactionMode;
+  readonly label: string;
+}[] = [
+  { value: 'on_return', label: 'When you return' },
+  { value: 'before_cache_expires', label: 'Before prompt cache expires' },
+  { value: 'off', label: 'Off' },
+];
+
+function normalizeIdleCompaction(value: string): IdleCompactionMode {
+  const clean = value.trim().toLowerCase();
+  if (clean === 'off' || clean === 'before_cache_expires') {
+    return clean;
+  }
+  return 'on_return';
 }
 
 /** Global provider defaults: default provider/agent/access mode and the agent timeout. */
@@ -52,6 +71,9 @@ export function ProvidersGlobalDefaults(props: ProvidersGlobalDefaultsProps): JS
   const defaultAgent = (): string => normalizeCanvasChatAgent(store.config().acp?.default_agent);
   const defaultAccessMode = (): string =>
     normalizeCanvasAccessMode(store.config().acp?.default_access_mode);
+  const idleCompaction = (): IdleCompactionMode =>
+    normalizeIdleCompaction(store.config().acp?.idle_compaction ?? '');
+  const backgroundCompaction = (): boolean => store.config().acp?.background_compaction ?? true;
   const defaultProviderEnabled = (): boolean =>
     providerConfigOf(store.config(), normalizeCanvasACPProvider(defaultProvider())).enabled;
 
@@ -120,6 +142,39 @@ export function ProvidersGlobalDefaults(props: ProvidersGlobalDefaultsProps): JS
             disabled={store.saving()}
             aria-label="Default directory access"
             class="w-64"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Idle thread compaction"
+          hint="Compact long-lived thread context when you return or before prompt cache expires"
+          searchKeywords={IDLE_COMPACTION_OPTIONS.map((option) => option.label).join(' ')}
+        >
+          <SelectField
+            value={idleCompaction()}
+            onChange={(value) => {
+              const next = normalizeIdleCompaction(value);
+              void store.persistAcp((acp) => ({ ...acp, idle_compaction: next }));
+            }}
+            options={IDLE_COMPACTION_OPTIONS}
+            disabled={store.saving()}
+            aria-label="Idle thread compaction"
+            data-testid="idle-compaction-select"
+            class="w-64"
+          />
+        </SettingRow>
+        <SettingRow
+          label="Background compaction"
+          hint="Pre-compact near-full threads in a background fork (Claude & OpenCode)"
+          searchKeywords="background compaction fork context tokens"
+        >
+          <Switch
+            checked={backgroundCompaction()}
+            disabled={store.saving()}
+            aria-label="Background compaction"
+            data-testid="background-compaction-toggle"
+            onChange={(next) => {
+              void store.persistAcp((acp) => ({ ...acp, background_compaction: next }));
+            }}
           />
         </SettingRow>
         <SettingRow

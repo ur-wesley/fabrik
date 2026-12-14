@@ -26,7 +26,7 @@ func TestCapabilitiesMatrix(t *testing.T) {
 	assert.True(t, cl.QueuedMessages)
 	assert.True(t, cl.InterruptTurn)
 	assert.True(t, cl.StrongTerminalStatus)
-	assert.False(t, cl.Compact, "compact is opencode-only")
+	assert.True(t, cl.Compact, "claude supports native compact")
 
 	for _, p := range []Provider{ProviderCursor, ProviderAntigravity} {
 		c := CapabilitiesForProvider(p)
@@ -37,6 +37,9 @@ func TestCapabilitiesMatrix(t *testing.T) {
 		assert.True(t, c.QueuedMessages, "%s supports queued messages", p)
 		assert.True(t, c.InterruptTurn, "%s supports interrupt", p)
 	}
+	assert.True(t, CapabilitiesForProvider(ProviderCursor).Compact, "cursor supports native compact")
+	assert.False(t, CapabilitiesForProvider(ProviderAntigravity).Compact, "antigravity has no compact")
+	assert.False(t, CapabilitiesForProvider(ProviderACP).Compact, "generic ACP has no compact")
 
 	assert.Equal(t, ProviderCapabilities{}, CapabilitiesForProvider("nope"),
 		"unknown providers fail closed with zero capabilities")

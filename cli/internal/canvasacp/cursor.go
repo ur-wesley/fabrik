@@ -203,6 +203,9 @@ func (a *CursorAdapter) sendInternal(
 		}
 	}
 	args := cursorRunArgsWithOptions(effectiveHandle, optsCopy, effectiveMsg, pluginDir, ws)
+	if isCursorNativeSlashCommand(effectiveMsg) {
+		args = replaceCursorPromptArg(args, strings.TrimSpace(effectiveMsg))
+	}
 	enabled, _ := ResolveThinking(effectiveHandle.ThinkingLevel, optsCopy)
 	outCh := make(chan PatchEvent)
 	go a.streamCursorRun(cursorStreamParams{
@@ -292,6 +295,83 @@ func (a *CursorAdapter) emitCursorEvent(p cursorStreamParams, ev PatchEvent) err
 	}
 }
 
+// isCursorNativeSlashCommand reports whether userMsg opens with a cursor-agent
+// native slash command that must be sent raw (not wrapped in prompt preamble).
+func isCursorNativeSlashCommand(userMsg string) bool {
+	msg := strings.TrimSpace(userMsg)
+	return strings.HasPrefix(msg, "/compress") || strings.HasPrefix(msg, "/compact")
+}
+
+// replaceCursorPromptArg replaces the value after -p with raw so the native
+// slash command opens the prompt.
+func replaceCursorPromptArg(args []string, raw string) []string {
+	out := append([]string(nil), args...)
+	for i := 0; i+1 < len(out); i++ {
+		if out[i] == "-p" {
+			out[i+1] = raw
+			break
+		}
+	}
+	return out
+}
+
+// Compact compacts the native Cursor session without extra instructions.
+func (a *CursorAdapter) Compact(ctx context.Context, handle SessionHandle) error {
+	return a.CompactWithInstructions(ctx, handle, "")
+}
+
+// CompactWithInstructions runs cursor-agent's native /compress slash command
+// on the resumed provider session and drains the stream.
+func (a *CursorAdapter) CompactWithInstructions(
+	ctx context.Context, handle SessionHandle, instructions string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	psid := strings.TrimSpace(handle.ProviderSessionID)
+	if psid == "" {
+		if stored, ok := a.sessions[handle.ID]; ok {
+			psid = strings.TrimSpace(stored.ProviderSessionID)
+		}
+	}
+	a.mu.Unlock()
+	if psid == "" {
+		return fmt.Errorf("fabrik: session %q has no provider session to compact", handle.ID)
+	}
+	prompt := "/compress"
+	if instr := strings.TrimSpace(instructions); instr != "" {
+		prompt = "/compress " + instr
+	}
+	h := handle
+	h.ProviderSessionID = psid
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch, err := a.Send(cctx, h, prompt)
+	if err != nil {
+		return err
+	}
+	for ev := range ch {
+		if ev.Kind == EventKindError {
+			detail := strings.TrimSpace(ev.Detail)
+			if detail == "" {
+				detail = "cursor compact failed"
+			}
+			cancel()
+			for range ch {
+			}
+			return fmt.Errorf("fabrik: cursor compact: %s", detail)
+		}
+		if err := ctx.Err(); err != nil {
+			cancel()
+			for range ch {
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 // Interrupt aborts the in-flight turn without permanently cancelling the session.
 func (a *CursorAdapter) Interrupt(handle SessionHandle) error {
 	a.mu.Lock()
@@ -347,8 +427,11 @@ func (a *CursorAdapter) runtimeFor(
 	return dir, workspace, env, nil
 }
 
-// Compile-time check: CursorAdapter implements ACPProvider.
-var _ ACPProvider = (*CursorAdapter)(nil)
-
-// Compile-time check: CursorAdapter resets its idle timer on child progress.
-var _ TurnToucher = (*CursorAdapter)(nil)
+// Compile-time checks: CursorAdapter implements ACPProvider, compact, and
+// resets its idle timer on child progress.
+var (
+	_ ACPProvider                     = (*CursorAdapter)(nil)
+	_ CompactProvider                 = (*CursorAdapter)(nil)
+	_ CompactWithInstructionsProvider = (*CursorAdapter)(nil)
+	_ TurnToucher                     = (*CursorAdapter)(nil)
+)

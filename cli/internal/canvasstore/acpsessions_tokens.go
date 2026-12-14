@@ -72,18 +72,22 @@ func SetACPSessionAccessMode(ctx context.Context, id, accessMode string) (ACPSes
 
 // ACPSessionTurnUsage holds cumulative deltas and latest-turn context metrics for one chat turn.
 type ACPSessionTurnUsage struct {
-	TokensIn          int
-	TokensOut         int
-	ReasoningTokens   int
-	CacheReadTokens   int
-	CacheWriteTokens  int
-	CostUSD           float64
-	LastContextTokens int
-	LastInputTokens   int
-	LastOutputTokens  int
-	LastReasoning     int
-	LastCacheRead     int
-	LastCacheWrite    int
+	TokensIn             int
+	TokensOut            int
+	ReasoningTokens      int
+	CacheReadTokens      int
+	CacheWriteTokens     int
+	CostUSD              float64
+	LastContextTokens    int
+	LastInputTokens      int
+	LastOutputTokens     int
+	LastReasoning        int
+	LastCacheRead        int
+	LastCacheWrite       int
+	PromptCacheExpiresAt string
+	PromptCacheTTLMS     int
+	AutoCompactThreshold int
+	CompactedInTurn      bool
 }
 
 // RecordACPSessionUsage increments cumulative token/cost totals and records
@@ -105,6 +109,10 @@ func RecordACPSessionUsage(ctx context.Context, id string, usage ACPSessionTurnU
 	lastReason := max(0, usage.LastReasoning)
 	lastCR := max(0, usage.LastCacheRead)
 	lastCW := max(0, usage.LastCacheWrite)
+	cacheExpires := strings.TrimSpace(usage.PromptCacheExpiresAt)
+	cacheTTL := max(0, usage.PromptCacheTTLMS)
+	compactThreshold := max(0, usage.AutoCompactThreshold)
+	compacted := boolToInt(usage.CompactedInTurn)
 
 	db, err := ensureDB(ctx)
 	if err != nil {
@@ -121,16 +129,92 @@ func RecordACPSessionUsage(ctx context.Context, id string, usage ACPSessionTurnU
 			cache_read_tokens = cache_read_tokens + ?,
 			cache_write_tokens = cache_write_tokens + ?,
 			cost_usd = cost_usd + ?,
-			last_context_tokens = CASE WHEN ? > 0 THEN ? ELSE last_context_tokens END,
+			last_context_tokens = CASE WHEN ? > 0 OR ? THEN ? ELSE last_context_tokens END,
 			last_input_tokens = ?,
 			last_output_tokens = ?,
 			last_reasoning_tokens = ?,
 			last_cache_read_tokens = ?,
 			last_cache_write_tokens = ?,
+			prompt_cache_expires_at = CASE WHEN ? != '' THEN ? WHEN ? THEN '' ELSE prompt_cache_expires_at END,
+			prompt_cache_ttl_ms = CASE WHEN ? > 0 THEN ? ELSE prompt_cache_ttl_ms END,
+			auto_compact_threshold = CASE WHEN ? > 0 THEN ? ELSE auto_compact_threshold END,
+			last_compacted_at = CASE WHEN ? THEN ? ELSE last_compacted_at END,
 			last_turn_at = ?
 		WHERE id = ?`,
 		tokensIn, tokensOut, reasoning, cacheRead, cacheWrite, costUSD,
-		lastCtx, lastCtx, lastIn, lastOut, lastReason, lastCR, lastCW, ts, id)
+		lastCtx, compacted, lastCtx, lastIn, lastOut, lastReason, lastCR, lastCW,
+		cacheExpires, cacheExpires, compacted, cacheTTL, cacheTTL,
+		compactThreshold, compactThreshold, compacted, ts, ts, id)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return ACPSession{}, err
+	}
+	if n == 0 {
+		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
+	}
+	return GetACPSession(ctx, id)
+}
+
+// RecordACPSessionCompacted stamps a compaction on the session and resets the
+// latest-turn context snapshot to the post-compaction footprint.
+func RecordACPSessionCompacted(ctx context.Context, id string, afterContextTokens int) (ACPSession, error) {
+	id, err := requireID(id, "acp session")
+	if err != nil {
+		return ACPSession{}, err
+	}
+	afterCtx := max(0, afterContextTokens)
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	defer releaseDB(db)
+
+	ts := nowRFC3339()
+	res, err := execWrite(ctx, db, `
+		UPDATE canvas_acp_sessions
+		SET last_compacted_at = ?,
+			last_context_tokens = ?,
+			last_input_tokens = ?,
+			last_output_tokens = 0,
+			last_reasoning_tokens = 0,
+			last_cache_read_tokens = 0,
+			last_cache_write_tokens = 0,
+			prompt_cache_expires_at = '',
+			prompt_cache_ttl_ms = 0,
+			compaction_dismissed = 0
+		WHERE id = ?`, ts, afterCtx, afterCtx, id)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return ACPSession{}, err
+	}
+	if n == 0 {
+		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
+	}
+	return GetACPSession(ctx, id)
+}
+
+// SetACPSessionCompactionDismissed sets whether the compaction prompt is
+// dismissed for the session and returns the updated session.
+func SetACPSessionCompactionDismissed(ctx context.Context, id string, dismissed bool) (ACPSession, error) {
+	id, err := requireID(id, "acp session")
+	if err != nil {
+		return ACPSession{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	defer releaseDB(db)
+
+	res, err := execWrite(ctx, db, `
+		UPDATE canvas_acp_sessions SET compaction_dismissed = ? WHERE id = ?`,
+		boolToInt(dismissed), id)
 	if err != nil {
 		return ACPSession{}, err
 	}

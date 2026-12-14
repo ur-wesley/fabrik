@@ -151,6 +151,13 @@ function buildWorkspaceEntries(input: BuildSettingsCatalogInput): SettingsSearch
       ['appearance', 'typography', 'code', 'symbols', 'arrows', 'calt'],
     ],
     [
+      'workspace:composer-follow-up',
+      'Composer',
+      'Follow-up while running',
+      'Queue waits for the active turn to finish; Steer injects into the live turn when supported. Hold the modifier key + Enter to invert for one message.',
+      ['composer', 'queue', 'steer', 'follow-up', 'running', 'turn'],
+    ],
+    [
       'workspace:default-editor',
       'Default editor',
       'Open file links in',
@@ -284,6 +291,20 @@ function buildProviderEntries(
       'Filesystem and shell permission preset for new chat threads',
       CANVAS_ACCESS_MODES.map((m) => m.label),
     ],
+    [
+      'provider:idle-compaction',
+      'Global defaults',
+      'Idle thread compaction',
+      'Compact long-lived thread context when you return or before prompt cache expires',
+      ['idle', 'compaction', 'cache', 'context', 'tokens'],
+    ],
+    [
+      'provider:background-compaction',
+      'Global defaults',
+      'Background compaction',
+      'Pre-compact near-full threads in a background fork (Claude & OpenCode)',
+      ['background', 'compaction', 'fork', 'context', 'tokens'],
+    ],
     ['provider:timeout', 'Global defaults', 'Agent timeout', 'Per-session ACP timeout in seconds'],
     [
       'provider:failover',
@@ -304,6 +325,33 @@ function buildProviderEntries(
       ...(provCfg?.disabled_models ?? []),
       provCfg?.default_model ?? '',
     ].filter((s) => s !== '');
+
+    const claudeCompactionRows: EntryRow[] =
+      provider === 'claude'
+        ? [
+            [
+              `provider:${provider}:idle-compaction`,
+              title,
+              'Idle compaction',
+              'Override the global idle compaction policy for this provider',
+              [title, provider, 'idle', 'compaction', 'cache', 'context'],
+            ],
+            [
+              `provider:${provider}:auto-compact-window`,
+              title,
+              'Auto-compact window',
+              'Context-window budget in tokens for auto compaction (0 = provider default)',
+              [
+                title,
+                provider,
+                'auto compact',
+                'window',
+                'tokens',
+                'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
+              ],
+            ],
+          ]
+        : [];
 
     entries.push(
       ...mapRows(
@@ -379,6 +427,7 @@ function buildProviderEntries(
             'Queued jobs wait for quota reset when a window drops below this level',
             [title, provider, 'quota', 'guard', 'queue', 'pause', 'limit'],
           ],
+          ...claudeCompactionRows,
           [
             `provider:${provider}:models`,
             `${title} Models`,

@@ -39,6 +39,7 @@ func CapabilitiesForProvider(p Provider) ProviderCapabilities {
 			InterruptTurn:        true,
 			InteractiveAsk:       true,
 			InteractiveQuestions: true,
+			Compact:              true,
 			NonCodeToolBoundary:  true,
 			StrongTerminalStatus: true,
 			ResumeSession:        true,
@@ -47,6 +48,7 @@ func CapabilitiesForProvider(p Provider) ProviderCapabilities {
 		return ProviderCapabilities{
 			QueuedMessages:      true,
 			InterruptTurn:       true,
+			Compact:             true,
 			NonCodeToolBoundary: true,
 			ResumeSession:       true,
 		}

@@ -560,6 +560,190 @@ func (c *openCodeServerClient) summarizeSession(ctx context.Context, sessionID s
 	return c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/summarize", nil, nil)
 }
 
+func (c *openCodeServerClient) forkSession(
+	ctx context.Context, sessionID, messageID string,
+) (string, error) {
+	var body any
+	if msgID := strings.TrimSpace(messageID); msgID != "" {
+		body = map[string]any{"messageID": msgID}
+	}
+	var resp struct {
+		ID   string `json:"id"`
+		Data struct {
+			ID string `json:"id"`
+		} `json:"data"`
+	}
+	if err := c.doJSON(ctx, http.MethodPost, "/api/session/"+sessionID+"/fork", body, &resp); err != nil {
+		return "", err
+	}
+	forkID := firstNonEmpty(resp.Data.ID, resp.ID)
+	if forkID == "" {
+		return "", fmt.Errorf("fabrik: opencode fork session returned empty id")
+	}
+	return forkID, nil
+}
+
+func (c *openCodeServerClient) deleteSession(ctx context.Context, sessionID string) error {
+	return c.doJSON(ctx, http.MethodDelete, "/api/session/"+sessionID, nil, nil)
+}
+
+type openCodeMessageTime struct {
+	Created   int64 `json:"created"`
+	Completed int64 `json:"completed"`
+}
+
+type openCodeSessionMessageInfo struct {
+	ID     string               `json:"id"`
+	Role   string               `json:"role"`
+	Time   *openCodeMessageTime `json:"time"`
+	Tokens json.RawMessage      `json:"tokens"`
+	Usage  json.RawMessage      `json:"usage"`
+}
+
+type openCodeSessionMessage struct {
+	Info      *openCodeSessionMessageInfo `json:"info"`
+	Time      *openCodeMessageTime        `json:"time"`
+	Parts     []json.RawMessage           `json:"parts"`
+	Tokens    json.RawMessage             `json:"tokens"`
+	Usage     json.RawMessage             `json:"usage"`
+	ID        string                      `json:"id"`
+	Role      string                      `json:"role"`
+	Completed *bool                       `json:"completed"`
+}
+
+func (m openCodeSessionMessage) messageID() string {
+	if id := strings.TrimSpace(m.ID); id != "" {
+		return id
+	}
+	if m.Info != nil {
+		return strings.TrimSpace(m.Info.ID)
+	}
+	return ""
+}
+
+func (m openCodeSessionMessage) messageRole() string {
+	if role := strings.TrimSpace(m.Role); role != "" {
+		return strings.ToLower(role)
+	}
+	if m.Info != nil {
+		return strings.ToLower(strings.TrimSpace(m.Info.Role))
+	}
+	return ""
+}
+
+func (m openCodeSessionMessage) messageTime() *openCodeMessageTime {
+	if m.Time != nil {
+		return m.Time
+	}
+	if m.Info != nil {
+		return m.Info.Time
+	}
+	return nil
+}
+
+// isCompleted reports whether a session message is finished. Assistant
+// messages without a completion timestamp (or explicit completed=true) are
+// still in flight and skipped as cut points.
+func (m openCodeSessionMessage) isCompleted() bool {
+	if m.Completed != nil {
+		return *m.Completed
+	}
+	role := m.messageRole()
+	if m.messageTime() != nil {
+		if role == "assistant" {
+			return m.messageTime().Completed > 0
+		}
+		return true
+	}
+	return role != "assistant"
+}
+
+func (m openCodeSessionMessage) tokensRaw() json.RawMessage {
+	if len(m.Tokens) > 0 {
+		return m.Tokens
+	}
+	if m.Info != nil && len(m.Info.Tokens) > 0 {
+		return m.Info.Tokens
+	}
+	if len(m.Usage) > 0 {
+		return m.Usage
+	}
+	if m.Info != nil && len(m.Info.Usage) > 0 {
+		return m.Info.Usage
+	}
+	return nil
+}
+
+func decodeOpenCodeSessionMessages(raw json.RawMessage) ([]openCodeSessionMessage, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return nil, nil
+	}
+	var list []openCodeSessionMessage
+	if err := json.Unmarshal(raw, &list); err == nil {
+		return list, nil
+	}
+	var wrap struct {
+		Messages []openCodeSessionMessage `json:"messages"`
+		Data     []openCodeSessionMessage `json:"data"`
+	}
+	if err := json.Unmarshal(raw, &wrap); err != nil {
+		return nil, err
+	}
+	if len(wrap.Data) > 0 {
+		return wrap.Data, nil
+	}
+	return wrap.Messages, nil
+}
+
+func (c *openCodeServerClient) listSessionMessages(
+	ctx context.Context, sessionID string,
+) ([]openCodeSessionMessage, error) {
+	var raw json.RawMessage
+	if err := c.doJSON(ctx, http.MethodGet, "/api/session/"+sessionID+"/message", nil, &raw); err != nil {
+		return nil, err
+	}
+	return decodeOpenCodeSessionMessages(raw)
+}
+
+func latestOpenCodeMessageID(messages []openCodeSessionMessage) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if id := messages[i].messageID(); id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+func latestCompletedOpenCodeMessageID(messages []openCodeSessionMessage) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		if messages[i].isCompleted() {
+			if id := messages[i].messageID(); id != "" {
+				return id
+			}
+		}
+	}
+	return ""
+}
+
+func estimateOpenCodeMessagesTokens(messages []openCodeSessionMessage) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		raw := messages[i].tokensRaw()
+		if len(raw) == 0 {
+			continue
+		}
+		tm, ok := parseTokenMetrics(raw)
+		if !ok {
+			continue
+		}
+		total := int(tm.in + tm.cacheRead + tm.cacheWrite)
+		if total > 0 {
+			return total
+		}
+	}
+	return 0
+}
+
 type openCodePromptRequest struct {
 	emit            func(PatchEvent) error
 	sessionID       string

@@ -186,9 +186,14 @@ type ACPSession struct {
 	TokensIn             int     `json:"tokens_in"`
 	MessageCount         int     `json:"message_count"`
 	AutoContinueCount    int     `json:"auto_continue_count"`
+	PromptCacheExpiresAt string  `json:"prompt_cache_expires_at,omitempty"`
+	LastCompactedAt      string  `json:"last_compacted_at,omitempty"`
+	PromptCacheTTLMS     int     `json:"prompt_cache_ttl_ms,omitempty"`
+	AutoCompactThreshold int     `json:"auto_compact_threshold,omitempty"`
 	QueuePaused          bool    `json:"queue_paused"`
 	ReplayPending        bool    `json:"replay_pending"`
 	AutoContinue         bool    `json:"auto_continue"`
+	CompactionDismissed  bool    `json:"compaction_dismissed,omitempty"`
 }
 
 // ChatMessage is one message inside an ACP session.

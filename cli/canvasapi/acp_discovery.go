@@ -241,12 +241,13 @@ func acpAdapterOptionsWithDeps(
 	}
 	te := pc.ThinkingEnabled
 	return canvasacp.AdapterOptions{
-		Binary:          bin,
-		ExtraArgs:       append([]string(nil), pc.ExtraArgs...),
-		Env:             injectRTKIntoEnvMap(cfg, pc.Env),
-		ThinkingEnabled: &te,
-		ThinkingLevel:   pc.ThinkingLevel,
-		TimeoutSeconds:  cfg.ACP.TimeoutSeconds,
+		Binary:            bin,
+		ExtraArgs:         append([]string(nil), pc.ExtraArgs...),
+		Env:               injectRTKIntoEnvMap(cfg, pc.Env),
+		ThinkingEnabled:   &te,
+		ThinkingLevel:     pc.ThinkingLevel,
+		TimeoutSeconds:    cfg.ACP.TimeoutSeconds,
+		AutoCompactWindow: pc.AutoCompactWindow,
 	}
 }
 

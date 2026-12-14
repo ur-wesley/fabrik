@@ -32,6 +32,11 @@ func writeClaudeCanvasRuntime(dir, repoPath string, profile RuntimeProfile) erro
 	if err := writeFileIfChanged(filepath.Join(dir, ".mcp.json"), mcpJSON, 0o644); err != nil {
 		return err
 	}
+	// A restricted turn loads mcp-display.json instead of mcp.json, so the
+	// display tool survives the turn policy without any other server or tool.
+	if _, err := writeDisplayMCPConfig(dir, repoPath, profile); err != nil {
+		return err
+	}
 	if err := syncRuntimeSkills(filepath.Join(dir, "skills"), profile, true); err != nil {
 		return err
 	}

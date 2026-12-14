@@ -55,10 +55,15 @@ type claudeWireLine struct {
 		DecisionReason        string            `json:"decision_reason"`
 		PermissionSuggestions []json.RawMessage `json:"permission_suggestions"`
 	} `json:"request"`
+	CompactMetadata *struct {
+		Trigger   string `json:"trigger"`
+		PreTokens int    `json:"pre_tokens"`
+	} `json:"compact_metadata"`
 	TimestampMS       *int64                   `json:"timestamp_ms"`
 	Type              string                   `json:"type"`
 	SessionID         string                   `json:"session_id"`
 	Subtype           string                   `json:"subtype"`
+	Status            string                   `json:"status"`
 	RequestID         string                   `json:"request_id"`
 	Result            string                   `json:"result"`
 	ParentToolUseID   string                   `json:"parent_tool_use_id"`
@@ -152,12 +157,30 @@ func (d *LineDecoder) decodeClaudeStreamLineWithMeta(
 				Title:  d.sessionStartTitle(),
 			})}, nil
 		}
-		if strings.EqualFold(strings.TrimSpace(wire.Subtype), "compact_boundary") {
+		if strings.EqualFold(strings.TrimSpace(wire.Subtype), "status") &&
+			strings.EqualFold(strings.TrimSpace(wire.Status), "compacting") {
 			return []PatchEvent{withSession(PatchEvent{
+				Kind:   EventKindCompaction,
+				Status: StatusRunning,
+				Title:  "Compacting context…",
+			})}, nil
+		}
+		if strings.EqualFold(strings.TrimSpace(wire.Subtype), "compact_boundary") {
+			ev := PatchEvent{
 				Kind:   EventKindCompaction,
 				Status: "compacted",
 				Title:  "Context compacted",
-			})}, nil
+			}
+			if wire.CompactMetadata != nil && wire.CompactMetadata.PreTokens > 0 {
+				pre := wire.CompactMetadata.PreTokens
+				ev.PreCompactTokens = pre
+				verb := "Compacted"
+				if strings.EqualFold(strings.TrimSpace(wire.CompactMetadata.Trigger), "auto") {
+					verb = "Auto-compacted"
+				}
+				ev.Detail = fmt.Sprintf("%s from %s tokens", verb, formatCount(float64(pre)))
+			}
+			return []PatchEvent{withSession(ev)}, nil
 		}
 		if strings.EqualFold(strings.TrimSpace(wire.Subtype), "task_progress") {
 			detail := firstNonEmpty(strings.TrimSpace(wire.Result), rawToDisplayString(wire.Usage))
@@ -290,17 +313,20 @@ func claudeUsageEvent(wire *claudeWireLine, withSession func(PatchEvent) PatchEv
 		return nil
 	}
 	return []PatchEvent{withSession(PatchEvent{
-		Kind:             EventKindActivity,
-		Status:           "progress",
-		Title:            "Context update",
-		Detail:           formatTokensDetail(tokRaw),
-		TokensIn:         usageEv.TokensIn,
-		TokensOut:        usageEv.TokensOut,
-		ContextTokens:    usageEv.ContextTokens,
-		ReasoningTokens:  usageEv.ReasoningTokens,
-		CacheReadTokens:  usageEv.CacheReadTokens,
-		CacheWriteTokens: usageEv.CacheWriteTokens,
-		CostUSD:          usageEv.CostUSD,
+		Kind:                 EventKindActivity,
+		Status:               "progress",
+		Title:                "Context update",
+		Detail:               formatTokensDetail(tokRaw),
+		TokensIn:             usageEv.TokensIn,
+		TokensOut:            usageEv.TokensOut,
+		ContextTokens:        usageEv.ContextTokens,
+		ReasoningTokens:      usageEv.ReasoningTokens,
+		CacheReadTokens:      usageEv.CacheReadTokens,
+		CacheWriteTokens:     usageEv.CacheWriteTokens,
+		PromptCacheTTLMS:     usageEv.PromptCacheTTLMS,
+		PromptCacheExpiresAt: usageEv.PromptCacheExpiresAt,
+		AutoCompactThreshold: claudeAutoCompactThreshold("", 0),
+		CostUSD:              usageEv.CostUSD,
 	})}
 }
 
@@ -710,6 +736,9 @@ func claudeFallbackTextEvents(
 		evs[0].ReasoningTokens = usage.ReasoningTokens
 		evs[0].CacheReadTokens = usage.CacheReadTokens
 		evs[0].CacheWriteTokens = usage.CacheWriteTokens
+		evs[0].PromptCacheTTLMS = usage.PromptCacheTTLMS
+		evs[0].PromptCacheExpiresAt = usage.PromptCacheExpiresAt
+		evs[0].AutoCompactThreshold = usage.AutoCompactThreshold
 		evs[0].CostUSD = usage.CostUSD
 		return []PatchEvent{withSession(evs[0])}, true
 	}
@@ -726,21 +755,25 @@ func (d *LineDecoder) decodeClaudeResult(wire *claudeWireLine, withSession func(
 	tokRaw := pickFirstNonEmptyRaw(wire.Usage, wire.Tokens)
 	var usageEv PatchEvent
 	applyUsageToPatchEvent(&usageEv, tokRaw, max(wire.TotalCostUSD, wire.Cost))
+	usageEv.AutoCompactThreshold = claudeAutoCompactThreshold("", 0)
 	tokDetail := formatClaudeTokensDetail(tokRaw)
 	if wire.IsError {
 		detail := firstNonEmpty(strings.TrimSpace(wire.Result), strings.Join(wire.Errors, "; "), "claude run failed")
 		return []PatchEvent{withSession(PatchEvent{
-			Kind:             EventKindError,
-			Status:           "error",
-			Title:            "Agent error",
-			Detail:           detail,
-			TokensIn:         usageEv.TokensIn,
-			TokensOut:        usageEv.TokensOut,
-			ContextTokens:    usageEv.ContextTokens,
-			ReasoningTokens:  usageEv.ReasoningTokens,
-			CacheReadTokens:  usageEv.CacheReadTokens,
-			CacheWriteTokens: usageEv.CacheWriteTokens,
-			CostUSD:          usageEv.CostUSD,
+			Kind:                 EventKindError,
+			Status:               "error",
+			Title:                "Agent error",
+			Detail:               detail,
+			TokensIn:             usageEv.TokensIn,
+			TokensOut:            usageEv.TokensOut,
+			ContextTokens:        usageEv.ContextTokens,
+			ReasoningTokens:      usageEv.ReasoningTokens,
+			CacheReadTokens:      usageEv.CacheReadTokens,
+			CacheWriteTokens:     usageEv.CacheWriteTokens,
+			PromptCacheTTLMS:     usageEv.PromptCacheTTLMS,
+			PromptCacheExpiresAt: usageEv.PromptCacheExpiresAt,
+			AutoCompactThreshold: usageEv.AutoCompactThreshold,
+			CostUSD:              usageEv.CostUSD,
 		})}
 	}
 	var out []PatchEvent
@@ -749,17 +782,20 @@ func (d *LineDecoder) decodeClaudeResult(wire *claudeWireLine, withSession func(
 		// text and no error flag. Surface the denials instead of staying silent.
 		if detail := claudePermissionDenialDetail(wire.PermissionDenials); detail != "" {
 			return []PatchEvent{withSession(PatchEvent{
-				Kind:             EventKindError,
-				Status:           "error",
-				Title:            "Agent error",
-				Detail:           detail,
-				TokensIn:         usageEv.TokensIn,
-				TokensOut:        usageEv.TokensOut,
-				ContextTokens:    usageEv.ContextTokens,
-				ReasoningTokens:  usageEv.ReasoningTokens,
-				CacheReadTokens:  usageEv.CacheReadTokens,
-				CacheWriteTokens: usageEv.CacheWriteTokens,
-				CostUSD:          usageEv.CostUSD,
+				Kind:                 EventKindError,
+				Status:               "error",
+				Title:                "Agent error",
+				Detail:               detail,
+				TokensIn:             usageEv.TokensIn,
+				TokensOut:            usageEv.TokensOut,
+				ContextTokens:        usageEv.ContextTokens,
+				ReasoningTokens:      usageEv.ReasoningTokens,
+				CacheReadTokens:      usageEv.CacheReadTokens,
+				CacheWriteTokens:     usageEv.CacheWriteTokens,
+				PromptCacheTTLMS:     usageEv.PromptCacheTTLMS,
+				PromptCacheExpiresAt: usageEv.PromptCacheExpiresAt,
+				AutoCompactThreshold: usageEv.AutoCompactThreshold,
+				CostUSD:              usageEv.CostUSD,
 			})}
 		}
 	}
@@ -772,17 +808,20 @@ func (d *LineDecoder) decodeClaudeResult(wire *claudeWireLine, withSession func(
 	}
 	if usageEv.TokensIn > 0 || usageEv.TokensOut > 0 || usageEv.CostUSD > 0 {
 		out = append(out, withSession(PatchEvent{
-			Kind:             EventKindActivity,
-			Status:           "finish",
-			Title:            "Step finished",
-			Detail:           tokDetail,
-			TokensIn:         usageEv.TokensIn,
-			TokensOut:        usageEv.TokensOut,
-			ContextTokens:    usageEv.ContextTokens,
-			ReasoningTokens:  usageEv.ReasoningTokens,
-			CacheReadTokens:  usageEv.CacheReadTokens,
-			CacheWriteTokens: usageEv.CacheWriteTokens,
-			CostUSD:          usageEv.CostUSD,
+			Kind:                 EventKindActivity,
+			Status:               "finish",
+			Title:                "Step finished",
+			Detail:               tokDetail,
+			TokensIn:             usageEv.TokensIn,
+			TokensOut:            usageEv.TokensOut,
+			ContextTokens:        usageEv.ContextTokens,
+			ReasoningTokens:      usageEv.ReasoningTokens,
+			CacheReadTokens:      usageEv.CacheReadTokens,
+			CacheWriteTokens:     usageEv.CacheWriteTokens,
+			PromptCacheTTLMS:     usageEv.PromptCacheTTLMS,
+			PromptCacheExpiresAt: usageEv.PromptCacheExpiresAt,
+			AutoCompactThreshold: usageEv.AutoCompactThreshold,
+			CostUSD:              usageEv.CostUSD,
 		}))
 	}
 	return out

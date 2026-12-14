@@ -485,8 +485,11 @@ func resetProviderSession(ctx context.Context, sess ACPSession) error {
 }
 
 // dropLiveChatSession drops a session's cached live handle, cancelling it
-// best-effort like CloseChat does.
+// best-effort like CloseChat does. Any prepared or scheduled compaction belongs
+// to the dropped provider session and is invalidated too.
 func dropLiveChatSession(sid string) {
+	controlBackgroundCompaction().Invalidate(sid)
+	controlIdleCompaction().Cancel(sid)
 	if entry, ok := defaultChatStore.get(sid); ok && entry.provider != nil {
 		//nolint:errcheck,gosec // best-effort cleanup of the discarded live handle
 		entry.provider.Cancel(entry.handle)

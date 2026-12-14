@@ -55,6 +55,11 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 	if cfg.ACP.MaxAutoContinue < 0 {
 		cfg.ACP.MaxAutoContinue = DefaultMaxAutoContinue
 	}
+	if ic, err := NormalizeIdleCompaction(cfg.ACP.IdleCompaction); err == nil {
+		cfg.ACP.IdleCompaction = ic
+	} else {
+		cfg.ACP.IdleCompaction = IdleCompactionOnReturn
+	}
 	cfg.ACP.FailoverChain = normalizeFailoverChain(cfg.ACP.FailoverChain)
 	if cfg.ACP.Providers == nil {
 		cfg.ACP.Providers = map[string]ACPProviderConfig{}
@@ -103,6 +108,14 @@ func normalizeCanvasConfig(cfg *CanvasConfig) {
 		}
 		cur.DisabledModels = normalizeModelList(cur.DisabledModels)
 		cur.EnabledModels = normalizeModelList(cur.EnabledModels)
+		if ic, err := NormalizeOptionalIdleCompaction(cur.IdleCompaction); err == nil {
+			cur.IdleCompaction = ic
+		} else {
+			cur.IdleCompaction = ""
+		}
+		if cur.AutoCompactWindow < 0 {
+			cur.AutoCompactWindow = 0
+		}
 		cfg.ACP.Providers[k] = cur
 	}
 	normalizeBuildConfig(&cfg.Build, def.Build)
@@ -295,6 +308,7 @@ func GetCanvasConfig(ctx context.Context) (CanvasConfig, error) {
 	preserveLegacyThinkingEnabled(raw, &cfg)
 	preserveLegacyMaxAutoContinue(raw, &cfg)
 	preserveLegacyAutoFailover(raw, &cfg)
+	preserveLegacyBackgroundCompaction(raw, &cfg)
 	normalizeCanvasConfig(&cfg)
 	return cfg, nil
 }
@@ -365,6 +379,23 @@ func preserveLegacyAutoFailover(raw string, cfg *CanvasConfig) {
 	}
 	if envelope.ACP.AutoFailover == nil {
 		cfg.ACP.AutoFailover = true
+	}
+}
+
+// preserveLegacyBackgroundCompaction defaults stored configs that predate the
+// background-compaction setting (no background_compaction key) to true. An
+// explicit false stays untouched; only a missing key flips on.
+func preserveLegacyBackgroundCompaction(raw string, cfg *CanvasConfig) {
+	var envelope struct {
+		ACP struct {
+			BackgroundCompaction *bool `json:"background_compaction"`
+		} `json:"acp"`
+	}
+	if err := json.Unmarshal([]byte(raw), &envelope); err != nil {
+		return
+	}
+	if envelope.ACP.BackgroundCompaction == nil {
+		cfg.ACP.BackgroundCompaction = true
 	}
 }
 

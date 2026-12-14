@@ -412,6 +412,47 @@ func (a *OpenCodeAdapter) Compact(ctx context.Context, handle SessionHandle) err
 	return srv.summarizeSession(ctx, psid)
 }
 
+// CompactWithInstructions compacts the native session with free-form
+// instructions. An empty instruction set uses the summarize endpoint; a
+// non-empty one sends the provider's /compact slash command on the live
+// session via Send and drains the stream.
+func (a *OpenCodeAdapter) CompactWithInstructions(
+	ctx context.Context, handle SessionHandle, instructions string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	instr := strings.TrimSpace(instructions)
+	if instr == "" {
+		return a.Compact(ctx, handle)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch, err := a.Send(cctx, handle, "/compact "+instr)
+	if err != nil {
+		return err
+	}
+	for ev := range ch {
+		if ev.Kind == EventKindError {
+			detail := strings.TrimSpace(ev.Detail)
+			if detail == "" {
+				detail = "opencode compact failed"
+			}
+			cancel()
+			for range ch {
+			}
+			return fmt.Errorf("fabrik: opencode compact: %s", detail)
+		}
+		if err := ctx.Err(); err != nil {
+			cancel()
+			for range ch {
+			}
+			return err
+		}
+	}
+	return nil
+}
+
 func (a *OpenCodeAdapter) runtimeFor(
 	ctx context.Context, h SessionHandle,
 ) (dir string, env []string, warmShared bool, err error) {

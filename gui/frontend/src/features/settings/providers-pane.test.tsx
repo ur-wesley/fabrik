@@ -23,6 +23,8 @@ import { OrchestrationPane } from './orchestration-pane';
 import { resetProviderAuthStoreForTest } from './provider-auth-store';
 import { resetProviderVersionsStoreForTest } from './provider-versions-store';
 import { ProvidersPane } from './providers-pane';
+import { buildSettingsSearchCatalog } from './settings-search';
+import { createDefaultCanvasConfig } from './settings-config-schema';
 import { resetSettingsConfigStoreForTest } from './settings-config-store';
 
 function okResult<T>(value: T) {
@@ -116,6 +118,7 @@ function makeConfig(): CanvasConfigPublic {
       failover_chain: [],
       auto_failover: true,
       max_auto_continue: 3,
+      background_compaction: true,
       providers: {},
     },
     build: {
@@ -995,5 +998,138 @@ describe('Providers, Orchestration, and Decision panes', () => {
       sGet.mockRestore();
       sDisc.mockRestore();
     }
+  });
+
+  test('ProvidersPane renders global and Claude compaction settings', async () => {
+    const cfg = makeConfig();
+    cfg.acp.idle_compaction = 'before_cache_expires';
+    cfg.acp.background_compaction = false;
+    const disc = makeDiscovery();
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sSave = spyOn(api, 'canvasSaveConfig').mockImplementation(() => okResult(cfg));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const idleSelect = host.querySelector('[aria-label="Idle thread compaction"]');
+      expect(idleSelect).not.toBeNull();
+      expect(host.querySelector('[aria-label="Background compaction"]')).not.toBeNull();
+      expect(host.querySelector('[aria-label="OpenCode idle compaction"]')).toBeNull();
+      expect(host.querySelector('[aria-label="OpenCode auto-compact window"]')).toBeNull();
+
+      const claudeTab = host.querySelector(
+        '[role="tab"][aria-label="Claude Code"]',
+      ) as HTMLButtonElement | null;
+      claudeTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+      expect(host.querySelector('[aria-label="Claude Code idle compaction"]')).not.toBeNull();
+      const autoWindow = host.querySelector(
+        '[aria-label="Claude Code auto-compact window"]',
+      ) as HTMLInputElement | null;
+      expect(autoWindow).not.toBeNull();
+      expect(autoWindow?.value).toBe('0');
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sSave.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+    }
+  });
+
+  test('Saving Claude auto-compact window preserves provider overrides in the request', async () => {
+    const cfg = makeConfig();
+    const defaults = createDefaultCanvasConfig();
+    const claudeBase = defaults.acp.providers?.claude;
+    if (claudeBase === undefined) {
+      throw new Error('fixture: claude provider missing from default config');
+    }
+    cfg.acp.providers = {
+      ...defaults.acp.providers,
+      claude: {
+        ...claudeBase,
+        idle_compaction: 'before_cache_expires',
+        auto_compact_window: 120_000,
+      },
+    };
+    const disc = makeDiscovery();
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sSave = spyOn(api, 'canvasSaveConfig').mockImplementation(() => okResult(cfg));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      const claudeTab = host.querySelector(
+        '[role="tab"][aria-label="Claude Code"]',
+      ) as HTMLButtonElement | null;
+      claudeTab?.click();
+      await new Promise((r) => setTimeout(r, 30));
+
+      const input = host.querySelector(
+        '[aria-label="Claude Code auto-compact window"]',
+      ) as HTMLInputElement | null;
+      expect(input?.value).toBe('120000');
+      if (input !== null) {
+        input.value = '180000';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      const saveBtn = host.querySelector(
+        '[data-testid="auto-compact-window-save"]',
+      ) as HTMLButtonElement | null;
+      expect(saveBtn).not.toBeNull();
+      saveBtn?.click();
+      await new Promise((r) => setTimeout(r, 100));
+
+      expect(sSave.mock.calls.length).toBe(1);
+      const sent = sSave.mock.calls[0]?.[0];
+      expect(sent?.config.acp.idle_compaction).toBe('on_return');
+      expect(sent?.config.acp.background_compaction).toBe(true);
+      expect(sent?.config.acp.providers?.claude?.auto_compact_window).toBe(180000);
+      expect(sent?.config.acp.providers?.claude?.idle_compaction).toBe('before_cache_expires');
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sSave.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+    }
+  });
+
+  test('Settings search catalog indexes compaction settings', () => {
+    const catalog = buildSettingsSearchCatalog({
+      config: createDefaultCanvasConfig(),
+      discovery: null,
+      cliStatus: null,
+      openTabs: [],
+      recentRepos: [],
+    });
+    const labels = catalog.map((entry) => entry.label);
+    expect(labels).toContain('Idle thread compaction');
+    expect(labels).toContain('Background compaction');
+    expect(labels).toContain('Auto-compact window');
+    const autoWindow = catalog.find((entry) => entry.label === 'Auto-compact window');
+    expect(autoWindow?.providerTab).toBe('claude');
   });
 });

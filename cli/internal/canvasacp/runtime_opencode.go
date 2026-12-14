@@ -34,7 +34,6 @@ func openCodeCanvasPermissions() (primaryPerm, subagentReadPerm, subagentCanvasO
 		"canvas-writer":  "allow",
 		"canvas-context": "allow",
 		"canvas-queue":   "allow",
-		"visualize":      "allow",
 	}
 	primaryPerm = map[string]any{
 		"*":                  "allow",
@@ -76,7 +75,6 @@ func openCodeGeneralPermissions(allowedBuildDelegates []string) map[string]any {
 		"canvas-writer":  "allow",
 		"canvas-context": "allow",
 		"canvas-queue":   "allow",
-		"visualize":      "allow",
 	}
 	for _, n := range allowedBuildDelegates {
 		clean := strings.TrimSpace(n)
@@ -321,14 +319,6 @@ func openCodeSubagentAgentSpecs() []openCodeAgentSpec {
 			mode:     "subagent",
 			perm:     subagentCanvasOnlyPerm,
 			template: "agents/canvas-queue.md",
-		},
-		{
-			name: "visualize",
-			desc: "GUI-only visual synthesis subagent: returns inline mermaid diagrams or " +
-				"fabrik-widget HTML/SVG elements and dashboards.",
-			mode:     "subagent",
-			perm:     subagentReadPerm,
-			template: "agents/visualize.md",
 		},
 	}
 }

@@ -8,6 +8,7 @@ import {
   createSignal,
   lazy,
   onCleanup,
+  onMount,
   splitProps,
   type JSX,
 } from 'solid-js';
@@ -66,6 +67,8 @@ import {
 } from './chat-context-tabs';
 import { ChatContextCollapsedActions } from './chat-context-collapsed-actions';
 import { ChatContextTabRail } from './chat-context-tab-rail';
+import { providerSupportsNativeCompaction } from '../compaction-logic';
+import { useSettingsConfigStore } from '../../settings/settings-config-store';
 import { useChatContextData } from './use-chat-context-data';
 import { createStreamThrottled } from '../stream-throttle';
 import { Spinner } from '../../../components/ui/spinner';
@@ -101,6 +104,8 @@ export interface ChatContextSidebarProps {
   readonly onSessionUpdated?: (session: CanvasACPSession) => void;
   readonly onInsertMention?: (filePath: string) => void;
   readonly onSessionCompacted?: () => void;
+  /** Whether the active provider supports native /compact; computed when omitted. */
+  readonly supportsNativeCompact?: boolean;
   /** Controlled external tab activation from the chat cockpit strip / header. */
   readonly requestedTab?: ContextTab | null;
   readonly requestedTabNonce?: number;
@@ -133,6 +138,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     'onSessionUpdated',
     'onInsertMention',
     'onSessionCompacted',
+    'supportsNativeCompact',
     'requestedTab',
     'requestedTabNonce',
     'inspectedDelegates',
@@ -286,6 +292,21 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   const sessionId = (): string | null => local.sessionId;
   const collapsed = (): boolean => local.collapsed === true;
   const session = (): CanvasACPSession | null => local.thread?.session ?? null;
+
+  const settingsStore = useSettingsConfigStore();
+  onMount(() => {
+    settingsStore.ensureLoaded();
+  });
+  const resolvedSupportsNativeCompact = createMemo((): boolean | undefined => {
+    if (local.supportsNativeCompact !== undefined) {
+      return local.supportsNativeCompact;
+    }
+    const sess = session();
+    if (sess === null) {
+      return undefined;
+    }
+    return providerSupportsNativeCompaction(sess.provider, settingsStore.discovery());
+  });
 
   const {
     thoughts,
@@ -710,6 +731,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
                   messageCount={messages().length || session()?.message_count || 0}
                   onCompact={handleCompact}
                   compacting={compacting()}
+                  supportsNativeCompact={resolvedSupportsNativeCompact()}
                   artifacts={contextArtifacts()}
                   onOpenArtifact={handleOpenArtifact}
                   sessionId={sessionId()}

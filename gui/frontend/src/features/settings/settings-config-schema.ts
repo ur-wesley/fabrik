@@ -9,6 +9,7 @@ import {
   type CanvasACPDiscovery,
   type CanvasACPProviderConfig,
   type CanvasConfigPublic,
+  type IdleCompactionMode,
 } from '../../types/canvas';
 import { providerConfigOf, type ProviderId } from './provider-config-helpers';
 
@@ -34,6 +35,8 @@ function defaultProviderConfig(): CanvasACPProviderConfig {
     enabled_models: [],
     extra_args: [],
     env: {},
+    idle_compaction: 'default',
+    auto_compact_window: 0,
   };
 }
 
@@ -51,7 +54,17 @@ function defaultACPProviderConfig(): CanvasACPProviderConfig {
     enabled_models: [],
     extra_args: [],
     env: {},
+    idle_compaction: 'default',
+    auto_compact_window: 0,
   };
+}
+
+function normalizeIdleCompaction(value: string | undefined): IdleCompactionMode {
+  const clean = (value ?? '').trim().toLowerCase();
+  if (clean === 'off' || clean === 'before_cache_expires') {
+    return clean;
+  }
+  return 'on_return';
 }
 
 export function createDefaultCanvasConfig(): CanvasConfigPublic {
@@ -64,6 +77,8 @@ export function createDefaultCanvasConfig(): CanvasConfigPublic {
       failover_chain: [],
       auto_failover: true,
       max_auto_continue: 3,
+      idle_compaction: 'on_return',
+      background_compaction: true,
       providers: {
         opencode: defaultProviderConfig(),
         cursor: defaultProviderConfig(),
@@ -141,6 +156,8 @@ export interface SaveRequestShape {
       readonly failover_chain: string[];
       readonly auto_failover: boolean;
       readonly max_auto_continue: number;
+      readonly idle_compaction: IdleCompactionMode;
+      readonly background_compaction: boolean;
       readonly providers: Record<string, CanvasACPProviderConfig>;
     };
     readonly build: {
@@ -204,7 +221,9 @@ export interface SaveRequestShape {
 export function toSaveRequest(config: CanvasConfigPublic): SaveRequestShape {
   const acpProviders: Record<string, CanvasACPProviderConfig> = {};
   for (const p of PROVIDERS) {
-    acpProviders[p.id] = providerConfigOf(config, p.id);
+    const normalized = providerConfigOf(config, p.id);
+    const raw = config.acp?.providers?.[p.id];
+    acpProviders[p.id] = raw === undefined ? normalized : { ...raw, ...normalized };
   }
   const decisionModels: SaveRequestShape['config']['decision']['models'] = {};
   const rawModels = config.decision?.models ?? {};
@@ -233,6 +252,8 @@ export function toSaveRequest(config: CanvasConfigPublic): SaveRequestShape {
         failover_chain: [...(config.acp?.failover_chain ?? [])],
         auto_failover: config.acp?.auto_failover ?? true,
         max_auto_continue: config.acp?.max_auto_continue ?? 3,
+        idle_compaction: normalizeIdleCompaction(config.acp?.idle_compaction),
+        background_compaction: config.acp?.background_compaction ?? true,
         providers: acpProviders,
       },
       build: {

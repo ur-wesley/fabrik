@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- ProviderCard owns provider settings, CLI, model and compaction controls in one cohesive card. */
 import { Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../../components/ui/action-tooltip';
 import { Badge } from '../../components/ui/badge';
@@ -18,6 +19,7 @@ import {
   type CanvasModel,
   type CanvasProviderAuthStatus,
   type CanvasProviderVersion,
+  type ProviderIdleCompactionOverride,
   type ThinkingLevel,
 } from '../../types/canvas';
 import {
@@ -60,6 +62,16 @@ export {
   providerConfigOf,
   type ProviderId,
 };
+
+const IDLE_COMPACTION_OVERRIDE_OPTIONS: readonly {
+  readonly value: ProviderIdleCompactionOverride;
+  readonly label: string;
+}[] = [
+  { value: 'default', label: 'Use global default' },
+  { value: 'on_return', label: 'When you return' },
+  { value: 'before_cache_expires', label: 'Before prompt cache expires' },
+  { value: 'off', label: 'Off' },
+];
 
 export function ProviderCard(props: {
   readonly provider: ProviderId;
@@ -122,7 +134,11 @@ export function ProviderCard(props: {
   ]);
   const search = useSettingsSearch();
   const hasQuery = (): boolean => search.query().trim() !== '';
-  const cfg = (): CanvasACPProviderConfig => providerConfigOf(local.config, local.provider);
+  const cfg = (): CanvasACPProviderConfig => {
+    const raw = local.config?.acp?.providers?.[local.provider];
+    const base = providerConfigOf(local.config, local.provider);
+    return raw === undefined ? base : { ...raw, ...base };
+  };
   const available = (): readonly CanvasModel[] => local.discovery?.available_models ?? [];
   const totalModels = (): number => local.discovery?.total_models_count ?? available().length;
   const enabledN = (): number => enabledCount(cfg(), available());
@@ -130,6 +146,9 @@ export function ProviderCard(props: {
   const [binary, setBinary] = createSignal(cfg().binary_path);
   const [argsText, setArgsText] = createSignal(argsToText(cfg().extra_args ?? []));
   const [envText, setEnvText] = createSignal(envToText(cfg().env ?? undefined));
+  const [autoCompactDraft, setAutoCompactDraft] = createSignal(
+    String(cfg().auto_compact_window ?? 0),
+  );
 
   const cliSectionMatches = createMemo(() => {
     const q = search.query().trim();
@@ -151,11 +170,11 @@ export function ProviderCard(props: {
   });
 
   createEffect(() => {
-    const next = local.config;
-    const parsed = providerConfigOf(next, local.provider);
+    const parsed = cfg();
     setBinary(parsed.binary_path);
     setArgsText(argsToText(parsed.extra_args ?? []));
     setEnvText(envToText(parsed.env ?? undefined));
+    setAutoCompactDraft(String(parsed.auto_compact_window ?? 0));
   });
 
   const isDefault = (): boolean =>
@@ -206,6 +225,29 @@ export function ProviderCard(props: {
 
   const titleHint = (): string =>
     resolveTitleHint(cfg().title_enabled, cfg().title_model, cfg().default_model);
+
+  const idleCompactionOverride = (): ProviderIdleCompactionOverride => {
+    const raw = cfg().idle_compaction;
+    const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+    if (clean === 'off' || clean === 'on_return' || clean === 'before_cache_expires') {
+      return clean;
+    }
+    return 'default';
+  };
+
+  const saveAutoCompactWindow = (): void => {
+    const trimmed = autoCompactDraft().trim();
+    if (trimmed !== '' && !/^\d+$/u.test(trimmed)) {
+      setAutoCompactDraft(String(cfg().auto_compact_window ?? 0));
+      return;
+    }
+    const parsed = trimmed === '' ? 0 : Number.parseInt(trimmed, 10);
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setAutoCompactDraft(String(cfg().auto_compact_window ?? 0));
+      return;
+    }
+    local.onSaveProvider(local.provider, { ...cfg(), auto_compact_window: parsed });
+  };
 
   return (
     <div class="flex flex-col gap-4">
@@ -349,6 +391,66 @@ export function ProviderCard(props: {
             class="w-64"
           />
         </SettingRow>
+        <Show when={local.provider === 'claude'}>
+          <SettingRow
+            label="Idle compaction"
+            hint="Override the global idle compaction policy for this provider"
+            searchKeywords={IDLE_COMPACTION_OVERRIDE_OPTIONS.map((option) => option.label).join(
+              ' ',
+            )}
+          >
+            <SelectField
+              value={idleCompactionOverride()}
+              onChange={(value) => {
+                const next: ProviderIdleCompactionOverride =
+                  value === 'off' || value === 'on_return' || value === 'before_cache_expires'
+                    ? value
+                    : 'default';
+                local.onSaveProvider(local.provider, { ...cfg(), idle_compaction: next });
+              }}
+              options={IDLE_COMPACTION_OVERRIDE_OPTIONS}
+              disabled={local.saving}
+              aria-label={`${local.title} idle compaction`}
+              data-testid="provider-idle-compaction-select"
+              class="w-64"
+            />
+          </SettingRow>
+          <SettingRow
+            label="Auto-compact window"
+            hint="Context-window budget in tokens for auto compaction (0 = provider default)"
+            searchKeywords="auto compact window tokens CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+          >
+            <span class="flex items-center gap-2">
+              <Input
+                value={autoCompactDraft()}
+                onInput={(event) => {
+                  setAutoCompactDraft(event.currentTarget.value);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    saveAutoCompactWindow();
+                  }
+                }}
+                inputMode="numeric"
+                spellcheck={false}
+                aria-label={`${local.title} auto-compact window`}
+                data-testid="auto-compact-window-input"
+                class="h-9 w-28 text-right tabular-nums"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                disabled={local.saving}
+                onClick={saveAutoCompactWindow}
+                data-testid="auto-compact-window-save"
+              >
+                Save
+              </Button>
+            </span>
+          </SettingRow>
+        </Show>
         <ProviderQuotaGuardRow
           title={local.title}
           cfg={cfg()}

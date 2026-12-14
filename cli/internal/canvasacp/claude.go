@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -144,6 +145,12 @@ func (a *ClaudeAdapter) binName() string {
 	return a.opts.binaryName("claude")
 }
 
+func (a *ClaudeAdapter) optionsSnapshot() AdapterOptions {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.opts
+}
+
 // ListModels returns DefaultClaudeModels after validating context.
 func (a *ClaudeAdapter) ListModels(ctx context.Context) ([]ModelInfo, error) {
 	if err := ctx.Err(); err != nil {
@@ -213,13 +220,19 @@ func (a *ClaudeAdapter) sendInternal(
 	effectiveHandle.TurnPolicy = handle.TurnPolicy
 	if effectiveHandle.turnRestricted() {
 		effectiveHandle.ProviderSessionID = ""
-		effectiveHandle.MCPOverrides = map[string]bool{"fabrik": false}
+		// Keep the session's own Fabrik enablement: the restricted args load the
+		// display-only Fabrik config instead of mcp.json, so every other server,
+		// tool, plugin and approval flag stays out of the turn while a disabled
+		// Fabrik MCP still leaves it tool-free.
 		optsCopy.ExtraArgs = nil
 	}
 	runtimeDir, workspace, env, err := a.runtimeFor(sendCtx, effectiveHandle)
 	if err != nil {
 		a.clearActive(handle.ID, turn)
 		return nil, err
+	}
+	if optsCopy.AutoCompactWindow > 0 {
+		env = append(env, "CLAUDE_CODE_AUTO_COMPACT_WINDOW="+strconv.Itoa(optsCopy.AutoCompactWindow))
 	}
 	ws := claudeWorkspace(effectiveHandle, workspace)
 	effectiveMsg := userMsg
@@ -525,12 +538,74 @@ func (a *ClaudeAdapter) emitClaudeEvent(p claudeStreamParams, ev PatchEvent) err
 	if !p.enabled && ev.Kind == EventKindThinking {
 		return nil
 	}
+	if ev.TokensIn > 0 || ev.TokensOut > 0 || ev.ContextTokens > 0 ||
+		ev.CacheReadTokens > 0 || ev.CacheWriteTokens > 0 {
+		ev.AutoCompactThreshold = claudeAutoCompactThreshold(p.handle.Model, p.optsCopy.AutoCompactWindow)
+	}
 	select {
 	case <-p.ctx.Done():
 		return p.ctx.Err()
 	case p.outCh <- ev:
 		return nil
 	}
+}
+
+// Compact compacts the native Claude Code session without extra instructions.
+func (a *ClaudeAdapter) Compact(ctx context.Context, handle SessionHandle) error {
+	return a.CompactWithInstructions(ctx, handle, "")
+}
+
+// CompactWithInstructions runs Claude Code's native /compact slash command on
+// the resumed provider session. The slash command must open the prompt so
+// Claude executes it natively; buildClaudePrompt keeps it raw.
+func (a *ClaudeAdapter) CompactWithInstructions(
+	ctx context.Context, handle SessionHandle, instructions string,
+) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	psid := strings.TrimSpace(handle.ProviderSessionID)
+	if psid == "" {
+		if stored, ok := a.sessions[handle.ID]; ok {
+			psid = strings.TrimSpace(stored.ProviderSessionID)
+		}
+	}
+	a.mu.Unlock()
+	if psid == "" {
+		return fmt.Errorf("fabrik: session %q has no provider session to compact", handle.ID)
+	}
+	prompt := "/compact"
+	if instr := strings.TrimSpace(instructions); instr != "" {
+		prompt = "/compact " + instr
+	}
+	h := handle
+	h.ProviderSessionID = psid
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch, err := a.Send(cctx, h, prompt)
+	if err != nil {
+		return err
+	}
+	for ev := range ch {
+		if ev.Kind == EventKindError {
+			detail := strings.TrimSpace(ev.Detail)
+			if detail == "" {
+				detail = "claude compact failed"
+			}
+			cancel()
+			for range ch {
+			}
+			return fmt.Errorf("fabrik: claude compact: %s", detail)
+		}
+		if err := ctx.Err(); err != nil {
+			cancel()
+			for range ch {
+			}
+			return err
+		}
+	}
+	return nil
 }
 
 // ReplyPermission answers a pending Claude Code `can_use_tool` control_request.
@@ -788,9 +863,12 @@ func (a *ClaudeAdapter) runtimeFor(
 }
 
 var (
-	_ ACPProvider           = (*ClaudeAdapter)(nil)
-	_ AttachmentProvider    = (*ClaudeAdapter)(nil)
-	_ InterruptibleProvider = (*ClaudeAdapter)(nil)
-	_ InteractiveProvider   = (*ClaudeAdapter)(nil)
-	_ TurnToucher           = (*ClaudeAdapter)(nil)
+	_ ACPProvider                     = (*ClaudeAdapter)(nil)
+	_ AttachmentProvider              = (*ClaudeAdapter)(nil)
+	_ InterruptibleProvider           = (*ClaudeAdapter)(nil)
+	_ InteractiveProvider             = (*ClaudeAdapter)(nil)
+	_ TurnToucher                     = (*ClaudeAdapter)(nil)
+	_ CompactProvider                 = (*ClaudeAdapter)(nil)
+	_ CompactWithInstructionsProvider = (*ClaudeAdapter)(nil)
+	_ PreparedCompactionProvider      = (*ClaudeAdapter)(nil)
 )
