@@ -45,7 +45,6 @@ const CANVAS_SUBAGENT_GLYPHS: Readonly<Record<string, AgentGlyphName>> = {
   'canvas-writer': 'canvas',
   'canvas-tasks': 'dispatch',
   'canvas-queue': 'dispatch',
-  visualize: 'canvas',
 };
 
 const CANVAS_SUBAGENT_ROLES: Readonly<Record<string, string>> = {
@@ -54,7 +53,6 @@ const CANVAS_SUBAGENT_ROLES: Readonly<Record<string, string>> = {
   'canvas-writer': 'Canvas graph & layout writer',
   'canvas-context': 'Project scope, file & graph scout',
   'canvas-queue': 'Execution packet & Build Queue dispatcher',
-  visualize: 'Inline visuals, diagrams & interactive MCP Apps',
 };
 
 const SUBAGENT_DESCS: Readonly<Record<string, string>> = {

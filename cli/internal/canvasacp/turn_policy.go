@@ -79,7 +79,18 @@ const restrictedTurnGuard = "This turn is restricted to answering: inspect and e
 	"Do not edit or create files, run commands or builds, change configuration, fetch the web, " +
 	"or delegate to subagents. Read only the files the answer needs, use fabrik_search/fabrik_call " +
 	"for the project data the request names, and describe any change you would make instead of making it. " +
+	"You may still show a visual with chat_render_html. " +
 	"A reply may end without a suggested next action."
+
+// toolsTurnGuard is the per-turn limit of a ticket/board-only turn. It is the
+// restricted guard without the read-only framing: the requested board or ticket
+// state may change through Fabrik discovery, and the display tool stays
+// available because a page changes nothing. It names chat_render_html because a
+// tools turn runs the restricted provider agent, which carries no first-turn
+// visuals suffix.
+const toolsTurnGuard = "Use Fabrik discovery only for the requested ticket or board operation. " +
+	"No file edits, shell commands, builds or delegation. " +
+	"You may still show a visual with chat_render_html."
 
 // agentTurnGuard is the per-turn limit of an agent-policy turn. It names the
 // only execution path (Fabrik discovery, validated by the host) instead of the
@@ -130,12 +141,14 @@ const openCodeAgentTurnPrompt = "You are the working partner for Fabrik Chat.\n\
 
 // restrictedToolNames are the only tool ids a restricted or agent-policy turn
 // keeps. The Fabrik names appear bare and under the provider's server-prefixed
-// form.
+// form. chat_render_html is the display tool: it publishes a page into the chat
+// and changes nothing, so a question turn keeps it.
 //
 //nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only.
 var restrictedToolNames = []string{
 	"fabrik_search", "fabrik_call",
 	"fabrik_fabrik_search", "fabrik_fabrik_call",
+	displayMCPToolName, "fabrik_" + displayMCPToolName,
 }
 
 // openCodeRestrictedPermission is the deny-by-default tool policy for a

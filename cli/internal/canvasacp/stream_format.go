@@ -317,6 +317,14 @@ func inputSummaryForDetail(input map[string]json.RawMessage) string {
 	if len(input) == 0 {
 		return ""
 	}
+	// chat_render_html carries a whole HTML document. The title names the
+	// render; the document itself must never reach a tool step.
+	if _, ok := input["html"]; ok {
+		if title := getJSONString(input, "title"); title != "" {
+			return truncateRunes(title, 200)
+		}
+		return "HTML render"
+	}
 	if p := getJSONString(input,
 		"path", "filePath", "file_path", "Path", "file", "filename", "filepath",
 		"TargetFile", "target_file", "target", "destination", "uri"); p != "" {
@@ -454,6 +462,32 @@ func metaBool(meta map[string]json.RawMessage, keys ...string) bool {
 		}
 	}
 	return false
+}
+
+// openCodeContentText joins the text parts of an OpenCode v2 content array
+// with newlines. Other part types (images, files) are ignored. Null or
+// malformed input yields "".
+func openCodeContentText(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var parts []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	if err := json.Unmarshal(raw, &parts); err != nil {
+		return ""
+	}
+	texts := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if !strings.EqualFold(strings.TrimSpace(p.Type), "text") {
+			continue
+		}
+		if strings.TrimSpace(p.Text) != "" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
 }
 
 // outputSnippetString truncates output text to ~1000 chars and strips

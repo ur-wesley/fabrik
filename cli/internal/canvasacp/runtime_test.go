@@ -33,7 +33,7 @@ func TestMaterializeRuntimeOpenCode(t *testing.T) {
 	assert.Contains(t, string(raw), `"external_directory": "allow"`)
 	allCanvasAgents := []string{
 		"general", "canvas", "discuss", "architect", "dispatch",
-		"canvas-planner", "canvas-tasks", "canvas-fabrik", "canvas-writer", "canvas-context", "canvas-queue", "visualize",
+		"canvas-planner", "canvas-tasks", "canvas-fabrik", "canvas-writer", "canvas-context", "canvas-queue",
 	}
 	for _, id := range allCanvasAgents {
 		assert.Contains(t, string(raw), `"`+id+`"`, id)
@@ -394,4 +394,98 @@ func TestRuntimeEnvForPropagatesFabrikBin(t *testing.T) {
 		}
 	}
 	assert.True(t, prefixed, "expected PATH to be prefixed with the fabrik CLI dir: %v", env)
+}
+
+// TestDisplayMCPConfigOnlyRenderTool pins the shape of the display config a
+// restricted Claude turn loads: one stdio Fabrik server whose only tool is the
+// chat_render_html display tool. No external server, no shared-daemon URL and
+// no other Fabrik surface may ride along.
+func TestDisplayMCPConfigOnlyRenderTool(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FABRIK_CANVAS_DIR", home)
+	dir := t.TempDir()
+	profile := runtimeProfileFromHandle(SessionHandle{
+		TurnPolicy: TurnPolicyRead, Agent: "build", AccessMode: "full",
+		HostSessionID: "chat-1", HostTurnID: "turn-1", HostBoardID: "board-1",
+		RepoPath: home,
+	})
+
+	path, err := writeDisplayMCPConfig(dir, home, profile)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(dir, displayMCPConfigFile), path)
+	require.FileExists(t, path)
+
+	raw, err := os.ReadFile(path)
+	require.NoError(t, err)
+	var doc struct {
+		MCPServers map[string]struct {
+			Command string            `json:"command"`
+			Args    []string          `json:"args"`
+			Env     map[string]string `json:"env"`
+			URL     string            `json:"url"`
+			Headers map[string]string `json:"headers"`
+		} `json:"mcpServers"`
+	}
+	require.NoError(t, json.Unmarshal(raw, &doc))
+	require.Len(t, doc.MCPServers, 1, "the display config holds exactly one server: %s", raw)
+	srv, ok := doc.MCPServers["fabrik"]
+	require.True(t, ok, "the one server is fabrik: %s", raw)
+
+	require.Equal(t, "chat_render_html", srv.Env["FABRIK_MCP_TOOLS"], "only the display tool is exposed")
+	require.Equal(t, "1", srv.Env[FabrikMCPAgentEnv])
+	require.Equal(t, "chat-1", srv.Env["FABRIK_SESSION_ID"], "the display tool stores into this chat session")
+	require.Equal(t, "turn-1", srv.Env["FABRIK_TURN_ID"])
+	require.NotEmpty(t, srv.Command)
+	require.Equal(t, []string{"mcp", "--standalone"}, srv.Args)
+	require.Empty(t, srv.URL, "a display server never rides the shared daemon URL")
+	require.Empty(t, srv.Headers)
+}
+
+// TestDisplayMCPConfigSkippedWhenFabrikDisabled keeps a disabled Fabrik MCP
+// disabled: nothing is written and no path is returned.
+func TestDisplayMCPConfigSkippedWhenFabrikDisabled(t *testing.T) {
+	dir := t.TempDir()
+	profile := runtimeProfileFromHandle(SessionHandle{
+		TurnPolicy: TurnPolicyRead, MCPOverrides: map[string]bool{"fabrik": false},
+	})
+	path, err := writeDisplayMCPConfig(dir, "", profile)
+	require.NoError(t, err)
+	require.Empty(t, path)
+	require.NoFileExists(t, filepath.Join(dir, displayMCPConfigFile))
+}
+
+// TestClaudeRuntimeWritesDisplayConfig keeps the writer wired into the Claude
+// runtime: a restricted profile materializes mcp-display.json next to mcp.json.
+func TestClaudeRuntimeWritesDisplayConfig(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("FABRIK_CANVAS_DIR", home)
+	profile := runtimeProfileFromHandle(SessionHandle{
+		TurnPolicy: TurnPolicyRead, Agent: "build", AccessMode: "full",
+		HostSessionID: "chat-1", HostTurnID: "turn-1", HostBoardID: "board-1",
+	})
+	dir, cleanup, err := MaterializeRuntimeWithProfile(
+		context.Background(), ProviderClaude, "board-1", home, profile,
+	)
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	require.FileExists(t, filepath.Join(dir, "mcp.json"))
+	require.FileExists(t, filepath.Join(dir, displayMCPConfigFile))
+}
+
+// TestRuntimeHasNoVisualizeAgent pins the removal of the visualize subagent:
+// the allow-list, the OpenCode agent specs and the materialized config carry no
+// visualize entry. Visuals go through chat_render_html on the primary agent.
+func TestRuntimeHasNoVisualizeAgent(t *testing.T) {
+	require.NotContains(t, CanvasSubagents, "visualize")
+	for _, spec := range openCodeCanvasAgentSpecs("board-1", ProviderOpenCode, RuntimeProfile{}) {
+		require.NotEqual(t, "visualize", spec.name)
+	}
+	home := t.TempDir()
+	t.Setenv("FABRIK_CANVAS_DIR", home)
+	dir, cleanup, err := MaterializeRuntime(context.Background(), ProviderOpenCode, "board-1", "")
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+	raw, err := os.ReadFile(filepath.Join(dir, "opencode.json"))
+	require.NoError(t, err)
+	require.NotContains(t, string(raw), "visualize")
 }

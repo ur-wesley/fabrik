@@ -891,6 +891,68 @@ describe('AgentStreamConsole live working view', () => {
     }
   });
 
+  test('renders a long model label in full, wrapped instead of truncated, in centered turns and the starting row', async () => {
+    const modelLabel = 'opencode-go/muse-ember-1.1-flash';
+    const [events, setEvents] = createSignal<readonly AgentStreamEvent[]>([
+      {
+        id: 'u-long-model',
+        kind: 'text',
+        label: 'You',
+        body: 'Start checking the repo',
+        role: 'user',
+        timestamp: '2026-12-01T19:00:00Z',
+      },
+    ]);
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <AgentStreamConsole
+            events={events()}
+            streaming={true}
+            centeredLayout={true}
+            modelLabel={modelLabel}
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+    const expectFullLabel = (label: Element | null): void => {
+      expect(label).not.toBeNull();
+      expect(label?.textContent).toBe(modelLabel);
+      expect(label?.className).not.toContain('truncate');
+      expect(label?.className).not.toContain('max-w-48');
+    };
+    try {
+      // Pending starting row: the whole model name is rendered and may wrap.
+      expectFullLabel(
+        host.querySelector(
+          '[data-testid="turn-starting-row"] [data-testid="assistant-model-label"]',
+        ),
+      );
+
+      // The settled centered assistant turn header keeps the full name too.
+      setEvents((prev) => [
+        ...prev,
+        {
+          id: 'a-long-model',
+          kind: 'text',
+          label: 'Assistant',
+          body: 'Working on it.',
+          role: 'assistant',
+          timestamp: '2026-12-01T19:00:01Z',
+        },
+      ]);
+      await Promise.resolve();
+      expect(host.querySelector('[data-testid="turn-starting-row"]')).toBeNull();
+      expectFullLabel(host.querySelector('[data-testid="assistant-model-label"]'));
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   test('terminal virtualized list recomputes its slice after row heights are measured', async () => {
     const resize = installResizeObserverMock();
     const host = document.createElement('div');

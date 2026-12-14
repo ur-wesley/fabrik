@@ -184,6 +184,38 @@ describe('RichMarkdown component', () => {
     }
   });
 
+  test('renders a fabrik-widget fence as a plain code block', async () => {
+    const host = document.createElement('div');
+    const ctxValue = makeAppContextStub();
+    const md = [
+      'Here is the old payload:',
+      '',
+      '```fabrik-widget',
+      '<div class="card">42 open</div>',
+      '```',
+      '',
+      'Done.',
+    ].join('\n');
+
+    const dispose = render(
+      () => (
+        <AppContext.Provider value={ctxValue}>
+          <RichMarkdown source={md} />
+        </AppContext.Provider>
+      ),
+      host,
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      expect(host.querySelector('iframe')).toBeNull();
+      expect(host.querySelector('pre')).not.toBeNull();
+      expect(host.textContent).toContain('42 open');
+      expect(host.textContent).toContain('Done.');
+    } finally {
+      dispose();
+    }
+  });
+
   test('keeps Shiki code blocks highlighted without resetting to plain <pre> during streaming', async () => {
     const host = document.createElement('div');
     const [source, setSource] = createSignal('```ts\nconst a = 1;\n```\n\nIntro');

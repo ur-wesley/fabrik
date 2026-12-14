@@ -22,7 +22,6 @@ import {
 import type { RenderedSegment } from './markdown-pipeline';
 import { ScopedErrorBoundary } from '../scoped-error-boundary';
 import { MermaidBlock } from './mermaid-block';
-import { WidgetBlock } from './widget-block';
 import { EntityHoverPortal } from '../entity-links';
 import { EntityPortalProvidedContext } from '../entity-links/entity-hover-portal';
 
@@ -33,11 +32,6 @@ export interface RichMarkdownProps {
   readonly class?: string;
   readonly outlineScopeId?: string;
   readonly repoPath?: string | null;
-  readonly actionsDisabled?: boolean;
-  readonly chatActionsDisabled?: boolean;
-  readonly disabledMcpServers?: ReadonlySet<string>;
-  readonly allowWidgetActions?: boolean;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
 function enhanceTables(root: HTMLElement): void {
@@ -230,7 +224,6 @@ function stampOutlineHeadings(root: HTMLElement | undefined, scopeId: string | u
 }
 
 export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
-  const [state] = useAppContext();
   const [local, others] = splitProps(props, [
     'source',
     'streaming',
@@ -238,11 +231,6 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
     'class',
     'outlineScopeId',
     'repoPath',
-    'actionsDisabled',
-    'chatActionsDisabled',
-    'disabledMcpServers',
-    'allowWidgetActions',
-    'onWidgetChatAction',
   ]);
   const [highlighted, setHighlighted] = createSignal<readonly RenderedSegment[] | null>(null);
   let rootRef: HTMLDivElement | undefined;
@@ -359,42 +347,14 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
             <Show
               when={segment().kind === 'mermaid'}
               fallback={
-                <Show
-                  when={segment().kind === 'widget'}
-                  fallback={
-                    <MarkdownHtmlBlock
-                      onHtmlApplied={stampHeadings}
-                      streaming={local.streaming === true}
-                      html={(() => {
-                        const item = segment();
-                        return item.kind === 'html' ? item.html : '';
-                      })()}
-                    />
-                  }
-                >
-                  <ScopedErrorBoundary
-                    scope="markdown:widget"
-                    title="Widget failed to render"
-                    variant="compact"
-                  >
-                    <WidgetBlock
-                      html={(() => {
-                        const item = segment();
-                        return item.kind === 'widget' ? item.html : '';
-                      })()}
-                      streaming={local.streaming}
-                      repoPath={local.repoPath ?? state.currentRepo}
-                      actionsDisabled={
-                        local.actionsDisabled === true ||
-                        (local.allowWidgetActions !== true &&
-                          local.onWidgetChatAction === undefined)
-                      }
-                      chatActionsDisabled={local.chatActionsDisabled}
-                      disabledMcpServers={local.disabledMcpServers}
-                      onChatAction={local.onWidgetChatAction}
-                    />
-                  </ScopedErrorBoundary>
-                </Show>
+                <MarkdownHtmlBlock
+                  onHtmlApplied={stampHeadings}
+                  streaming={local.streaming === true}
+                  html={(() => {
+                    const item = segment();
+                    return item.kind === 'html' ? item.html : '';
+                  })()}
+                />
               }
             >
               <ScopedErrorBoundary

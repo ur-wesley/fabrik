@@ -87,6 +87,7 @@ var defaultTools = []string{ //nolint:gochecknoglobals // read-only default tool
 	"fabrik_api",
 	"fabrik_exec",
 	"fabrik_changes",
+	"chat_render_html",
 	"sync_status",
 	"sync_import",
 }
@@ -136,6 +137,8 @@ var extraTools = []string{ //nolint:gochecknoglobals // read-only extra tool tab
 	"thread_worktree",
 	"git_ship",
 	"session_switch_agent",
+	"project_create",
+	"session_move_project",
 	"subagent_run",
 	"subagent_targets",
 	"flow_gate",
@@ -186,5 +189,7 @@ var knownTools = map[string]bool{ //nolint:gochecknoglobals // read-only tool al
 	"flow_sync": true, "flow_run": true, "flow_runs": true,
 	"wiki_status": true, "wiki_list": true, "wiki_read": true, "wiki_search": true, "wiki_build": true, "wiki_ask": true,
 	"fabrik_api": true, "fabrik_exec": true, "fabrik_changes": true,
-	"sync_status": true, "sync_import": true, "session_switch_agent": true,
+	"chat_render_html": true,
+	"sync_status":      true, "sync_import": true, "session_switch_agent": true,
+	"project_create": true, "session_move_project": true,
 }

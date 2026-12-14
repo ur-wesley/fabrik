@@ -1,4 +1,5 @@
 import type { AgentStreamEvent } from '../agent-stream-console';
+import type { HtmlRenderRef } from '../html-render-events';
 import type {
   CanvasTodoItem,
   CanvasToolEditEvent,
@@ -29,6 +30,8 @@ export interface StreamWorkStep {
   readonly timestamp?: string;
   /** When a terminal event (tool end, failure, cancel) merged into this step. */
   readonly endTimestamp?: string;
+  /** The page a `chat_render_html` step published, named by its `html_render` event. */
+  readonly htmlRender?: HtmlRenderRef;
   readonly role?: 'user' | 'assistant';
   readonly children: readonly StreamWorkStep[];
 }
@@ -95,6 +98,7 @@ export interface MutableStep {
   status: string;
   timestamp?: string;
   endTimestamp?: string;
+  htmlRender?: HtmlRenderRef;
   role?: 'user' | 'assistant';
   children: MutableStep[];
 }

@@ -43,7 +43,6 @@ export const FLOW_ICON_BY_KIND: Readonly<Record<string, string>> = {
   'subagent.researcher': 'i-mdi-book-search-outline',
   'subagent.briefer': 'i-mdi-file-document-outline',
   'subagent.canvas-context': 'i-mdi-folder-pound-outline',
-  'subagent.visualize': 'i-mdi-view-dashboard-outline',
   'subagent.plan': 'i-mdi-map-outline',
   'subagent.planner': 'i-mdi-clipboard-text-outline',
   'subagent.backlog': 'i-mdi-format-list-bulleted',

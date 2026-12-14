@@ -626,7 +626,7 @@ func TestGeneralAgentOpenCodePermissions(t *testing.T) {
 	assert.Equal(t, "deny", task["*"])
 	for _, sub := range []string{
 		"canvas-planner", "canvas-tasks", "canvas-fabrik", "canvas-writer",
-		"canvas-context", "canvas-queue", "visualize",
+		"canvas-context", "canvas-queue",
 	} {
 		assert.Equal(t, "allow", task[sub], sub)
 	}

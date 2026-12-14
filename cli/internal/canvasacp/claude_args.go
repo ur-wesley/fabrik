@@ -217,6 +217,19 @@ func claudeEffortFlag(modelID string, thinkingEnabled bool, level string) string
 	return ""
 }
 
+// claudeDisplayToolID is the display tool as Claude names a Fabrik MCP tool.
+const claudeDisplayToolID = "mcp__fabrik__" + displayMCPToolName
+
+// claudeDisplayMCPConfigPath is the MCP config a restricted turn loads: the
+// display-only Fabrik config the runtime writes into the turn's runtime dir. It
+// is "" when the Fabrik MCP is off for this turn, which keeps the turn tool-free.
+func claudeDisplayMCPConfigPath(h SessionHandle, runtimeDir string) string {
+	if fabrikMCPDisabled(h) || strings.TrimSpace(runtimeDir) == "" {
+		return ""
+	}
+	return filepath.Join(runtimeDir, displayMCPConfigFile)
+}
+
 func claudeRunArgs(h SessionHandle, userMsg, runtimeDir string, interactive bool) []string {
 	return claudeRunArgsWithOptions(h, AdapterOptions{}, userMsg, runtimeDir, interactive)
 }
@@ -235,10 +248,18 @@ func claudeRunArgsForTurn(
 	model := strings.TrimSpace(h.Model)
 
 	if h.turnRestricted() {
-		// Use a fresh tool-free process. Never inherit approval flags, a
-		// plugin, an MCP server, or a previous session on this path.
-		args := []string{"--bare", "--strict-mcp-config", "--tools", "", "--disallowedTools", "*",
-			"--output-format", "stream-json", "--verbose", "--include-partial-messages"}
+		// Use a fresh process. Never inherit approval flags, a plugin, a previous
+		// session, or any MCP server but the display one. `--tools ""` removes
+		// every built-in tool; the allow list keeps the display tool the display
+		// config exposes, and the deny-all list is dropped because a deny would
+		// override that allow.
+		args := []string{"--bare", "--strict-mcp-config"}
+		if display := claudeDisplayMCPConfigPath(h, runtimeDir); display != "" {
+			args = append(args, "--mcp-config", display, "--tools", "", "--allowedTools", claudeDisplayToolID)
+		} else {
+			args = append(args, "--tools", "", "--disallowedTools", "*")
+		}
+		args = append(args, "--output-format", "stream-json", "--verbose", "--include-partial-messages")
 		if model != "" && !strings.EqualFold(model, "default") {
 			args = append(args, "--model", model)
 		}
@@ -285,9 +306,23 @@ func claudeRunArgsForTurn(
 	return append(args, "-p", prompt)
 }
 
+// isClaudeNativeSlashCommand reports whether userMsg opens with a Claude Code
+// native slash command that only executes when the prompt starts with it.
+func isClaudeNativeSlashCommand(userMsg string) bool {
+	msg := strings.TrimSpace(userMsg)
+	return strings.HasPrefix(msg, "/compact") || strings.HasPrefix(msg, "/compress")
+}
+
 func buildClaudePrompt(h SessionHandle, userMsg string, agentChanged ...bool) string {
+	if isClaudeNativeSlashCommand(userMsg) {
+		return strings.TrimSpace(userMsg)
+	}
 	if h.turnRestricted() {
-		return "Answer using only the supplied context. No tools are available. Explain when inspection is needed.\n\n" +
+		// The display tool is the one exception a restricted turn keeps, and it
+		// is absent when the Fabrik MCP is off for this turn.
+		return "Answer using only the supplied context. No native tools are available; call " +
+			displayMCPToolName + " when it is offered, to show a visual inline. " +
+			"Explain when inspection is needed.\n\n" +
 			h.ScopeContext + "\n\n" + userMsg
 	}
 	if strings.TrimSpace(h.ProviderSessionID) != "" {

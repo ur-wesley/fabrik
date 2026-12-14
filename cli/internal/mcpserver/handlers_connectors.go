@@ -200,7 +200,7 @@ func handleMCPCallTool(ctx context.Context,
 	}
 	if !isReadOnlyConnectorTool(matched.Name, matched.ReadOnly) {
 		return nil, mcpCallToolOut{}, fmt.Errorf("fabrik: refusing mutating tool %s/%s during synthesis; "+
-			"wire mutating actions to a window.fabrik.callTool button in a fabrik-widget so the user can confirm in the UI",
+			"wire mutating actions to a tools/call request from the rendered page so the user can confirm in the UI",
 			srv.Name, toolName)
 	}
 	args := in.Arguments

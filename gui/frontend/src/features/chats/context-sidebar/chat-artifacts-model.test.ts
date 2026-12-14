@@ -114,7 +114,7 @@ describe('chat-artifacts-model', () => {
     expect(items[0]?.source).toBe('persisted');
   });
 
-  test('indexes inline mermaid and widget blocks with titles and turn anchors', () => {
+  test('indexes inline mermaid blocks with titles and turn anchors', () => {
     const items = buildContextArtifacts({
       persisted: [],
       events: [
@@ -123,41 +123,26 @@ describe('chat-artifacts-model', () => {
           'Here is a diagram:\n```mermaid\nsequenceDiagram\nA->>B: hi\n```',
           '2026-12-01T10:03:00Z',
         ),
-        textEvent(
-          't-2',
-          'Widget below:\n```fabrik-widget\n<html><head><title>Board Stats</title></head><body><h1>Ignored</h1></body></html>\n```',
-          '2026-12-01T10:04:00Z',
-        ),
       ],
     });
     const diagram = items.find((i) => i.kind === 'diagram');
-    const widget = items.find((i) => i.kind === 'widget');
     expect(diagram?.source).toBe('inline');
     expect(diagram?.title).toBe('Sequence diagram');
-    expect(widget?.source).toBe('inline');
-    expect(widget?.title).toBe('Board Stats');
-    if (diagram?.source === 'inline' && widget?.source === 'inline') {
+    if (diagram?.source === 'inline') {
       expect(diagram.anchorId).toBe('t-1');
-      expect(widget.anchorId).toBe('t-1');
     } else {
-      throw new Error('expected inline items');
+      throw new Error('expected an inline item');
     }
   });
 
-  test('derives widget fallback titles from h1 and defaults', () => {
-    const h1 = buildContextArtifacts({
+  test('does not index a fabrik-widget fence, which renders as plain code now', () => {
+    const items = buildContextArtifacts({
       persisted: [],
       events: [
         textEvent('w-1', '```fabrik-widget\n<html><body><h1>Hello Board</h1></body></html>\n```'),
       ],
     });
-    expect(h1[0]?.title).toBe('Hello Board');
-
-    const fallback = buildContextArtifacts({
-      persisted: [],
-      events: [textEvent('w-2', '```fabrik-widget\n<div>plain</div>\n```')],
-    });
-    expect(fallback[0]?.title).toBe('Interactive widget');
+    expect(items).toEqual([]);
   });
 
   test('derives mermaid titles across diagram types', () => {

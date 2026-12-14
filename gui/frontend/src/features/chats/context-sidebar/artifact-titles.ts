@@ -81,29 +81,3 @@ export function diagramTitleFor(code: string): string {
   }
   return 'Mermaid diagram';
 }
-
-function stripHtmlTags(raw: string): string {
-  return raw
-    .replace(/<[^>]*>/gu, ' ')
-    .replace(/\s+/gu, ' ')
-    .trim();
-}
-
-export function widgetTitleFor(html: string): string {
-  const titleMatch = html.match(/<title[^>]*>([^<]*)<\/title>/iu);
-  const titleText = (titleMatch?.[1] ?? '').trim();
-  if (titleText !== '') {
-    return titleText;
-  }
-  const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/iu);
-  const h1Text = stripHtmlTags(h1Match?.[1] ?? '');
-  if (h1Text !== '') {
-    return h1Text;
-  }
-  const h2Match = html.match(/<h2[^>]*>([\s\S]*?)<\/h2>/iu);
-  const h2Text = stripHtmlTags(h2Match?.[1] ?? '');
-  if (h2Text !== '') {
-    return h2Text;
-  }
-  return 'Interactive widget';
-}

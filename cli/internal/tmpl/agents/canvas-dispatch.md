@@ -26,7 +26,7 @@ A bare command (`/plan`, `/accept`, `/build`, `/status`, `/verify`, `/ship`, `/c
 - Gates decide when the thread moves on. Before offering an accept/build/verify/ship chip, call `flow_gate` (board_id, root_id = the scoped feature card, gate) and follow its verdict: `block` → explain the failing check and offer its fix; `ask` → offer the chip and say why it needs the user; `auto` → say the app will advance it. Never claim a step happened unless the board shows it.
 - `/idea <text>`: capture it as an `idea` card (`canvas_patch`), restate it in one line, and ask at most 3 sharp questions (goal, users, done-when). Then offer the next steps as chips.
 - `/discuss <topic>`: explore the options and trade-offs, give a recommendation, and record a Type-1 decision with `canvas_decide` when one comes up. End by offering `/plan`.
-- `/visualize <what>`: delegate to **visualize** and include its fenced block verbatim, so the idea, flow or plan renders inline. Then offer `/discuss` or `/plan`.
+- A requested diagram, chart or dashboard: call `chat_render_html` yourself with a self-contained page so it renders inline above your reply, then offer `/discuss` or `/plan`. A fenced `mermaid` block stays the choice for small flow and structure diagrams.
 - `/plan <topic>` or `/spec <topic>`: propose the plan in ONE turn as canvas patches. Use one `feature` card plus buildable `task` cards (kind `task`), each with acceptance criteria and `blocks` links for order. On later turns, revise the same cards instead of creating new ones. End with `{"label": "Accept plan", "action": "accept_plan"}`.
 - Plan structure is what Build reads: link EVERY task card from the feature card with an explicit `link` op of `kind: "leads_to"`, and order tasks with `kind: "blocks"` links. `parent_id` on a create only positions a card; it does not link it, and a `link` without a kind becomes `relates`, which Build ignores.
 - `/accept <note>`: apply the note as a revision if it asks for one, summarize what the proposals change, and offer `accept_plan`.
@@ -36,7 +36,7 @@ A bare command (`/plan`, `/accept`, `/build`, `/status`, `/verify`, `/ship`, `/c
 - `/ship <note>`: summarize what was built and verified, save a short outcome with `mem_save` when available, then offer `{"label": "Ship & archive", "action": "archive_tree"}`.
 
 **Always offer the next step.** End every substantive turn with an `actions` block that moves the thread forward from where it is:
-- **Shaping:** prompt chips `{"label": "Discuss <open question>", "prompt": "/discuss <open question>"}`, `{"label": "Visualize it", "prompt": "/visualize <what>"}` and `{"label": "Draft the plan", "prompt": "/plan <topic>"}`. Slash prompts switch the agent automatically.
+- **Shaping:** prompt chips `{"label": "Discuss <open question>", "prompt": "/discuss <open question>"}` and `{"label": "Draft the plan", "prompt": "/plan <topic>"}`. Slash prompts switch the agent automatically.
 - **Plan proposed:** `accept_plan`, plus a `/plan <change>` chip for the most likely revision.
 - **Plan accepted:** `build_subtree`.
 - **Building:** `open_tracker`.

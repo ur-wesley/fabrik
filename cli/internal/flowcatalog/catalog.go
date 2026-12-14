@@ -19,7 +19,6 @@ var agentMeta = map[string]struct {
 	"briefer":          {"Discovery & Research", "parallel", "i-mdi-file-document-outline"},
 	"wiki-writer":      {"Discovery & Research", "parallel", "i-mdi-book-open-page-variant-outline"},
 	"canvas-context":   {"Discovery & Research", "parallel", "i-mdi-folder-pound-outline"},
-	"visualize":        {"Discovery & Research", "parallel", "i-mdi-view-dashboard-outline"},
 	"plan":             {"Architecture & Planning", "parallel", "i-mdi-map-outline"},
 	"planner":          {"Architecture & Planning", "sequential", "i-mdi-clipboard-text-outline"},
 	"backlog":          {"Architecture & Planning", "parallel", "i-mdi-format-list-bulleted"},

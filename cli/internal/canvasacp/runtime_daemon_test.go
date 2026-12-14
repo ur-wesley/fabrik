@@ -109,6 +109,7 @@ func startFakeDaemon(t *testing.T) *fakeDaemon {
 		ChatTools:      true,
 		ChatTurnPolicy: true,
 		ChatActions:    true,
+		ChatRenderHTML: true,
 	}
 	require.NoError(t, mcpdaemon.WriteInfo(d.infoPath, d.info))
 	t.Setenv(mcpdaemon.InfoPathEnv, d.infoPath)
@@ -425,4 +426,30 @@ func TestSessionConfigForCanvasPinsProfile(t *testing.T) {
 	empty := sessionConfigForCanvas("", RuntimeProfile{})
 	assert.False(t, empty.HasSubagentDepth, "depth 0 is not a pinned depth")
 	assert.Empty(t, empty.Cwd)
+}
+
+// TestTurnsAvoidDaemonWithoutRenderTool proves a live daemon built before
+// chat_render_html never serves a chat turn of any policy: the agent would lose
+// the inline page tool on every provider. The turn falls back to the bundled
+// stdio server, which always carries it.
+func TestTurnsAvoidDaemonWithoutRenderTool(t *testing.T) {
+	daemon := startFakeDaemon(t)
+	repo := t.TempDir()
+	stale := daemon.info
+	stale.ChatRenderHTML = false
+	require.NoError(t, mcpdaemon.WriteInfo(daemon.infoPath, stale))
+
+	for _, policy := range []string{TurnPolicyRegular, TurnPolicyRead, TurnPolicyTools, TurnPolicyAgent} {
+		t.Run(policy, func(t *testing.T) {
+			profile := runtimeProfileFromHandle(SessionHandle{
+				HostSessionID: "sess-1", HostTurnID: "turn-1", Agent: "build",
+				AccessMode: "full", TurnPolicy: policy,
+			})
+			before := daemon.sessionCount()
+			entry := fabrikMCPEntryWithProfile(repo, profile, true)
+			assert.Equal(t, "local", entry["type"], "a daemon without the page tool falls back to stdio")
+			assert.Equal(t, []string{resolveFabrikMCPBin(repo), "mcp", "--standalone"}, entry["command"])
+			assert.Equal(t, before, daemon.sessionCount(), "the stale daemon must not receive the session")
+		})
+	}
 }

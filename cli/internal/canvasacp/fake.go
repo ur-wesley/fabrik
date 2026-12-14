@@ -46,14 +46,15 @@ type FakeProvider struct {
 
 // FakeStep is one scripted stream step of a FakeProvider Send. Fields apply in
 // order: Sleep is stream silence, ToolCall is a hook run at that point in the
-// stream (it receives the Send context), Question emits an EventKindQuestion
-// event, Error emits an EventKindError event with that text, Activity emits an
-// EventKindActivity progress event (Status "running") with that title, and
-// Text emits an EventKindText reply. At most one event field is typically set
-// per step, but all set fields run in this order.
+// stream (it receives the Send context), Events are emitted verbatim, Question
+// emits an EventKindQuestion event, Error emits an EventKindError event with
+// that text, Activity emits an EventKindActivity progress event (Status
+// "running") with that title, and Text emits an EventKindText reply. At most one
+// event field is typically set per step, but all set fields run in this order.
 type FakeStep struct {
 	ToolCall func(ctx context.Context)
 	Question *QuestionRequest
+	Events   []PatchEvent
 	Text     string
 	Error    string
 	Activity string
@@ -382,6 +383,11 @@ func (f *FakeProvider) streamScript(
 		}
 		if step.Question != nil {
 			if !emit(PatchEvent{Kind: EventKindQuestion, Question: step.Question}) {
+				return
+			}
+		}
+		for _, ev := range step.Events {
+			if !emit(ev) {
 				return
 			}
 		}

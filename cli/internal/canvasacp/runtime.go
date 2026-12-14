@@ -56,7 +56,6 @@ var CanvasSubagents = []string{
 	"canvas-writer",
 	"canvas-context",
 	"canvas-queue",
-	"visualize",
 }
 
 // RuntimeProfile isolates a per-build subagent allowlist, fast model tier, per-subagent models,
@@ -765,6 +764,44 @@ func buildStandardMCPServersMap(repoPath string, profile RuntimeProfile) map[str
 		}
 	}
 	return servers
+}
+
+// displayMCPConfigFile is the single-server MCP config a restricted turn may
+// load: the Fabrik server narrowed to the display tool, kept in its own file so
+// the turn's mcp.json stays free of every other server and tool.
+const displayMCPConfigFile = "mcp-display.json"
+
+// displayMCPToolName is the only tool the display config exposes: the direct
+// display tool the Fabrik MCP server registers in every mode.
+const displayMCPToolName = "chat_render_html"
+
+// writeDisplayMCPConfig writes <runtimeDir>/mcp-display.json holding only the
+// Fabrik server with the display tool enabled, and returns its path. It returns
+// "" when the Fabrik MCP is off for this profile, so the caller keeps its
+// tool-free path, and when there is no runtime dir to write into.
+//
+// The entry is always the stdio server: resolveCanvasMCPSession has no
+// per-session tool scoping, so a shared-daemon session would leak the rest of
+// the chat surface into a restricted turn.
+func writeDisplayMCPConfig(runtimeDir, repoPath string, profile RuntimeProfile) (string, error) {
+	if !isFabrikMCPEnabled(profile) || strings.TrimSpace(runtimeDir) == "" {
+		return "", nil
+	}
+	entry := standardFabrikMCPServerEntry(repoPath, profile)
+	if env, ok := entry["env"].(map[string]string); ok {
+		env["FABRIK_MCP_TOOLS"] = displayMCPToolName
+	}
+	raw, err := json.MarshalIndent(map[string]any{
+		"mcpServers": map[string]any{"fabrik": entry},
+	}, "", "  ")
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(runtimeDir, displayMCPConfigFile)
+	if err := writeFileIfChanged(path, append(raw, '\n'), 0o644); err != nil {
+		return "", err
+	}
+	return path, nil
 }
 
 // standardFabrikMCPServerEntry is the Cursor/Claude/Pi/Gemini/Antigravity stdio

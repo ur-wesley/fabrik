@@ -96,6 +96,10 @@ type DaemonInfo struct {
 	// and one warm provider server across turns; a daemon without it forces
 	// the strict per-turn registration the older builds require.
 	ChatTurnRebind bool `json:"chat_turn_rebind,omitempty"`
+	// ChatRenderHTML marks a daemon that serves chat_render_html, the inline
+	// page tool every chat turn exposes. A daemon built before it would strip
+	// the tool from every provider's turn, so runtimes skip one without it.
+	ChatRenderHTML bool `json:"chat_render_html,omitempty"`
 }
 
 // SessionTurnPath is the control endpoint that atomically re-binds one live

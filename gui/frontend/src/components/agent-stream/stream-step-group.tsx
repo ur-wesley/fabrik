@@ -23,6 +23,7 @@ import {
   stepBadgeVariant,
   stepHasExpandableBody,
 } from './stream-step-rows';
+import { StepHtmlBody } from './html-render-step-body';
 import { Badge } from '../ui/badge';
 import { AgentGlyph, agentGlyphName } from '../ui/agent-glyph';
 import { partitionSubagentSteps, subagentProviderIcon } from './subagent-roster';
@@ -40,7 +41,7 @@ export interface StreamStepGroupViewProps {
   readonly actionsDisabled?: boolean;
   readonly chatActionsDisabled?: boolean;
   readonly disabledMcpServers?: ReadonlySet<string>;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
 function groupStatusText(running: boolean, hasError: boolean): string {
@@ -400,10 +401,6 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                       <RichMarkdown
                         source={firstStepBody(props.group)}
                         streaming={props.streaming}
-                        actionsDisabled={props.actionsDisabled}
-                        chatActionsDisabled={props.chatActionsDisabled}
-                        disabledMcpServers={props.disabledMcpServers}
-                        onWidgetChatAction={props.onWidgetChatAction}
                       />
                     </div>
                   }
@@ -426,7 +423,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                               actionsDisabled={props.actionsDisabled}
                               chatActionsDisabled={props.chatActionsDisabled}
                               disabledMcpServers={props.disabledMcpServers}
-                              onWidgetChatAction={props.onWidgetChatAction}
+                              onFrameChatAction={props.onFrameChatAction}
                             />
                           )}
                         </Index>
@@ -447,15 +444,10 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                                     (only().locations ?? []).length > 0
                                   }
                                   fallback={
-                                    <pre
-                                      class={cn(
-                                        'min-w-0 max-w-full select-text whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
-                                        props.containInParentScroll !== true &&
-                                          'max-h-52 overflow-auto',
-                                      )}
-                                    >
-                                      {only().outputBody !== '' ? only().outputBody : only().body}
-                                    </pre>
+                                    <StepHtmlBody
+                                      step={only()}
+                                      containInParentScroll={props.containInParentScroll}
+                                    />
                                   }
                                 >
                                   <InlineReadSearchStepView
@@ -484,7 +476,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                                 actionsDisabled={props.actionsDisabled}
                                 chatActionsDisabled={props.chatActionsDisabled}
                                 disabledMcpServers={props.disabledMcpServers}
-                                onChatAction={props.onWidgetChatAction}
+                                onChatAction={props.onFrameChatAction}
                               />
                             </div>
                           )}

@@ -16,13 +16,7 @@ import {
   type ArtifactKind,
 } from '../../../lib/artifact-kinds';
 import type { CanvasArtifactEvent, CanvasChatArtifact } from '../../../types/canvas';
-import {
-  diagramTitleFor,
-  liveSubtitleFor,
-  liveTitleFor,
-  titleFromPath,
-  widgetTitleFor,
-} from './artifact-titles';
+import { diagramTitleFor, liveSubtitleFor, liveTitleFor, titleFromPath } from './artifact-titles';
 
 export type ContextArtifactKind = ArtifactKind;
 
@@ -262,20 +256,17 @@ export function buildContextArtifacts(input: {
     const segments = splitMarkdownSegments(ev.body);
     let inlineIndex = 0;
     for (const seg of segments) {
-      if (seg.kind !== 'mermaid' && seg.kind !== 'widget') {
+      if (seg.kind !== 'mermaid') {
         continue;
       }
-      const kind: 'diagram' | 'widget' = seg.kind === 'mermaid' ? 'diagram' : 'widget';
-      const title = seg.kind === 'mermaid' ? diagramTitleFor(seg.code) : widgetTitleFor(seg.html);
-      const subtitle = seg.kind === 'mermaid' ? 'Mermaid · in chat' : 'Widget · in chat';
       const mapped = partToTurn.get(ev.id) ?? fallbackTurns.get(ev.id) ?? ev.id;
       const anchorId = mapped.trim() !== '' ? mapped : ev.id;
       inlineItems.push({
         source: 'inline',
-        id: `inline:${ev.id}:${inlineIndex.toString()}:${kind}`,
-        kind,
-        title,
-        subtitle,
+        id: `inline:${ev.id}:${inlineIndex.toString()}:diagram`,
+        kind: 'diagram',
+        title: diagramTitleFor(seg.code),
+        subtitle: 'Mermaid · in chat',
         anchorId,
         updatedAt: ev.timestamp ?? '',
       });

@@ -1,4 +1,5 @@
 import type { AgentStreamEvent } from '../components/agent-stream/stream-console-helpers';
+import { htmlRenderRefFrom } from '../components/agent-stream/html-render-events';
 import {
   CANVAS_PATCH_KIND_ACTIVITY,
   CANVAS_PATCH_KIND_BOARD_DIRTY,
@@ -6,6 +7,7 @@ import {
   CANVAS_PATCH_KIND_CONFIRM,
   CANVAS_PATCH_KIND_ERROR,
   CANVAS_PATCH_KIND_FOCUS,
+  CANVAS_PATCH_KIND_HTML_RENDER,
   CANVAS_PATCH_KIND_PATCH,
   CANVAS_PATCH_KIND_SESSION,
   CANVAS_PATCH_KIND_SUGGESTED_ACTIONS,
@@ -60,6 +62,7 @@ export function isPatchReplyChunk(event: CanvasPatchEvent): boolean {
     kind === CANVAS_PATCH_KIND_TODOS ||
     kind === CANVAS_PATCH_KIND_FOCUS ||
     kind === CANVAS_PATCH_KIND_COMPACTION ||
+    kind === CANVAS_PATCH_KIND_HTML_RENDER ||
     kind === CANVAS_PATCH_KIND_SESSION
   ) {
     return false;
@@ -307,6 +310,20 @@ function mapPatchEvent(event: CanvasPatchEvent, id: string, kind: string): Agent
       body: '',
       taskId: event.task_id,
       todos: event.todos ?? [],
+    };
+  }
+  if (kind === CANVAS_PATCH_KIND_HTML_RENDER) {
+    const htmlRender = htmlRenderRefFrom(event.html_render);
+    if (htmlRender === null) {
+      return null;
+    }
+    return {
+      id,
+      kind: 'html_render',
+      label: htmlRender.title,
+      body: '',
+      taskId: event.task_id,
+      htmlRender,
     };
   }
   if (kind === 'focus') {

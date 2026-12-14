@@ -32,7 +32,7 @@ export interface SubagentRosterCardProps {
   readonly actionsDisabled?: boolean;
   readonly chatActionsDisabled?: boolean;
   readonly disabledMcpServers?: ReadonlySet<string>;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
 const MAX_AVATARS = 3;
@@ -105,7 +105,7 @@ interface SubagentRosterRowProps {
   readonly actionsDisabled?: boolean;
   readonly chatActionsDisabled?: boolean;
   readonly disabledMcpServers?: ReadonlySet<string>;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
 function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
@@ -205,7 +205,7 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
             actionsDisabled={props.actionsDisabled}
             chatActionsDisabled={props.chatActionsDisabled}
             disabledMcpServers={props.disabledMcpServers}
-            onWidgetChatAction={props.onWidgetChatAction}
+            onFrameChatAction={props.onFrameChatAction}
           />
         </CollapsibleContent>
       </Show>
@@ -321,7 +321,7 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
                   actionsDisabled={props.actionsDisabled}
                   chatActionsDisabled={props.chatActionsDisabled}
                   disabledMcpServers={props.disabledMcpServers}
-                  onWidgetChatAction={props.onWidgetChatAction}
+                  onFrameChatAction={props.onFrameChatAction}
                 />
               )}
             </For>

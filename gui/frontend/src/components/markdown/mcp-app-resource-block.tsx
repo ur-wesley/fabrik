@@ -3,7 +3,7 @@ import { api } from '../../lib/api';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import { ErrorFallback } from '../ui/error-fallback';
 import { Skeleton } from '../ui/skeleton';
-import { WidgetBlock } from './widget-block';
+import { HtmlFrame } from './html-frame';
 
 export interface McpAppResourceBlockProps {
   readonly server: string;
@@ -90,12 +90,12 @@ export function McpAppResourceBlock(props: McpAppResourceBlockProps): JSX.Elemen
       }
     >
       {(content) => (
-        <WidgetBlock
+        <HtmlFrame
           html={content()}
+          chrome="card"
           serverName={local.server}
           initialToolInput={local.initialToolInput}
           initialToolResult={local.initialToolResult}
-          protocolMode="both"
           repoPath={local.repoPath}
           actionsDisabled={local.actionsDisabled}
           chatActionsDisabled={local.chatActionsDisabled}

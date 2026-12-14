@@ -6,6 +6,16 @@ import "strings"
 // a table entry.
 const defaultAgentDirective = "Follow your active primary agent instructions for this turn."
 
+// visualsDirective teaches every user-facing agent the display tool. It is a
+// direct MCP tool on every turn policy, so no subagent and no slash command is
+// involved: the agent draws the page itself.
+const visualsDirective = "Visuals: when an answer compares numbers, shows a trend or structure, " +
+	"or the user asks for a chart, diagram, dashboard, table or mockup, call chat_render_html " +
+	"yourself with a self-contained page (theme variables, no outer card, fixed chart heights). " +
+	"Use a fenced mermaid block only for small flow/structure diagrams. " +
+	"Never describe a visual instead of drawing it, never write it to a file to show it, " +
+	"never start a server, and do not restate the rendered page."
+
 // agentPromptAliases maps non-canonical agent names to their canonical
 // agentPromptSpecs key. It preserves the old switch behaviour where "",
 // "general" and "agent" shared one directive and one suffix.
@@ -28,20 +38,21 @@ var agentPromptSpecs = map[string]struct{ Directive, Suffix string }{
 		Directive: "Be the Chat partner: handle the user's request directly in this thread — answer, " +
 			"inspect, or implement as asked and permitted — and leave Canvas board state untouched unless the user asks.",
 		Suffix: "Follow your Chat agent instructions: address the user's current request in this thread with " +
-			"only the context and tools it requires. Treat linked cards and tickets as references. Keep plans and " +
-			"requested visuals in the reply. Use Fabrik issues for requested project tracking when permitted. " +
-			"Change Canvas only on an explicit board request.",
+			"only the context and tools it requires. Treat linked cards and tickets as references. Keep plans " +
+			"in the reply. Use Fabrik issues for requested project tracking when permitted. " +
+			"Change Canvas only on an explicit board request." +
+			" " + visualsDirective,
 	},
 	"canvas": {
 		Directive: "Be the Canvas orchestrator: shape the board and delegate board work; never edit code. " +
 			"If the user asks for code changes, call session_switch_agent with agent general and " +
 			"continue_prompt set to the request, announce it in one line, and continue.",
 		Suffix: "Follow your canvas agent instructions: read board state directly when simple, " +
-			"delegate planning/tasks/graph mutations/queueing/visualization (including interactive MCP Apps via " +
-			"mcp_discover/mcp_list_tools/mcp_call_tool) to canvas-planner, canvas-tasks, canvas-writer, " +
-			"canvas-context, canvas-queue, or visualize (or canvas-fabrik), and emit confirm cards only for " +
+			"delegate planning/tasks/graph mutations/queueing to canvas-planner, canvas-tasks, canvas-writer, " +
+			"canvas-context, canvas-queue (or canvas-fabrik), and emit confirm cards only for " +
 			"gated operations. If the user asks for code changes, call session_switch_agent with agent general " +
-			"and continue_prompt set to the request, announce it in one line, and continue.",
+			"and continue_prompt set to the request, announce it in one line, and continue." +
+			" " + visualsDirective,
 	},
 	"discuss": {
 		Directive: "Be the Discuss partner: think the question through with the user in this thread and never " +
@@ -51,7 +62,8 @@ var agentPromptSpecs = map[string]struct{ Directive, Suffix string }{
 			"conversationally for the user's question. Use Fabrik issues for requested project tracking when permitted. " +
 			"Change Canvas only on an explicit board request. If the user asks for code changes, call " +
 			"session_switch_agent with agent general and continue_prompt set to the request, announce it in " +
-			"one line, and continue.",
+			"one line, and continue." +
+			" " + visualsDirective,
 	},
 	"architect": {
 		Directive: "Be the Plan agent: return an ordered Markdown plan in the reply and never edit code. " +
@@ -61,7 +73,8 @@ var agentPromptSpecs = map[string]struct{ Directive, Suffix string }{
 			"reply — steps, target files and verification — revising the same plan on later turns. " +
 			"Use Fabrik issues for requested project tracking when permitted. Change Canvas only on an explicit board request. " +
 			"If the user asks for code changes, call session_switch_agent with agent general and " +
-			"continue_prompt set to the request, announce it in one line, and continue.",
+			"continue_prompt set to the request, announce it in one line, and continue." +
+			" " + visualsDirective,
 	},
 	"dispatch": {
 		Directive: "Be the Dispatch agent: promote tasks and manage the build queue; never edit code. " +
@@ -71,14 +84,14 @@ var agentPromptSpecs = map[string]struct{ Directive, Suffix string }{
 			"(canvas_promote / canvas-tasks), compile handoff packets (canvas_handoff), and enqueue sequential " +
 			"build jobs (canvas_queue) without editing code. If the user asks for code changes, call " +
 			"session_switch_agent with agent general and continue_prompt set to the request, announce it in " +
-			"one line, and continue.",
+			"one line, and continue." +
+			" " + visualsDirective,
 	},
 	"build": {
 		Directive: "Be the Build agent: implement approved work directly with TDD and minimal diffs.",
 		Suffix: "Follow your Build agent instructions: implement the approved chat plan, direct request or supplied brief " +
-			"with TDD and minimal diffs. Publish to Canvas only on explicit request. Use enabled scouting subagents when needed. " +
-			"Render a requested diagram, chart or widget inline in the reply for that turn; keep the " +
-			"current agent, access and attachments.",
+			"with TDD and minimal diffs. Publish to Canvas only on explicit request. Use enabled scouting subagents when needed." +
+			" " + visualsDirective,
 	},
 	"orchestrator": {
 		Directive: "Be the Orchestrator: coordinate enabled subagents and never edit code directly.",
@@ -104,7 +117,8 @@ var agentPromptSpecs = map[string]struct{ Directive, Suffix string }{
 			"request the one operation it needs through fabrik_search/fabrik_call, and stop when it is answered.",
 		Suffix: "Follow your agent-turn instructions: interpret this message in the thread, answer it " +
 			"directly or request the needed operation through fabrik_search/fabrik_call, and stop after the " +
-			"requested scope. Native commands, edits, builds and delegation stay unavailable this turn.",
+			"requested scope. Native commands, edits, builds and delegation stay unavailable this turn." +
+			" " + visualsDirective,
 	},
 }
 

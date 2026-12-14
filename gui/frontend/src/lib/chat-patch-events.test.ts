@@ -72,3 +72,36 @@ describe('chat-patch-events timestamps', () => {
     expect(patchEventTimestamp(patch({}))).toBeUndefined();
   });
 });
+
+describe('chat-patch-events html renders', () => {
+  const RENDER = { id: 'hr_0123456789ab', title: 'Issue status mix', height: 280 };
+
+  test('an html_render event becomes a part carrying the reference', () => {
+    const mapped = patchToStreamEvent(
+      patch({ kind: 'html_render', html_render: RENDER, ts: 5_000 }),
+      'r-1',
+    );
+    expect(mapped?.kind).toBe('html_render');
+    expect(mapped?.htmlRender).toEqual(RENDER);
+    expect(mapped?.body).toBe('');
+    expect(mapped?.timestamp).toBe('1970-01-01T00:00:05.000Z');
+  });
+
+  test('an html_render event is never treated as reply text', () => {
+    const ev = patch({ kind: 'html_render', html_render: RENDER, reply: 'not text' });
+    expect(isPatchReplyChunk(ev)).toBe(false);
+    expect(patchToStreamEvent(ev, 'r-2')?.kind).toBe('html_render');
+  });
+
+  test('a malformed html_render payload produces no part', () => {
+    for (const html_render of [
+      null,
+      undefined,
+      { id: 'nope', title: 'X', height: 280 },
+      { id: 'hr_0123456789ab', title: '', height: 280 },
+      { id: 'hr_0123456789ab', title: 'Tall', height: 9000 },
+    ]) {
+      expect(patchToStreamEvent(patch({ kind: 'html_render', html_render }), 'r-3')).toBeNull();
+    }
+  });
+});

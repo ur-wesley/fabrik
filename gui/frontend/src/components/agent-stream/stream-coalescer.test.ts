@@ -768,6 +768,14 @@ describe('session lifecycle markers', () => {
 const liveEvent = (overrides: Record<string, unknown>, id: string) =>
   patchToStreamEvent(overrides as unknown as CanvasPatchEvent, id);
 
+/** A patch event that must map to a stream part; the fixtures below all do. */
+const present = <T>(value: T | null): T => {
+  if (value === null) {
+    throw new Error('event mapped to null');
+  }
+  return value;
+};
+
 describe('thinking chunks with a shared taskId', () => {
   it('merge into one thinking step with the concatenated body', () => {
     const items = coalesceStreamItems(
@@ -992,5 +1000,166 @@ describe('subagent_run coalescing', () => {
       expect(running?.children[0]?.status).toBe('done');
       expect(finished?.children).toHaveLength(0);
     }
+  });
+});
+
+describe('html_render events', () => {
+  const REF = { id: 'hr_0123456789ab', title: 'Issue status mix', height: 280 };
+
+  const renderStart = liveEvent(
+    {
+      kind: 'tool_start',
+      tool: 'fabrik_chat_render_html',
+      title: 'Issue status mix',
+      status: 'running',
+      ts: Date.parse('2026-12-14T10:00:00.000Z'),
+    },
+    'r-start',
+  );
+  const renderEnd = liveEvent(
+    {
+      kind: 'tool_end',
+      tool: 'fabrik_chat_render_html',
+      title: 'Issue status mix',
+      status: 'completed',
+      detail: '',
+      ts: Date.parse('2026-12-14T10:00:02.000Z'),
+    },
+    'r-end',
+  );
+  const renderEvent = liveEvent({ kind: 'html_render', html_render: REF }, 'r-part');
+  const reply = liveEvent({ reply: 'Here it is.' }, 'r-text');
+
+  it('becomes its own part instead of a step, in arrival order', () => {
+    const items = coalesceStreamItems(
+      [present(renderStart), present(renderEnd), present(renderEvent), present(reply)],
+      { streaming: false },
+    );
+
+    expect(items.map((item) => item.kind)).toEqual(['step_group', 'html_render', 'text']);
+    const part = items[1];
+    expect(part !== undefined && part.kind === 'html_render' ? part.htmlRender : null).toEqual(REF);
+  });
+
+  it('never lands inside a work fold and never renders as a step', () => {
+    const items = coalesceStreamItems(
+      [present(renderStart), present(renderEvent), present(renderEnd)],
+      { streaming: false },
+    );
+
+    const groups = items.filter((item) => isStepGroup(item));
+    expect(groups).toHaveLength(1);
+    const group = groups[0];
+    if (group !== undefined && isStepGroup(group)) {
+      expect(group.steps).toHaveLength(1);
+      expect(group.steps[0]?.stepKind).toBe('tool');
+    }
+    expect(items.filter((item) => item.kind === 'html_render')).toHaveLength(1);
+    expect(
+      items
+        .filter((item) => isStepGroup(item))
+        .flatMap((item) => (isStepGroup(item) ? item.steps : []))
+        .some((step) => step.stepKind === 'activity'),
+    ).toBe(false);
+  });
+
+  it('annotates the render tool step with the reference of the event', () => {
+    const items = coalesceStreamItems(
+      [present(renderStart), present(renderEnd), present(renderEvent)],
+      { streaming: false },
+    );
+
+    const group = items[0];
+    if (group === undefined || !isStepGroup(group)) {
+      throw new Error('expected a step group');
+    }
+    expect(group.steps[0]?.htmlRender).toEqual(REF);
+  });
+
+  it('attaches parallel render references to distinct steps one to one', () => {
+    const secondRef = { id: 'hr_987654321abc', title: 'Second page', height: 400 };
+    const firstStart = liveEvent(
+      {
+        kind: 'tool_start',
+        tool: 'fabrik_chat_render_html',
+        title: 'First page',
+        status: 'running',
+        task_id: 'render-1',
+      },
+      'p1-start',
+    );
+    const secondStart = liveEvent(
+      {
+        kind: 'tool_start',
+        tool: 'fabrik_chat_render_html',
+        title: 'Second page',
+        status: 'running',
+        task_id: 'render-2',
+      },
+      'p2-start',
+    );
+    const firstEnd = liveEvent(
+      {
+        kind: 'tool_end',
+        tool: 'fabrik_chat_render_html',
+        title: 'First page',
+        status: 'completed',
+        task_id: 'render-1',
+      },
+      'p1-end',
+    );
+    const secondEnd = liveEvent(
+      {
+        kind: 'tool_end',
+        tool: 'fabrik_chat_render_html',
+        title: 'Second page',
+        status: 'completed',
+        task_id: 'render-2',
+      },
+      'p2-end',
+    );
+    const firstRender = liveEvent({ kind: 'html_render', html_render: REF }, 'p1-render');
+    const secondRender = liveEvent({ kind: 'html_render', html_render: secondRef }, 'p2-render');
+
+    const items = coalesceStreamItems(
+      [
+        present(firstStart),
+        present(secondStart),
+        present(firstEnd),
+        present(secondEnd),
+        present(firstRender),
+        present(secondRender),
+      ],
+      { streaming: false },
+    );
+
+    const group = items[0];
+    if (group === undefined || !isStepGroup(group)) {
+      throw new Error('expected a step group');
+    }
+    expect(group.steps).toHaveLength(2);
+    expect(group.steps[0]?.htmlRender).toBeDefined();
+    expect(group.steps[1]?.htmlRender).toBeDefined();
+    expect(group.steps[0]?.htmlRender?.id).not.toBe(group.steps[1]?.htmlRender?.id);
+    expect(new Set(group.steps.map((step) => step.htmlRender?.id))).toEqual(
+      new Set([REF.id, secondRef.id]),
+    );
+  });
+
+  it('keeps the part in the turn that produced it', () => {
+    const turns = groupAssistantTurns(
+      coalesceStreamItems(
+        [present(renderStart), present(renderEnd), present(renderEvent), present(reply)],
+        { streaming: false },
+      ),
+      { streaming: false },
+    );
+
+    expect(turns).toHaveLength(1);
+    const turn = turns[0];
+    if (turn === undefined || !isAssistantTurn(turn)) {
+      throw new Error('expected an assistant turn');
+    }
+    expect(turn.parts.some((part) => !isStepGroup(part) && part.kind === 'html_render')).toBe(true);
   });
 });

@@ -152,6 +152,9 @@ func TestChatToolDiscoveryThroughDaemon(t *testing.T) {
 	raw := mustJSON(t, responses["2"])
 	require.Contains(t, raw, "fabrik_search")
 	require.Contains(t, raw, "fabrik_call")
+	// The display tool rides the same chat surface, so an interactive chat turn
+	// and every restricted turn can render inline on this daemon.
+	require.Contains(t, raw, "chat_render_html")
 	require.NotContains(t, raw, "canvas_patch")
 
 	// Older daemons at the same release and issue schema silently return zero

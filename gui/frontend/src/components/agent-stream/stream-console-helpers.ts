@@ -7,6 +7,7 @@ import type {
   CanvasToolLocation,
 } from '../../types/canvas';
 import type { ChatAttachment } from '../../lib/chat-attachments';
+import type { HtmlRenderRef } from './html-render-events';
 import type { ConversationTurn } from './chat-turn-rail';
 import {
   isAssistantTurn,
@@ -29,6 +30,7 @@ export type AgentStreamKind =
   | 'todos'
   | 'focus'
   | 'compaction'
+  | 'html_render'
   | 'error';
 
 export interface AgentStreamEvent {
@@ -57,6 +59,8 @@ export interface AgentStreamEvent {
   readonly exec?: CanvasToolExecEvent;
   readonly locations?: readonly CanvasToolLocation[];
   readonly todos?: readonly CanvasTodoItem[];
+  /** The page an `html_render` part published, or the one a render tool step reported. */
+  readonly htmlRender?: HtmlRenderRef;
 }
 
 export function toolIcon(label: string | undefined): string {

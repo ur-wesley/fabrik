@@ -12,7 +12,7 @@ export interface StepListItemViewProps {
   readonly actionsDisabled?: boolean;
   readonly chatActionsDisabled?: boolean;
   readonly disabledMcpServers?: ReadonlySet<string>;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
 /**
@@ -42,7 +42,7 @@ export function StepListItemView(props: StepListItemViewProps): JSX.Element {
               actionsDisabled={props.actionsDisabled}
               chatActionsDisabled={props.chatActionsDisabled}
               disabledMcpServers={props.disabledMcpServers}
-              onWidgetChatAction={props.onWidgetChatAction}
+              onFrameChatAction={props.onFrameChatAction}
             />
           )}
         </Show>
@@ -56,7 +56,7 @@ export function StepListItemView(props: StepListItemViewProps): JSX.Element {
           actionsDisabled={props.actionsDisabled}
           chatActionsDisabled={props.chatActionsDisabled}
           disabledMcpServers={props.disabledMcpServers}
-          onWidgetChatAction={props.onWidgetChatAction}
+          onFrameChatAction={props.onFrameChatAction}
         />
       )}
     </Show>

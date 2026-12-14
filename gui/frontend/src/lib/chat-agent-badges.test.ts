@@ -36,22 +36,22 @@ describe('extractUsedAgentsFromMessage slash commands', () => {
     expect(extractUsedAgentsFromMessage('/plan.md')).toEqual([]);
   });
 
-  it('keeps visualization separate from the Discuss agent', () => {
+  it('resolves no badge for the retired /visualize command', () => {
     expect(extractUsedAgentsFromMessage('/idea hi')[0]?.id).toBe('discuss');
     expect(extractUsedAgentsFromMessage('/discuss trade-offs')[0]?.id).toBe('discuss');
-    expect(extractUsedAgentsFromMessage('/visualize x')[0]?.id).not.toBe('discuss');
+    expect(extractUsedAgentsFromMessage('/visualize x')).toEqual([]);
+    expect(extractUsedAgentsFromMessage('@visualize x')).toEqual([]);
   });
 });
 
 describe('extractUsedAgentsFromMessage mentions', () => {
-  it('maps all six Canvas subagents to crisp glyphs with robot fallback', () => {
+  it('maps all five Canvas subagents to crisp glyphs with robot fallback', () => {
     const cases: Readonly<Record<string, AgentGlyphName>> = {
       'canvas-planner': 'planner',
       'canvas-context': 'explore',
       'canvas-writer': 'canvas',
       'canvas-tasks': 'dispatch',
       'canvas-queue': 'dispatch',
-      visualize: 'canvas',
     };
     for (const [handle, glyph] of Object.entries(cases)) {
       const badges = extractUsedAgentsFromMessage(`please @${handle} help`);

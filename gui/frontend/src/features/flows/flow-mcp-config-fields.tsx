@@ -4,7 +4,7 @@ import type {
   DiscoveredServer,
   MCPToolResult,
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/internal/connectors/models';
-import { isReadOnlyMCPTool } from '../../components/markdown/widget-bridge';
+import { isReadOnlyMCPTool } from '../../components/markdown/mcp-app-tools';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { ComboboxField, type ComboboxFieldOption } from '../../components/ui/combobox';

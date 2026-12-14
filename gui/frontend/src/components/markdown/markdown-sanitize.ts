@@ -168,14 +168,6 @@ function placeholderForPre(node: Element): Element | null {
       children: [],
     };
   }
-  if (lang === 'fabrik-widget') {
-    return {
-      type: 'element',
-      tagName: 'div',
-      properties: { dataFabrikWidget: encodeBlockPayload(extractNodeText(codeNode).trim()) },
-      children: [],
-    };
-  }
   return null;
 }
 
@@ -195,9 +187,9 @@ function visitPlaceholders(children: (RootContent | ElementContent)[]): void {
 }
 
 /**
- * Replace `<pre><code class="language-mermaid|language-fabrik-widget">` with
- * sanitize-safe `<div data-fabrik-mermaid|data-fabrik-widget="<base64>">`
- * placeholders. Runs BEFORE rehypeSanitize and rehypeShiki.
+ * Replace `<pre><code class="language-mermaid">` with a sanitize-safe
+ * `<div data-fabrik-mermaid="<base64>">` placeholder. Runs BEFORE rehypeSanitize
+ * and rehypeShiki.
  */
 export function rehypeBlockPlaceholders(): (tree: Root) => void {
   return (tree: Root): void => {

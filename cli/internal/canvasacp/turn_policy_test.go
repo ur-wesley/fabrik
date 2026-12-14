@@ -837,3 +837,29 @@ func withTurn(h SessionHandle, policy, turnID string) SessionHandle {
 	h.HostTurnID = turnID
 	return h
 }
+
+// TestOpenCodeRestrictedPermissionAllowsRenderHTML keeps the display tool on
+// both restricted permission payloads: the agent envelope and the flat session
+// payload, under the provider's server-prefixed name. It is one allow among a
+// still deny-by-default map.
+func TestOpenCodeRestrictedPermissionAllowsRenderHTML(t *testing.T) {
+	for name, perm := range map[string]map[string]any{
+		"agent":   openCodeRestrictedPermission(),
+		"session": openCodeRestrictedSessionPermission(),
+	} {
+		assert.Equal(t, "allow", perm["fabrik_chat_render_html"], name)
+		assert.Equal(t, "allow", perm["chat_render_html"], name)
+		assert.Equal(t, "deny", perm["*"], "%s keeps the deny-by-default wildcard", name)
+		assert.Equal(t, "deny", perm["edit"], name)
+		assert.Equal(t, "deny", perm["bash"], name)
+	}
+	assert.Contains(t, restrictedToolNames, "fabrik_chat_render_html")
+	assert.Contains(t, restrictedToolNames, "chat_render_html")
+}
+
+// TestRestrictedTurnGuardMentionsDisplayTool keeps the prompt honest: the guard
+// still forbids native work while naming the one tool a restricted turn keeps.
+func TestRestrictedTurnGuardMentionsDisplayTool(t *testing.T) {
+	assert.Contains(t, restrictedTurnGuard, "chat_render_html")
+	assert.Contains(t, restrictedTurnGuard, "This turn is restricted to answering")
+}

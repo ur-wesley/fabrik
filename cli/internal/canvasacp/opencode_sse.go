@@ -169,9 +169,11 @@ type openCodeToolPart struct {
 }
 
 // openCodeToolState is the nested state object of an opencode tool part.
+// Servers from 2.x send results as content parts; older ones send output.
 type openCodeToolState struct {
 	Metadata map[string]json.RawMessage `json:"metadata"`
 	Status   string                     `json:"status"`
+	Content  json.RawMessage            `json:"content"`
 	Output   json.RawMessage            `json:"output"`
 }
 
@@ -249,7 +251,7 @@ func mergeToolState(raw json.RawMessage, status, output, metaDiff string) (strin
 		status = s
 	}
 	if strings.TrimSpace(output) == "" {
-		output = outputSnippetString(rawToDisplayString(st.Output))
+		output = outputSnippetString(firstNonEmpty(openCodeContentText(st.Content), rawToDisplayString(st.Output)))
 	}
 	if metaDiff == "" {
 		metaDiff = metadataDiffString(st.Metadata)
@@ -422,6 +424,7 @@ func handleSSEToolCalled(data json.RawMessage, ctx sseEventContext) error {
 func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 	var d struct {
 		Metadata map[string]json.RawMessage `json:"metadata"`
+		Content  json.RawMessage            `json:"content"`
 		ID       string                     `json:"id"`
 		Output   json.RawMessage            `json:"output"`
 	}
@@ -431,16 +434,16 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 	}
 	name := ctx.state.toolNames[d.ID]
 	in := ctx.state.toolInputs[d.ID]
-	outStr := strings.TrimSpace(string(d.Output))
+	outputText := firstNonEmpty(openCodeContentText(d.Content), rawToDisplayString(d.Output))
 	if isOpenCodeDelegationTool(name) {
-		noteOpenCodeDelegation(ctx, d.ID, name, in, outStr)
+		noteOpenCodeDelegation(ctx, d.ID, name, in, outputText)
 	}
 	if ctx.eventSession == "" || ctx.eventSession == ctx.state.parentSessionID {
 		ctx.state.noteParentActivity()
 	}
 	toolLower := strings.ToLower(strings.TrimSpace(name))
 	inputMap := parseInputMap(json.RawMessage(in))
-	outputStr := outputSnippetString(rawToDisplayString(d.Output))
+	outputStr := outputSnippetString(outputText)
 	parentTaskID, childAgent, isChild := sseChildScope(ctx)
 	agent := detectAgent(toolLower, inputMap)
 	if isChild && agent == "" {
@@ -452,7 +455,7 @@ func handleSSEToolSuccess(data json.RawMessage, ctx sseEventContext) error {
 	}
 	inputSummary := inputSummaryForDetail(inputMap)
 	var detail string
-	if len(inputMap) > 0 || strings.TrimSpace(outStr) != "" {
+	if len(inputMap) > 0 || strings.TrimSpace(outputStr) != "" {
 		detail = combineToolDetail(inputSummary, "", outputStr)
 	}
 	spec := completedToolSpec{
@@ -507,18 +510,20 @@ func noteOpenCodeDelegation(ctx sseEventContext, taskID, name, in, outStr string
 
 func handleSSEToolFailed(data json.RawMessage, ctx sseEventContext) error {
 	var d struct {
-		ID    string `json:"id"`
-		Error struct {
-			Message string `json:"message"`
-			Name    string `json:"name"`
-		} `json:"error"`
+		Content json.RawMessage `json:"content"`
+		Error   json.RawMessage `json:"error"`
+		ID      string          `json:"id"`
 	}
 	ok := json.Unmarshal(data, &d) == nil && d.ID != ""
 	if !ok {
 		return nil
 	}
 	name := ctx.state.toolNames[d.ID]
-	msg := firstNonEmpty(d.Error.Message, d.Error.Name)
+	errMsg := extractOpenCodeErrorMessage(d.Error)
+	if errMsg == "{}" || errMsg == "null" {
+		errMsg = ""
+	}
+	msg := firstNonEmpty(errMsg, openCodeContentText(d.Content))
 	toolLower := strings.ToLower(strings.TrimSpace(name))
 	in := ctx.state.toolInputs[d.ID]
 	inputMap := parseInputMap(json.RawMessage(in))

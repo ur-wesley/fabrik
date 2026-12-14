@@ -166,6 +166,7 @@ func newDaemonInfo(ln net.Listener, token string) mcpdaemon.DaemonInfo {
 		ChatTurnPolicy: true,
 		ChatActions:    true,
 		ChatTurnRebind: true,
+		ChatRenderHTML: true,
 		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
 	}
 }

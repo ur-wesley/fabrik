@@ -11,6 +11,8 @@ import { RichMarkdown } from '../markdown';
 import { extractMCPAppResourceRef } from '../markdown/mcp-app-protocol';
 import { McpAppResourceBlock } from '../markdown/mcp-app-resource-block';
 import { isRunningStatus, type StreamWorkStep } from './stream-coalescer';
+import { StepHtmlBody } from './html-render-step-body';
+import { isHtmlRenderTool } from './html-render-events';
 import { InlineEditStepView } from './inline-edit-step';
 import { InlineExecStepView } from './inline-exec-step';
 import { InlineReadSearchStepView } from './inline-read-search-step';
@@ -24,7 +26,7 @@ export interface StepViewProps {
   readonly actionsDisabled?: boolean;
   readonly chatActionsDisabled?: boolean;
   readonly disabledMcpServers?: ReadonlySet<string>;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
 export function stepStatusText(status: string | undefined, stepKind: string): string {
@@ -112,6 +114,10 @@ export function SplitStepLabel(props: {
 
 export function stepHasExpandableBody(step: StreamWorkStep): boolean {
   if (step.edit !== undefined || step.exec !== undefined) {
+    return true;
+  }
+  // A published page always has its one-line note, even when the tool reported no summary.
+  if (isHtmlRenderTool(step.tool ?? step.label)) {
     return true;
   }
   if (step.locations !== undefined && step.locations.length > 0) {
@@ -204,25 +210,14 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
             <Show
               when={props.step.stepKind === 'thinking'}
               fallback={
-                <pre
-                  class={cn(
-                    'min-w-0 max-w-full select-text whitespace-pre-wrap break-words rounded-control border border-line bg-panel p-2 text-code leading-relaxed text-fg',
-                    props.containInParentScroll !== true && 'max-h-52 overflow-auto',
-                  )}
-                >
-                  {props.step.outputBody !== '' ? props.step.outputBody : props.step.body}
-                </pre>
+                <StepHtmlBody
+                  step={props.step}
+                  containInParentScroll={props.containInParentScroll}
+                />
               }
             >
               <div class={cn('stream-thought-prose select-text')}>
-                <RichMarkdown
-                  source={props.step.body}
-                  streaming={props.streaming}
-                  actionsDisabled={props.actionsDisabled}
-                  chatActionsDisabled={props.chatActionsDisabled}
-                  disabledMcpServers={props.disabledMcpServers}
-                  onWidgetChatAction={props.onWidgetChatAction}
-                />
+                <RichMarkdown source={props.step.body} streaming={props.streaming} />
               </div>
             </Show>
             <Show when={props.step.stepKind === 'tool'}>
@@ -238,7 +233,7 @@ function UniformWorkStepView(props: StepViewProps): JSX.Element {
                       actionsDisabled={props.actionsDisabled}
                       chatActionsDisabled={props.chatActionsDisabled}
                       disabledMcpServers={props.disabledMcpServers}
-                      onChatAction={props.onWidgetChatAction}
+                      onChatAction={props.onFrameChatAction}
                     />
                   </div>
                 )}
@@ -269,7 +264,7 @@ function SubagentChildren(props: StepViewProps): JSX.Element {
               actionsDisabled={props.actionsDisabled}
               chatActionsDisabled={props.chatActionsDisabled}
               disabledMcpServers={props.disabledMcpServers}
-              onWidgetChatAction={props.onWidgetChatAction}
+              onFrameChatAction={props.onFrameChatAction}
             />
           )}
         </For>
@@ -330,7 +325,7 @@ function SubagentStepView(props: StepViewProps): JSX.Element {
         actionsDisabled={props.actionsDisabled}
         chatActionsDisabled={props.chatActionsDisabled}
         disabledMcpServers={props.disabledMcpServers}
-        onWidgetChatAction={props.onWidgetChatAction}
+        onFrameChatAction={props.onFrameChatAction}
       />
     </div>
   );
@@ -351,7 +346,7 @@ export function SubagentStepDetails(props: StepViewProps): JSX.Element {
         actionsDisabled={props.actionsDisabled}
         chatActionsDisabled={props.chatActionsDisabled}
         disabledMcpServers={props.disabledMcpServers}
-        onWidgetChatAction={props.onWidgetChatAction}
+        onFrameChatAction={props.onFrameChatAction}
       />
       <Show when={hasOutput()}>
         <CollapsibleRoot defaultOpen={status() === 'running'}>
@@ -382,14 +377,7 @@ export function SubagentStepDetails(props: StepViewProps): JSX.Element {
           </FastTip>
           <CollapsibleContent class={cn('stream-collapsible-content pt-1.5 select-text')}>
             <div class={cn('rounded-control border border-line bg-card/80 px-2.5 py-2')}>
-              <RichMarkdown
-                source={outputText()}
-                streaming={props.streaming}
-                actionsDisabled={props.actionsDisabled}
-                chatActionsDisabled={props.chatActionsDisabled}
-                disabledMcpServers={props.disabledMcpServers}
-                onWidgetChatAction={props.onWidgetChatAction}
-              />
+              <RichMarkdown source={outputText()} streaming={props.streaming} />
             </div>
           </CollapsibleContent>
         </CollapsibleRoot>
@@ -467,7 +455,7 @@ export function StepRow(props: StepViewProps): JSX.Element {
           actionsDisabled={props.actionsDisabled}
           chatActionsDisabled={props.chatActionsDisabled}
           disabledMcpServers={props.disabledMcpServers}
-          onWidgetChatAction={props.onWidgetChatAction}
+          onFrameChatAction={props.onFrameChatAction}
         />
       </Show>
       <Show when={props.step.stepKind !== 'subagent' && props.step.stepKind !== 'error'}>
@@ -487,7 +475,7 @@ export function StepRow(props: StepViewProps): JSX.Element {
                       actionsDisabled={props.actionsDisabled}
                       chatActionsDisabled={props.chatActionsDisabled}
                       disabledMcpServers={props.disabledMcpServers}
-                      onWidgetChatAction={props.onWidgetChatAction}
+                      onFrameChatAction={props.onFrameChatAction}
                     />
                   }
                 >

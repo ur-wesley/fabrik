@@ -1,4 +1,5 @@
 import type { AgentStreamEvent } from '../agent-stream-console';
+import { isHtmlRenderTool, type HtmlRenderRef } from '../html-render-events';
 import { minIsoTimestamp } from '../work-summary';
 import { buildStepGroup } from './group-summary';
 import {
@@ -46,6 +47,8 @@ interface CoalesceState {
   readonly out: StreamDisplayItem[];
   work: MutableStep[];
   tokens: string[];
+  /** Published pages, held back so a page never splits the work fold around it. */
+  pages: StreamDisplayItem[];
   lastPushedThinkingStep: MutableStep | null;
   lastThinkingHadExplicitStatus: boolean;
 }
@@ -160,6 +163,27 @@ function handleToolEndOrErrorEvent(event: AgentStreamEvent, state: CoalesceState
   state.work.push(toMutableStep(event, resolvedStatus));
 }
 
+/**
+ * Names the page on the tool step that published it, so its one-line note can show the title
+ * the backend reported instead of anything the provider put in the tool output.
+ */
+function attachHtmlRenderToStep(steps: readonly MutableStep[], ref: HtmlRenderRef): boolean {
+  for (let i = steps.length - 1; i >= 0; i -= 1) {
+    const step = steps[i];
+    if (step === undefined) {
+      continue;
+    }
+    if (attachHtmlRenderToStep(step.children, ref)) {
+      return true;
+    }
+    if (isHtmlRenderTool(step.tool ?? step.label) && step.htmlRender === undefined) {
+      step.htmlRender = ref;
+      return true;
+    }
+  }
+  return false;
+}
+
 function handleActivityEvent(event: AgentStreamEvent, state: CoalesceState): void {
   if (isStepFinishEvent(event)) {
     const detail = event.body.trim();
@@ -216,6 +240,7 @@ export function coalesceStreamItems(
     out: [],
     work: [],
     tokens: [],
+    pages: [],
     lastPushedThinkingStep: null,
     lastThinkingHadExplicitStatus: false,
   };
@@ -239,6 +264,11 @@ export function coalesceStreamItems(
     if (group !== null) {
       state.out.push(group);
     }
+    // Pages follow the fold they were reported after, in arrival order.
+    for (const page of state.pages) {
+      state.out.push(page);
+    }
+    state.pages = [];
     state.work = [];
     state.tokens = [];
     state.lastPushedThinkingStep = null;
@@ -251,12 +281,30 @@ export function coalesceStreamItems(
     }
     if (event.kind === 'compaction') {
       flush();
-      state.out.push(event);
+      state.out.push({
+        ...event,
+        status: isRunningStatus(event.status) ? 'running' : 'completed',
+        body: event.body ?? '',
+      });
       continue;
     }
     if (isUserEvent(event) || event.kind === 'text' || event.kind === 'patch') {
       flush();
       state.out.push(event);
+      continue;
+    }
+    if (event.kind === 'html_render') {
+      // A page names the step that published it and waits for that fold, so it never renders
+      // a row of its own and never splits the work the turn did in two.
+      const ref = event.htmlRender;
+      if (ref !== undefined) {
+        attachHtmlRenderToStep(state.work, ref);
+      }
+      if (state.work.length === 0 && state.tokens.length === 0) {
+        state.out.push(event);
+      } else {
+        state.pages.push(event);
+      }
       continue;
     }
     if (event.kind === 'thinking') {

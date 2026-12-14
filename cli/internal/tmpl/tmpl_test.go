@@ -57,7 +57,6 @@ func TestExpectedFilesEmbedded(t *testing.T) {
 		"agents/canvas-queue.md",
 		"agents/canvas-writer.md",
 		"agents/canvas-fabrik.md",
-		"agents/visualize.md",
 		"hub/PROMPT_plan.md",
 		"hub/PROMPT_build.md",
 		"hub/PROMPT_backlog.md",
@@ -219,7 +218,6 @@ func TestInSyncWithRepo(t *testing.T) {
 		"agents/canvas-queue.md":     "install/templates/agents/canvas-queue.md",
 		"agents/canvas-writer.md":    "install/templates/agents/canvas-writer.md",
 		"agents/canvas-fabrik.md":    "install/templates/agents/canvas-fabrik.md",
-		"agents/visualize.md":        "install/templates/agents/visualize.md",
 		"hub/PROMPT_plan.md":         "install/templates/hub/PROMPT_plan.md",
 		"hub/PROMPT_build.md":        "install/templates/hub/PROMPT_build.md",
 		"hub/PROMPT_backlog.md":      "install/templates/hub/PROMPT_backlog.md",
@@ -251,5 +249,36 @@ func TestInSyncWithRepo(t *testing.T) {
 		want, err := os.ReadFile(filepath.Join(root, "skills", e.Name()))
 		require.NoError(t, err)
 		assert.Equal(t, string(want), MustRead("skills/"+e.Name()), "drift: skills/%s", e.Name())
+	}
+}
+
+// TestTemplatesHaveNoFabrikWidget pins the removal of the fabrik-widget fence
+// and the visualize subagent: no embedded agent teaches either one.
+func TestTemplatesHaveNoFabrikWidget(t *testing.T) {
+	paths := List("agents")
+	require.NotEmpty(t, paths)
+	for _, p := range paths {
+		body := MustRead(p)
+		assert.NotContains(t, body, "fabrik-widget", p)
+		assert.NotContains(t, body, "window.fabrik", p)
+		assert.NotContains(t, body, "visualize", p)
+		assert.NotContains(t, body, "visualise", p)
+	}
+}
+
+// TestCanvasAgentsTeachRenderHTML: the shipped chat agents learn the display
+// tool and keep mermaid for small structure diagrams.
+func TestCanvasAgentsTeachRenderHTML(t *testing.T) {
+	for _, p := range []string{
+		"agents/canvas-general.md",
+		"agents/canvas.md",
+		"agents/canvas-discuss.md",
+		"agents/canvas-architect.md",
+		"agents/canvas-dispatch.md",
+		"agents/agent.md",
+	} {
+		body := MustRead(p)
+		assert.Contains(t, body, "chat_render_html", p)
+		assert.Contains(t, body, "mermaid", p)
 	}
 }

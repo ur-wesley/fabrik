@@ -233,7 +233,9 @@ func TestCanvasTemplatesStayChatFirst(t *testing.T) {
 	require.Contains(t, chat, "Address the user's current request in this thread")
 	require.Contains(t, chat, "fabrik_search")
 	require.Contains(t, chat, "fabrik_call")
-	require.Contains(t, chat, "fabrik-widget")
+	require.Contains(t, chat, "chat_render_html")
+	require.Contains(t, chat, "mermaid")
+	require.NotContains(t, chat, "fabrik-widget")
 	require.NotContains(t, chat, "Board \"")
 	require.NotContains(t, chat, "create/update Canvas board cards")
 
@@ -246,6 +248,20 @@ func TestCanvasTemplatesStayChatFirst(t *testing.T) {
 	require.Contains(t, discuss, "conversational")
 	require.Contains(t, discuss, "unless the user asks")
 	require.NotContains(t, discuss, "Ground every turn in board state")
+}
+
+// TestAgentSuffixesIncludeVisualsDirective: every agent that talks to the user
+// learns the display tool from its first-turn suffix, not from a subagent.
+func TestAgentSuffixesIncludeVisualsDirective(t *testing.T) {
+	for _, agent := range []string{
+		"general", "canvas", "discuss", "architect", "dispatch", "build",
+		openCodeAgentTurnAgent,
+	} {
+		suffix := agentPromptSuffix(agent)
+		require.Contains(t, suffix, "chat_render_html", agent)
+		require.Contains(t, suffix, "mermaid", agent)
+		require.NotContains(t, suffix, "visualize", agent)
+	}
 }
 
 // TestAgentPromptSpecsCoverAllAgents guards the prompt table: every primary

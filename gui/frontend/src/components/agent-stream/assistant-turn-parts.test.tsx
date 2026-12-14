@@ -1,8 +1,25 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { okAsync } from '@ur-wesley/ts-prelude/result';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { AppProvider } from '../../context/app-context';
+import { toStreamEvents } from '../../features/chats/canvas-chat-text';
+import { canvasChatHTMLRendersApi } from '../../lib/api/canvas-chat-html-renders';
+import type { CanvasChatHTMLRender } from '../../types/canvas';
 import { AgentStreamConsole, type AgentStreamEvent } from './agent-stream-console';
+
+interface RestorableSpy {
+  readonly mockRestore: () => void;
+}
+
+const spies: RestorableSpy[] = [];
+
+afterEach(() => {
+  for (const spy of spies.splice(0)) {
+    spy.mockRestore();
+  }
+  document.body.innerHTML = '';
+});
 
 const SHELL_START: AgentStreamEvent = {
   id: 'tool-1',
@@ -55,6 +72,7 @@ interface MountedConsole {
 function mountConsole(
   initialEvents: readonly AgentStreamEvent[],
   streaming: boolean,
+  sessionId?: string,
 ): MountedConsole {
   const [events, setEvents] = createSignal<readonly AgentStreamEvent[]>(initialEvents);
   const [isStreaming, setStreaming] = createSignal(streaming);
@@ -68,6 +86,7 @@ function mountConsole(
           streaming={isStreaming()}
           centeredLayout={true}
           modelLabel="claude-sonnet"
+          sessionId={sessionId}
         />
       </AppProvider>
     ),
@@ -440,6 +459,333 @@ describe('AssistantTurnParts work fold', () => {
       expect(visibleText(mounted.host)).not.toContain('Provider request failed: rate limited');
       foldTrigger(mounted.host).click();
       expect(visibleText(mounted.host)).toContain('Provider request failed: rate limited');
+    } finally {
+      mounted.dispose();
+    }
+  });
+});
+
+const RENDER_REF = { id: 'hr_0123456789ab', title: 'Issue status mix', height: 280 } as const;
+
+// What the backend records now: the tool input summary is the title, never the document.
+const RENDER_START: AgentStreamEvent = {
+  id: 'render-start',
+  kind: 'tool_start',
+  tool: 'fabrik_chat_render_html',
+  label: 'Issue status mix',
+  body: 'Issue status mix',
+  status: 'running',
+  taskId: 'task-render',
+  role: 'assistant',
+  timestamp: '2026-11-24T16:20:01Z',
+};
+
+const RENDER_DONE: AgentStreamEvent = {
+  ...RENDER_START,
+  id: 'render-end',
+  kind: 'tool_end',
+  status: 'completed',
+  body: '',
+  timestamp: '2026-11-24T16:20:02Z',
+};
+
+const RENDER_EVENT: AgentStreamEvent = {
+  id: 'render-part',
+  kind: 'html_render',
+  label: 'Issue status mix',
+  body: '',
+  htmlRender: RENDER_REF,
+  role: 'assistant',
+  timestamp: '2026-11-24T16:20:02Z',
+};
+
+const RENDER_REPLY: AgentStreamEvent = {
+  id: 'render-text',
+  kind: 'text',
+  label: 'Assistant',
+  body: 'Here is the status mix.',
+  role: 'assistant',
+  timestamp: '2026-11-24T16:20:03Z',
+};
+
+function renderFixture(overrides: Partial<CanvasChatHTMLRender> = {}): CanvasChatHTMLRender {
+  return {
+    id: 'hr_0123456789ab',
+    session_id: 'cas-render',
+    turn_id: '',
+    title: 'Issue status mix',
+    html: '<p>chart</p>',
+    created_at: '2026-12-14T10:00:00Z',
+    height: 280,
+    ...overrides,
+  };
+}
+
+function spyOnHtmlRenderRead(titles: Readonly<Record<string, string>> = {}): {
+  readonly calls: string[];
+} {
+  const calls: string[] = [];
+  const spy = spyOn(canvasChatHTMLRendersApi, 'chatReadHtmlRender').mockImplementation(
+    (sessionId, renderId) => {
+      calls.push(`${sessionId}:${renderId}`);
+      return okAsync(
+        renderFixture({
+          session_id: sessionId,
+          id: renderId,
+          title: titles[renderId] ?? 'Issue status mix',
+        }),
+      );
+    },
+  );
+  spies.push(spy);
+  return { calls };
+}
+
+async function waitForFrame(host: HTMLElement, timeoutMs = 3000): Promise<HTMLIFrameElement> {
+  const started = Date.now();
+  for (;;) {
+    const frame = host.querySelector<HTMLIFrameElement>('iframe');
+    if (frame !== null) {
+      return frame;
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error('Timed out waiting for the inline frame');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+async function waitForText(host: HTMLElement, text: string, timeoutMs = 3000): Promise<void> {
+  const started = Date.now();
+  for (;;) {
+    if ((host.textContent ?? '').includes(text)) {
+      return;
+    }
+    if (Date.now() - started > timeoutMs) {
+      throw new Error(`Timed out waiting for text: ${text}`);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** A turn hydrated from stored `activity_json`, exactly as a reload reads it. */
+const PERSISTED_ACTIVITY = JSON.stringify([
+  {
+    kind: 'tool_start',
+    tool: 'fabrik_chat_render_html',
+    title: 'Issue status mix',
+    status: 'running',
+    detail: 'Issue status mix',
+    ts: Date.parse('2026-12-14T10:00:01.000Z'),
+  },
+  {
+    kind: 'tool_end',
+    tool: 'fabrik_chat_render_html',
+    title: 'Issue status mix',
+    status: 'completed',
+    detail: '',
+    ts: Date.parse('2026-12-14T10:00:02.000Z'),
+  },
+  {
+    kind: 'html_render',
+    html_render: RENDER_REF,
+    ts: Date.parse('2026-12-14T10:00:02.000Z'),
+  },
+]);
+
+function hydratedEvents(): readonly AgentStreamEvent[] {
+  return toStreamEvents(
+    {
+      id: 'ccm-render',
+      session_id: 'cas-render',
+      role: 'assistant',
+      body: 'Here is the status mix.',
+      patch_json: null,
+      activity_json: PERSISTED_ACTIVITY,
+      attachments_json: null,
+      created_at: '2026-12-14T10:00:00Z',
+    },
+    0,
+  );
+}
+
+describe('AssistantTurnParts inline HTML renders', () => {
+  test('renders frames from persisted html_render activity, above the final reply', async () => {
+    const read = spyOnHtmlRenderRead();
+    const mounted = mountConsole(hydratedEvents(), false, 'cas-render');
+    try {
+      const frame = await waitForFrame(mounted.host);
+      expect(frame.getAttribute('srcdoc')).toContain('<p>chart</p>');
+      expectBefore(mounted.host, frame, elementWith(mounted.host, 'Here is the status mix.'));
+      expect(read.calls).toEqual(['cas-render:hr_0123456789ab']);
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  test('live html_render event mounts the frame mid-turn, before the reply arrives', async () => {
+    spyOnHtmlRenderRead();
+    const mounted = mountConsole([RENDER_START, RENDER_DONE], true, 'cas-render');
+    try {
+      expect(mounted.host.querySelector('iframe')).toBeNull();
+
+      mounted.setEvents([RENDER_START, RENDER_DONE, RENDER_EVENT]);
+      const frame = await waitForFrame(mounted.host);
+      expect(frame.getAttribute('srcdoc')).toContain('<p>chart</p>');
+
+      mounted.setEvents([RENDER_START, RENDER_DONE, RENDER_EVENT, RENDER_REPLY]);
+      mounted.setStreaming(false);
+      const reply = elementWith(mounted.host, 'Here is the status mix.');
+      expectBefore(mounted.host, mounted.host.querySelector('iframe') ?? frame, reply);
+      expect(mounted.host.querySelectorAll('iframe')).toHaveLength(1);
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  test('the render tool step shows a title note instead of its input', async () => {
+    spyOnHtmlRenderRead();
+    const mounted = mountConsole(
+      [RENDER_START, RENDER_DONE, RENDER_EVENT, RENDER_REPLY],
+      false,
+      'cas-render',
+    );
+    try {
+      await waitForFrame(mounted.host);
+      foldTrigger(mounted.host).click();
+      const expanded = visibleText(mounted.host);
+      expect(expanded).toContain('Rendered');
+      expect(expanded).toContain('Issue status mix');
+      expect(expanded).not.toContain('fabrik_html_render');
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  test('a step that still carries the document never prints it', async () => {
+    spyOnHtmlRenderRead();
+    const rawHtml = '<style>body{margin:0}</style><p>chart</p>';
+    const mounted = mountConsole(
+      [
+        { ...RENDER_START, body: rawHtml },
+        { ...RENDER_DONE, body: rawHtml },
+        RENDER_EVENT,
+        RENDER_REPLY,
+      ],
+      false,
+      'cas-render',
+    );
+    try {
+      await waitForFrame(mounted.host);
+      foldTrigger(mounted.host).click();
+      expect(visibleText(mounted.host)).toContain('Rendered');
+      expect(visibleText(mounted.host)).not.toContain('<style>');
+      expect(visibleText(mounted.host)).not.toContain('margin:0');
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  test('a turn with no reply text still shows its page at the end of the turn', async () => {
+    spyOnHtmlRenderRead();
+    const mounted = mountConsole(
+      [RENDER_START, RENDER_DONE, RENDER_EVENT],
+      false,
+      'cas-render-end',
+    );
+    try {
+      const frame = await waitForFrame(mounted.host);
+      expect(frame.getAttribute('srcdoc')).toContain('<p>chart</p>');
+      expect(mounted.host.querySelector('[aria-expanded]')).not.toBeNull();
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  test('two pages of one turn render in order', async () => {
+    const second = { id: 'hr_987654321abc', title: 'Second page', height: 400 };
+    spyOnHtmlRenderRead({ hr_987654321abc: 'Second page' });
+    const mounted = mountConsole(
+      [
+        RENDER_START,
+        RENDER_DONE,
+        RENDER_EVENT,
+        { ...RENDER_START, id: 'render2-start', taskId: 'task-render-2', label: 'Second page' },
+        { ...RENDER_DONE, id: 'render2-end', taskId: 'task-render-2', label: 'Second page' },
+        { ...RENDER_EVENT, id: 'render2-part', label: 'Second page', htmlRender: second },
+        RENDER_REPLY,
+      ],
+      false,
+      'cas-render',
+    );
+    try {
+      const started = Date.now();
+      while (mounted.host.querySelectorAll('iframe').length < 2) {
+        if (Date.now() - started > 3000) {
+          throw new Error('Timed out waiting for both frames');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      const titles = [...mounted.host.querySelectorAll('iframe')].map((frame) =>
+        frame.getAttribute('title'),
+      );
+      expect(titles).toEqual(['Issue status mix', 'Second page']);
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  test('a console without a session keeps the page out of the turn', async () => {
+    spyOnHtmlRenderRead();
+    const mounted = mountConsole([RENDER_START, RENDER_DONE, RENDER_EVENT, RENDER_REPLY], false);
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(mounted.host.querySelector('iframe')).toBeNull();
+    } finally {
+      mounted.dispose();
+    }
+  });
+});
+
+describe('AssistantTurnParts inline HTML render churn', () => {
+  test('a streamed delta keeps the mounted frame instead of reloading it', async () => {
+    spyOnHtmlRenderRead();
+    const mounted = mountConsole(
+      [RENDER_START, RENDER_DONE, RENDER_EVENT, { ...RENDER_REPLY }],
+      false,
+      'cas-render',
+    );
+    try {
+      const frame = await waitForFrame(mounted.host);
+      mounted.setEvents([
+        RENDER_START,
+        RENDER_DONE,
+        RENDER_EVENT,
+        { ...RENDER_REPLY, body: 'Here is the status mix, per status.' },
+      ]);
+      expect(mounted.host.querySelector('iframe')).toBe(frame);
+    } finally {
+      mounted.dispose();
+    }
+  });
+
+  test('keeps the same iframe node when reply text arrives mid-turn', async () => {
+    spyOnHtmlRenderRead();
+    const mounted = mountConsole(
+      [RENDER_START, RENDER_DONE, RENDER_EVENT],
+      true,
+      'cas-render-slot',
+    );
+    try {
+      const frame = await waitForFrame(mounted.host);
+      mounted.setEvents([RENDER_START, RENDER_DONE, RENDER_EVENT, RENDER_REPLY]);
+      mounted.setStreaming(false);
+      await waitForText(mounted.host, 'Here is the status mix.');
+      const reply = elementWith(mounted.host, 'Here is the status mix.');
+      const frames = mounted.host.querySelectorAll('iframe');
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toBe(frame);
+      expectBefore(mounted.host, frame, reply);
     } finally {
       mounted.dispose();
     }

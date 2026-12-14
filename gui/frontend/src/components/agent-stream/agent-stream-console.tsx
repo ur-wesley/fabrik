@@ -61,8 +61,9 @@ export interface AgentStreamConsoleProps {
   readonly sessionId?: string;
   readonly boardId?: string | null;
   readonly provider?: string;
+  readonly repoPath?: string | null;
   readonly onSuggestedAction?: (action: CanvasSuggestedAction, mode: 'send' | 'draft') => void;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
   readonly onReviewTurn?: (userMessageId: string) => void;
@@ -93,10 +94,11 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
     'emptyState',
     'modelLabel',
     'provider',
+    'repoPath',
     'sessionId',
     'boardId',
     'onSuggestedAction',
-    'onWidgetChatAction',
+    'onFrameChatAction',
     'onApplyPatch',
     'onRefinePatch',
     'onReviewTurn',
@@ -528,6 +530,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
               sessionId={local.sessionId}
               boardId={local.boardId ?? null}
               provider={local.provider}
+              repoPath={local.repoPath}
               appliedPatchIds={local.appliedPatchIds}
               actionsDisabled={local.actionsDisabled}
               chatActionsDisabled={local.chatActionsDisabled}
@@ -538,7 +541,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
               getScrollElement={() => scrollRef}
               latestAssistantActionState={latestAssistantActionState()}
               onSuggestedAction={local.onSuggestedAction}
-              onWidgetChatAction={local.onWidgetChatAction}
+              onFrameChatAction={local.onFrameChatAction}
               onApplyPatch={local.onApplyPatch}
               onRefinePatch={local.onRefinePatch}
               onReviewTurn={local.onReviewTurn}

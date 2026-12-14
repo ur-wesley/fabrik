@@ -141,7 +141,7 @@ func TestNormalizeSubagentAgent(t *testing.T) {
 	for _, name := range []string{
 		"explore", "researcher", "planner", "builder", "tester",
 		"reviewer", "style-smells", "security", "briefer",
-		"canvas-planner", "visualize",
+		"canvas-planner",
 	} {
 		got, serr := normalizeSubagentAgent(name)
 		require.Nil(t, serr, "canonical %q", name)

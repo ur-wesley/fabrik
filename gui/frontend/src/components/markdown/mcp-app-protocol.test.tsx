@@ -9,7 +9,6 @@ import {
   parseMcpAppRpcMessage,
 } from './mcp-app-protocol';
 import { McpAppResourceBlock } from './mcp-app-resource-block';
-import { WidgetBlock } from './widget-block';
 
 async function flushMicrotasks(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 15));
@@ -52,23 +51,11 @@ describe('MCP Apps JSON-RPC 2.0 protocol & ui:// resource rendering', () => {
     expect(
       parseMcpAppRpcMessage({
         jsonrpc: '2.0',
-        method: 'ui/notifications/size-changed',
-        params: { height: 340 },
-      }),
-    ).toEqual({ kind: 'size_changed', height: 340 });
-
-    expect(
-      parseMcpAppRpcMessage({
-        jsonrpc: '2.0',
         id: 2,
         method: 'ui/open-link',
         params: { url: 'https://dokploy.example/logs' },
       }),
     ).toEqual({ kind: 'open_link', id: 2, url: 'https://dokploy.example/logs' });
-
-    const init = buildMcpAppInitializeResult(1, true);
-    expect(init.id).toBe(1);
-    expect(init.result.hostContext.theme).toBe('dark');
 
     expect(isSafeExternalHttpUrl('https://example.com/app')).toBe(true);
     expect(isSafeExternalHttpUrl('http://localhost:3000')).toBe(true);
@@ -76,97 +63,55 @@ describe('MCP Apps JSON-RPC 2.0 protocol & ui:// resource rendering', () => {
     expect(isSafeExternalHttpUrl('file:///etc/passwd')).toBe(false);
   });
 
-  test('WidgetBlock routes JSON-RPC tools/call and ui/open-link through confirmation gates', async () => {
-    const listSpy = spyOn(api, 'canvasListMCPTools').mockImplementation(() =>
-      okAsync([
-        {
-          name: 'docker-getContainers',
-          description: 'List containers',
-          input_schema: null,
-          read_only: true,
-          destructive: false,
-        },
-      ]),
-    );
-    const callSpy = spyOn(api, 'canvasCallMCPTool').mockImplementation(() =>
-      okAsync({ content: [{ type: 'text', text: '[]' }], is_error: false }),
-    );
-    const openSpy = spyOn(api, 'openExternalURL').mockImplementation(() => okAsync(true));
-    cleanups.push(() => {
-      listSpy.mockRestore();
-      callSpy.mockRestore();
-      openSpy.mockRestore();
-    });
-
-    const host = document.createElement('div');
-    document.body.appendChild(host);
-    const dispose = render(
-      () => (
-        <WidgetBlock
-          html="<div>native mcp app</div>"
-          serverName="dokploy-mcp"
-          repoPath="c:/Arbeit/fabrik"
-          protocolMode="both"
-        />
-      ),
-      host,
-    );
-    cleanups.push(() => {
-      dispose();
-      host.remove();
-    });
-
-    expect(host.textContent).toContain('MCP App · dokploy-mcp');
-    const iframe = host.querySelector('iframe');
-    expect(iframe).not.toBeNull();
-    const sourceWin = iframe?.contentWindow ?? window;
-
-    window.dispatchEvent(
-      new window.MessageEvent('message', {
-        source: sourceWin,
-        data: {
-          jsonrpc: '2.0',
-          id: 10,
-          method: 'tools/call',
-          params: { name: 'docker-getContainers', arguments: {} },
-        },
+  test('accepts fire-and-forget notification envelopes from the frame bootstrap', () => {
+    expect(
+      parseMcpAppRpcMessage({
+        jsonrpc: '2.0',
+        method: 'ui/notifications/size-changed',
+        params: { height: 312 },
       }),
-    );
-    await flushMicrotasks();
-    expect(callSpy).toHaveBeenCalledTimes(0);
-    expect(host.textContent).toContain('Confirm MCP action');
-    expect(host.textContent).toContain('dokploy-mcp · docker-getContainers');
+    ).toEqual({ kind: 'size_changed', height: 312 });
 
-    const confirmRun = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Confirm & Run'),
-    );
-    confirmRun?.click();
-    await flushMicrotasks();
-    expect(callSpy).toHaveBeenCalledTimes(1);
-
-    window.dispatchEvent(
-      new window.MessageEvent('message', {
-        source: sourceWin,
-        data: {
-          jsonrpc: '2.0',
-          id: 11,
-          method: 'ui/open-link',
-          params: { url: 'https://dokploy.example/deploy/1' },
-        },
+    expect(
+      parseMcpAppRpcMessage({
+        jsonrpc: '2.0',
+        method: 'ui/open-link',
+        params: { url: 'https://example.com/docs' },
       }),
-    );
-    await flushMicrotasks();
-    expect(openSpy).toHaveBeenCalledTimes(0);
-    expect(host.textContent).toContain('Confirm external link');
-    const confirmOpen = Array.from(host.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Open link'),
-    );
-    confirmOpen?.click();
-    await flushMicrotasks();
-    expect(openSpy).toHaveBeenCalledWith('https://dokploy.example/deploy/1');
+    ).toEqual({ kind: 'open_link', id: null, url: 'https://example.com/docs' });
+
+    expect(
+      parseMcpAppRpcMessage({
+        jsonrpc: '2.0',
+        method: 'ui/message',
+        params: { content: [{ type: 'text', text: 'Explain this chart' }] },
+      }),
+    ).toEqual({ kind: 'ui_message', id: null, prompt: 'Explain this chart', mode: 'send' });
+
+    expect(
+      parseMcpAppRpcMessage({ jsonrpc: '2.0', method: 'ui/notifications/initialized' }),
+    ).toEqual({ kind: 'initialized' });
+
+    // A request that expects a reply is unusable without an id.
+    expect(parseMcpAppRpcMessage({ jsonrpc: '2.0', method: 'ui/initialize' })).toBeNull();
+    expect(
+      parseMcpAppRpcMessage({ jsonrpc: '2.0', method: 'fabrik/notifications/keydown' }),
+    ).toBeNull();
   });
 
-  test('McpAppResourceBlock loads ui:// HTML via canvasReadMCPResource and renders WidgetBlock', async () => {
+  test('answers ui/initialize with the T3 theme contract', () => {
+    const init = buildMcpAppInitializeResult(1, true);
+    expect(init.id).toBe(1);
+    expect(init.result.hostContext.theme).toBe('dark');
+    const variables = init.result.hostContext.styles.variables;
+    expect(variables['--background']).toBe('#18181b');
+    expect(variables['--foreground']).toBe('#f4f4f5');
+    expect(variables['--radius']).toBe('0.5rem');
+    expect('--bg' in variables).toBe(false);
+    expect('--fg' in variables).toBe(false);
+  });
+
+  test('McpAppResourceBlock loads ui:// HTML via canvasReadMCPResource and renders HtmlFrame', async () => {
     const readSpy = spyOn(api, 'canvasReadMCPResource').mockImplementation(() =>
       okAsync({
         uri: 'ui://dokploy/logs.html',
@@ -203,6 +148,7 @@ describe('MCP Apps JSON-RPC 2.0 protocol & ui:// resource rendering', () => {
     );
     expect(host.textContent).toContain('MCP App · dokploy-mcp');
     const iframe = host.querySelector('iframe');
+    expect(iframe?.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
     expect(iframe?.getAttribute('srcdoc')).toContain('Live logs app');
   });
 

@@ -102,7 +102,13 @@ func liveCanvasDaemon(repoPath string) (mcpdaemon.DaemonInfo, bool) {
 // policy to gate each requested action, and the action tools themselves
 // (git_inspect, git_commit, local_build, implement) — an older daemon that
 // kept the chat flags but never served those tools cannot prove it can.
+//
+// Every turn also needs chat_render_html: a daemon that predates it would hide
+// the inline page tool from the agent, whatever the provider.
 func canvasDaemonServesTurn(info mcpdaemon.DaemonInfo, policy string) bool {
+	if !info.ChatRenderHTML {
+		return false
+	}
 	if policy != TurnPolicyAgent {
 		return true
 	}

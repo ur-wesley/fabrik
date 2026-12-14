@@ -197,7 +197,6 @@ export function OverviewMarkdownCard(props: OverviewMarkdownCardProps): JSX.Elem
                 <RichMarkdown
                   source={doc()?.content ?? ''}
                   repoPath={props.ctrl.repo()}
-                  allowWidgetActions={false}
                   outlineScopeId={overviewDocsOutlineScope(activePath())}
                 />
               </div>

@@ -26,11 +26,13 @@ func registerToolsWithConfig(s *mcp.Server, names []string, cfg SessionConfig) {
 	registerTeamTools(s, enabled, cfg)
 	registerGraphTools(s, enabled, cfg)
 	registerCanvasTools(s, enabled, cfg)
+	registerProjectTools(s, enabled, cfg)
 	registerConnectorTools(s, enabled, cfg)
 	registerFlowTools(s, enabled, cfg)
 	registerWikiTools(s, enabled, cfg)
 	registerHomeTools(s, enabled, cfg)
 	registerSyncTools(s, enabled, cfg)
+	registerHTMLRenderTools(s, enabled, cfg)
 }
 
 func registerMemTools(s *mcp.Server, enabled map[string]bool, cfg SessionConfig) {

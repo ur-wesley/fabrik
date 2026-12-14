@@ -2,15 +2,13 @@ import { decodeBlockPayload } from './markdown-sanitize';
 
 export type MarkdownSegment =
   | { readonly kind: 'markdown'; readonly content: string }
-  | { readonly kind: 'mermaid'; readonly code: string }
-  | { readonly kind: 'widget'; readonly html: string };
+  | { readonly kind: 'mermaid'; readonly code: string };
 
 export type RenderedSegment =
   | { readonly kind: 'html'; readonly html: string }
-  | { readonly kind: 'mermaid'; readonly code: string }
-  | { readonly kind: 'widget'; readonly html: string };
+  | { readonly kind: 'mermaid'; readonly code: string };
 
-const PLACEHOLDER_DIV_PATTERN = String.raw`<div[^>]*data-fabrik-(mermaid|widget)="([^"]*)"[^>]*>\s*<\/div>`;
+const PLACEHOLDER_DIV_PATTERN = String.raw`<div[^>]*data-fabrik-mermaid="([^"]*)"[^>]*>\s*<\/div>`;
 
 export function splitMarkdownSegments(source: string): readonly MarkdownSegment[] {
   const lines = source.split('\n');
@@ -25,9 +23,8 @@ export function splitMarkdownSegments(source: string): readonly MarkdownSegment[
   let index = 0;
   while (index < lines.length) {
     const line = lines[index] ?? '';
-    const open = line.match(/^(\s*)(`{3,}|~{3,})[ \t]*(mermaid|fabrik-widget)[ \t]*$/i);
+    const open = line.match(/^(\s*)(`{3,}|~{3,})[ \t]*(mermaid)[ \t]*$/i);
     const fence = open?.[2] ?? '';
-    const lang = (open?.[3] ?? '').toLowerCase();
     if (open !== null && fence !== '') {
       const fenceChar = fence[0] ?? '`';
       const fenceLen = fence.length;
@@ -44,11 +41,7 @@ export function splitMarkdownSegments(source: string): readonly MarkdownSegment[
         index += 1;
       }
       flushMarkdown();
-      if (lang === 'fabrik-widget') {
-        segments.push({ kind: 'widget', html: code.join('\n').trim() });
-      } else {
-        segments.push({ kind: 'mermaid', code: code.join('\n').trim() });
-      }
+      segments.push({ kind: 'mermaid', code: code.join('\n').trim() });
     } else {
       markdown.push(line);
       index += 1;
@@ -68,13 +61,7 @@ export function splitRenderedHtml(html: string): readonly RenderedSegment[] {
     if (before.trim() !== '') {
       segments.push({ kind: 'html', html: before });
     }
-    const kind = match[1];
-    const decoded = decodeBlockPayload(match[2] ?? '');
-    if (kind === 'widget') {
-      segments.push({ kind: 'widget', html: decoded });
-    } else {
-      segments.push({ kind: 'mermaid', code: decoded });
-    }
+    segments.push({ kind: 'mermaid', code: decodeBlockPayload(match[1] ?? '') });
     cursor = match.index + match[0].length;
   }
   const rest = html.slice(cursor);

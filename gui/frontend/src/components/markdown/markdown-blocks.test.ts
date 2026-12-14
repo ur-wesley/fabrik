@@ -15,6 +15,13 @@ describe('splitMarkdownBlocks', () => {
     expect(tail).toBe('Tail');
   });
 
+  test('keeps a closed fabrik-widget fence whole as a plain code block', () => {
+    const source = 'Intro\n\n```fabrik-widget\n<div>chart</div>\n```\n\nTail';
+    const { completed, tail } = splitMarkdownBlocks(source);
+    expect(completed).toEqual(['Intro', '```fabrik-widget\n<div>chart</div>\n```']);
+    expect(tail).toBe('Tail');
+  });
+
   test('treats an unclosed fence and everything after it as the tail', () => {
     const source = 'Done\n\n```ts\nconst a = 1;\n\nconst b =';
     const { completed, tail } = splitMarkdownBlocks(source);

@@ -274,6 +274,7 @@ func TestSessionTurnRebindMovesOnlyTurnState(t *testing.T) {
 	srv, _ := startTestDaemon(t, Options{})
 	info := srv.Info()
 	require.True(t, info.ChatTurnRebind, "the current daemon advertises the rebind capability")
+	require.True(t, info.ChatRenderHTML, "the current daemon advertises the inline page tool")
 
 	reg, err := mcpdaemon.RegisterSession(t.Context(), info, mcpsession.SessionConfig{
 		Cwd: "/repo", RepoPath: "/repo", SessionID: "sess-1", TurnID: "turn-1",

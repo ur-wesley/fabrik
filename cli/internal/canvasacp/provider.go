@@ -172,6 +172,10 @@ const (
 	EventKindTodos            = "todos"
 	EventKindFocus            = "focus"
 	EventKindCompaction       = "compaction"
+	// EventKindHTMLRender reports one inline page a turn published with the
+	// chat_render_html tool. It is built from stored renders, never from tool
+	// output, so every provider reports renders the same way.
+	EventKindHTMLRender = "html_render"
 	// EventKindSession marks the start of a provider session (Title + ProviderSessionID, Status "info").
 	// It is emitted live but never persisted to the activity feed.
 	EventKindSession = "session"
@@ -234,7 +238,8 @@ var patchEventKinds = EventKindText + "|" + EventKindThinking + "|" + EventKindT
 	EventKindToolEnd + "|" + EventKindActivity + "|" + EventKindConfirm + "|" +
 	EventKindQuestion + "|" + EventKindPermission + "|" +
 	EventKindBoardDirty + "|" + EventKindPatch + "|" + EventKindSuggestedActions + "|" + EventKindError + "|" +
-	EventKindTodos + "|" + EventKindFocus + "|" + EventKindCompaction + "|" + EventKindSession
+	EventKindTodos + "|" + EventKindFocus + "|" + EventKindCompaction + "|" + EventKindHTMLRender + "|" +
+	EventKindSession
 
 // QuestionOption is one selectable choice in a QuestionField.
 type QuestionOption struct {
@@ -300,37 +305,43 @@ type SuggestedAction struct {
 // Reply-only events use Op == "" with a nil/empty Payload; patch events
 // MUST use a valid patch op with valid JSON payload (or Kind "patch" with op).
 type PatchEvent struct {
-	Question          *QuestionRequest   `json:"question,omitempty"`
-	Permission        *PermissionRequest `json:"permission,omitempty"`
-	Artifact          *ArtifactEvent     `json:"artifact,omitempty"`
-	Edit              *ToolEditEvent     `json:"edit,omitempty"`
-	Exec              *ToolExecEvent     `json:"exec,omitempty"`
-	Kind              string             `json:"kind,omitempty"`
-	TaskID            string             `json:"task_id,omitempty"`
-	Agent             string             `json:"agent,omitempty"`
-	Tool              string             `json:"tool,omitempty"`
-	ToolKind          string             `json:"tool_kind,omitempty"`
-	ParentTaskID      string             `json:"parent_task_id,omitempty"`
-	Title             string             `json:"title,omitempty"`
-	Status            string             `json:"status,omitempty"`
-	Detail            string             `json:"detail,omitempty"`
-	ProviderSessionID string             `json:"provider_session_id,omitempty"`
-	Reply             string             `json:"reply,omitempty"`
-	Op                PatchOp            `json:"op,omitempty"`
-	SuggestedActions  []SuggestedAction  `json:"suggested_actions,omitempty"`
-	Locations         []ToolLocation     `json:"locations,omitempty"`
-	Todos             []TodoItem         `json:"todos,omitempty"`
-	Payload           json.RawMessage    `json:"payload,omitempty"`
-	TokensIn          int                `json:"tokens_in,omitempty"`
-	TokensOut         int                `json:"tokens_out,omitempty"`
-	ContextTokens     int                `json:"context_tokens,omitempty"`
-	ReasoningTokens   int                `json:"reasoning_tokens,omitempty"`
-	CacheReadTokens   int                `json:"cache_read_tokens,omitempty"`
-	CacheWriteTokens  int                `json:"cache_write_tokens,omitempty"`
-	CostUSD           float64            `json:"cost_usd,omitempty"`
-	DurationMS        int                `json:"duration_ms,omitempty"`
-	Confirm           bool               `json:"confirm,omitempty"`
-	BoardDirty        bool               `json:"board_dirty,omitempty"`
+	Question             *QuestionRequest   `json:"question,omitempty"`
+	Permission           *PermissionRequest `json:"permission,omitempty"`
+	Artifact             *ArtifactEvent     `json:"artifact,omitempty"`
+	Edit                 *ToolEditEvent     `json:"edit,omitempty"`
+	Exec                 *ToolExecEvent     `json:"exec,omitempty"`
+	HTMLRender           *HTMLRenderRef     `json:"html_render,omitempty"`
+	Kind                 string             `json:"kind,omitempty"`
+	TaskID               string             `json:"task_id,omitempty"`
+	Agent                string             `json:"agent,omitempty"`
+	Tool                 string             `json:"tool,omitempty"`
+	ToolKind             string             `json:"tool_kind,omitempty"`
+	ParentTaskID         string             `json:"parent_task_id,omitempty"`
+	Title                string             `json:"title,omitempty"`
+	Status               string             `json:"status,omitempty"`
+	Detail               string             `json:"detail,omitempty"`
+	ProviderSessionID    string             `json:"provider_session_id,omitempty"`
+	Reply                string             `json:"reply,omitempty"`
+	Op                   PatchOp            `json:"op,omitempty"`
+	SuggestedActions     []SuggestedAction  `json:"suggested_actions,omitempty"`
+	Locations            []ToolLocation     `json:"locations,omitempty"`
+	Todos                []TodoItem         `json:"todos,omitempty"`
+	Payload              json.RawMessage    `json:"payload,omitempty"`
+	TokensIn             int                `json:"tokens_in,omitempty"`
+	TokensOut            int                `json:"tokens_out,omitempty"`
+	ContextTokens        int                `json:"context_tokens,omitempty"`
+	ReasoningTokens      int                `json:"reasoning_tokens,omitempty"`
+	CacheReadTokens      int                `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens     int                `json:"cache_write_tokens,omitempty"`
+	PromptCacheTTLMS     int                `json:"prompt_cache_ttl_ms,omitempty"`
+	PromptCacheExpiresAt string             `json:"prompt_cache_expires_at,omitempty"`
+	AutoCompactThreshold int                `json:"auto_compact_threshold,omitempty"`
+	PreCompactTokens     int                `json:"pre_compact_tokens,omitempty"`
+	PostCompactTokens    int                `json:"post_compact_tokens,omitempty"`
+	CostUSD              float64            `json:"cost_usd,omitempty"`
+	DurationMS           int                `json:"duration_ms,omitempty"`
+	Confirm              bool               `json:"confirm,omitempty"`
+	BoardDirty           bool               `json:"board_dirty,omitempty"`
 	// TS is the event time in unix milliseconds. Stamped by the chat drain loop when zero.
 	TS int64 `json:"ts,omitempty"`
 }
@@ -393,6 +404,15 @@ type ToolExecEvent struct {
 	Truncated  bool   `json:"truncated,omitempty"`
 }
 
+// HTMLRenderRef names one stored inline page a turn published with
+// chat_render_html. It carries metadata only: the GUI reads the page body by id,
+// scoped to its session.
+type HTMLRenderRef struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Height int    `json:"height"`
+}
+
 // TodoItem is one normalized todo entry. Status is one of
 // "pending" | "in_progress" | "completed".
 type TodoItem struct {
@@ -409,7 +429,7 @@ func validActivityKind(kind string) bool {
 	case EventKindText, EventKindThinking, EventKindToolStart, EventKindToolEnd,
 		EventKindActivity, EventKindConfirm, EventKindQuestion, EventKindPermission,
 		EventKindBoardDirty, EventKindPatch, EventKindSuggestedActions, EventKindError,
-		EventKindTodos, EventKindFocus, EventKindCompaction, EventKindSession:
+		EventKindTodos, EventKindFocus, EventKindCompaction, EventKindHTMLRender, EventKindSession:
 		return true
 	default:
 		return false
@@ -490,6 +510,32 @@ type InterruptibleProvider interface {
 // summarize). Compact must be safe to call between turns.
 type CompactProvider interface {
 	Compact(ctx context.Context, handle SessionHandle) error
+}
+
+// CompactWithInstructionsProvider is an optional extension of CompactProvider
+// for backends that accept free-form instructions for the compaction pass.
+type CompactWithInstructionsProvider interface {
+	CompactWithInstructions(ctx context.Context, handle SessionHandle, instructions string) error
+}
+
+// PreparedCompaction describes a compaction prepared ahead of time on a fork
+// of the native provider thread, ready to be applied between turns.
+type PreparedCompaction struct {
+	NativeThreadID       string `json:"native_thread_id"`
+	SourceNativeThreadID string `json:"source_native_thread_id"`
+	CutPoint             string `json:"cut_point"`
+	TokensAtCut          int    `json:"tokens_at_cut,omitempty"`
+	AfterTokenCount      int    `json:"after_token_count,omitempty"`
+}
+
+// PreparedCompactionProvider is an optional extension of ACPProvider for
+// backends that can compact a forked copy of the native thread ahead of time so
+// applying the prepared compaction between turns is fast and lossless.
+type PreparedCompactionProvider interface {
+	PrepareCompaction(ctx context.Context, handle SessionHandle) (*PreparedCompaction, error)
+	ApplyPreparedCompaction(ctx context.Context, handle SessionHandle, prepared PreparedCompaction) (string, error)
+	DiscardPreparedCompaction(ctx context.Context, handle SessionHandle, prepared PreparedCompaction) error
+	CompactionThreshold(handle SessionHandle) int
 }
 
 // TurnToucher is an optional extension of ACPProvider for backends that bound

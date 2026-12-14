@@ -2,37 +2,35 @@ import { Show, type JSX } from 'solid-js';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
 import type { JsonRpcId } from './mcp-app-protocol';
-import { formatToolArgsPreview } from './widget-bridge';
+import { formatToolArgsPreview } from './mcp-app-tools';
 
-export type PendingWidgetAction =
+export type PendingFrameAction =
   | {
       readonly kind: 'mcp_call';
-      readonly requestId: string;
-      readonly replyProtocol: 'fabrik' | 'jsonrpc';
-      readonly rpcId?: JsonRpcId;
+      readonly rpcId: JsonRpcId;
       readonly server: string;
       readonly tool: string;
       readonly args: Readonly<Record<string, unknown>>;
     }
   | {
       readonly kind: 'chat_send';
-      readonly rpcId?: JsonRpcId | null;
+      readonly rpcId: JsonRpcId | null;
       readonly prompt: string;
     }
   | {
       readonly kind: 'open_link';
-      readonly rpcId?: JsonRpcId | null;
+      readonly rpcId: JsonRpcId | null;
       readonly url: string;
     };
 
-export interface WidgetConfirmBannerProps {
-  readonly pending: PendingWidgetAction;
+export interface HtmlFrameConfirmBannerProps {
+  readonly pending: PendingFrameAction;
   readonly serverMismatch: boolean;
   readonly onConfirm: () => void;
   readonly onCancel: () => void;
 }
 
-export function WidgetConfirmBanner(props: WidgetConfirmBannerProps): JSX.Element {
+export function HtmlFrameConfirmBanner(props: HtmlFrameConfirmBannerProps): JSX.Element {
   const detailText = (): string => {
     const item = props.pending;
     if (item.kind === 'mcp_call') {

@@ -342,7 +342,7 @@ const readOnlyAccessGuard = "Access is read-only for this session: inspect and e
 func accessGuardText(h SessionHandle) string {
 	switch h.turnPolicy() {
 	case TurnPolicyTools:
-		return "Use Fabrik discovery only for the requested ticket or board operation. No file edits, shell commands, builds or delegation."
+		return toolsTurnGuard
 	case TurnPolicyAgent:
 		return agentTurnGuard
 	}

@@ -23,7 +23,7 @@ func TestDrainChatEventsOmitsFocusFromActivity(t *testing.T) {
 	events, activity, _, err := drainChatEvents(context.Background(), "sid-focus", ch, startEv,
 		func(ev PatchEvent, _ int) {
 			emitted = append(emitted, ev)
-		})
+		}, nil)
 	require.NoError(t, err)
 
 	// Focus is emitted live and kept in events...

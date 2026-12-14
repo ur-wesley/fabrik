@@ -1,4 +1,5 @@
 import { cleanPreviewLine, latestPreviewLine } from '../stream-live-status';
+import { htmlRenderTitleForStep, isHtmlRenderTool } from '../html-render-events';
 import { collectStepTimestamps, summarizeWorkSteps } from '../work-summary';
 import {
   freezeStep,
@@ -81,6 +82,10 @@ function collectToolCounts(all: readonly MutableStep[]): StreamToolCount[] {
 }
 
 function singleToolTarget(only: StreamWorkStep, toolName: string): string {
+  // A published page names itself by title; its input is a document, not a target.
+  if (isHtmlRenderTool(only.tool ?? only.label)) {
+    return htmlRenderTitleForStep(only);
+  }
   if (only.inputSummary.trim() !== '') {
     return only.inputSummary.trim();
   }

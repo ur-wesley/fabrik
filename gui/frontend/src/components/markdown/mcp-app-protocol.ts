@@ -1,4 +1,4 @@
-import { readHostWidgetPalette } from './widget-bridge';
+import { buildHtmlFrameTheme } from './html-frame-theme';
 
 export type JsonRpcId = string | number;
 
@@ -130,6 +130,7 @@ export function parseMcpAppRpcMessage(data: unknown): McpAppRpcMessage | null {
 }
 
 export function buildMcpAppInitializeResult(id: JsonRpcId, dark: boolean) {
+  const theme = buildHtmlFrameTheme(dark);
   return {
     jsonrpc: '2.0' as const,
     id,
@@ -142,9 +143,9 @@ export function buildMcpAppInitializeResult(id: JsonRpcId, dark: boolean) {
         logging: {},
       },
       hostContext: {
-        theme: dark ? 'dark' : 'light',
+        theme: theme.appearance,
         styles: {
-          variables: readHostWidgetPalette(dark),
+          variables: theme.variables,
         },
       },
     },

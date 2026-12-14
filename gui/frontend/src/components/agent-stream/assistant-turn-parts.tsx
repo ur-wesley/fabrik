@@ -13,15 +13,18 @@ import { toast } from 'solid-sonner';
 import { Button } from '../../components/ui/button';
 import { FastTip } from '../ui/action-tooltip';
 import { IconButton } from '../ui/icon-button';
+import { Spinner } from '../ui/spinner';
 import { cn } from '../../lib/utils';
 import { RichMarkdown } from '../markdown';
 import { CanvasPatchProposalCard } from './canvas-patch-proposal-card';
+import { htmlRenderRefsFromParts, type HtmlRenderRef } from './html-render-events';
 import { isStepGroup, type AssistantTurn, type StreamDisplayItem } from './stream-coalescer';
 import { copyTextBody, isStreamWorkPart } from './stream-console-helpers';
 import { StreamStepGroupView } from './stream-step-group';
 import { extractSuggestedActionsFromMarkdown } from './suggested-actions';
 import { TurnArtifactsCard } from './turn-artifacts-card';
 import { TurnChangesCard } from './turn-changes-card';
+import { TurnHtmlRenders } from './turn-html-renders';
 import { api } from '../../lib/api';
 import type { TurnActions } from './turn-actions';
 import { AssistantTurnWorkFold } from './assistant-turn-work-fold';
@@ -225,7 +228,7 @@ interface AssistantTurnPartRowsProps {
   readonly disabledMcpServers?: ReadonlySet<string>;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
 }
 
 function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
@@ -251,7 +254,7 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
                   actionsDisabled={props.actionsDisabled}
                   chatActionsDisabled={props.chatActionsDisabled}
                   disabledMcpServers={props.disabledMcpServers}
-                  onWidgetChatAction={props.onWidgetChatAction}
+                  onFrameChatAction={props.onFrameChatAction}
                 />
               )}
             </Show>
@@ -265,10 +268,6 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
                 streaming={props.streaming}
                 slashCommands={true}
                 outlineScopeId={isStepGroup(part) ? undefined : part.id}
-                actionsDisabled={props.actionsDisabled}
-                chatActionsDisabled={props.chatActionsDisabled}
-                disabledMcpServers={props.disabledMcpServers}
-                onWidgetChatAction={props.onWidgetChatAction}
               />
             </Show>
             <Show
@@ -308,14 +307,33 @@ function AssistantTurnPartRows(props: AssistantTurnPartRowsProps): JSX.Element {
               </div>
             </Show>
             <Show when={!isStepGroup(part) && part.kind === 'compaction'}>
-              <div class={cn('flex items-center gap-2 py-1 text-muted')} role="separator">
-                <span class={cn('h-px flex-1 bg-line')} aria-hidden="true" />
-                <span class={cn('i-mdi-compress size-3.5 shrink-0')} aria-hidden="true" />
-                <span class={cn('shrink-0 text-meta')}>
-                  {isStepGroup(part) ? '' : part.label || 'Context compacted'}
-                </span>
-                <span class={cn('h-px flex-1 bg-line')} aria-hidden="true" />
-              </div>
+              <Show
+                when={!isStepGroup(part) && part.status === 'running'}
+                fallback={
+                  <div class={cn('flex items-center gap-2 py-1 text-muted')} role="separator">
+                    <span class={cn('h-px flex-1 bg-line')} aria-hidden="true" />
+                    <span class={cn('i-mdi-compress size-3.5 shrink-0')} aria-hidden="true" />
+                    <span class={cn('shrink-0 text-meta')}>
+                      {isStepGroup(part) ? '' : part.label || 'Context compacted'}
+                    </span>
+                    <Show when={!isStepGroup(part) && (part.body ?? '').trim() !== ''}>
+                      <span class={cn('shrink-0 text-meta text-muted')}>
+                        · {isStepGroup(part) ? '' : part.body}
+                      </span>
+                    </Show>
+                    <span class={cn('h-px flex-1 bg-line')} aria-hidden="true" />
+                  </div>
+                }
+              >
+                <div class={cn('flex items-center gap-2 py-1 text-muted')} role="status">
+                  <span class={cn('h-px flex-1 bg-line')} aria-hidden="true" />
+                  <Spinner size="sm" label="Compacting context" />
+                  <span class={cn('shrink-0 text-meta')}>
+                    {isStepGroup(part) ? '' : part.label || 'Compacting context…'}
+                  </span>
+                  <span class={cn('h-px flex-1 bg-line')} aria-hidden="true" />
+                </div>
+              </Show>
             </Show>
           </>
         )}
@@ -336,13 +354,14 @@ export interface AssistantTurnPartsProps {
   readonly boardId?: string | null;
   readonly provider?: string;
   readonly streaming?: boolean;
+  readonly repoPath?: string | null;
   readonly appliedPatchIds?: ReadonlySet<string>;
   readonly actionsDisabled?: boolean;
   readonly chatActionsDisabled?: boolean;
   readonly disabledMcpServers?: ReadonlySet<string>;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
   readonly onReviewTurn?: (userMessageId: string) => void;
   readonly onVerifyTurn?: (userMessageId: string) => void;
 }
@@ -477,12 +496,81 @@ export function buildTurnSegments(parts: readonly StreamDisplayItem[]): readonly
 export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element {
   const segments = createMemo((): readonly TurnSegment[] => buildTurnSegments(props.turn.parts));
 
+  /**
+   * Pages the turn published, named by its `html_render` parts in production order. The
+   * reference list is compared by content: a streamed token rebuilds every part, and a fresh
+   * array identity would remount the mounted frames on every delta.
+   */
+  const htmlRenderRefs = createMemo(
+    (): readonly HtmlRenderRef[] => htmlRenderRefsFromParts(props.turn.parts),
+    undefined,
+    {
+      equals: (previous, next) =>
+        previous.length === next.length &&
+        previous.every((ref, index) => {
+          const other = next[index];
+          return (
+            other !== undefined &&
+            ref.id === other.id &&
+            ref.title === other.title &&
+            ref.height === other.height
+          );
+        }),
+    },
+  );
+
+  /** The reply the pages belong above; a turn that ends on work alone has none yet. */
+  const lastTextPartId = createMemo((): string | undefined => {
+    const parts = props.turn.parts;
+    for (let index = parts.length - 1; index >= 0; index -= 1) {
+      const part = parts[index];
+      if (part !== undefined && !isStepGroup(part) && part.kind === 'text') {
+        return part.id;
+      }
+    }
+    return undefined;
+  });
+
+  const anchorSegmentId = createMemo((): string | undefined => {
+    const anchor = lastTextPartId();
+    if (anchor === undefined) {
+      return undefined;
+    }
+    return segments().find((segment) => segment.parts.some((part) => part.id === anchor))?.id;
+  });
+
   // Reconcile by segment id so a streaming update grows the same fold and row nodes
   // instead of remounting them and collapsing what the user expanded.
   const [segmentStore, setSegmentStore] = createStore<{ list: TurnSegment[] }>({ list: [] });
   createRenderEffect(() => {
     setSegmentStore('list', reconcile([...segments()], { key: 'id' }));
   });
+
+  /**
+   * Split the segments around the page slot so the slot itself stays a single stable DOM
+   * node for the life of the turn. Without pages the slot is empty, so everything stays in
+   * one list and folds keep their mounted nodes across streaming updates.
+   */
+  const segmentSplit = createMemo(
+    (): {
+      readonly before: readonly TurnSegment[];
+      readonly after: readonly TurnSegment[];
+    } => {
+      const list = segmentStore.list;
+      if (htmlRenderRefs().length === 0) {
+        return { before: list, after: [] };
+      }
+      const anchor = anchorSegmentId();
+      if (anchor === undefined) {
+        return { before: list, after: [] };
+      }
+      const index = list.findIndex((segment) => segment.id === anchor);
+      if (index < 0) {
+        return { before: list, after: [] };
+      }
+      return { before: list.slice(0, index), after: list.slice(index) };
+    },
+  );
 
   // Each fold keeps its own toggle state, so opening one leaves the others alone.
   const [openSegments, setOpenSegments] = createSignal<Record<string, boolean>>({});
@@ -507,8 +595,48 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
     disabledMcpServers: props.disabledMcpServers,
     onApplyPatch: props.onApplyPatch,
     onRefinePatch: props.onRefinePatch,
-    onWidgetChatAction: props.onWidgetChatAction,
+    onFrameChatAction: props.onFrameChatAction,
   });
+
+  const renderSegment = (segment: TurnSegment): JSX.Element => (
+    <Show
+      when={segment.kind === 'work' ? segment : undefined}
+      fallback={<AssistantTurnPartRows parts={segment.parts} {...rowProps()} />}
+    >
+      {(work) => (
+        <AssistantTurnWorkFold
+          parts={work().parts}
+          isLive={props.turn.isLive && work().id === trailingWorkId()}
+          hasWork={work().parts.length > 0}
+          startedAt={work().startedAt}
+          endedAt={work().endedAt}
+          open={segmentOpen(work().id)}
+          onOpenChange={(next: boolean) => setSegmentOpen(work().id, next)}
+        >
+          <AssistantTurnPartRows
+            parts={work().parts}
+            forceOpenGroups={segmentOpen(work().id)}
+            containInParentScroll={true}
+            {...rowProps()}
+          />
+        </AssistantTurnWorkFold>
+      )}
+    </Show>
+  );
+
+  const trailingLiveFold = (): JSX.Element => (
+    <AssistantTurnWorkFold
+      parts={[]}
+      isLive={true}
+      hasWork={false}
+      startedAt={props.turn.startedAt}
+      endedAt={props.turn.endedAt}
+      open={false}
+      onOpenChange={() => {}}
+    >
+      {null}
+    </AssistantTurnWorkFold>
+  );
 
   /** A finished turn shows what its checkpoint changed, as long as that is still on disk. */
   const changesCard = (): TurnCardTarget | undefined => {
@@ -533,46 +661,36 @@ export function AssistantTurnParts(props: AssistantTurnPartsProps): JSX.Element 
   return (
     <>
       <div class="flex flex-col gap-2">
-        <For each={segmentStore.list}>
-          {(segment) => (
-            <Show
-              when={segment.kind === 'work' ? segment : undefined}
-              fallback={<AssistantTurnPartRows parts={segment.parts} {...rowProps()} />}
-            >
-              {(work) => (
-                <AssistantTurnWorkFold
-                  parts={work().parts}
-                  isLive={props.turn.isLive && work().id === trailingWorkId()}
-                  hasWork={work().parts.length > 0}
-                  startedAt={work().startedAt}
-                  endedAt={work().endedAt}
-                  open={segmentOpen(work().id)}
-                  onOpenChange={(next: boolean) => setSegmentOpen(work().id, next)}
-                >
-                  <AssistantTurnPartRows
-                    parts={work().parts}
-                    forceOpenGroups={segmentOpen(work().id)}
-                    containInParentScroll={true}
-                    {...rowProps()}
-                  />
-                </AssistantTurnWorkFold>
-              )}
-            </Show>
-          )}
-        </For>
+        <For each={segmentSplit().before}>{(segment) => renderSegment(segment)}</For>
+        {/* A live turn with no reply text yet keeps its ticking line before the pages. */}
+        <Show
+          when={
+            lastTextPartId() === undefined && props.turn.isLive && trailingWorkId() === undefined
+          }
+        >
+          {trailingLiveFold()}
+        </Show>
+        {/* The one stable slot for pages: it never moves between reply/no-reply trees. */}
+        <Show when={(props.sessionId ?? '').trim() !== '' && htmlRenderRefs().length > 0}>
+          <TurnHtmlRenders
+            sessionId={props.sessionId ?? ''}
+            refs={htmlRenderRefs()}
+            streaming={props.streaming === true}
+            repoPath={props.repoPath}
+            actionsDisabled={props.actionsDisabled}
+            chatActionsDisabled={props.chatActionsDisabled}
+            disabledMcpServers={props.disabledMcpServers}
+            onChatAction={props.onFrameChatAction}
+          />
+        </Show>
+        <For each={segmentSplit().after}>{(segment) => renderSegment(segment)}</For>
         {/* A live turn with no work at the tail still ticks; the line goes on completion. */}
-        <Show when={props.turn.isLive && trailingWorkId() === undefined}>
-          <AssistantTurnWorkFold
-            parts={[]}
-            isLive={true}
-            hasWork={false}
-            startedAt={props.turn.startedAt}
-            endedAt={props.turn.endedAt}
-            open={false}
-            onOpenChange={() => {}}
-          >
-            {null}
-          </AssistantTurnWorkFold>
+        <Show
+          when={
+            lastTextPartId() !== undefined && props.turn.isLive && trailingWorkId() === undefined
+          }
+        >
+          {trailingLiveFold()}
         </Show>
       </div>
       <Show when={artifactsCard()}>

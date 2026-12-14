@@ -1,4 +1,5 @@
 import type { AgentStreamEvent } from '../agent-stream-console';
+import { htmlRenderSafeBody, isHtmlRenderTool } from '../html-render-events';
 import { parseStepBody } from '../stream-live-status';
 import { formatStepDuration, maxIsoTimestamp } from '../work-summary';
 import {
@@ -275,7 +276,12 @@ export function freezeStep(step: MutableStep): StreamWorkStep {
   for (const child of step.children) {
     frozenChildren.push(freezeStep(child));
   }
-  const parsed = parseStepBody(step.stepKind, step.label, step.body);
+  const isRenderStep = isHtmlRenderTool(step.tool ?? step.label);
+  const parsed = parseStepBody(
+    step.stepKind,
+    step.label,
+    isRenderStep ? htmlRenderSafeBody(step.body) : step.body,
+  );
   const duration =
     parsed.duration ??
     (step.durationMs !== undefined ? formatStepDuration(step.durationMs) : undefined);
@@ -300,6 +306,7 @@ export function freezeStep(step: MutableStep): StreamWorkStep {
     status: step.status,
     timestamp: step.timestamp,
     endTimestamp: step.endTimestamp,
+    ...(step.htmlRender !== undefined ? { htmlRender: step.htmlRender } : {}),
     role: step.role,
     children: frozenChildren,
   };

@@ -21,7 +21,7 @@ func TestDrainChatEventsStampsTSAndOmitsSessionFromActivity(t *testing.T) {
 	events, activity, _, err := drainChatEvents(context.Background(), "sid-session", ch, startEv,
 		func(ev PatchEvent, _ int) {
 			emitted = append(emitted, ev)
-		})
+		}, nil)
 	require.NoError(t, err)
 
 	// Session markers are emitted live with a stamped time.

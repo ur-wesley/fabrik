@@ -1,6 +1,6 @@
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { For, Show, type JSX } from 'solid-js';
-import { useAppContext } from '../../context/app-context';
+import { useAppContext, useOptionalAppContext } from '../../context/app-context';
 import { repoFileDragAttrs } from '../../lib/launcher';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
 import { glassSurfaceClass } from '../ui/glass-surface';
@@ -78,7 +78,8 @@ export function TerminalStreamItemRow(props: TerminalStreamItemRowProps): JSX.El
           />
         )}
       </Show>
-      <Show when={props.item.kind !== 'step_group'}>
+      {/* A published page has no row of its own; the turn renders its frame above the reply. */}
+      <Show when={props.item.kind !== 'step_group' && props.item.kind !== 'html_render'}>
         <StreamMessageContextMenu
           copyBody={props.item.kind === 'step_group' ? '' : props.item.body}
           copyLabel="Message"
@@ -371,6 +372,7 @@ export interface CenteredAssistantTurnViewProps {
   readonly modelLabel?: string;
   readonly provider?: string;
   readonly streaming?: boolean;
+  readonly repoPath?: string | null;
   readonly appliedPatchIds?: ReadonlySet<string>;
   readonly actionsDisabled?: boolean;
   readonly chatActionsDisabled?: boolean;
@@ -382,13 +384,16 @@ export interface CenteredAssistantTurnViewProps {
   readonly onSuggestedAction?: (action: CanvasSuggestedAction, mode: 'send' | 'draft') => void;
   readonly onApplyPatch?: (rawPatchJSON: string, eventId: string) => Promise<string | null>;
   readonly onRefinePatch?: (prompt: string) => void;
-  readonly onWidgetChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
+  readonly onFrameChatAction?: (prompt: string, mode: 'send' | 'draft') => void;
   readonly onReviewTurn?: (userMessageId: string) => void;
   /** Edit / rewind / retry / fork offered by the pane for this thread. */
   readonly turnActions?: TurnActions;
 }
 
 export function CenteredAssistantTurnView(props: CenteredAssistantTurnViewProps): JSX.Element {
+  const appContext = useOptionalAppContext();
+  const repoPath = (): string | undefined =>
+    props.repoPath ?? appContext?.[0].currentRepo ?? undefined;
   const userMessageId = (): string | undefined => {
     const id = props.turn.userMessageId;
     return id === undefined || id.trim() === '' ? undefined : id;
@@ -411,23 +416,20 @@ export function CenteredAssistantTurnView(props: CenteredAssistantTurnViewProps)
       copyLabel="Response"
     >
       <div class="group relative select-text py-1 text-fg">
-        <div class="mb-2 flex items-center gap-1.5 text-meta">
+        <div class="mb-2 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-meta">
           <span
             class="i-mdi-robot-happy-outline size-3.5 shrink-0 text-accent"
             aria-hidden="true"
           />
-          <span class="font-semibold text-fg">Assistant</span>
+          <span class="shrink-0 font-semibold text-fg">Assistant</span>
           <Show when={(props.modelLabel ?? '').trim() !== ''}>
             <span>·</span>
-            <TruncateTooltip
-              title={props.modelLabel ?? ''}
-              triggerClass="max-w-48 truncate font-mono"
-            >
+            <span data-testid="assistant-model-label" class="min-w-0 break-words font-mono">
               {props.modelLabel}
-            </TruncateTooltip>
+            </span>
           </Show>
           <span>·</span>
-          <span class="font-mono">{formatTimeLabel(props.turn.timestamp)}</span>
+          <span class="shrink-0 font-mono">{formatTimeLabel(props.turn.timestamp)}</span>
         </div>
         <AssistantTurnParts
           turn={props.turn}
@@ -435,15 +437,16 @@ export function CenteredAssistantTurnView(props: CenteredAssistantTurnViewProps)
           boardId={props.boardId ?? null}
           provider={props.provider}
           streaming={props.turn.isLive}
+          repoPath={repoPath()}
           appliedPatchIds={props.appliedPatchIds}
           actionsDisabled={props.actionsDisabled}
           chatActionsDisabled={props.chatActionsDisabled}
           disabledMcpServers={props.disabledMcpServers}
           onApplyPatch={props.onApplyPatch}
           onRefinePatch={props.onRefinePatch}
-          onWidgetChatAction={props.onWidgetChatAction}
+          onFrameChatAction={props.onFrameChatAction}
           onReviewTurn={props.onReviewTurn}
-          onVerifyTurn={() => props.onWidgetChatAction?.('/verify', 'send')}
+          onVerifyTurn={() => props.onFrameChatAction?.('/verify', 'send')}
         />
         <CreatedEntitiesStrip
           entities={extractCreatedEntities(streamEventsForEntityScan(props.turn))}
