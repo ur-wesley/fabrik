@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -14,16 +13,6 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/migrater"
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
-
-func thinSkillNames() []string {
-	var out []string
-	for _, p := range tmpl.List("skills") {
-		if base := strings.TrimSuffix(path.Base(p), ".md"); base != "" {
-			out = append(out, base)
-		}
-	}
-	return out
-}
 
 func fabrikSubagents() []string {
 	pins, err := deps.Load()
@@ -44,7 +33,7 @@ func isFabrikSkill(filePath string, body []byte) bool {
 	if strings.EqualFold(stem, "SKILL") && isKnownSkill(filepath.Base(filepath.Dir(filePath))) {
 		return true
 	}
-	if slices.Contains(thinSkillNames(), stem) {
+	if slices.Contains(tmpl.SkillNames(), stem) {
 		return true
 	}
 	content := string(body)
@@ -54,7 +43,7 @@ func isFabrikSkill(filePath string, body []byte) bool {
 }
 
 func isKnownSkill(name string) bool {
-	return slices.Contains(thinSkillNames(), name)
+	return slices.Contains(tmpl.SkillNames(), name)
 }
 
 func isFabrikAgent(filePath string, body []byte) bool {

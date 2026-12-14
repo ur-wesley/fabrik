@@ -355,32 +355,12 @@ func skillSearchRoots(repoRoot string) []skillSearchRoot {
 }
 
 func skillMetaFromMarkdown(id, body string) (title, summary string) {
+	name, desc, rest := tmpl.ParseFrontmatter(body, id)
 	title = humanTitle(id)
-	rest := body
-	if strings.HasPrefix(body, "---\n") || strings.HasPrefix(body, "---\r\n") {
-		lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
-		for i := 1; i < len(lines); i++ {
-			if strings.TrimSpace(lines[i]) == "---" {
-				rest = strings.Join(lines[i+1:], "\n")
-				break
-			}
-			key, val, ok := strings.Cut(lines[i], ":")
-			if !ok {
-				continue
-			}
-			val = strings.TrimSpace(strings.Trim(val, `"'`))
-			switch strings.ToLower(strings.TrimSpace(key)) {
-			case "name":
-				if val != "" {
-					title = val
-				}
-			case "description":
-				if val != "" {
-					summary = val
-				}
-			}
-		}
+	if name != "" {
+		title = name
 	}
+	summary = desc
 	if summary == "" {
 		summary = firstParagraph(rest)
 	}

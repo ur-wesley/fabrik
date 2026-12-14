@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -133,16 +132,6 @@ func frontmatterSkillShim(s string) string {
 		s, s, s, s)
 }
 
-func thinSkillNames() []string {
-	var out []string
-	for _, p := range tmpl.List("skills") {
-		if base := strings.TrimSuffix(path.Base(p), ".md"); base != "" {
-			out = append(out, base)
-		}
-	}
-	return out
-}
-
 func skillShim(s string) string {
 	return "# Fabrik skill " + s + "\n\nRun: fabrik show skill " + s + "\n"
 }
@@ -172,7 +161,7 @@ func initThin(out io.Writer, dry bool, abs string, subagents []string, selectedA
 			return err
 		}
 	}
-	for _, s := range thinSkillNames() {
+	for _, s := range tmpl.SkillNames() {
 		shim, agShim := skillShim(s), frontmatterSkillShim(s)
 		targets := []struct {
 			app, dst, content string
@@ -254,7 +243,7 @@ func writeFullHostSkills(out io.Writer, dry bool, abs string, selectedApps []str
 			}
 		}
 	}
-	for _, s := range thinSkillNames() {
+	for _, s := range tmpl.SkillNames() {
 		body, err := tmpl.Read("skills/" + s + ".md")
 		if err != nil {
 			continue

@@ -10,6 +10,8 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"path"
+	"strings"
 )
 
 //go:embed workflow-note.md opencode.json fabrik/* agents/*.md hub/*.md skills/*.md
@@ -44,6 +46,17 @@ func List(dir string) []string {
 	}); err != nil {
 		// Embedded FS is compile-time; return partial list on unexpected error.
 		return out
+	}
+	return out
+}
+
+// SkillNames returns embedded skill stems (skills/*.md without extension).
+func SkillNames() []string {
+	var out []string
+	for _, p := range List("skills") {
+		if stem := strings.TrimSuffix(path.Base(p), ".md"); stem != "" {
+			out = append(out, stem)
+		}
 	}
 	return out
 }

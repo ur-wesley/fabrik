@@ -112,31 +112,12 @@ func openCodeSkillManifest(staging string) (openCodeManifest, error) {
 }
 
 func parseSkillFrontmatter(body, fallbackName string) (name, desc string) {
-	name = fallbackName
-	desc = "Fabrik skill " + fallbackName
-	if !strings.HasPrefix(body, "---\n") {
-		return name, desc
+	name, desc, _ = tmpl.ParseFrontmatter(body, fallbackName)
+	if name == "" {
+		name = fallbackName
 	}
-	end := strings.Index(body[4:], "\n---")
-	if end < 0 {
-		return name, desc
-	}
-	block := body[4 : 4+end]
-	for _, line := range strings.Split(block, "\n") {
-		if k, v, ok := strings.Cut(line, ":"); ok {
-			k = strings.TrimSpace(k)
-			v = strings.TrimSpace(v)
-			switch k {
-			case "name":
-				if v != "" {
-					name = v
-				}
-			case "description":
-				if v != "" {
-					desc = v
-				}
-			}
-		}
+	if desc == "" {
+		desc = "Fabrik skill " + fallbackName
 	}
 	return name, desc
 }

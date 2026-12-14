@@ -1,6 +1,7 @@
 package flowcatalog
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,6 +42,34 @@ func TestBuiltinPresetsUniqueSlugsAndDescriptions(t *testing.T) {
 			require.NotEmpty(t, n.Description, "node %s in %s missing description", n.ID, p.Slug)
 		}
 	}
+}
+
+func TestSkillMetaFromMarkdownFoldedDescription(t *testing.T) {
+	body := "---\nname: folded-skill\ndescription: >\n  Folded description\n" +
+		"  continues here.\n---\n\n# Heading\n\nBody paragraph.\n"
+	title, summary := skillMetaFromMarkdown("fallback-id", body)
+	require.Equal(t, "folded-skill", title)
+	require.Equal(t, "Folded description continues here.", summary)
+}
+
+func TestSkillMetaFromMarkdownCRLFFrontmatter(t *testing.T) {
+	body := "---\r\nname: crlf-skill\r\ndescription: Carriage returns are fine.\r\n---\r\n\r\n# Body\r\n"
+	title, summary := skillMetaFromMarkdown("fallback-id", body)
+	require.Equal(t, "crlf-skill", title)
+	require.Equal(t, "Carriage returns are fine.", summary)
+}
+
+func TestSkillMetaFromMarkdownFallsBackToBody(t *testing.T) {
+	title, summary := skillMetaFromMarkdown("my-skill", "# Heading\n\nFirst paragraph here.\n")
+	require.Equal(t, "My Skill", title)
+	require.Equal(t, "First paragraph here.", summary)
+}
+
+func TestSkillMetaFromMarkdownTruncatesLongDescription(t *testing.T) {
+	long := strings.Repeat("x", 400)
+	_, summary := skillMetaFromMarkdown("long", "---\ndescription: "+long+"\n---\n")
+	require.Len(t, summary, 280)
+	require.True(t, strings.HasSuffix(summary, "..."))
 }
 
 func TestDiscoverIncludesPresetsFromBuiltins(t *testing.T) {

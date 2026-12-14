@@ -175,6 +175,39 @@ func TestMergeOpenCodePluginMigratesPluginsKey(t *testing.T) {
 	assert.False(t, hasPlugins)
 }
 
+func TestParseSkillFrontmatterFoldedDescription(t *testing.T) {
+	body := "---\nname: folded\ndescription: >\n  Folded description\n" +
+		"  continues here.\n---\nBody"
+	name, desc := parseSkillFrontmatter(body, "fallback")
+	require.Equal(t, "folded", name)
+	require.Equal(t, "Folded description continues here.", desc)
+}
+
+func TestParseSkillFrontmatterCRLFFrontmatter(t *testing.T) {
+	body := "---\r\nname: crlf\r\ndescription: Carriage returns are fine.\r\n---\r\nBody"
+	name, desc := parseSkillFrontmatter(body, "fallback")
+	require.Equal(t, "crlf", name)
+	require.Equal(t, "Carriage returns are fine.", desc)
+}
+
+func TestParseSkillFrontmatterFallbacks(t *testing.T) {
+	name, desc := parseSkillFrontmatter("# No frontmatter\n\nBody.\n", "my-skill")
+	require.Equal(t, "my-skill", name)
+	require.Equal(t, "Fabrik skill my-skill", desc)
+}
+
+func TestOpenCodeSkillManifestDescriptionsAreFull(t *testing.T) {
+	manifest, err := openCodeSkillManifest(t.TempDir())
+	require.NoError(t, err)
+	require.NotEmpty(t, manifest.Skills)
+	for _, s := range manifest.Skills {
+		require.NotEmpty(t, s.Description, s.ID)
+		for _, indicator := range []string{">", ">-", ">+", "|", "|-", "|+"} {
+			assert.NotEqual(t, indicator, s.Description, s.ID)
+		}
+	}
+}
+
 func TestInstallOpenCodeAgents(t *testing.T) {
 	home := testHome(t)
 	repo := t.TempDir()
