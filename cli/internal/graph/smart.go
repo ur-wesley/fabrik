@@ -58,6 +58,9 @@ func (d *DB) Smart(ctx context.Context, question string, opts ReadOpts) (SmartRe
 	all := d.loadSmartNodes(ctx, seeds, seen)
 	sortSmartNodes(all)
 	keptAll, keepIDs, trimBudget := trimSmartNodes(all, budget, maxNodes)
+	// Processes are only needed for the kept nodes: fetch them in one
+	// batched lookup after trimming instead of per candidate.
+	d.assignSmartProcesses(ctx, keptAll)
 	edgeList, err := d.edgesAmong(ctx, keepIDs)
 	if err != nil {
 		return SmartResult{}, err
@@ -144,14 +147,58 @@ func (d *DB) loadSmartNodes(ctx context.Context, seeds []Seed, seen map[string]*
 		if err != nil || n.Kind == "file" || (n.Godnode == 1 && !seedSet[c.id]) {
 			continue
 		}
-		c.pr, _, _ = d.nodePR(ctx, c.id)
-		proc := ""
-		if procs := d.procsForNode(ctx, c.id); len(procs) > 0 {
-			proc = procs[0].ID
-		}
-		all = append(all, smartFullNode{n: n, c: c, proc: proc})
+		// loadNode already carries pagerank: no second point lookup needed.
+		c.pr = n.Pagerank
+		all = append(all, smartFullNode{n: n, c: c})
 	}
 	return all
+}
+
+// assignSmartProcesses fills each kept node's owning process id with one
+// batched process_members lookup (idx_process_members_node).
+func (d *DB) assignSmartProcesses(ctx context.Context, kept []smartFullNode) {
+	if len(kept) == 0 {
+		return
+	}
+	ids := make([]string, len(kept))
+	for i := range kept {
+		ids[i] = kept[i].n.ID
+	}
+	first := d.firstProcIDs(ctx, ids)
+	for i := range kept {
+		kept[i].proc = first[kept[i].n.ID]
+	}
+}
+
+// firstProcIDs maps node id -> lexicographically first owning process id.
+func (d *DB) firstProcIDs(ctx context.Context, ids []string) map[string]string {
+	out := make(map[string]string, len(ids))
+	for _, batch := range chunkStrings(ids, 900) {
+		ph, args := inClauseArgs(batch)
+		//nolint:gosec // G202: ph is a generated placeholder list.
+		rows, err := d.sql.QueryContext(ctx, `
+			SELECT m.node_id, p.id FROM process_members m
+			JOIN processes p ON p.id = m.process_id
+			WHERE m.node_id IN (`+ph+`) ORDER BY m.node_id, p.id`, args...)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var node, pid string
+			if scanErr := rows.Scan(&node, &pid); scanErr != nil {
+				break
+			}
+			if _, ok := out[node]; !ok {
+				out[node] = pid
+			}
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			closeRows(rows)
+			continue
+		}
+		closeRows(rows)
+	}
+	return out
 }
 
 func sortSmartNodes(nodes []smartFullNode) {

@@ -110,17 +110,42 @@ func (d *DB) matchCypherPairs(ctx context.Context, p cypherParsed) ([]cypherPair
 		}
 		return pairs, nil
 	}
-	return d.joinCypherEdgePairs(ctx, aIDs, bSet, p.edge)
+	return d.joinCypherEdgePairs(ctx, aIDs, bSet, p.edge, cypherJoinLimit(p))
 }
 
+// cypherJoinLimit bounds the SQL edge fetch when the projection cannot drop
+// rows (no WHERE filter); -1 means unbounded.
+func cypherJoinLimit(p cypherParsed) int {
+	if p.where != "" || p.limit <= 0 {
+		return -1
+	}
+	return p.limit
+}
+
+// joinCypherEdgePairs batches the edge lookup in chunks of source ids
+// instead of one SELECT per matched node.
 func (d *DB) joinCypherEdgePairs(
-	ctx context.Context, aIDs []string, bSet map[string]bool, edgeKind string,
+	ctx context.Context, aIDs []string, bSet map[string]bool, edgeKind string, limit int,
 ) ([]cypherPair, error) {
+	const joinChunk = 500
 	var pairs []cypherPair
-	for _, a := range aIDs {
-		rows, err := d.sql.QueryContext(ctx, `
+	for _, batch := range chunkStrings(aIDs, joinChunk) {
+		ph, args := inClauseArgs(batch)
+		//nolint:gosec // G202: ph is a generated placeholder list.
+		query := `
 			SELECT src, dst, kind, confidence, weight, candidates, line FROM edges
-			WHERE src = ?`, a)
+			WHERE src IN (` + ph + `) AND dst != ''`
+		if edgeKind != "*" {
+			query += ` AND kind = ?`
+			args = append(args, edgeKind)
+		}
+		query += ` ORDER BY src, dst, kind`
+		if limit > 0 {
+			query += ` LIMIT ?`
+			args = append(args, limit)
+		}
+		//nolint:gosec // G202: ph is a generated placeholder list.
+		rows, err := d.sql.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, err
 		}
@@ -130,17 +155,20 @@ func (d *DB) joinCypherEdgePairs(
 				closeRows(rows)
 				return nil, serr
 			}
-			if (edgeKind != "*" && e.Kind != edgeKind) || e.Dst == "" || !bSet[e.Dst] {
+			if !bSet[e.Dst] {
 				continue
 			}
 			ec := e
-			pairs = append(pairs, cypherPair{a: a, b: e.Dst, e: &ec})
+			pairs = append(pairs, cypherPair{a: e.Src, b: e.Dst, e: &ec})
 		}
-		if err := rows.Err(); err != nil {
+		if rowsErr := rows.Err(); rowsErr != nil {
 			closeRows(rows)
-			return nil, err
+			return nil, rowsErr
 		}
 		closeRows(rows)
+		if limit > 0 && len(pairs) >= limit {
+			break
+		}
 	}
 	return pairs, nil
 }

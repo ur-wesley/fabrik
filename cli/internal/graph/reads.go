@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,8 +43,9 @@ func NormBudget(budget int) int {
 }
 
 // resolveSymbolID binds a user symbol token to a canonical node id: full
-// sym:/file: ids load directly; short or qualified names scan same-file
-// then repo-wide; >1 match is an ambiguous error naming the count.
+// sym:/file: ids load directly; short or qualified names hit the indexed
+// lower(name) lookup plus one exact qname probe; >1 match is an ambiguous
+// error naming the count.
 func (d *DB) resolveSymbolID(ctx context.Context, symbol string) (string, error) {
 	symbol = strings.TrimSpace(symbol)
 	if symbol == "" {
@@ -59,37 +61,26 @@ func (d *DB) resolveSymbolID(ctx context.Context, symbol string) (string, error)
 	if i := strings.LastIndex(symbol, "."); i >= 0 {
 		short = symbol[i+1:]
 	}
-	rows, err := d.sql.QueryContext(ctx, `
-		SELECT id, path, name FROM nodes WHERE kind != 'file' ORDER BY id`)
+	probes := []string{short}
+	if symbol != short {
+		probes = append(probes, symbol)
+	}
+	exact, shrt, err := d.symbolNameTiers(ctx, symbol, short, probes)
 	if err != nil {
 		return "", err
 	}
-	defer closeRows(rows)
-	var exact, qual, shrt []string
-	for rows.Next() {
-		var id, path, name string
-		if err := rows.Scan(&id, &path, &name); err != nil {
-			return "", err
+	if len(exact) == 0 && symbol != short {
+		qid, qerr := d.symbolExactQName(ctx, symbol)
+		if qerr != nil {
+			return "", qerr
 		}
-		_, full, _ := parseSymID(id)
-		if full == symbol || name == symbol {
-			exact = append(exact, id)
-			continue
-		}
-		if strings.HasSuffix(full, "."+symbol) || strings.HasSuffix(full, "."+short) && short != symbol {
-			qual = append(qual, id)
-			continue
-		}
-		if strings.EqualFold(name, short) {
-			shrt = append(shrt, id)
+		if qid != "" {
+			exact = append(exact, qid)
 		}
 	}
-	if err := rows.Err(); err != nil {
-		return "", err
-	}
-	// Deterministic precedence: canonical id > same-file qualified >
-	// qualified suffix > short name.
-	all := append(append(append([]string{}, exact...), qual...), shrt...)
+	// Deterministic precedence: canonical id > qualified suffix > short name.
+	all := append([]string{}, exact...)
+	all = append(all, shrt...)
 	if len(all) == 0 {
 		return "", fmt.Errorf("fabrik: node %s not found", symbol)
 	}
@@ -106,6 +97,61 @@ func (d *DB) resolveSymbolID(ctx context.Context, symbol string) (string, error)
 		return "", fmt.Errorf("fabrik: ambiguous symbol %s (%d matches)", symbol, len(dedup))
 	}
 	return dedup[0], nil
+}
+
+// symbolNameTiers collects exact and case-insensitive short-name matches via
+// idx_nodes_name_lower (lower(name) equality is index-backed, no node scan).
+func (d *DB) symbolNameTiers(
+	ctx context.Context, symbol, short string, probes []string,
+) (exact, shrt []string, err error) {
+	seen := map[string]bool{}
+	for _, probe := range probes {
+		rows, qerr := d.sql.QueryContext(ctx, `
+			SELECT id, name FROM nodes
+			WHERE kind != 'file' AND lower(name) = lower(?) ORDER BY id`, probe)
+		if qerr != nil {
+			return nil, nil, qerr
+		}
+		for rows.Next() {
+			var id, name string
+			if scanErr := rows.Scan(&id, &name); scanErr != nil {
+				closeRows(rows)
+				return nil, nil, scanErr
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			if name == symbol {
+				exact = append(exact, id)
+				continue
+			}
+			if strings.EqualFold(name, short) {
+				shrt = append(shrt, id)
+			}
+		}
+		if rowsErr := rows.Err(); rowsErr != nil {
+			closeRows(rows)
+			return nil, nil, rowsErr
+		}
+		closeRows(rows)
+	}
+	return exact, shrt, nil
+}
+
+// symbolExactQName resolves a dotted token against the pre-dedup qualified
+// name column (Recv.Method, pkg.Sym) without loading the node table.
+func (d *DB) symbolExactQName(ctx context.Context, symbol string) (string, error) {
+	var id string
+	err := d.sql.QueryRowContext(ctx, `
+		SELECT id FROM nodes WHERE kind != 'file' AND qname = ? ORDER BY id LIMIT 1`, symbol).Scan(&id)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil
+		}
+		return "", err
+	}
+	return id, nil
 }
 
 // resolveSymbolBest mirrors resolveSymbolID but returns the deterministic
@@ -147,12 +193,37 @@ func (d *DB) resolveSymbolBest(ctx context.Context, symbol string) (string, erro
 	return ids[0], nil
 }
 
+// staleFlag reports whether the store lags the working tree. Read tools only
+// need the boolean, so it short-circuits on the first modified, missing, or
+// extra file instead of walking and stat-ing the whole repo like countStale.
 func (d *DB) staleFlag(ctx context.Context) bool {
-	stale, err := d.countStale(ctx)
+	files, err := walkSourceFiles(d.Repo)
 	if err != nil {
 		return false
 	}
-	return stale > 0
+	existing, err := d.loadFileStates(ctx)
+	if err != nil {
+		return false
+	}
+	seen := make(map[string]bool, len(files))
+	for _, rel := range files {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return false
+		}
+		seen[rel] = true
+		prev, ok := existing[rel]
+		if !ok {
+			return true
+		}
+		mtime, size, statErr := fileStat(filepath.Join(d.Repo, rel))
+		if statErr != nil {
+			continue
+		}
+		if prev.mtime != mtime || prev.size != size {
+			return true
+		}
+	}
+	return len(seen) != len(existing)
 }
 
 func (d *DB) logRead(ctx context.Context, tool, query string, ms int64, hits int) {

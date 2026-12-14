@@ -9,35 +9,194 @@ import (
 	"strings"
 )
 
-// persistFile writes nodes + imports for one file (calls/struct deferred to
-// the repo-wide pass so resolution sees every file). Also captures the
-// per-file import binds into file_imports so incremental rebuilds can
-// rebuild the import map from the DB without re-parsing (spec section 5).
-func (d *DB) persistFile(ctx context.Context, rel, lang string, _ []byte, fe fileExtract, impMap importMap) error {
+// persistChunkSize bounds per-transaction file batches: large enough to
+// amortize commit/fsync cost, small enough to keep the write transaction's
+// WAL footprint and lock hold time bounded.
+const persistChunkSize = 256
+
+// filePersistPlan is one parsed file ready to be written into the store.
+//
+//nolint:govet // fieldalignment: fileExtract owns the parse payload.
+type filePersistPlan struct {
+	fe                   fileExtract
+	rel, lang, hash, pkg string
+	mtime, size          int64
+	dirty                int
+}
+
+// fileStmts is the prepared statement set reused across one chunk
+// transaction so a batch of files costs one parse/plan per statement.
+type fileStmts struct {
+	delCand, delEdges, delTrigrams, delImports, delNodes *sql.Stmt
+	fileNode, symNode, contains                          *sql.Stmt
+	upsertFile, bind, importEdge                         *sql.Stmt
+}
+
+func prepareFileStmts(ctx context.Context, tx *sql.Tx) (*fileStmts, error) {
+	s := &fileStmts{}
+	var err error
+	prepare := func(dst **sql.Stmt, query string) bool {
+		*dst, err = tx.PrepareContext(ctx, query)
+		return err == nil
+	}
+	if !prepare(&s.delCand, `DELETE FROM edge_candidates WHERE src IN (SELECT id FROM nodes WHERE path = ?)
+		OR dst IN (SELECT id FROM nodes WHERE path = ?)`) {
+		return nil, err
+	}
+	if !prepare(&s.delEdges, `DELETE FROM edges WHERE src IN (SELECT id FROM nodes WHERE path = ?)
+		OR dst IN (SELECT id FROM nodes WHERE path = ?)`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.delTrigrams, `DELETE FROM trigrams WHERE symbol_id IN (SELECT id FROM nodes WHERE path = ?)`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.delImports, `DELETE FROM file_imports WHERE path = ?`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.delNodes, `DELETE FROM nodes WHERE path = ?`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.fileNode, `
+		INSERT INTO nodes (id, kind, name, path, lang, line, endline) VALUES (?, 'file', ?, ?, ?, 1, 0)`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.symNode, `
+		INSERT INTO nodes (id, kind, name, path, lang, line, endline, signature, doc, ret, qname)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.contains, `
+		INSERT INTO edges (src, dst, kind, confidence, weight, candidates, line)
+		VALUES (?, ?, 'contains', 'extracted', 1.0, 1, 0)`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.upsertFile, `
+		INSERT INTO files (path, lang, mtime, size, hash, dirty, pkg) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET lang=excluded.lang, mtime=excluded.mtime,
+			size=excluded.size, hash=excluded.hash, dirty=excluded.dirty, pkg=excluded.pkg`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.bind, `
+		INSERT OR IGNORE INTO file_imports (path, alias, orig, target, kind) VALUES (?, ?, ?, ?, ?)`) {
+		s.closeAll()
+		return nil, err
+	}
+	if !prepare(&s.importEdge, `
+		INSERT OR IGNORE INTO edges (src, dst, kind, confidence, weight, candidates, line)
+		VALUES (?, ?, 'imports', ?, ?, 1, 0)`) {
+		s.closeAll()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *fileStmts) closeAll() {
+	for _, st := range []*sql.Stmt{
+		s.delCand, s.delEdges, s.delTrigrams, s.delImports, s.delNodes,
+		s.fileNode, s.symNode, s.contains, s.upsertFile, s.bind, s.importEdge,
+	} {
+		if st != nil {
+			closeStmt(st)
+		}
+	}
+}
+
+// persistFilePlans writes plans in chunked transactions. purge drops any
+// existing rows for each file first (incremental path); a full rebuild has
+// already truncated the tables and passes false.
+func (d *DB) persistFilePlans(
+	ctx context.Context, plans []filePersistPlan, impMap importMap, purge bool,
+) error {
+	for start := 0; start < len(plans); start += persistChunkSize {
+		end := start + persistChunkSize
+		if end > len(plans) {
+			end = len(plans)
+		}
+		if err := d.persistFileChunk(ctx, plans[start:end], impMap, purge); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (d *DB) persistFileChunk(
+	ctx context.Context, plans []filePersistPlan, impMap importMap, purge bool,
+) error {
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer rollbackTx(tx)
-	if err := d.purgePath(ctx, tx, rel); err != nil {
+	stmts, err := prepareFileStmts(ctx, tx)
+	if err != nil {
 		return err
 	}
-	fid := fileID(rel)
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO nodes (id, kind, name, path, lang, line, endline) VALUES (?, 'file', ?, ?, ?, 1, 0)`,
-		fid, filepath.Base(rel), rel, lang); err != nil {
-		return err
-	}
-	if err := persistFileSymbols(ctx, tx, rel, lang, fid, fe.Symbols); err != nil {
-		return err
-	}
-	if err := d.persistFileImportBinds(ctx, tx, rel, fid, fe, impMap); err != nil {
-		return err
+	defer stmts.closeAll()
+	for _, p := range plans {
+		if err := d.writeFilePlan(ctx, stmts, p, impMap, purge); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
 
-func persistFileSymbols(ctx context.Context, tx *sql.Tx, rel, lang, fid string, symbols []extractedSymbol) error {
+// writeFilePlan writes nodes + imports for one file (calls/struct deferred to
+// the repo-wide pass so resolution sees every file). Also captures the
+// per-file import binds into file_imports so incremental rebuilds can
+// rebuild the import map from the DB without re-parsing (spec section 5).
+func (d *DB) writeFilePlan(
+	ctx context.Context, stmts *fileStmts, p filePersistPlan, impMap importMap, purge bool,
+) error {
+	rel := p.rel
+	if purge {
+		if err := purgeFileRows(ctx, stmts, rel); err != nil {
+			return err
+		}
+	}
+	fid := fileID(rel)
+	if _, err := stmts.fileNode.ExecContext(ctx, fid, filepath.Base(rel), rel, p.lang); err != nil {
+		return err
+	}
+	if err := persistFileSymbols(ctx, stmts.symNode, stmts.contains, rel, p.lang, fid, p.fe.Symbols); err != nil {
+		return err
+	}
+	if err := d.persistFileImportBinds(ctx, stmts, rel, fid, p.fe, impMap); err != nil {
+		return err
+	}
+	_, err := stmts.upsertFile.ExecContext(ctx, rel, p.lang, p.mtime, p.size, p.hash, p.dirty, p.pkg)
+	return err
+}
+
+// purgeFileRows drops every row owned by one path inside the current chunk
+// transaction (incremental writes only).
+func purgeFileRows(ctx context.Context, stmts *fileStmts, rel string) error {
+	if _, err := stmts.delCand.ExecContext(ctx, rel, rel); err != nil {
+		return err
+	}
+	if _, err := stmts.delEdges.ExecContext(ctx, rel, rel); err != nil {
+		return err
+	}
+	if _, err := stmts.delTrigrams.ExecContext(ctx, rel); err != nil {
+		return err
+	}
+	if _, err := stmts.delImports.ExecContext(ctx, rel); err != nil {
+		return err
+	}
+	_, err := stmts.delNodes.ExecContext(ctx, rel)
+	return err
+}
+
+func persistFileSymbols(
+	ctx context.Context, symStmt, containsStmt *sql.Stmt, rel, lang, fid string, symbols []extractedSymbol,
+) error {
 	seenQ := map[string]bool{}
 	for _, s := range symbols {
 		q := s.Name
@@ -49,17 +208,11 @@ func persistFileSymbols(ctx context.Context, tx *sql.Tx, rel, lang, fid string, 
 		}
 		seenQ[q] = true
 		sid := symID(rel, q)
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO nodes (id, kind, name, path, lang, line, endline, signature, doc, ret, qname)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			sid, symbolKind(s.Kind), s.Short, rel, lang, s.Line, s.EndLine,
-			s.Signature, s.Doc, s.ReturnType, s.Name); err != nil {
+		if _, err := symStmt.ExecContext(ctx, sid, symbolKind(s.Kind), s.Short, rel, lang,
+			s.Line, s.EndLine, s.Signature, s.Doc, s.ReturnType, s.Name); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO edges (src, dst, kind, confidence, weight, candidates, line)
-			VALUES (?, ?, 'contains', 'extracted', 1.0, 1, 0)`,
-			fid, sid); err != nil {
+		if _, err := containsStmt.ExecContext(ctx, fid, sid); err != nil {
 			return err
 		}
 	}
@@ -67,17 +220,11 @@ func persistFileSymbols(ctx context.Context, tx *sql.Tx, rel, lang, fid string, 
 }
 
 func (d *DB) persistFileImportBinds(
-	ctx context.Context, tx *sql.Tx, rel, fid string, fe fileExtract, impMap importMap,
+	ctx context.Context, stmts *fileStmts, rel, fid string, fe fileExtract, impMap importMap,
 ) error {
-	bindStmt, err := tx.PrepareContext(ctx, `
-		INSERT OR IGNORE INTO file_imports (path, alias, orig, target, kind) VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		return err
-	}
-	defer closeStmt(bindStmt)
 	for _, rx := range fe.ReExports {
-		if target := resolveTSPath(impMap.repo, rel, rx, impMap); target != "" {
-			if _, err := bindStmt.ExecContext(ctx, rel, "", rx, target, "reexport"); err != nil {
+		if target := resolveReExportCached(impMap, rel, rx); target != "" {
+			if _, err := stmts.bind.ExecContext(ctx, rel, "", rx, target, "reexport"); err != nil {
 				return err
 			}
 		}
@@ -89,22 +236,19 @@ func (d *DB) persistFileImportBinds(
 		}
 		seenImp[imp.Raw] = true
 		dst, conf, bindKind := "ext:"+imp.Path, "inferred", "external"
-		if target := resolveFileImport(d.Repo, rel, imp, impMap, fe.Package); target != "" {
+		if target := resolveImportTargetCached(d.Repo, rel, imp, impMap, fe.Package); target != "" {
 			dst, conf, bindKind = fileID(target), "extracted", "file"
 		} else if imp.Kind == "blank" || imp.Kind == "sideeffect" || imp.Kind == "dot" {
 			conf, bindKind = "extracted", "external"
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT OR IGNORE INTO edges (src, dst, kind, confidence, weight, candidates, line)
-			VALUES (?, ?, 'imports', ?, ?, 1, 0)`,
-			fid, dst, conf, edgeWeight(conf)); err != nil {
+		if _, err := stmts.importEdge.ExecContext(ctx, fid, dst, conf, edgeWeight(conf)); err != nil {
 			return err
 		}
 		key := imp.Alias
 		if key == "" {
 			key = imp.Path
 		}
-		if _, err := bindStmt.ExecContext(ctx, rel, key, imp.Orig, dst, bindKind); err != nil {
+		if _, err := stmts.bind.ExecContext(ctx, rel, key, imp.Orig, dst, bindKind); err != nil {
 			return err
 		}
 	}

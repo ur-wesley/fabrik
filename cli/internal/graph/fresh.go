@@ -187,7 +187,14 @@ func (d *DB) buildFull(
 	sort.Strings(warns)
 	res.Warns = append(res.Warns, warns...)
 
+	// Full rebuild: truncate the per-file tables once, then persist every
+	// parsed file in chunked transactions. Per-file purge plus per-file
+	// commit was the dominant cost on the 72k-node path.
+	if err := d.resetGraphTables(ctx); err != nil {
+		return BuildResult{}, err
+	}
 	onDisk := map[string]bool{}
+	plans := make([]filePersistPlan, 0, len(files))
 	for _, rel := range files {
 		if err := ctx.Err(); err != nil {
 			return BuildResult{}, err
@@ -203,10 +210,14 @@ func (d *DB) buildFull(
 		}
 		fe := extracts[rel]
 		collectWarn(&res.Warns, fe.Warn)
-		if err := d.persistParsedFile(ctx, rel, lang, hash, fe, impMap); err != nil {
-			return BuildResult{}, err
-		}
+		mtime, size := statFileTimes(d.Repo, rel)
+		plans = append(plans, filePersistPlan{
+			rel: rel, lang: lang, hash: hash, pkg: fe.Package, mtime: mtime, size: size, fe: fe,
+		})
 		res.Parsed++
+	}
+	if err := d.persistFilePlans(ctx, plans, impMap, false); err != nil {
+		return BuildResult{}, err
 	}
 	if _, err := d.purgeRemovedFiles(ctx, existing, onDisk); err != nil {
 		return BuildResult{}, err
@@ -253,6 +264,8 @@ func (d *DB) persistDirtyFiles(
 	ctx context.Context, dirty []string, hashes map[string]string, extracts map[string]fileExtract,
 	impMap importMap, reExports []reExportBind, res *BuildResult,
 ) error {
+	plans := make([]filePersistPlan, 0, len(dirty))
+	var noHash []fileRowInput
 	for _, rel := range dirty {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -265,11 +278,9 @@ func (d *DB) persistDirtyFiles(
 				res.Skipped++
 				continue
 			}
-			if err := d.upsertFileRow(ctx, fileRowInput{
+			noHash = append(noHash, fileRowInput{
 				rel: rel, lang: lang, mtime: st.ModTime().UTC().Unix(), size: st.Size(), dirty: 1,
-			}); err != nil {
-				return err
-			}
+			})
 			res.Skipped++
 			continue
 		}
@@ -279,30 +290,31 @@ func (d *DB) persistDirtyFiles(
 			continue
 		}
 		collectWarn(&res.Warns, fe.Warn)
-		if err := d.persistParsedFile(ctx, rel, lang, hash, fe, impMap); err != nil {
-			return err
-		}
+		mtime, size := statFileTimes(d.Repo, rel)
+		plans = append(plans, filePersistPlan{
+			rel: rel, lang: lang, hash: hash, pkg: fe.Package, mtime: mtime, size: size, fe: fe,
+		})
 		res.Parsed++
+		// Patch the in-memory map before the batched write so every dirty
+		// file resolves against the post-build import graph.
 		patchImportMap(impMap, rel, fe, reExports)
 	}
-	return nil
+	for _, in := range noHash {
+		if err := d.upsertFileRow(ctx, in); err != nil {
+			return err
+		}
+	}
+	return d.persistFilePlans(ctx, plans, impMap, true)
 }
 
-func (d *DB) persistParsedFile(
-	ctx context.Context, rel, lang, hash string, fe fileExtract, impMap importMap,
-) error {
-	if err := d.persistFile(ctx, rel, lang, nil, fe, impMap); err != nil {
-		return err
+// statFileTimes returns the file's store mtime (unix seconds) and size,
+// zeroes when it vanished between parse and persist.
+func statFileTimes(repo, rel string) (mtime, size int64) {
+	st, err := os.Stat(filepath.Join(repo, rel))
+	if err != nil || st == nil {
+		return 0, 0
 	}
-	stat, statErr := os.Stat(filepath.Join(d.Repo, rel))
-	var mtime, size int64
-	if statErr == nil && stat != nil {
-		mtime, size = stat.ModTime().UTC().Unix(), stat.Size()
-	}
-	return d.upsertFileRow(ctx, fileRowInput{
-		rel: rel, lang: lang, mtime: mtime, size: size,
-		hash: hash, pkg: fe.Package,
-	})
+	return st.ModTime().UTC().Unix(), st.Size()
 }
 
 func (d *DB) persistGraphPassAndFinish(

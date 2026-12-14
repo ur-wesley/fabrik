@@ -95,6 +95,12 @@ func initImportMap(repo string) (importMap, string) {
 		tsReExport:      map[string][]string{},
 		pyPkg:           map[string]bool{},
 		rsMod:           map[string][]string{},
+		byPath:          map[string]struct{}{},
+		tsBase:          map[string]string{},
+		goStem:          map[string]string{},
+		goDir:           map[string]string{},
+		bind:            map[string]string{},
+		rxTarget:        map[string]string{},
 	}
 	//nolint:gosec // G304: fixed go.mod joined to the repo root.
 	if data, err := os.ReadFile(filepath.Join(repo, "go.mod")); err == nil {
@@ -114,13 +120,7 @@ func initImportMapWithWarn(repo string, indexed []string, extracts map[string]fi
 		if fe, ok := extracts[rel]; ok {
 			indexExtractIntoImportMap(&m, rel, lang, fe)
 		}
-		if lang == "go" {
-			dir := filepath.ToSlash(filepath.Dir(rel))
-			m.byDir[dir] = append(m.byDir[dir], rel)
-			base := filepath.Base(rel)
-			name := strings.TrimSuffix(base, ".go")
-			m.byName[name] = append(m.byName[name], rel)
-		}
+		m.indexFile(rel, lang)
 	}
 	// Language scoping + alias binds still need per-file extracts; reuse
 	// the parse pass instead of re-reading sources.
@@ -172,7 +172,7 @@ func applyExtractBindsToImportMap(m *importMap, repo, rel, lang string, fe fileE
 		m.symInFile[rel] = syms
 	}
 	for _, imp := range fe.Imports {
-		target := resolveFileImport(repo, rel, imp, *m, fe.Package)
+		target := resolveImportTargetCached(repo, rel, imp, *m, fe.Package)
 		if target == "" {
 			continue
 		}
@@ -196,7 +196,7 @@ func applyExtractBindsToImportMap(m *importMap, repo, rel, lang string, fe fileE
 		}
 	}
 	for _, rx := range fe.ReExports {
-		if target := resolveTSPath(repo, rel, rx, *m); target != "" {
+		if target := resolveReExportCached(*m, rel, rx); target != "" {
 			m.tsReExport[rx] = append(m.tsReExport[rx], target)
 		}
 	}
@@ -277,38 +277,50 @@ func (d *DB) deleteFile(ctx context.Context, rel string) error {
 	return tx.Commit()
 }
 
+// resetGraphTables truncates the per-file graph tables for a full rebuild:
+// one statement per table instead of purging 72k node ids path by path.
+// file rows stay (they carry the mtime/size cache) and are reconciled by
+// purgeRemovedFiles afterwards.
+func (d *DB) resetGraphTables(ctx context.Context) error {
+	for _, q := range []string{
+		`DELETE FROM edge_candidates`,
+		`DELETE FROM edges`,
+		`DELETE FROM trigrams`,
+		`DELETE FROM file_imports`,
+		`DELETE FROM nodes`,
+	} {
+		if _, err := d.sql.ExecContext(ctx, q); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// purgePath removes every row owned by one file path. The deletes are
+// subquery-batched: the node ids live in the store, so no Go loop over
+// symbols and no per-id round trips are needed.
 func (d *DB) purgePath(ctx context.Context, tx *sql.Tx, rel string) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM nodes WHERE path = ?`, rel)
-	if err != nil {
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM edge_candidates
+		WHERE src IN (SELECT id FROM nodes WHERE path = ?)
+		   OR dst IN (SELECT id FROM nodes WHERE path = ?)`, rel, rel); err != nil {
 		return err
 	}
-	var ids []string
-	defer closeRows(rows)
-	for rows.Next() {
-		var id string
-		if scanErr := rows.Scan(&id); scanErr != nil {
-			return scanErr
-		}
-		ids = append(ids, id)
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM edges
+		WHERE src IN (SELECT id FROM nodes WHERE path = ?)
+		   OR dst IN (SELECT id FROM nodes WHERE path = ?)`, rel, rel); err != nil {
+		return err
 	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		return rowsErr
-	}
-	for _, id := range ids {
-		if _, execErr := tx.ExecContext(ctx, `DELETE FROM edge_candidates WHERE src = ? OR dst = ?`, id, id); execErr != nil {
-			return execErr
-		}
-		if _, execErr := tx.ExecContext(ctx, `DELETE FROM edges WHERE src = ? OR dst = ?`, id, id); execErr != nil {
-			return execErr
-		}
-		if _, execErr := tx.ExecContext(ctx, `DELETE FROM trigrams WHERE symbol_id = ?`, id); execErr != nil {
-			return execErr
-		}
+	if _, err := tx.ExecContext(ctx, `
+		DELETE FROM trigrams
+		WHERE symbol_id IN (SELECT id FROM nodes WHERE path = ?)`, rel); err != nil {
+		return err
 	}
 	if _, execErr := tx.ExecContext(ctx, `DELETE FROM file_imports WHERE path = ?`, rel); execErr != nil {
 		return execErr
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM nodes WHERE path = ?`, rel)
+	_, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE path = ?`, rel)
 	return err
 }
 

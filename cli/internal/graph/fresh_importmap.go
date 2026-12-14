@@ -54,11 +54,8 @@ func (d *DB) populateImportMapFiles(ctx context.Context, m *importMap) ([]string
 }
 
 func applyFileRowToImportMap(m *importMap, rel, lang, pkg string) {
+	m.indexFile(rel, lang)
 	if lang == "go" {
-		dir := filepath.ToSlash(filepath.Dir(rel))
-		m.byDir[dir] = append(m.byDir[dir], rel)
-		base := filepath.Base(rel)
-		m.byName[strings.TrimSuffix(base, ".go")] = append(m.byName[strings.TrimSuffix(base, ".go")], rel)
 		m.goPkg[rel] = pkg
 	}
 	if lang == "java" || lang == "kotlin" || lang == "c_sharp" {

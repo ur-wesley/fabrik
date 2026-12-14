@@ -46,86 +46,133 @@ func (g *communityGraph) addEdge(u, v string, w float64) {
 	g.m += w
 }
 
-type louvainState struct {
-	part map[string]int
-	in   map[int]float64
-	tot  map[int]float64
+type louvainState struct { //nolint:govet // fieldalignment: sweep-order grouping reads better than packing.
 	cg   communityGraph
+	part []int
+	in   []float64
+	tot  []float64
+	nbrs [][]int
+	wts  [][]float64
+	loop []float64
+	deg  []float64
 	m2   float64
 }
 
-func (ls *louvainState) kinTo(id string, c int) float64 {
-	s := 0.0
-	for v, w := range ls.cg.adj[id] {
-		if ls.part[v] == c {
-			s += w
+// newLouvainState flattens the string-keyed graph into dense int ids so a
+// sweep touches index slices instead of nested maps.
+func newLouvainState(cg communityGraph, index map[string]int) *louvainState {
+	n := len(cg.ids)
+	st := &louvainState{
+		cg:   cg,
+		part: make([]int, n), in: make([]float64, n), tot: make([]float64, n),
+		nbrs: make([][]int, n), wts: make([][]float64, n),
+		loop: make([]float64, n), deg: make([]float64, n), m2: 2 * cg.m,
+	}
+	for i, id := range cg.ids {
+		st.part[i] = i
+		st.loop[i] = cg.loop[id]
+		st.deg[i] = cg.deg[id]
+		st.in[i] = cg.loop[id]
+		st.tot[i] = cg.deg[id]
+	}
+	type nbr struct {
+		idx int
+		w   float64
+	}
+	for i, id := range cg.ids {
+		nb := cg.adj[id]
+		if len(nb) == 0 {
+			continue
+		}
+		row := make([]nbr, 0, len(nb))
+		for v, w := range nb {
+			j, ok := index[v]
+			if !ok {
+				continue
+			}
+			row = append(row, nbr{idx: j, w: w})
+		}
+		sort.Slice(row, func(a, b int) bool { return row[a].idx < row[b].idx })
+		st.nbrs[i] = make([]int, len(row))
+		st.wts[i] = make([]float64, len(row))
+		for k, e := range row {
+			st.nbrs[i][k] = e.idx
+			st.wts[i][k] = e.w
 		}
 	}
-	return s
+	return st
 }
 
 // louvainPartition runs deterministic single-level Louvain (Blondel form).
 func louvainPartition(cg communityGraph) map[string]int {
 	part := make(map[string]int, len(cg.ids))
+	index := make(map[string]int, len(cg.ids))
 	for i, id := range cg.ids {
 		part[id] = i
+		index[id] = i
 	}
 	if cg.m <= 0 {
 		return part
 	}
-	tot := map[int]float64{}
-	in := map[int]float64{}
-	for i, id := range cg.ids {
-		tot[i] = cg.deg[id]
-		in[i] = cg.loop[id]
-	}
-	ls := &louvainState{cg: cg, part: part, in: in, tot: tot, m2: 2 * cg.m}
+	st := newLouvainState(cg, index)
 	for pass := 0; pass < communityMaxPasses; pass++ {
-		if !ls.sweep() {
+		if !st.sweep() {
 			break
 		}
+	}
+	for i, id := range cg.ids {
+		part[id] = st.part[i]
 	}
 	return part
 }
 
-func (ls *louvainState) sweep() bool {
+// sweep runs one deterministic pass over ids order. Neighbour community
+// weights are accumulated in a single O(deg) adjacency walk (kinByComm)
+// instead of a full adjacency scan per candidate community.
+func (st *louvainState) sweep() bool {
 	moved := false
-	for _, id := range ls.cg.ids {
-		cur := ls.part[id]
-		ki := ls.cg.deg[id]
-		kinCur := ls.kinTo(id, cur)
-		ls.in[cur] -= kinCur + ls.cg.loop[id]
-		ls.tot[cur] -= ki
-		best := ls.bestMove(id, cur, ki, kinCur)
-		ls.part[id] = best
-		if best == cur {
-			ls.in[cur] += kinCur + ls.cg.loop[id]
-		} else {
-			ls.in[best] += ls.kinTo(id, best) + ls.cg.loop[id]
+	kin := make(map[int]float64)
+	for i := range st.cg.ids {
+		cur := st.part[i]
+		ki := st.deg[i]
+		for c := range kin {
+			delete(kin, c)
+		}
+		nbrs := st.nbrs[i]
+		wts := st.wts[i]
+		for k, j := range nbrs {
+			kin[st.part[j]] += wts[k]
+		}
+		kinCur := kin[cur]
+		st.in[cur] -= kinCur + st.loop[i]
+		st.tot[cur] -= ki
+		best := st.bestMove(cur, ki, kin)
+		st.part[i] = best
+		st.in[best] += kin[best] + st.loop[i]
+		st.tot[best] += ki
+		if best != cur {
 			moved = true
 		}
-		ls.tot[best] += ki
 	}
 	return moved
 }
 
-func (ls *louvainState) bestMove(id string, cur int, ki, kinCur float64) int {
-	candSet := map[int]bool{cur: true}
-	for v := range ls.cg.adj[id] {
-		candSet[ls.part[v]] = true
-	}
-	cands := make([]int, 0, len(candSet))
-	for c := range candSet {
-		cands = append(cands, c)
+func (st *louvainState) bestMove(cur int, ki float64, kin map[int]float64) int {
+	cands := make([]int, 0, len(kin)+1)
+	cands = append(cands, cur)
+	for c := range kin {
+		if c != cur {
+			cands = append(cands, c)
+		}
 	}
 	sort.Ints(cands)
 	best := cur
-	bestGain := insertGain(kinCur, ls.in[cur], ls.tot[cur], ki, ls.m2)
+	bestGain := insertGain(kin[cur], st.in[cur], st.tot[cur], ki, st.m2)
 	for _, c := range cands {
 		if c == cur {
 			continue
 		}
-		if g := insertGain(ls.kinTo(id, c), ls.in[c], ls.tot[c], ki, ls.m2); g > bestGain {
+		if g := insertGain(kin[c], st.in[c], st.tot[c], ki, st.m2); g > bestGain {
 			bestGain = g
 			best = c
 		}

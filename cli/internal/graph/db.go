@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	_ "modernc.org/sqlite"
 
@@ -51,6 +52,101 @@ func ParseUnsupportedSchema(err error) (version int, ok bool) {
 type DB struct {
 	sql  *sql.DB
 	Repo string
+	// shared marks a handle owned by the process-wide pool: Close leaves it
+	// open so the next Open for the same path reuses warm connections.
+	shared bool
+}
+
+var (
+	//nolint:gochecknoglobals // process-wide shared pool state, intentionally package-level.
+	poolShared bool
+	poolDBs    = map[string]*sql.DB{} //nolint:gochecknoglobals // guarded by poolMu.
+	poolMu     sync.Mutex             //nolint:gochecknoglobals // guards poolShared/poolDBs.
+	// ddlReady caches, per db path, the file identity observed right after the
+	// in-v3 DDL + hot-path indexes were applied. A matching stat means a
+	// repeated Open can skip 8+ idempotent ALTER/CREATE statements.
+	ddlReady sync.Map //nolint:gochecknoglobals // map[dbPath]ddlFingerprint, process-wide by design.
+)
+
+// ddlFingerprint identifies the graph.db file state the DDL cache was built for.
+type ddlFingerprint struct {
+	size    int64
+	modNano int64
+}
+
+// EnableSharedPool toggles the shared connection pool (used by long-lived
+// hosts that open the graph store repeatedly).
+func EnableSharedPool(v bool) {
+	poolMu.Lock()
+	poolShared = v
+	poolMu.Unlock()
+}
+
+// ResetSharedPoolForTest drops pooled handles and the DDL cache so tests can
+// point at fresh temp dirs.
+func ResetSharedPoolForTest() {
+	poolMu.Lock()
+	for _, db := range poolDBs {
+		closeSQLDB(db)
+	}
+	poolDBs = map[string]*sql.DB{}
+	poolShared = false
+	poolMu.Unlock()
+	ddlReady.Range(func(key, _ any) bool {
+		ddlReady.Delete(key)
+		return true
+	})
+}
+
+// invalidatePath drops any pooled handle and DDL cache entry for dbPath.
+func invalidatePath(dbPath string) {
+	poolMu.Lock()
+	if db := poolDBs[dbPath]; db != nil {
+		closeSQLDB(db)
+		delete(poolDBs, dbPath)
+	}
+	poolMu.Unlock()
+	ddlReady.Delete(dbPath)
+}
+
+// acquireDB opens (or reuses, under the shared pool) the graph database handle
+// and applies connection pragmas.
+func acquireDB(ctx context.Context, dbPath string) (*sql.DB, bool, error) {
+	poolMu.Lock()
+	if poolShared {
+		if db := poolDBs[dbPath]; db != nil {
+			poolMu.Unlock()
+			return db, true, nil
+		}
+	}
+	poolMu.Unlock()
+	sqlDB, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
+	if err != nil {
+		return nil, false, err
+	}
+	// Allow nested lookups while iterating *sql.Rows without unbounded
+	// connection pooling.
+	sqlDB.SetMaxOpenConns(4)
+	if pingErr := sqlDB.PingContext(ctx); pingErr != nil {
+		closeSQLDB(sqlDB)
+		return nil, false, pingErr
+	}
+	if pragmaErr := setPragmas(ctx, sqlDB); pragmaErr != nil {
+		closeSQLDB(sqlDB)
+		return nil, false, pragmaErr
+	}
+	poolMu.Lock()
+	defer poolMu.Unlock()
+	if !poolShared {
+		return sqlDB, false, nil
+	}
+	if db := poolDBs[dbPath]; db != nil {
+		// Lost an open race: keep the pooled handle.
+		closeSQLDB(sqlDB)
+		return db, true, nil
+	}
+	poolDBs[dbPath] = sqlDB
+	return sqlDB, true, nil
 }
 
 func Open(ctx context.Context, repoRoot string) (*DB, error) {
@@ -65,38 +161,65 @@ func Open(ctx context.Context, repoRoot string) (*DB, error) {
 			return nil, createErr
 		}
 	}
-	sqlDB, err := sql.Open("sqlite", sqliteutil.DSN(dbPath))
+	sqlDB, shared, err := acquireDB(ctx, dbPath)
 	if err != nil {
 		return nil, err
-	}
-	// Allow nested lookups while iterating *sql.Rows without unbounded connection pooling.
-	sqlDB.SetMaxOpenConns(4)
-	if pingErr := sqlDB.PingContext(ctx); pingErr != nil {
-		closeSQLDB(sqlDB)
-		return nil, pingErr
-	}
-	if pragmaErr := setPragmas(ctx, sqlDB); pragmaErr != nil {
-		closeSQLDB(sqlDB)
-		return nil, pragmaErr
 	}
 	have, err := readSchemaVersion(ctx, sqlDB)
 	if err != nil {
-		closeSQLDB(sqlDB)
+		closeIfOwned(sqlDB, shared)
 		return nil, err
 	}
 	if have != SchemaVersion {
-		closeSQLDB(sqlDB)
+		closeIfOwned(sqlDB, shared)
 		return nil, UnsupportedSchemaErr(have)
 	}
 	// In-v3 column additions (ret/pkg/qname/file_imports landed after the
-	// first v3 stores): idempotent ALTERs on every open keep dev stores
-	// usable without a version bump. EnsureV3 runs the same set for
-	// greenfields; the schema.sql DDL stays authoritative.
-	if err := ensureV3Columns(ctx, sqlDB); err != nil {
-		closeSQLDB(sqlDB)
+	// first v3 stores) and the hot-path indexes: idempotent DDL on every open
+	// keeps dev stores usable without a version bump. Cached per db path so
+	// repeated opens skip the statements entirely.
+	if err := ensureV3Schema(ctx, dbPath, sqlDB); err != nil {
+		closeIfOwned(sqlDB, shared)
 		return nil, err
 	}
-	return &DB{Repo: root, sql: sqlDB}, nil
+	return &DB{Repo: root, sql: sqlDB, shared: shared}, nil
+}
+
+// closeIfOwned closes a non-pooled handle after a failed Open.
+func closeIfOwned(db *sql.DB, shared bool) {
+	if !shared {
+		closeSQLDB(db)
+	}
+}
+
+// ensureV3Schema applies the in-v3 column/index DDL once per db file state.
+func ensureV3Schema(ctx context.Context, dbPath string, db *sql.DB) error {
+	fp, ok := ddlStat(dbPath)
+	if ok {
+		if cached, hit := ddlReady.Load(dbPath); hit {
+			if have, castOK := cached.(ddlFingerprint); castOK && have == fp {
+				return nil
+			}
+		}
+	}
+	if err := ensureV3Columns(ctx, db); err != nil {
+		return err
+	}
+	if err := ensureV3Indexes(ctx, db); err != nil {
+		return err
+	}
+	if post, statOK := ddlStat(dbPath); statOK {
+		ddlReady.Store(dbPath, post)
+	}
+	return nil
+}
+
+func ddlStat(dbPath string) (ddlFingerprint, bool) {
+	st, err := os.Stat(dbPath)
+	if err != nil {
+		return ddlFingerprint{}, false
+	}
+	return ddlFingerprint{size: st.Size(), modNano: st.ModTime().UnixNano()}, true
 }
 
 // FreshBuild deletes graph.db* sidecars and rebuilds the v3 store from
@@ -109,6 +232,8 @@ func FreshBuild(ctx context.Context, repoRoot string) (BuildResult, error) {
 		return BuildResult{}, err
 	}
 	dbPath := store.GraphDBPath(root)
+	// Close any pooled handle and drop the DDL cache before the files vanish.
+	invalidatePath(dbPath)
 	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal", dbPath + ".bak"} {
 		removeFileQuietly(p)
 	}
@@ -147,12 +272,26 @@ func EnsureV3(ctx context.Context, dbPath string) error {
 	if _, err := sqlDB.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("fabrik: graph: create v3 schema: %w", err)
 	}
-	return ensureV3Columns(ctx, sqlDB)
+	if err := ensureV3Columns(ctx, sqlDB); err != nil {
+		return err
+	}
+	return ensureV3Indexes(ctx, sqlDB)
 }
 
-// ensureV3Columns applies idempotent in-v3 additions (new columns since
-// the first v3 stores, plus the file_imports table) so older v3 files
-// keep working without a version bump or a --fresh rebuild.
+// ensureV3Indexes creates the hot-path indexes added after the first v3
+// stores. Idempotent: existing stores pick them up on the next Open.
+func ensureV3Indexes(ctx context.Context, db *sql.DB) error {
+	for _, ddl := range []string{
+		`CREATE INDEX IF NOT EXISTS idx_edge_candidates_dst ON edge_candidates(dst)`,
+		`CREATE INDEX IF NOT EXISTS idx_process_members_node ON process_members(node_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_nodes_name_lower ON nodes(lower(name)) WHERE kind != 'file'`,
+	} {
+		if _, err := db.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("fabrik: graph: ensure v3 index: %w", err)
+		}
+	}
+	return nil
+}
 
 // ensureV3Columns applies idempotent in-v3 additions (new columns since
 // the first v3 stores, plus the file_imports table) so older v3 files
@@ -254,6 +393,10 @@ func readSchemaVersion(ctx context.Context, db *sql.DB) (int, error) {
 
 func (d *DB) Close() error {
 	if d == nil || d.sql == nil {
+		return nil
+	}
+	if d.shared {
+		// Pooled handle: the process-wide pool owns the lifetime.
 		return nil
 	}
 	return d.sql.Close()

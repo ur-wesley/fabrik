@@ -280,7 +280,23 @@ func bfsSteps(entry string, calls map[string][]string, max int) []string {
 var cobraUseRe = regexp.MustCompile(`Use:\s*"((?:[^"\\\n]|\\.)*)"`)
 
 func (d *DB) cobraEntries(ctx context.Context) ([]procEntry, error) {
-	rows, err := d.sql.QueryContext(ctx, `SELECT path FROM files WHERE lang = 'go' ORDER BY path`)
+	// Candidate files come from the captured import binds: a cobra command
+	// table always imports cobra, so files whose imports are all known and
+	// cobra-free can be skipped without reading them again. Files with no
+	// recorded imports stay candidates (small, and they predate the bind
+	// table on older stores).
+	rows, err := d.sql.QueryContext(ctx, `
+		SELECT f.path FROM files f
+		WHERE f.lang = 'go'
+		  AND (
+			NOT EXISTS (SELECT 1 FROM file_imports fi WHERE fi.path = f.path)
+			OR EXISTS (
+				SELECT 1 FROM file_imports fi
+				WHERE fi.path = f.path
+				  AND (fi.target LIKE '%cobra%' OR fi.alias LIKE '%cobra%' OR fi.orig LIKE '%cobra%')
+			)
+		  )
+		ORDER BY f.path`)
 	if err != nil {
 		return nil, err
 	}

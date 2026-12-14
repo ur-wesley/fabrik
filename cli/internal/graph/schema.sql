@@ -54,6 +54,9 @@ CREATE INDEX IF NOT EXISTS idx_nodes_path ON nodes(path);
 CREATE INDEX IF NOT EXISTS idx_nodes_name ON nodes(name);
 CREATE INDEX IF NOT EXISTS idx_nodes_kind ON nodes(kind);
 CREATE INDEX IF NOT EXISTS idx_nodes_community ON nodes(community);
+-- Hot read paths: case-insensitive symbol lookup (resolveSymbolID) never
+-- table-scans the node list.
+CREATE INDEX IF NOT EXISTS idx_nodes_name_lower ON nodes(lower(name)) WHERE kind != 'file';
 
 CREATE TABLE IF NOT EXISTS edges (
   src TEXT NOT NULL,
@@ -79,6 +82,9 @@ CREATE TABLE IF NOT EXISTS edge_candidates (
   score REAL NOT NULL DEFAULT 0,
   PRIMARY KEY (src, dst, kind, candidate_id)
 );
+
+-- Path purges delete candidate rows by destination too.
+CREATE INDEX IF NOT EXISTS idx_edge_candidates_dst ON edge_candidates(dst);
 
 CREATE TABLE IF NOT EXISTS files (
   path TEXT PRIMARY KEY,
@@ -151,6 +157,9 @@ CREATE TABLE IF NOT EXISTS process_members (
   ord INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (process_id, node_id)
 );
+
+-- Smart lookups batch-fetch the processes owning a node id.
+CREATE INDEX IF NOT EXISTS idx_process_members_node ON process_members(node_id);
 
 -- Static route table feeding route_map (spec section 4.7).
 CREATE TABLE IF NOT EXISTS routes (
