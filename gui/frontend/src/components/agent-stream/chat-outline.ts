@@ -1,6 +1,6 @@
 import type { AgentStreamEvent } from './agent-stream-console';
 import {
-  coalesceStreamItems,
+  coalesceStreamItemsShared,
   groupAssistantTurns,
   isAssistantTurn,
   isStepGroup,
@@ -145,8 +145,7 @@ export function buildChatOutline(
   if (events.length === 0) {
     return [];
   }
-  const filtered = events.filter((entry) => entry.kind !== 'suggested_actions');
-  const displayItems = coalesceStreamItems(filtered, { streaming });
+  const displayItems = coalesceStreamItemsShared(events, { streaming });
   const turnItems = groupAssistantTurns(displayItems, { streaming });
   const buckets: MutableOutlineTurn[] = [];
 

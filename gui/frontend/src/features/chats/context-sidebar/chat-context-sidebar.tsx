@@ -67,6 +67,7 @@ import {
 import { ChatContextCollapsedActions } from './chat-context-collapsed-actions';
 import { ChatContextTabRail } from './chat-context-tab-rail';
 import { useChatContextData } from './use-chat-context-data';
+import { createStreamThrottled } from '../stream-throttle';
 import { Spinner } from '../../../components/ui/spinner';
 import { PaneHeader } from '../../../components/ui/pane-header';
 import { Capability } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
@@ -341,11 +342,20 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     return out;
   });
 
-  const unifiedFiles = createMemo(() =>
-    collectUnifiedContextFiles(scopedThoughts(), messages(), outlineEvents()),
+  // While streaming, expensive sidebar derivations refresh on a 250ms cadence
+  // instead of on every token; the collapsed sidebar skips them entirely.
+  const streamEvents = createStreamThrottled(
+    () => outlineEvents(),
+    () => local.streaming === true,
   );
 
-  const sessionTouchedFiles = createMemo(() => collectSessionTouchedFiles(outlineEvents()));
+  const unifiedFiles = createMemo(() =>
+    collapsed() ? [] : collectUnifiedContextFiles(scopedThoughts(), messages(), streamEvents()),
+  );
+
+  const sessionTouchedFiles = createMemo(() =>
+    collapsed() ? [] : collectSessionTouchedFiles(streamEvents()),
+  );
 
   const sessionEditedPaths = createMemo(() =>
     sessionTouchedFiles()
@@ -385,7 +395,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   };
 
   const outlineTurns = createMemo(() =>
-    buildChatOutline(outlineEvents(), local.streaming === true),
+    collapsed() ? [] : buildChatOutline(streamEvents(), local.streaming === true),
   );
 
   const outlineBadgeCount = createMemo(() => {
@@ -398,13 +408,13 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
   );
 
   const contextArtifacts = createMemo(() =>
-    buildContextArtifacts({ persisted: artifacts(), events: outlineEvents() }),
+    collapsed() ? [] : buildContextArtifacts({ persisted: artifacts(), events: streamEvents() }),
   );
 
   const planArtifacts = createMemo(() => selectPlanArtifacts(contextArtifacts()));
 
-  const agentTodos = createMemo(
-    () => todosFromHistory(outlineEvents(), local.streaming === true).items,
+  const agentTodos = createMemo(() =>
+    collapsed() ? [] : todosFromHistory(streamEvents(), local.streaming === true).items,
   );
 
   /** One count per fixed section, shared by the rail badges and the collapsed rail actions. */

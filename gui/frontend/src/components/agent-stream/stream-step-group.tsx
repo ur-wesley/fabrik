@@ -1,5 +1,5 @@
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
-import { For, Show, createEffect, createSignal, onCleanup, type JSX } from 'solid-js';
+import { For, Index, Show, createEffect, createSignal, onCleanup, type JSX } from 'solid-js';
 import { CreatedEntitiesStrip } from '../entity-links';
 import { extractCreatedEntitiesFromText } from '../../lib/entity-links';
 import { cn, trackSignals } from '../../lib/utils';
@@ -20,14 +20,13 @@ import { InlineReadSearchStepView } from './inline-read-search-step';
 import {
   LivePulseDot,
   SplitStepLabel,
-  StepRow,
   stepBadgeVariant,
   stepHasExpandableBody,
 } from './stream-step-rows';
-import { SubagentRosterCard } from './subagent-roster-card';
 import { Badge } from '../ui/badge';
 import { AgentGlyph, agentGlyphName } from '../ui/agent-glyph';
-import { partitionSubagentSteps, subagentProviderIcon, type StepListItem } from './subagent-roster';
+import { partitionSubagentSteps, subagentProviderIcon } from './subagent-roster';
+import { StepListItemView } from './stream-step-list-item';
 import { summaryKindIconClass, toolGroupSummaryKind, workStepIconClass } from './work-summary';
 
 export interface StreamStepGroupViewProps {
@@ -122,33 +121,6 @@ function groupContentScrollClass(isInline: boolean, containInParentScroll: boole
 export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Element {
   const [appState] = useAppContext();
   const [manual, setManual] = createSignal<boolean | null>(null);
-
-  const renderStepListItem = (item: StepListItem): JSX.Element => {
-    if (item.kind === 'roster') {
-      return (
-        <SubagentRosterCard
-          steps={item.steps}
-          provider={props.provider}
-          streaming={props.streaming}
-          actionsDisabled={props.actionsDisabled}
-          chatActionsDisabled={props.chatActionsDisabled}
-          disabledMcpServers={props.disabledMcpServers}
-          onWidgetChatAction={props.onWidgetChatAction}
-        />
-      );
-    }
-    return (
-      <StepRow
-        step={item.step}
-        streaming={props.streaming}
-        containInParentScroll={props.containInParentScroll}
-        actionsDisabled={props.actionsDisabled}
-        chatActionsDisabled={props.chatActionsDisabled}
-        disabledMcpServers={props.disabledMcpServers}
-        onWidgetChatAction={props.onWidgetChatAction}
-      />
-    );
-  };
 
   const singleStep = (): StreamWorkStep | undefined =>
     props.group.steps.length === 1 ? props.group.steps[0] : undefined;
@@ -444,9 +416,20 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                           'ml-3.5 flex flex-col gap-0.5 border-l border-line/70 py-0.5 pl-3',
                         )}
                       >
-                        <For each={partitionSubagentSteps(props.group.steps)}>
-                          {(item) => renderStepListItem(item)}
-                        </For>
+                        <Index each={partitionSubagentSteps(props.group.steps)}>
+                          {(item) => (
+                            <StepListItemView
+                              item={item}
+                              provider={props.provider}
+                              streaming={props.streaming}
+                              containInParentScroll={props.containInParentScroll}
+                              actionsDisabled={props.actionsDisabled}
+                              chatActionsDisabled={props.chatActionsDisabled}
+                              disabledMcpServers={props.disabledMcpServers}
+                              onWidgetChatAction={props.onWidgetChatAction}
+                            />
+                          )}
+                        </Index>
                       </div>
                     }
                   >

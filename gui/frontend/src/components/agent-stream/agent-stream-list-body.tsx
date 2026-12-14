@@ -177,7 +177,7 @@ export function AgentStreamListBody(props: AgentStreamListBodyProps): JSX.Elemen
 
   return (
     <Show
-      when={local.displayItems.length > 0}
+      when={(local.centered ? local.turnItems.length : local.displayItems.length) > 0}
       fallback={
         local.emptyState ?? (
           <EmptyState icon="i-mdi-message-outline" title="No agent activity yet" />

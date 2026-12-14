@@ -14,7 +14,11 @@ import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
 import { filterExistingFileRefs } from '../../lib/entity-cache';
 import { cn } from '../../lib/utils';
-import { renderBaseMarkdownSegmentsSync, renderMarkdownSegments } from './markdown-pipeline';
+import {
+  renderBaseMarkdownSegmentsSync,
+  renderMarkdownSegments,
+  renderStreamingMarkdownSegments,
+} from './markdown-pipeline';
 import type { RenderedSegment } from './markdown-pipeline';
 import { ScopedErrorBoundary } from '../scoped-error-boundary';
 import { MermaidBlock } from './mermaid-block';
@@ -247,22 +251,20 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
     stampOutlineHeadings(rootRef, local.outlineScopeId);
   };
 
-  const syncSegments = createMemo((): readonly RenderedSegment[] => {
-    const source = local.source;
-    const streaming = local.streaming === true;
-    const slashCommands = local.slashCommands === true;
-    if (source.trim() === '') {
-      return [];
-    }
-    return renderBaseMarkdownSegmentsSync(source, streaming, { slashCommands });
-  });
-
   const displaySegments = createMemo((): readonly RenderedSegment[] => {
     const upgraded = highlighted();
     if (upgraded !== null && upgraded.length > 0) {
       return upgraded;
     }
-    return syncSegments();
+    // Sync fallback only until the async (Shiki) render lands: never run a
+    // full-document unified parse on every RAF/stream frame once highlighted.
+    const source = local.source;
+    if (source.trim() === '') {
+      return [];
+    }
+    return renderBaseMarkdownSegmentsSync(source, local.streaming === true, {
+      slashCommands: local.slashCommands === true,
+    });
   });
 
   let clearVersion = 0;
@@ -284,9 +286,13 @@ export function RichMarkdown(props: RichMarkdownProps): JSX.Element {
         const next = queued;
         queued = null;
         const version = clearVersion;
-        const list = await renderMarkdownSegments(next.source, next.streaming, {
-          slashCommands: next.slashCommands,
-        });
+        const list = next.streaming
+          ? await renderStreamingMarkdownSegments(next.source, {
+              slashCommands: next.slashCommands,
+            })
+          : await renderMarkdownSegments(next.source, false, {
+              slashCommands: next.slashCommands,
+            });
         if (version === clearVersion) {
           setHighlighted(list);
         }

@@ -284,6 +284,47 @@ export function coalesceStreamItems(
   return state.out;
 }
 
+interface SharedCoalesceEntry {
+  live?: readonly StreamDisplayItem[];
+  settled?: readonly StreamDisplayItem[];
+}
+
+// Keyed by event-array identity: the stream console, the chat center state and
+// the context sidebar all read the same `events()` array, so one coalesce pass
+// serves every consumer instead of three.
+const sharedCoalesceCache = new WeakMap<readonly AgentStreamEvent[], SharedCoalesceEntry>();
+
+/**
+ * Memoized `coalesceStreamItems` shared by every consumer of one event array.
+ * Suggested-action events are dropped before coalescing, exactly how the stream
+ * console renders them, so all consumers group steps identically.
+ */
+export function coalesceStreamItemsShared(
+  events: readonly AgentStreamEvent[],
+  options?: CoalesceStreamOptions,
+): readonly StreamDisplayItem[] {
+  const streaming = options?.streaming === true;
+  let entry = sharedCoalesceCache.get(events);
+  if (entry === undefined) {
+    entry = {};
+    sharedCoalesceCache.set(events, entry);
+  }
+  const cached = streaming ? entry.live : entry.settled;
+  if (cached !== undefined) {
+    return cached;
+  }
+  const source = events.some((event) => event.kind === 'suggested_actions')
+    ? events.filter((event) => event.kind !== 'suggested_actions')
+    : events;
+  const items = coalesceStreamItems(source, { streaming });
+  if (streaming) {
+    entry.live = items;
+  } else {
+    entry.settled = items;
+  }
+  return items;
+}
+
 export function groupAssistantTurns(
   items: readonly StreamDisplayItem[],
   options?: { readonly streaming?: boolean },

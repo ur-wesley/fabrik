@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import {
   coalesceStreamItems,
+  coalesceStreamItemsShared,
   groupAssistantTurns,
   isAssistantTurn,
   isStepGroup,
@@ -16,6 +17,48 @@ import { patchToStreamEvent } from '../../lib/chat-patch-events';
 import type { CanvasPatchEvent } from '../../types/canvas';
 import { parseStepBody } from './stream-live-status';
 import { formatWorkedDuration } from './work-summary';
+
+describe('coalesceStreamItemsShared', () => {
+  const events = [
+    {
+      id: 'u1',
+      kind: 'text' as const,
+      label: 'You',
+      body: 'do it',
+      role: 'user' as const,
+      timestamp: '2026-01-01T00:00:00Z',
+    },
+    { id: 's1', kind: 'suggested_actions' as const, label: '', body: '' },
+    {
+      id: 't1',
+      kind: 'tool_start' as const,
+      tool: 'shell',
+      label: 'shell',
+      body: '',
+      taskId: 'task-1',
+      status: 'running',
+      role: 'assistant' as const,
+      timestamp: '2026-01-01T00:00:01Z',
+    },
+  ];
+
+  it('drops suggested_actions before coalescing', () => {
+    const items = coalesceStreamItemsShared(events, { streaming: true });
+    expect(items.some((item) => item.kind === 'suggested_actions')).toBe(false);
+  });
+
+  it('returns the same array for the same events reference and streaming mode', () => {
+    const first = coalesceStreamItemsShared(events, { streaming: false });
+    const second = coalesceStreamItemsShared(events, { streaming: false });
+    expect(second).toBe(first);
+  });
+
+  it('keeps live and settled results separate per events reference', () => {
+    const live = coalesceStreamItemsShared(events, { streaming: true });
+    const settled = coalesceStreamItemsShared(events, { streaming: false });
+    expect(settled).not.toBe(live);
+  });
+});
 
 describe('coalesceStreamItems', () => {
   it('merges duplicate tool_start events sharing the same taskId and closes on tool_end', () => {

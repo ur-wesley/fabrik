@@ -2,7 +2,7 @@ import { createEffect, createMemo, createSignal, on, untrack } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import {
-  coalesceStreamItems,
+  coalesceStreamItemsShared,
   isStepGroup,
   type StreamStepGroup,
 } from '../../components/agent-stream/stream-coalescer';
@@ -306,7 +306,7 @@ export function useChatCenterState(opts: UseChatCenterStateOptions) {
   });
 
   const currentTurnGroups = createMemo((): readonly StreamStepGroup[] => {
-    const items = coalesceStreamItems(events(), { streaming: sending() });
+    const items = coalesceStreamItemsShared(events(), { streaming: sending() });
     const out: StreamStepGroup[] = [];
     for (let i = items.length - 1; i >= 0; i -= 1) {
       const item = items[i];

@@ -443,10 +443,10 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
           </Button>
         </div>
       </Show>
-      <Show when={plan()} keyed>
+      <Show when={plan()}>
         {(planValue) => (
           <LivingPlanCard
-            plan={planValue}
+            plan={planValue()}
             busy={local.busy}
             onBuildInNewChat={local.onBuildInNewChat}
             onBuildHere={local.onBuildHere}

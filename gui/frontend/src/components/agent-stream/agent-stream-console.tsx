@@ -21,7 +21,7 @@ import { STREAM_VIRTUAL_THRESHOLD } from './agent-stream-virtual';
 import { ChatTurnRail, type ConversationTurn } from './chat-turn-rail';
 import { createSmoothScrollController } from './smooth-auto-scroll';
 import {
-  coalesceStreamItems,
+  coalesceStreamItemsShared,
   groupAssistantTurns,
   type StreamDisplayItem,
   type TurnDisplayItem,
@@ -110,6 +110,8 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
   ]);
   let scrollRef: HTMLDivElement | undefined;
   let contentHostRef: HTMLDivElement | undefined;
+  const centered = (): boolean => local.centeredLayout === true;
+  const terminalMode = (): boolean => local.variant === 'terminal' && !centered();
   const [followTail, setFollowTail] = createSignal(true);
   const [jumpBelowPending, setJumpBelowPending] = createSignal(false);
   const [activeTurn, setActiveTurn] = createSignal(1);
@@ -134,11 +136,10 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
     },
   });
 
+  // One coalesce pass per events array, shared with the chat center state and
+  // the context sidebar (same array reference).
   const displayItems = createMemo((): readonly StreamDisplayItem[] =>
-    coalesceStreamItems(
-      local.events.filter((entry) => entry.kind !== 'suggested_actions'),
-      { streaming: local.streaming },
-    ),
+    coalesceStreamItemsShared(local.events, { streaming: local.streaming }),
   );
 
   const turnDisplayItems = createMemo((): readonly TurnDisplayItem[] =>
@@ -147,17 +148,32 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
 
   // Reconcile by stable id so streaming deltas update active turns in-place
   // instead of remounting historical turns and collapsing user-expanded sections.
+  // Only the store the active layout renders is reconciled; the other stays empty
+  // until the layout switches.
   const [displayStore, setDisplayStore] = createStore<{ items: StreamDisplayItem[] }>({
     items: [],
   });
   const [turnStore, setTurnStore] = createStore<{ items: TurnDisplayItem[] }>({ items: [] });
 
+  const activeListVirtualized = (): boolean =>
+    (centered() ? turnStore.items.length : displayStore.items.length) >= STREAM_VIRTUAL_THRESHOLD;
+  const activeItemCount = (): number =>
+    centered() ? turnStore.items.length : displayStore.items.length;
+
   createRenderEffect(() => {
-    setDisplayStore('items', reconcile([...displayItems()], { key: 'id' }));
+    const items = displayItems();
+    if (centered()) {
+      return;
+    }
+    setDisplayStore('items', reconcile([...items], { key: 'id' }));
   });
 
   createRenderEffect(() => {
-    setTurnStore('items', reconcile([...turnDisplayItems()], { key: 'id' }));
+    const items = turnDisplayItems();
+    if (!centered()) {
+      return;
+    }
+    setTurnStore('items', reconcile([...items], { key: 'id' }));
   });
 
   const latestAssistantActionState = createMemo(
@@ -184,10 +200,6 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
   );
 
   const showRail = (): boolean => local.showTurnRail === true && turns().length > 0;
-  const centered = (): boolean => local.centeredLayout === true;
-  const terminalMode = (): boolean => local.variant === 'terminal' && !centered();
-  const activeListVirtualized = (): boolean =>
-    (centered() ? turnStore.items.length : displayStore.items.length) >= STREAM_VIRTUAL_THRESHOLD;
 
   const turnAnchorMap = createMemo((): ReadonlyMap<string, number> =>
     buildTurnAnchorIndexMap(displayItems(), turnDisplayItems(), centered()),
@@ -442,7 +454,6 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
           scrollController.noteContentChange();
           scrollController.smoothFollowToBottom();
         }
-        syncViewportIndicators();
         scheduleViewportIndicatorSync();
       },
       { defer: false },
@@ -553,7 +564,7 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
           {activeTurn()} of {turns().length} turns
         </GlassSurface>
       </Show>
-      <Show when={!followTail() && jumpBelowPending() && displayStore.items.length > 0}>
+      <Show when={!followTail() && jumpBelowPending() && activeItemCount() > 0}>
         <JumpToBottomButton
           centered={centered()}
           onClick={() => {

@@ -1,6 +1,6 @@
 import { splitMarkdownSegments } from '../../../components/markdown/markdown-segments';
 import {
-  coalesceStreamItems,
+  coalesceStreamItemsShared,
   groupAssistantTurns,
   isAssistantTurn,
   isStepGroup,
@@ -100,7 +100,7 @@ function shouldIncludeLive(meta: CanvasArtifactEvent): boolean {
 function turnAnchorByPartId(events: readonly AgentStreamEvent[]): ReadonlyMap<string, string> {
   const map = new Map<string, string>();
   try {
-    const display = coalesceStreamItems(events, { streaming: false });
+    const display = coalesceStreamItemsShared(events, { streaming: false });
     const turns = groupAssistantTurns(display, { streaming: false });
     for (const turn of turns) {
       if (!isAssistantTurn(turn)) {
