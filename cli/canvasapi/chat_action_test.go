@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
-	"github.com/ur-wesley/fabrik/cli/internal/hostipc"
 )
 
 // The user request from the chat-action regression. Tests quote it verbatim so
@@ -89,18 +88,6 @@ func beginChatActionTurn(t *testing.T, sessionID, turnID, message string, gitWri
 	require.NoError(t, canvasstore.BeginAgentTurn(ctx, sessionID, turnID, msg.ID, gitWrite))
 	t.Cleanup(func() { _ = canvasstore.EndChatPolicy(background(), sessionID, turnID) })
 	return msg.ID
-}
-
-// rawHostPost performs one authenticated host POST on the test server.
-func rawHostPost(t *testing.T, c *hostipc.Client, token, path string, payload map[string]any) (int, map[string]any) {
-	t.Helper()
-	raw, err := json.Marshal(payload)
-	require.NoError(t, err)
-	body, status, err := c.WithToken(token).Post(context.Background(), path, raw)
-	require.NoError(t, err)
-	var decoded map[string]any
-	require.NoError(t, json.Unmarshal(body, &decoded), "body: %s", string(body))
-	return status, decoded
 }
 
 func TestParseChatActionRequest(t *testing.T) {

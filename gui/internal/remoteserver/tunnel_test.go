@@ -372,21 +372,6 @@ func (ts *testServer) tunnelStatus(token, query string) int {
 	return resp.StatusCode
 }
 
-// newLocalHTTPTestServer starts an HTTP server on 127.0.0.1 and returns it.
-func newLocalHTTPTestServer(t *testing.T, handler http.HandlerFunc) *http.Server {
-	t.Helper()
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := ln.Addr().String()
-	srv := &http.Server{Handler: handler}
-	go func() { _ = srv.Serve(ln) }()
-	srv.BaseContext = nil
-	t.Cleanup(func() { _ = srv.Close() })
-	return &http.Server{Addr: addr, Handler: handler}
-}
-
 func waitUntil(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)

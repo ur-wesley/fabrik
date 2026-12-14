@@ -252,9 +252,3 @@ func (w *changesWatcher) flush(ctx context.Context) bool {
 	return w.advanced(ctx)
 }
 
-// lastSeqOf returns the watcher's current outbox tip (tests only).
-func (w *changesWatcher) lastSeqOf() int64 {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.lastSeq
-}

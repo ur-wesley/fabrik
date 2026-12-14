@@ -477,12 +477,6 @@ func (c *openCodeServerClient) createSession(
 	return c.createSessionWithPermission(ctx, modelRef, agent, workDir, nil)
 }
 
-func (c *openCodeServerClient) createSessionWithAccess(
-	ctx context.Context, modelRef *openCodeModelRef, agent, workDir, accessMode string,
-) (string, error) {
-	return c.createSessionWithPermission(ctx, modelRef, agent, workDir, openCodeAccessPermission(accessMode))
-}
-
 // createSessionWithPermission creates a provider session with an explicit
 // permission payload. A restricted turn passes the deny-by-default map, so the
 // session itself cannot execute what the restricted agent does not offer.
