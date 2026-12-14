@@ -293,24 +293,37 @@ func RepoRoot(start string) (string, bool) {
 }
 
 // RepoRootContext finds the Fabrik repo that owns issues for start, bounding git lookups with ctx.
+//
+// Resolution order matches git first, then the filesystem: a standard checkout is
+// answered by walking ancestors for `.fabrik/issues.db` and `.git` (no subprocess),
+// and git is only spawned for linked worktrees/submodules whose `.git` is a pointer
+// file. Positive results are memoised for repoRootCacheTTL.
 func RepoRootContext(ctx context.Context, start string) (string, bool) {
 	abs, err := filepath.Abs(start)
 	if err != nil {
 		return "", false
 	}
-	if root, ok := repoRootFromGitContext(ctx, abs); ok {
+	abs = filepath.Clean(abs)
+	if root, hit := cachedRepoRoot(abs); hit {
 		return root, true
 	}
-	for {
-		if hasIssueStore(abs) {
-			return abs, true
+	root, ok, needGit := localRepoRoot(abs)
+	if needGit {
+		// Linked worktree/submodule: ask git, then fall back to the ancestor walk.
+		if gitRoot, gitOK := repoRootFromGitContext(ctx, abs); gitOK {
+			root, ok = gitRoot, true
 		}
-		parent := filepath.Dir(abs)
-		if parent == abs {
+		if !ok {
+			// Transient git failure (missing binary, cancelled ctx): do not cache.
 			return "", false
 		}
-		abs = parent
 	}
+	if !ok || root == "" {
+		return "", false
+	}
+	root = filepath.Clean(root)
+	cacheRepoRoot(abs, root)
+	return root, true
 }
 
 // GraphDBPath returns .fabrik/graph.db under repo root.

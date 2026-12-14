@@ -9,12 +9,23 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
 	"github.com/ur-wesley/fabrik/cli/internal/listen"
 	"github.com/ur-wesley/fabrik/cli/internal/memory"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
+)
+
+const (
+	// mcpUsageQueueCapacity bounds the buffered MCP tool usage events. A full
+	// queue drops events instead of delaying a tool response.
+	mcpUsageQueueCapacity = 256
+	// mcpUsageWriteTimeout bounds one background write so a stuck SQLite write
+	// cannot wedge the writer forever.
+	mcpUsageWriteTimeout = 10 * time.Second
 )
 
 var (
@@ -198,11 +209,19 @@ func RecordMCPTool(
 	cwd string,
 	actor string,
 ) error {
+	if Disabled() {
+		return nil
+	}
 	status := "ok"
 	if isError {
 		status = "error"
 	}
-	return Record(ctx, Event{
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Detach from the request lifetime: the tool response returns before this is
+	// written, so a cancelled request context must not poison the background write.
+	enqueueMCPUsage(context.WithoutCancel(ctx), Event{
 		Host:       "fabrik-mcp",
 		Kind:       "tool",
 		Name:       toolName,
@@ -211,4 +230,125 @@ func RecordMCPTool(
 		Cwd:        cwd,
 		Actor:      actor,
 	})
+	return nil
+}
+
+// mcpUsageJob is one queued MCP tool usage write.
+type mcpUsageJob struct {
+	ctx context.Context
+	ev  Event
+}
+
+// mcpUsageQueue is the bounded, single-writer queue that keeps SQLite usage
+// writes off the MCP tool response path.
+type mcpUsageQueue struct {
+	jobs     chan mcpUsageJob
+	inflight sync.WaitGroup
+	dropped  atomic.Uint64
+}
+
+var (
+	mcpUsageOnce sync.Once //nolint:gochecknoglobals // lazy queue bootstrap, process-wide.
+	//nolint:gochecknoglobals // set once inside mcpUsageOnce.
+	mcpUsageQP atomic.Pointer[mcpUsageQueue]
+	//nolint:gochecknoglobals // test seam: replaces the SQLite write in the writer loop.
+	mcpUsageWriteForTest atomic.Pointer[mcpUsageWriteHook]
+)
+
+// mcpUsageWriteHook wraps the optional test replacement for Record.
+type mcpUsageWriteHook struct {
+	fn func(ctx context.Context, ev Event)
+}
+
+func mcpUsageQueueHandle() *mcpUsageQueue {
+	if q := mcpUsageQP.Load(); q != nil {
+		return q
+	}
+	mcpUsageOnce.Do(func() {
+		q := &mcpUsageQueue{jobs: make(chan mcpUsageJob, mcpUsageQueueCapacity)}
+		mcpUsageQP.Store(q)
+		go q.run()
+	})
+	return mcpUsageQP.Load()
+}
+
+func (q *mcpUsageQueue) run() {
+	for job := range q.jobs {
+		q.runJob(job)
+	}
+}
+
+// runJob writes one queued event. The timeout is detached from the request so a
+// cancelled tool request can never poison the write, and Done is always paired.
+func (q *mcpUsageQueue) runJob(job mcpUsageJob) {
+	defer q.inflight.Done()
+	ctx, cancel := context.WithTimeout(job.ctx, mcpUsageWriteTimeout)
+	defer cancel()
+	if hook := mcpUsageWriteForTest.Load(); hook != nil {
+		hook.fn(ctx, job.ev)
+		return
+	}
+	//nolint:errcheck // best-effort telemetry; failures must never surface
+	_ = Record(ctx, job.ev)
+}
+
+// enqueueMCPUsage never blocks: a full queue drops the event and counts it.
+func enqueueMCPUsage(ctx context.Context, ev Event) {
+	q := mcpUsageQueueHandle()
+	q.inflight.Add(1)
+	select {
+	case q.jobs <- mcpUsageJob{ctx: ctx, ev: ev}:
+	default:
+		q.inflight.Done()
+		q.dropped.Add(1)
+	}
+}
+
+// FlushMCPUsage waits until every queued MCP tool usage write finished, bounded
+// by ctx. Long-lived hosts call it on graceful shutdown; tests use it so the
+// background writer is deterministic.
+func FlushMCPUsage(ctx context.Context) error {
+	q := mcpUsageQP.Load()
+	if q == nil {
+		return nil
+	}
+	done := make(chan struct{})
+	go func() {
+		q.inflight.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// DroppedMCPUsage reports how many MCP tool usage events were dropped because
+// the queue was full. It is a health signal, not an error path.
+func DroppedMCPUsage() uint64 {
+	q := mcpUsageQP.Load()
+	if q == nil {
+		return 0
+	}
+	return q.dropped.Load()
+}
+
+// SetMCPUsageWriterForTest replaces the queue's SQLite writer, so tests can
+// observe queueing without touching a store. Pass nil to restore the real writer.
+func SetMCPUsageWriterForTest(fn func(ctx context.Context, ev Event)) {
+	if fn == nil {
+		mcpUsageWriteForTest.Store(nil)
+		return
+	}
+	mcpUsageWriteForTest.Store(&mcpUsageWriteHook{fn: fn})
+}
+
+// ResetMCPUsageForTest restores the real writer and clears the drop counter.
+func ResetMCPUsageForTest() {
+	mcpUsageWriteForTest.Store(nil)
+	if q := mcpUsageQP.Load(); q != nil {
+		q.dropped.Store(0)
+	}
 }

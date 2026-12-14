@@ -56,13 +56,26 @@ func wrapToolWithConfig[T any, U any](name string, cfg SessionConfig,
 		if err == nil && res != nil && !isErr {
 			maybeTrimMCPResult(ctx, name, res)
 		}
-		if wd, werr := sessionCwd(ctx); werr == nil {
-			if rerr := usage.RecordMCPTool(ctx, name, time.Since(start), isErr, wd, actorFrom(req)); rerr != nil {
-				_ = rerr // Best-effort usage telemetry; tool results are unaffected.
-			}
-		}
+		recordMCPToolUsage(ctx, req, name, time.Since(start), isErr)
 		return res, out, err
 	}
+}
+
+// recordMCPToolUsage hands one usage event to the usage package's bounded
+// background writer. It never blocks the tool response: when the queue is full
+// the event is dropped and counted, so telemetry can never slow a tool down.
+func recordMCPToolUsage(
+	ctx context.Context, req *mcp.CallToolRequest, name string, elapsed time.Duration, isErr bool,
+) {
+	if usage.Disabled() {
+		return
+	}
+	wd, werr := sessionCwd(ctx)
+	if werr != nil {
+		return
+	}
+	//nolint:errcheck // best-effort usage telemetry; tool results are unaffected.
+	_ = usage.RecordMCPTool(ctx, name, elapsed, isErr, wd, actorFrom(req))
 }
 
 func maybeTrimMCPResult(ctx context.Context, toolName string, res *mcp.CallToolResult) {
