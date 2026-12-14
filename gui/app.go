@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
@@ -66,6 +67,17 @@ type App struct {
 	PortForward *PortForwardService
 	// deepLinks holds fabrik:// links until the frontend is ready and shows the main window for each.
 	deepLinks *deepLinkQueue
+	// openChats holds CLI open-chat requests until the frontend is ready and shows the main window for focus requests.
+	openChats *openChatQueue
+	// backgroundMode keeps the app silent in the tray after a --background/--hidden launch until the window is shown.
+	backgroundMode atomic.Bool
+	// pendingFocus remembers a show request that arrived before BindRuntime wired the window.
+	pendingFocus atomic.Bool
+	// windowHide and windowVisible are wired by BindRuntime for CLI window control.
+	windowHide    func()
+	windowVisible func() bool
+	// cliChatWG tracks CLI-started chat turns and title jobs so tests can wait for them before teardown.
+	cliChatWG sync.WaitGroup
 }
 
 // NewApp initializes the shared Canvas DB pool and constructs all domain Wails services.
@@ -75,7 +87,12 @@ func NewApp(emitter events.Emitter) *App {
 	// Engine events fan out to the router (which decides what the frontend sees).
 	fan := events.NewMulti()
 	hub := events.NewHub(fan)
-	core := newCoreServices(ctx, hub, GetAppVersion())
+	exePath := guiExePath()
+	core := newCoreServicesWithOptions(ctx, hub, GetAppVersion(), coreServicesOptions{
+		HostKind:  "gui",
+		ExePath:   exePath,
+		DeferHost: true,
+	})
 	notifier := desktop.NewNotifier(hub)
 	launchMgr := launcher.NewManager(hub)
 	//nolint:errcheck // best-effort: a nil store disables Quick Reach; requireStore reports it per call.
@@ -87,6 +104,7 @@ func NewApp(emitter events.Emitter) *App {
 	}
 	envs := newAppEnvironmentService(ui, notifyOS, GetAppVersion())
 	links := newDeepLinkQueue()
+	openChats := newOpenChatQueue()
 	envs.deepLinks = links
 	fan.Add(&envRouter{active: envs.Active, ui: ui, notify: notifyOS})
 
@@ -98,6 +116,7 @@ func NewApp(emitter events.Emitter) *App {
 		fan:             fan,
 		Environments:    envs,
 		deepLinks:       links,
+		openChats:       openChats,
 		core:            core,
 		notifier:        notifier,
 		launcher:        launchMgr,
@@ -121,6 +140,7 @@ func NewApp(emitter events.Emitter) *App {
 		Team:            core.Team,
 		GuiState:        newGuiStateService(hub),
 	}
+	a.Desktop.openChats = openChats
 	a.PortForward = newPortForwardService(envs, a.Desktop, ui)
 	envs.setOnEnvTeardown(a.PortForward.stopEnv)
 	a.Desktop.updateCLI = a.Workspace.updateManagedCLI
@@ -157,7 +177,23 @@ func NewApp(emitter events.Emitter) *App {
 	if os.Getenv("FABRIK_CANVAS_FAKE") != "1" {
 		envs.start()
 	}
+	core.startHostIPC(coreServicesOptions{
+		HostKind: "gui",
+		ExePath:  exePath,
+		CLIChat:  a.cliChatHostDeps(),
+	})
 	return a
+}
+
+// guiExePath resolves the desktop GUI executable recorded in the host descriptor.
+func guiExePath() string {
+	if appImage := strings.TrimSpace(os.Getenv("APPIMAGE")); appImage != "" {
+		return appImage
+	}
+	if exe, err := os.Executable(); err == nil {
+		return exe
+	}
+	return ""
 }
 
 // appServerDir is the remote server state directory. It logs and returns ""
@@ -275,9 +311,17 @@ func (a *App) BindRuntime(
 			win.Show()
 			win.Focus()
 		}
+		a.windowHide = func() { win.Hide() }
+		a.windowVisible = win.IsVisible
 		// Pair requests bring this window forward, even when it is hidden in the tray.
 		a.Share.setFocusWindow(focusWin)
-		a.deepLinks.setFocus(focusWin)
+		if a.deepLinks != nil {
+			a.deepLinks.setFocus(focusWin)
+		}
+		if a.openChats != nil {
+			a.openChats.setFocus(focusWin)
+		}
+		a.applyPendingFocus(focusWin)
 		win.OnWindowEvent(wailsevents.Common.WindowFilesDropped, func(ev *application.WindowEvent) {
 			payload := buildFilesDroppedPayload(ev.Context().DroppedFiles(), ev.Context().DropTargetDetails())
 			if len(payload.Files) > 0 && a.emit != nil {

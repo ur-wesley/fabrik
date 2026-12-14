@@ -3,6 +3,7 @@ package hostipc
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -44,6 +45,54 @@ func LoadClient(dir string) (*Client, error) {
 	return &Client{desc: desc}, nil
 }
 
+// Descriptor returns the host descriptor this client was loaded from.
+func (c *Client) Descriptor() HostDescriptor { return c.desc }
+
+// MintAdmin mints a host-admin token from the descriptor secret.
+func (c *Client) MintAdmin() (string, error) {
+	secret, err := hex.DecodeString(c.desc.SecretHex)
+	if err != nil {
+		return "", err
+	}
+	return MintAdminToken(secret), nil
+}
+
+// HealthInfo is the decoded GET /v1/health response.
+type HealthInfo struct {
+	OK        bool   `json:"ok"`
+	PID       int    `json:"pid"`
+	CanvasDir string `json:"canvas_dir"`
+	Kind      string `json:"kind"`
+	ExePath   string `json:"exe_path"`
+}
+
+// Health probes GET /v1/health with a 500ms timeout and validates that the
+// responder is the host described by this client (ok && pid match).
+func (c *Client) Health(ctx context.Context) (HealthInfo, error) {
+	probe, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(probe, http.MethodGet, c.desc.URL+"/v1/health", nil)
+	if err != nil {
+		return HealthInfo{}, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return HealthInfo{}, err
+	}
+	defer closeBody(resp)
+	if resp.StatusCode != http.StatusOK {
+		return HealthInfo{}, errHealthStatus(resp.StatusCode)
+	}
+	var out HealthInfo
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		return HealthInfo{}, err
+	}
+	if !out.OK || out.PID != c.desc.PID {
+		return HealthInfo{}, errHealthMismatch()
+	}
+	return out, nil
+}
+
 // WithToken returns a copy of the client sending Authorization: Bearer <token>.
 func (c *Client) WithToken(token string) *Client {
 	cp := *c
@@ -51,30 +100,26 @@ func (c *Client) WithToken(token string) *Client {
 	return &cp
 }
 
-// Available probes GET /v1/health with a 250ms timeout.
+// Available probes GET /v1/health with a short timeout.
 func (c *Client) Available(ctx context.Context) bool {
-	probe, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
-	defer cancel()
-	req, err := http.NewRequestWithContext(probe, http.MethodGet, c.desc.URL+"/v1/health", nil)
+	_, err := c.Health(ctx)
+	return err == nil
+}
+
+// StreamPost sends an authenticated POST request and returns the raw response
+// for the caller to stream and close. It sets no client timeout; ctx controls
+// the lifetime of the request.
+func (c *Client) StreamPost(ctx context.Context, path string, body []byte) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.desc.URL+path, bytes.NewReader(body))
 	if err != nil {
-		return false
+		return nil, err
 	}
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return false
+	req.Header.Set("Content-Type", "application/json")
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	defer closeBody(resp)
-	if resp.StatusCode != http.StatusOK {
-		return false
-	}
-	var out struct {
-		OK  bool `json:"ok"`
-		PID int  `json:"pid"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return false
-	}
-	return out.OK && out.PID == c.desc.PID
+	streamClient := &http.Client{}
+	return streamClient.Do(req)
 }
 
 // Post sends an authenticated POST request and returns (body, status).

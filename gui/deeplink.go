@@ -114,12 +114,35 @@ func (a *App) handleDeepLink(raw string) {
 }
 
 // showMainWindow brings the main window forward, including from the tray. A nil queue has no window to show.
+// It clears background mode and remembers a focus request made before BindRuntime wires the window.
 func (a *App) showMainWindow() {
-	if a.deepLinks == nil {
+	if a == nil {
 		return
 	}
-	if f := a.deepLinks.focusFn(); f != nil {
+	a.backgroundMode.Store(false)
+	var f func()
+	if a.deepLinks != nil {
+		f = a.deepLinks.focusFn()
+	}
+	if f == nil && a.openChats != nil {
+		f = a.openChats.focusFn()
+	}
+	if f != nil {
 		f()
+		return
+	}
+	if a.deepLinks != nil || a.openChats != nil {
+		a.pendingFocus.Store(true)
+	}
+}
+
+// applyPendingFocus focuses the window for a show request that arrived before BindRuntime wired it.
+func (a *App) applyPendingFocus(focus func()) {
+	if a == nil || focus == nil {
+		return
+	}
+	if a.pendingFocus.Swap(false) {
+		focus()
 	}
 }
 

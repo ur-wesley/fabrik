@@ -30,9 +30,12 @@ type coreServices struct {
 	// the chat continuation service. Nil when startup could not provide them
 	// (best-effort: the GUI still works, MCP subprocesses fall back to
 	// headless CLI mode).
-	changes      *changesWatcher
-	host         canvasapi.HostServer
-	continuation *canvasapi.ChatContinuationService
+	changes              *changesWatcher
+	host                 canvasapi.HostServer
+	continuation         *canvasapi.ChatContinuationService
+	emitCtl              canvasapi.EmitFunc
+	idleCompaction       *canvasapi.IdleCompactionService
+	backgroundCompaction *canvasapi.BackgroundCompactionService
 
 	Workspace *WorkspaceService
 	Issues    *IssueService
@@ -87,8 +90,24 @@ func controlPlaneEmit(hub *events.Hub) canvasapi.EmitFunc {
 	}
 }
 
+// coreServicesOptions wires host identity and CLI chat callbacks into the loopback host IPC server.
+type coreServicesOptions struct {
+	HostKind  string
+	ExePath   string
+	CLIChat   *canvasapi.CLIChatHostDeps
+	DeferHost bool
+}
+
 // newCoreServices initializes the shared Canvas runtime hooks and constructs the remote-capable services.
 func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *coreServices {
+	return newCoreServicesWithOptions(ctx, hub, appVersion, coreServicesOptions{HostKind: "server"})
+}
+
+// newCoreServicesWithOptions is newCoreServices with host metadata and CLI chat handlers. DeferHost leaves the
+// host IPC server unstarted so the desktop App can wire its CLI callbacks once every service exists.
+func newCoreServicesWithOptions(
+	ctx context.Context, hub *events.Hub, appVersion string, opts coreServicesOptions,
+) *coreServices {
 	canvasapi.Init()
 
 	runner := clirunner.New()
@@ -121,10 +140,23 @@ func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *c
 	canvasapi.SetControlPlaneHooks(emitCtl, continuation)
 	canvasapi.SetPromptBridge(canvasapi.NewPromptBridge(emitCtl, 0))
 
+	idleCompaction := canvasapi.NewIdleCompactionService()
+	backgroundCompaction := canvasapi.NewBackgroundCompactionService()
+	canvasapi.SetCompactionServices(idleCompaction, backgroundCompaction)
+
 	sched := &SchedulerService{emit: hub, continuation: continuation}
 
 	watcher := newChangesWatcher(emitCtl)
 	if !skipBackgroundHostRuntime() {
+		idleCompaction.Start(ctx)
+		backgroundCompaction.Start(ctx)
+		if ctx != nil {
+			go func() {
+				<-ctx.Done()
+				idleCompaction.Stop()
+				backgroundCompaction.Stop()
+			}()
+		}
 		watcher.Start(ctx)
 		startWakeupTicker(ctx, hub)
 		startMCPDaemonBestEffort(ctx, runner)
@@ -144,11 +176,14 @@ func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *c
 	}
 
 	core := &coreServices{
-		runner:       runner,
-		terminals:    termMgr,
-		providerAuth: authMgr,
-		changes:      watcher,
-		continuation: continuation,
+		runner:               runner,
+		terminals:            termMgr,
+		providerAuth:         authMgr,
+		changes:              watcher,
+		continuation:         continuation,
+		emitCtl:              emitCtl,
+		idleCompaction:       idleCompaction,
+		backgroundCompaction: backgroundCompaction,
 		Workspace: &WorkspaceService{
 			svc:        workspace.NewService(runner),
 			runner:     runner,
@@ -170,8 +205,18 @@ func newCoreServices(ctx context.Context, hub *events.Hub, appVersion string) *c
 		ProjectConfig: &ProjectConfigService{emit: hub},
 		Sync:          &SyncService{},
 	}
-	core.host = startHostIPC(sched, watcher, emitCtl, continuation)
+	if !opts.DeferHost {
+		core.startHostIPC(opts)
+	}
 	return core
+}
+
+// startHostIPC starts the loopback host server for core using the stored control-plane emitter.
+func (c *coreServices) startHostIPC(opts coreServicesOptions) {
+	if c == nil {
+		return
+	}
+	c.host = startHostIPC(c.Scheduler, c.changes, c.emitCtl, c.continuation, opts.HostKind, opts.ExePath, opts.CLIChat)
 }
 
 // startHostIPC serves the loopback host control plane (<canvasDir>/host.json)
@@ -192,6 +237,8 @@ func startHostIPC(
 	watcher *changesWatcher,
 	emitCtl canvasapi.EmitFunc,
 	continuation *canvasapi.ChatContinuationService,
+	hostKind, exePath string,
+	cliChat *canvasapi.CLIChatHostDeps,
 ) canvasapi.HostServer {
 	if skipBackgroundHostRuntime() {
 		return nil
@@ -227,6 +274,9 @@ func startHostIPC(
 		OnCanvasNotify: watcher.Notify,
 		Emit:           emitCtl,
 		Continuation:   continuation,
+		HostKind:       hostKind,
+		ExePath:        exePath,
+		CLIChat:        cliChat,
 	})
 	if err != nil {
 		log.Printf("debug: host: hostipc server: %v", err)
@@ -336,6 +386,14 @@ func (c *coreServices) shutdown() {
 	if c.changes != nil {
 		c.changes.Stop()
 		c.changes = nil
+	}
+	if c.idleCompaction != nil {
+		c.idleCompaction.Stop()
+		c.idleCompaction = nil
+	}
+	if c.backgroundCompaction != nil {
+		c.backgroundCompaction.Stop()
+		c.backgroundCompaction = nil
 	}
 	if c.terminals != nil {
 		c.terminals.Shutdown()

@@ -283,7 +283,7 @@ func runStart(parent context.Context, args []string) int {
 	hub := events.NewHub(nil)
 	fan := events.NewMulti()
 	hub.Set(fan)
-	core := newCoreServices(ctx, hub, GetAppVersion())
+	core := newCoreServicesWithOptions(ctx, hub, GetAppVersion(), coreServicesOptions{HostKind: "server"})
 
 	if n, err := canvasapi.SchedulerRecoverOrphans(); err != nil {
 		log.Printf("recover orphaned runs: %v", err)

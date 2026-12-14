@@ -24,12 +24,24 @@ type HostDescriptor struct { //nolint:govet // fieldalignment: keep documented r
 	SecretHex string `json:"secret_hex"`
 	CanvasDir string `json:"canvas_dir"`
 	StartedAt string `json:"started_at"`
+	HostKind  string `json:"kind,omitempty"`
+	ExePath   string `json:"exe_path,omitempty"`
 }
 
 // HandlerFunc handles an authenticated POST endpoint.
 // sessionID/boardID come from the verified bearer token; admin is true for
 // host-admin tokens (non-session internal calls).
 type HandlerFunc func(sessionID, boardID string, admin bool, body []byte) (status int, resp any)
+
+// StreamHandlerFunc handles an authenticated admin streaming POST endpoint.
+// Implementations write directly to w and flush as needed.
+type StreamHandlerFunc func(w http.ResponseWriter, r *http.Request, body []byte)
+
+// ServerOptions carries optional metadata written into the host descriptor.
+type ServerOptions struct {
+	HostKind string
+	ExePath  string
+}
 
 // Handlers carries the injectable endpoint implementations.
 type Handlers struct {
@@ -40,6 +52,14 @@ type Handlers struct {
 	NotifyChanges  HandlerFunc
 	SubagentEvent  HandlerFunc
 	SubagentPrompt HandlerFunc
+	CLIChatOpen    HandlerFunc
+	CLIChatList    HandlerFunc
+	CLIChatStatus  HandlerFunc
+	CLIChatCancel  HandlerFunc
+	CLIChatLogs    HandlerFunc
+	CLIChatModels  HandlerFunc
+	CLIChatStream  StreamHandlerFunc
+	CLIGUIWindow   HandlerFunc
 }
 
 // Server is the loopback host control-plane server.
@@ -54,6 +74,12 @@ type Server struct { //nolint:govet // fieldalignment: injectable seams grouped 
 // NewServer starts a loopback HTTP server on 127.0.0.1:0 with a fresh random
 // 32-byte secret and writes <canvasDir>/host.json atomically (0600).
 func NewServer(canvasDir string, h *Handlers) (*Server, error) {
+	return NewServerWithOptions(canvasDir, ServerOptions{}, h)
+}
+
+// NewServerWithOptions is NewServer with optional host metadata written into
+// the descriptor (kind "gui" or "server", executable path).
+func NewServerWithOptions(canvasDir string, opts ServerOptions, h *Handlers) (*Server, error) {
 	dir := strings.TrimSpace(canvasDir)
 	if dir == "" {
 		return nil, errors.New("hostipc: canvas dir is required")
@@ -80,6 +106,8 @@ func NewServer(canvasDir string, h *Handlers) (*Server, error) {
 		SecretHex: hex.EncodeToString(secret),
 		CanvasDir: dir,
 		StartedAt: time.Now().UTC().Format(time.RFC3339Nano),
+		HostKind:  opts.HostKind,
+		ExePath:   opts.ExePath,
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/health", s.serveHealth)
@@ -90,6 +118,14 @@ func NewServer(canvasDir string, h *Handlers) (*Server, error) {
 	mux.HandleFunc("/v1/notify/changes", s.authed(h.NotifyChanges))
 	mux.HandleFunc("/v1/subagent/event", s.authed(h.SubagentEvent))
 	mux.HandleFunc("/v1/subagent/prompt", s.authed(h.SubagentPrompt))
+	mux.HandleFunc("/v1/cli/chat/open", s.adminOnly(h.CLIChatOpen))
+	mux.HandleFunc("/v1/cli/chat/list", s.adminOnly(h.CLIChatList))
+	mux.HandleFunc("/v1/cli/chat/status", s.adminOnly(h.CLIChatStatus))
+	mux.HandleFunc("/v1/cli/chat/cancel", s.adminOnly(h.CLIChatCancel))
+	mux.HandleFunc("/v1/cli/chat/logs", s.adminOnly(h.CLIChatLogs))
+	mux.HandleFunc("/v1/cli/chat/models", s.adminOnly(h.CLIChatModels))
+	mux.HandleFunc("/v1/cli/chat/stream", s.adminOnlyStream(h.CLIChatStream))
+	mux.HandleFunc("/v1/cli/gui/window", s.adminOnly(h.CLIGUIWindow))
 	s.http = &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second}
 	if err := writeDescriptorAtomic(s.descPath, s.desc); err != nil {
 		_ = ln.Close() //nolint:errcheck // closing the listener on the startup failure path.
@@ -143,7 +179,71 @@ func (s *Server) Close() error {
 func (s *Server) serveHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "pid": s.desc.PID, "canvas_dir": s.desc.CanvasDir,
+		"kind": s.desc.HostKind, "exe_path": s.desc.ExePath,
 	})
+}
+
+// adminOnly requires a valid host-admin bearer token on a POST endpoint.
+func (s *Server) adminOnly(fn HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+			return
+		}
+		token := bearerToken(r.Header.Get("Authorization"))
+		if !VerifyAdminToken(s.secret, token) {
+			if _, _, ok := VerifySessionToken(s.secret, token); ok {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "forbidden: admin token required"})
+				return
+			}
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad body"})
+			return
+		}
+		if fn == nil {
+			writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "error": "not implemented"})
+			return
+		}
+		status, resp := fn("", "", true, body)
+		if status <= 0 {
+			status = http.StatusOK
+		}
+		writeJSON(w, status, resp)
+	}
+}
+
+// adminOnlyStream requires a valid host-admin bearer token on a POST
+// streaming endpoint; the handler writes directly to w.
+func (s *Server) adminOnlyStream(fn StreamHandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+			return
+		}
+		token := bearerToken(r.Header.Get("Authorization"))
+		if !VerifyAdminToken(s.secret, token) {
+			if _, _, ok := VerifySessionToken(s.secret, token); ok {
+				writeJSON(w, http.StatusForbidden, map[string]any{"ok": false, "error": "forbidden: admin token required"})
+				return
+			}
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+			return
+		}
+		body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad body"})
+			return
+		}
+		if fn == nil {
+			writeJSON(w, http.StatusNotImplemented, map[string]any{"ok": false, "error": "not implemented"})
+			return
+		}
+		fn(w, r, body)
+	}
 }
 
 func (s *Server) authed(fn HandlerFunc) http.HandlerFunc {

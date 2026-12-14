@@ -35,6 +35,17 @@ type DesktopService struct {
 	// updateCLI and quit are wired by app.go. quit ends the process after an update relaunch.
 	updateCLI func(ctx context.Context, version, expectedSHA256 string) (appupdate.CLIUpdate, error)
 	quit      func()
+	// openChats is the desktop-local queue for CLI `fabrik chat` navigation requests.
+	openChats *openChatQueue
+}
+
+// PendingOpenChats returns CLI open-chat requests queued before the frontend registered its listener, in arrival order.
+// The first call marks the frontend ready; later requests arrive live as desktop:open-chat events instead.
+func (s *DesktopService) PendingOpenChats() []OpenChatPayload {
+	if s == nil || s.openChats == nil {
+		return []OpenChatPayload{}
+	}
+	return s.openChats.takeReady()
 }
 
 // newDesktopService wires the self-update state machine to emitter, which

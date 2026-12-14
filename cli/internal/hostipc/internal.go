@@ -2,12 +2,21 @@ package hostipc
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 )
 
 func errInvalidDescriptor() error {
 	return errors.New("hostipc: invalid host descriptor")
+}
+
+func errHealthStatus(status int) error {
+	return fmt.Errorf("hostipc: health returned status %d", status)
+}
+
+func errHealthMismatch() error {
+	return errors.New("hostipc: health response does not match host descriptor")
 }
 
 func closeBody(resp *http.Response) {

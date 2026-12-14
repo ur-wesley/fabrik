@@ -31,22 +31,25 @@ const (
 	CanvasEventQueueStream          = "canvas-queue-stream"
 	// Wave 4 control-plane events mirror cli/canvasapi so Wails emitters and
 	// the remote scoper share one name source.
-	CanvasEventBoardChanged        = canvasapi.CanvasEventBoardChanged
-	CanvasEventChatContinuation    = canvasapi.CanvasEventChatContinuation
-	CanvasEventChatPromptForwarded = canvasapi.CanvasEventChatPromptForwarded
-	CanvasEventDelegateUpdated     = canvasapi.CanvasEventDelegateUpdated
-	CanvasEventImproveUpdated      = "canvas-improve-updated"
-	CanvasEventOutcomeReady        = "canvas-outcome-ready"
-	CanvasEventWorkflowUpdated     = "canvas-workflow-updated"
-	CanvasEventWorkflowStep        = "canvas-workflow-step-stream"
-	CanvasEventWorkflowSandbox     = "canvas-workflow-sandbox-exec"
-	CanvasEventFlowNotify          = "flow-notify"
-	WikiEventBuildProgress         = "wiki-build-progress"
-	HomeEventChanged               = "home-changed"
-	EventNameNotificationClicked   = desktop.EventNotificationClicked
-	EventNameWindowFocusChanged    = "desktop:window-focus-changed"
-	TerminalEventOutput            = terminal.EventOutput
-	TerminalEventState             = terminal.EventState
+	CanvasEventBoardChanged          = canvasapi.CanvasEventBoardChanged
+	CanvasEventChatContinuation      = canvasapi.CanvasEventChatContinuation
+	CanvasEventChatPromptForwarded   = canvasapi.CanvasEventChatPromptForwarded
+	CanvasEventChatSessionMoved      = canvasapi.CanvasEventChatSessionMoved
+	CanvasEventChatCompacted         = canvasapi.CanvasEventChatCompacted
+	CanvasEventDelegateUpdated       = canvasapi.CanvasEventDelegateUpdated
+	CanvasEventWorkspaceProjectAdded = canvasapi.CanvasEventWorkspaceProjectAdded
+	CanvasEventImproveUpdated        = "canvas-improve-updated"
+	CanvasEventOutcomeReady          = "canvas-outcome-ready"
+	CanvasEventWorkflowUpdated       = "canvas-workflow-updated"
+	CanvasEventWorkflowStep          = "canvas-workflow-step-stream"
+	CanvasEventWorkflowSandbox       = "canvas-workflow-sandbox-exec"
+	CanvasEventFlowNotify            = "flow-notify"
+	WikiEventBuildProgress           = "wiki-build-progress"
+	HomeEventChanged                 = "home-changed"
+	EventNameNotificationClicked     = desktop.EventNotificationClicked
+	EventNameWindowFocusChanged      = "desktop:window-focus-changed"
+	TerminalEventOutput              = terminal.EventOutput
+	TerminalEventState               = terminal.EventState
 )
 
 // Type aliases keep generated gui/models.ts stable for frontend imports.
@@ -164,6 +167,7 @@ type (
 	CanvasDecisionInput            = canvasapi.DecisionInput
 	CanvasACPSession               = canvasapi.ACPSession
 	CanvasChatArtifact             = canvasapi.ChatArtifact
+	CanvasChatHTMLRender           = canvasapi.ChatHTMLRender
 	CanvasChatQueueItem            = canvasapi.ChatQueueItem
 	CanvasChatMessage              = canvasapi.ChatMessage
 	CanvasModel                    = canvasapi.ModelInfo
@@ -233,6 +237,8 @@ type (
 	CanvasFeatureGanttDep         = canvasapi.FeatureGanttDep
 	CanvasFeatureGanttRun         = canvasapi.FeatureGanttRunSummary
 	CanvasFeatureGanttSnap        = canvasapi.FeatureGanttSnapshot
+	CreateWorkspaceProjectResult  = canvasapi.CreateWorkspaceProjectResult
+	MoveChatSessionResult         = canvasapi.MoveChatSessionResult
 
 	QuickReachGroup           = quickreach.Group
 	QuickReachItem            = quickreach.Item

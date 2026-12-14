@@ -6,6 +6,8 @@ import (
 	"embed"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -20,7 +22,7 @@ var assets embed.FS
 var appIcon []byte
 
 // mainWindowOptions returns the configuration for the primary Fabrik desktop window.
-func mainWindowOptions() application.WebviewWindowOptions {
+func mainWindowOptions(hidden bool) application.WebviewWindowOptions {
 	return application.WebviewWindowOptions{
 		Title:          "Fabrik",
 		Width:          1280,
@@ -28,6 +30,7 @@ func mainWindowOptions() application.WebviewWindowOptions {
 		MinWidth:       540,
 		MinHeight:      360,
 		URL:            "/",
+		Hidden:         hidden,
 		Frameless:      true,
 		EnableFileDrop: true,
 		Windows: application.WindowsWindow{
@@ -47,7 +50,23 @@ func main() {
 
 func run() error {
 	initPlatformAppIcon()
+	// Best-effort install record so `fabrik` CLI commands can find this desktop GUI.
+	exe, exeErr := os.Executable()
+	if exeErr != nil || strings.TrimSpace(exe) == "" {
+		exe = ""
+		if abs, err := filepath.Abs(os.Args[0]); err == nil {
+			exe = abs
+		} else {
+			exe = os.Args[0]
+		}
+	}
+	_ = canvasapi.WriteGUIInstallRecord(exe, os.Getenv("APPIMAGE"), GetAppVersion())
+	background := hasBackgroundFlag(os.Args[1:])
+
 	appHost := NewApp(nil)
+	if background {
+		appHost.backgroundMode.Store(true)
+	}
 	defer appHost.Shutdown()
 	dir, dirErr := serverDir()
 	bootEngine(dir, dirErr, appHost.acquireEngine, appHost.startEngine, appHost.Share.autoStart)
@@ -85,19 +104,44 @@ func run() error {
 					appHost.handleDeepLink(link)
 					return
 				}
+				if hasBackgroundFlag(data.Args) {
+					// A background relaunch (e.g. from the CLI) must not pop the window.
+					return
+				}
 				appHost.showMainWindow()
 			},
 		},
 	})
 
-	win := app.Window.NewWithOptions(mainWindowOptions())
+	win := app.Window.NewWithOptions(mainWindowOptions(background))
 	applyPlatformWindowIcon(win, appIcon)
 	installPlatformDropTarget(win)
 	appHost.BindRuntime(app, win, notifier, newPlatformDockBadgeService(win, dockSvc), appIcon)
-	setupTray(app, win, appHost.Share, appIcon)
+	setupTray(app, win, appHost.Share, appIcon, appHost)
 	appHost.registerDeepLinks(app, os.Args[1:])
 
 	return app.Run()
+}
+
+// hasBackgroundFlag reports whether argv asks the GUI to start hidden in the tray. Unknown Wails/OS flags such as
+// -psn_* are ignored.
+func hasBackgroundFlag(args []string) bool {
+	for _, arg := range args {
+		a := strings.TrimSpace(arg)
+		switch a {
+		case "--background", "--hidden", "-background", "-hidden":
+			return true
+		}
+		for _, name := range []string{"--background=", "--hidden="} {
+			if strings.HasPrefix(a, name) {
+				v := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(a, name)))
+				if v == "" || v == "1" || v == "true" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // bootEngine starts the engine when this GUI may own it. Without a server directory there is no

@@ -1,11 +1,14 @@
 import { Events, Window } from '@wailsio/runtime';
 import { onCleanup, onMount, type JSX } from 'solid-js';
 import { useAppContext } from '../../context/app-context';
-import { EnvironmentService } from '../../lib/api/services.gen';
+import { getActiveEnv } from '../../lib/api/env-runtime';
+import { DesktopService, EnvironmentService } from '../../lib/api/services.gen';
+import { startOpenChatListener } from '../chats/open-chat-handler';
 import { EngineLockNotice } from './engine-lock-notice';
 import { startDeepLinkListener } from './deeplink-handler';
 import { consumeEnvironmentsPaneRequest } from './env-pending-pane';
 import { EnvBlockingPanel } from './env-status-banner';
+import { LOCAL_ENV_ID } from './env-status';
 import { PairRequestModal } from './pair-request-modal';
 
 /** Closes the window. Outside Wails, or if the call throws or rejects, there is nothing to close. */
@@ -33,7 +36,19 @@ export function EnvironmentOverlays(): JSX.Element {
       ready: () => EnvironmentService.DeepLinkReady(),
       on: (name, cb) => Events.On(name, (ev: { data?: unknown }) => cb(ev?.data)),
     });
-    onCleanup(stopDeepLinks);
+    const stopOpenChats = startOpenChatListener({
+      ready: () => DesktopService.PendingOpenChats(),
+      on: (name, cb) => Events.On(name, (ev: { data?: unknown }) => cb(ev?.data)),
+      setCurrentRepo: (repo) => actions.setCurrentRepo(repo),
+      navigateCanvas: (patch) => actions.navigateCanvas(patch),
+      setScreen: (screen) => actions.setScreen(screen),
+      getActiveEnv,
+      switchToLocalEnv: () => EnvironmentService.SetActive(LOCAL_ENV_ID),
+    });
+    onCleanup(() => {
+      stopDeepLinks();
+      stopOpenChats();
+    });
   });
 
   return (

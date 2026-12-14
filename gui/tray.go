@@ -30,11 +30,14 @@ import (
 // MenuItem.OnClick/SetChecked, application.InvokeAsync, app.OnShutdown, app.Quit,
 // WebviewWindow.RegisterHook with events.Common.WindowClosing,
 // WindowEvent.Cancel, WebviewWindow.Show/Hide/Focus/UnMinimise.
-func setupTray(app *application.App, win *application.WebviewWindow, share *ShareService, icon []byte) {
+func setupTray(app *application.App, win *application.WebviewWindow, share *ShareService, icon []byte, host *App) {
 	var quitting atomic.Bool
 	app.OnShutdown(func() { quitting.Store(true) })
 
 	showWindow := func() {
+		if host != nil {
+			host.backgroundMode.Store(false)
+		}
 		win.UnMinimise()
 		win.Show()
 		win.Focus()
@@ -74,7 +77,11 @@ func setupTray(app *application.App, win *application.WebviewWindow, share *Shar
 	})
 
 	win.RegisterHook(wailsevents.Common.WindowClosing, func(ev *application.WindowEvent) {
-		if quitting.Load() || !share.running() {
+		if quitting.Load() {
+			return
+		}
+		// Keep the app alive in the tray while sharing is running or after a background launch.
+		if !share.running() && (host == nil || !host.backgroundMode.Load()) {
 			return
 		}
 		win.Hide()

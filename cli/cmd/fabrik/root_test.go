@@ -79,6 +79,41 @@ func TestResetCmdHelp(t *testing.T) {
 	assert.Contains(t, out, "--dry-run")
 }
 
+func TestRootNoArgsHelp(t *testing.T) {
+	out, err := run(t)
+	require.NoError(t, err)
+	assert.Contains(t, out, "Usage:")
+	assert.Contains(t, out, "--draft")
+}
+
+func TestChatFlagsStayLocalToRootAndChat(t *testing.T) {
+	out, err := run(t, "reset", "--help")
+	require.NoError(t, err)
+	assert.NotContains(t, out, "--draft")
+	assert.NotContains(t, out, "--detach")
+	assert.NotContains(t, out, "--worktree")
+
+	out, err = run(t, "chat", "--help")
+	require.NoError(t, err)
+	assert.Contains(t, out, "--draft")
+	assert.Contains(t, out, "--detach")
+	assert.Contains(t, out, "--worktree")
+}
+
+func TestRootExistingSubcommandsUnaffected(t *testing.T) {
+	out, err := run(t, "version")
+	require.NoError(t, err)
+	assert.Contains(t, out, "fabrik "+version.Get())
+
+	out, err = run(t, "reset", "--help")
+	require.NoError(t, err)
+	assert.Contains(t, out, "--dry-run")
+
+	out, err = run(t, "init", "--help")
+	require.NoError(t, err)
+	assert.Contains(t, out, "--dry-run")
+}
+
 func TestResetDryRunViaCLI(t *testing.T) {
 	repo := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755))
