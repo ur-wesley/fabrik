@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ur-wesley/fabrik/cli/guiapi"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 )
 
@@ -16,6 +17,7 @@ func useTempSchedulerDir(t *testing.T) {
 	t.Helper()
 	useTempCanvasDir(t)
 	t.Setenv("FABRIK_MEMORY_DIR", t.TempDir())
+	t.Cleanup(guiapi.ResetForTest)
 }
 
 func collectSchedulerEvents() (events.Emitter, *sync.Mutex, map[string]int) {

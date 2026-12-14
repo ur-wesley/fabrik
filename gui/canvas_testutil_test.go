@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
+	"github.com/ur-wesley/fabrik/cli/guiapi"
 )
 
 // useTempCanvasDir points canvas state at an isolated temp dir for the duration of a test.
@@ -17,6 +18,8 @@ func useTempCanvasDir(t *testing.T) string {
 	t.Setenv("FABRIK_MEMORY_DIR", dir)
 	t.Setenv("FABRIK_CANVAS_FAKE", "1")
 	canvasapi.ResetForTest()
+	guiapi.ResetForTest()
 	t.Cleanup(canvasapi.ResetForTest)
+	t.Cleanup(guiapi.ResetForTest)
 	return dir
 }
