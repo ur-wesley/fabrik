@@ -205,6 +205,40 @@ func ListDelegatedTasksByParent(ctx context.Context, parentSessionID string) ([]
 	return out, rows.Err()
 }
 
+// ListDelegatedTasksByBoard returns all delegated tasks belonging to a board,
+// newest first.
+func ListDelegatedTasksByBoard(ctx context.Context, boardID string) ([]DelegatedTask, error) {
+	boardID = strings.TrimSpace(boardID)
+	if boardID == "" {
+		return nil, errors.New("fabrik: board id is required")
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer releaseDB(db)
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT `+delegatedTaskSelectCols+` FROM canvas_delegated_tasks
+		WHERE board_id = ? ORDER BY created_at DESC`, boardID)
+	if err != nil {
+		return nil, err
+	}
+	defer closeQuiet(rows)
+	var out []DelegatedTask
+	for rows.Next() {
+		t, err := scanDelegatedTask(rows.Scan)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	if out == nil {
+		out = []DelegatedTask{}
+	}
+	return out, rows.Err()
+}
+
 // ListRunningDelegatedTasks returns all delegated tasks currently running across all boards.
 func ListRunningDelegatedTasks(ctx context.Context) ([]DelegatedTask, error) {
 	db, err := ensureDB(ctx)

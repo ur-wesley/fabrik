@@ -144,6 +144,41 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
     })();
   };
 
+  const enqueueSwarmBuild = (thoughtId: string, agentRef: string): void => {
+    const board = opts.activeBoard();
+    const agent = agentRef.trim();
+    if (board === '' || agent === '') {
+      return;
+    }
+    const pref = readPreferredBuildModel();
+    const repoPath = opts.repoPath().trim() || (opts.currentRepo() ?? '').trim();
+    void (async () => {
+      const res = await api.canvasSchedulerEnqueueSubtreeBuild(board, {
+        repo_path: repoPath,
+        thought_id: thoughtId,
+        provider: pref.provider !== '' ? pref.provider : 'opencode',
+        model: pref.model,
+        isolation: 'auto',
+        agent,
+      });
+      if (!res.isOk()) {
+        toast.error(`Swarm run failed: ${res.error.message}`);
+        return;
+      }
+      const jobs = res.value.jobs ?? [];
+      const steps = jobs.length;
+      toast.success(
+        steps > 0
+          ? `Swarm run queued with ${agent} · ${String(steps)} step${steps === 1 ? '' : 's'}`
+          : `Swarm run queued with ${agent}`,
+      );
+      void api.canvasSchedulerStartBoard(board);
+      emitGraphChanged();
+      await opts.refreshBoard(board, true);
+      emitGraphChanged();
+    })();
+  };
+
   const enqueueVerify = (thoughtId: string): void => {
     const board = opts.activeBoard();
     if (board === '') {
@@ -407,6 +442,7 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
     loadDismissedDone,
     runAutoLayout,
     enqueueBuild,
+    enqueueSwarmBuild,
     enqueueVerify,
     toggleFoldSubtree,
     restoreArchivedThought,

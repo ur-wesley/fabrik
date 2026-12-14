@@ -2,6 +2,7 @@ package canvasstore
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -50,6 +51,51 @@ func TestDelegatedTasksCRUD(t *testing.T) {
 	_, err = GetDelegatedTask(ctx, "missing")
 	require.Error(t, err)
 	_, err = UpdateDelegatedTask(ctx, created.ID, "bogus", "", "", 0)
+	require.Error(t, err)
+}
+
+func TestListDelegatedTasksByBoard(t *testing.T) {
+	ctx, board := setupBoard(t)
+	otherBoard, err := CreateBoard(ctx, board.ProjectID, "Other Board")
+	require.NoError(t, err)
+	sess, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	child, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	otherChild, err := CreateACPSession(ctx, otherBoard.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+
+	first, err := CreateDelegatedTask(ctx, DelegatedTaskInput{
+		ParentSessionID: sess.ID, ChildSessionID: child.ID, BoardID: board.ID,
+		Agent: "build", Provider: "opencode", Model: "m",
+	})
+	require.NoError(t, err)
+	time.Sleep(time.Millisecond)
+	second, err := CreateDelegatedTask(ctx, DelegatedTaskInput{
+		ParentSessionID: sess.ID, ChildSessionID: child.ID, BoardID: board.ID,
+		Agent: "build", Provider: "opencode", Model: "m",
+	})
+	require.NoError(t, err)
+	_, err = CreateDelegatedTask(ctx, DelegatedTaskInput{
+		ParentSessionID: sess.ID, ChildSessionID: otherChild.ID, BoardID: otherBoard.ID,
+		Agent: "build", Provider: "opencode", Model: "m",
+	})
+	require.NoError(t, err)
+
+	got, err := ListDelegatedTasksByBoard(ctx, board.ID)
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	assert.Equal(t, second.ID, got[0].ID, "newest task first")
+	assert.Equal(t, first.ID, got[1].ID)
+
+	emptyBoard, err := CreateBoard(ctx, board.ProjectID, "Empty Board")
+	require.NoError(t, err)
+	empty, err := ListDelegatedTasksByBoard(ctx, emptyBoard.ID)
+	require.NoError(t, err)
+	assert.NotNil(t, empty)
+	assert.Empty(t, empty)
+
+	_, err = ListDelegatedTasksByBoard(ctx, "   ")
 	require.Error(t, err)
 }
 

@@ -16,8 +16,10 @@ import { ChatContextSidebar } from '../chats/context-sidebar/chat-context-sideba
 import type { ChatThreadItem } from '../chats/chats-types';
 import type { CanvasChatTab, CanvasSidePanelTabId } from './canvas-chat-tabs';
 import { CanvasSidePanelTabs } from './canvas-side-panel-tabs';
+import { CanvasSwarmPanel } from './canvas-swarm-panel';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import type { ThoughtThreadSummary } from './graph-build-links';
+import type { BoardSwarmOverview, SwarmTarget } from './graph-swarm-links';
 import { NodeInspectorBody } from './graph-inspector-drawer';
 
 export interface CanvasSidePanelProps {
@@ -35,6 +37,9 @@ export interface CanvasSidePanelProps {
   readonly hasChildren?: boolean;
   readonly isFolded?: boolean;
   readonly foldedCount?: number;
+  readonly boardSwarmOverview?: BoardSwarmOverview;
+  readonly swarmTargets?: readonly SwarmTarget[];
+  readonly swarmFocusId?: string | null;
   readonly class?: string;
   readonly onSelectTab: (tabId: CanvasSidePanelTabId) => void;
   readonly onCloseTab: (tabId: string) => void;
@@ -77,6 +82,10 @@ export interface CanvasSidePanelProps {
   readonly onOpenThreadSession?: (sessionId: string) => void;
   readonly onOpenIssue?: (issueId: string) => void;
   readonly onOpenGantt?: (thoughtId: string) => void;
+  readonly onFocusSwarmThought?: (thoughtId: string) => void;
+  readonly onOpenSwarmThread?: (sessionId: string, thoughtId?: string) => void;
+  readonly onRunWithSwarm?: (thoughtId: string, agentRef: string) => void;
+  readonly onClearSwarmFocus?: () => void;
   readonly onDeleteThought: (thoughtId: string) => void;
   readonly onUpdateThought: (id: string, title: string, body: string) => void | Promise<void>;
   readonly onDeleteEdge: (edgeId: string) => void | Promise<void>;
@@ -107,6 +116,9 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
     'hasChildren',
     'isFolded',
     'foldedCount',
+    'boardSwarmOverview',
+    'swarmTargets',
+    'swarmFocusId',
     'class',
     'onSelectTab',
     'onCloseTab',
@@ -134,6 +146,10 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
     'onOpenThreadSession',
     'onOpenIssue',
     'onOpenGantt',
+    'onFocusSwarmThought',
+    'onOpenSwarmThread',
+    'onRunWithSwarm',
+    'onClearSwarmFocus',
     'onDeleteThought',
     'onUpdateThought',
     'onDeleteEdge',
@@ -141,7 +157,17 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
     'onAfterTaskSplit',
   ]);
 
-  const isVisible = (): boolean => local.selectedThought !== null || local.chatTabs.length > 0;
+  const EMPTY_OVERVIEW: BoardSwarmOverview = {
+    activeWorkersCount: 0,
+    queuedCount: 0,
+    failedCount: 0,
+    activeSquadsCount: 0,
+    runs: [],
+    delegates: [],
+  };
+  const swarmOverview = (): BoardSwarmOverview => local.boardSwarmOverview ?? EMPTY_OVERVIEW;
+  const isVisible = (): boolean =>
+    local.selectedThought !== null || local.chatTabs.length > 0 || local.activeTabId === 'swarm';
   let panelEl: HTMLDivElement | undefined;
 
   const visibleTabIds = createMemo<readonly CanvasSidePanelTabId[]>(() => {
@@ -165,6 +191,18 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
       const current = local.activeTabId;
       if (current === 'node') {
         local.onCloseNode();
+        return;
+      }
+      if (current === 'swarm') {
+        if (local.selectedThought !== null) {
+          local.onSelectTab('node');
+        } else if (local.chatTabs.length > 0) {
+          const first = local.chatTabs[0];
+          if (first !== undefined) local.onSelectTab(first.tabId);
+        } else {
+          local.onSelectTab('node');
+          local.onCloseNode();
+        }
         return;
       }
       const closingLast = local.chatTabs.length <= 1 && local.selectedThought === null;
@@ -196,7 +234,7 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
   });
 
   const activeChatTab = createMemo<CanvasChatTab | null>(() => {
-    if (local.activeTabId === 'node') {
+    if (local.activeTabId === 'node' || local.activeTabId === 'swarm') {
       return null;
     }
     return local.chatTabs.find((tab) => tab.tabId === local.activeTabId) ?? null;
@@ -285,12 +323,27 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
           activeSessionId={activeChatTab()?.sessionId ?? null}
           hasActiveChatTab={activeChatTab() !== null}
           showChatContext={showChatContext()}
+          swarmActiveCount={swarmOverview().activeWorkersCount}
           onSelectTab={local.onSelectTab}
           onCloseTab={local.onCloseTab}
           onNewBoardChat={local.onNewBoardChat}
           onToggleChatContext={() => setShowChatContext((prev) => !prev)}
           onPopOutChat={local.onPopOutChat}
           onClosePanel={() => {
+            if (local.activeTabId === 'swarm') {
+              if (local.selectedThought !== null) {
+                local.onSelectTab('node');
+              } else if (local.chatTabs.length > 0) {
+                const first = local.chatTabs[0];
+                if (first !== undefined) {
+                  local.onSelectTab(first.tabId);
+                }
+              } else {
+                local.onSelectTab('node');
+                local.onCloseNode();
+              }
+              return;
+            }
             if (local.activeTabId === 'node') {
               local.onCloseNode();
             } else {
@@ -300,115 +353,144 @@ export function CanvasSidePanel(props: CanvasSidePanelProps): JSX.Element {
         />
 
         <div class="min-h-0 flex-1 overflow-hidden">
-          <Show
-            when={activeChatTab()}
-            fallback={
-              <Show when={local.selectedThought}>
-                {(thought) => (
-                  <NodeInspectorBody
-                    thought={thought()}
-                    boardId={local.boardId}
-                    repoPath={local.repoPath}
-                    sessions={local.sessions}
-                    threadSummary={local.threadSummary}
-                    jobs={local.selectedJobs}
-                    edges={local.edges}
-                    thoughtsById={local.thoughtsById}
-                    splitOpen={local.splitOpen}
-                    hasChildren={local.hasChildren}
-                    isFolded={local.isFolded}
-                    foldedCount={local.foldedCount}
-                    onSplitOpenChange={local.onSplitOpenChange}
-                    onOpenChat={local.onOpenChatForThought}
-                    onSpinDiscuss={local.onSpinDiscuss}
-                    onConvertKind={local.onConvertKind}
-                    onMaterialize={local.onMaterialize}
-                    onEnqueue={local.onEnqueue}
-                    onVerify={local.onVerify}
-                    onInspectDiff={local.onInspectDiff}
-                    onAddFollowUp={local.onAddFollowUp}
-                    onDebugFailed={local.onDebugFailed}
-                    onToggleFold={local.onToggleFold}
-                    onArchive={local.onArchive}
-                    onOpenJob={local.onOpenJob}
-                    onOpenThreadSession={local.onOpenThreadSession}
-                    onOpenIssue={local.onOpenIssue}
-                    onOpenGantt={local.onOpenGantt}
-                    onDelete={local.onDeleteThought}
-                    onUpdateThought={local.onUpdateThought}
-                    onDeleteEdge={local.onDeleteEdge}
-                    onSelectThought={local.onSelectThought}
-                    onBoardMutated={local.onBoardMutated}
-                    onAfterTaskSplit={local.onAfterTaskSplit}
-                  />
-                )}
-              </Show>
-            }
-          >
-            <Show when={showChatContext()}>
-              <ChatContextSidebar
-                compact={true}
-                boardId={activeChatTab()?.boardId ?? local.boardId}
-                repoPath={local.repoPath}
-                sessionId={activeChatTab()?.sessionId ?? null}
-                thread={activeChatThread()}
-                events={
-                  activeChatSessionId() === (activeChatTab()?.sessionId ?? null)
-                    ? activeChatEvents()
-                    : undefined
+          <Show when={local.activeTabId === 'swarm'}>
+            <CanvasSwarmPanel
+              boardId={local.boardId}
+              overview={swarmOverview()}
+              selectedThought={local.selectedThought}
+              thoughtsById={local.thoughtsById}
+              swarmTargets={local.swarmTargets}
+              focusThoughtId={local.swarmFocusId ?? null}
+              onFocusThought={(thoughtId) => {
+                if (local.onFocusSwarmThought !== undefined) {
+                  local.onFocusSwarmThought(thoughtId);
+                } else {
+                  local.onSelectThought(thoughtId);
                 }
-                streaming={
-                  activeChatSessionId() === (activeChatTab()?.sessionId ?? null) &&
-                  activeChatStreaming()
-                }
-                activeOutlineAnchorId={activeOutlineAnchorId()}
-                onJumpToOutline={(anchorId) => {
-                  setShowChatContext(false);
-                  window.requestAnimationFrame(() => {
-                    jumpToCanvasChatAnchor?.(anchorId);
-                  });
-                }}
-                onToggleCollapse={() => setShowChatContext(false)}
-                onSessionUpdated={() => {
-                  local.onBoardMutated();
-                }}
-              />
-            </Show>
-            <div class={cn('h-full min-h-0 w-full overflow-hidden', showChatContext() && 'hidden')}>
-              <ChatCenterPane
-                compact={true}
-                boardId={activeChatTab()?.boardId ?? local.boardId}
-                repoPath={local.repoPath}
-                thoughtId={activeChatTab()?.scopeThoughtIds?.[0] ?? null}
-                scopeThoughtIds={activeChatTab()?.scopeThoughtIds ?? []}
-                scopedThoughtsSummary={activeScopedSummaries()}
-                initialAgent={activeChatTab()?.initialAgent}
-                initialPrompt={activeChatTab()?.seedPrompt}
-                sessionId={activeChatTab()?.sessionId ?? null}
-                sessionTitle={activeChatTab()?.title ?? ''}
-                onSessionCreated={(bid, session) => {
-                  const tabId = activeChatTab()?.tabId;
-                  if (tabId === undefined) {
-                    return;
+              }}
+              onOpenThread={(sessionId, thoughtId) =>
+                local.onOpenSwarmThread?.(sessionId, thoughtId)
+              }
+              onRunWithSwarm={local.onRunWithSwarm}
+              onClearFocus={local.onClearSwarmFocus}
+              onBoardMutated={local.onBoardMutated}
+            />
+          </Show>
+          <Show when={local.activeTabId !== 'swarm'}>
+            <Show
+              when={activeChatTab()}
+              fallback={
+                <Show when={local.selectedThought}>
+                  {(thought) => (
+                    <NodeInspectorBody
+                      thought={thought()}
+                      boardId={local.boardId}
+                      repoPath={local.repoPath}
+                      sessions={local.sessions}
+                      threadSummary={local.threadSummary}
+                      jobs={local.selectedJobs}
+                      edges={local.edges}
+                      thoughtsById={local.thoughtsById}
+                      splitOpen={local.splitOpen}
+                      hasChildren={local.hasChildren}
+                      isFolded={local.isFolded}
+                      foldedCount={local.foldedCount}
+                      onSplitOpenChange={local.onSplitOpenChange}
+                      onOpenChat={local.onOpenChatForThought}
+                      onSpinDiscuss={local.onSpinDiscuss}
+                      onConvertKind={local.onConvertKind}
+                      onMaterialize={local.onMaterialize}
+                      onEnqueue={local.onEnqueue}
+                      onVerify={local.onVerify}
+                      onInspectDiff={local.onInspectDiff}
+                      onAddFollowUp={local.onAddFollowUp}
+                      onDebugFailed={local.onDebugFailed}
+                      onToggleFold={local.onToggleFold}
+                      onArchive={local.onArchive}
+                      onOpenJob={local.onOpenJob}
+                      onOpenThreadSession={local.onOpenThreadSession}
+                      onOpenIssue={local.onOpenIssue}
+                      onOpenGantt={local.onOpenGantt}
+                      swarmTargets={local.swarmTargets}
+                      onRunWithSwarm={local.onRunWithSwarm}
+                      onDelete={local.onDeleteThought}
+                      onUpdateThought={local.onUpdateThought}
+                      onDeleteEdge={local.onDeleteEdge}
+                      onSelectThought={local.onSelectThought}
+                      onBoardMutated={local.onBoardMutated}
+                      onAfterTaskSplit={local.onAfterTaskSplit}
+                    />
+                  )}
+                </Show>
+              }
+            >
+              <Show when={showChatContext()}>
+                <ChatContextSidebar
+                  compact={true}
+                  boardId={activeChatTab()?.boardId ?? local.boardId}
+                  repoPath={local.repoPath}
+                  sessionId={activeChatTab()?.sessionId ?? null}
+                  thread={activeChatThread()}
+                  events={
+                    activeChatSessionId() === (activeChatTab()?.sessionId ?? null)
+                      ? activeChatEvents()
+                      : undefined
                   }
-                  local.onSessionCreated(tabId, bid, session);
-                }}
-                onAutoTitle={local.onAutoTitle}
-                onBoardMutated={local.onBoardMutated}
-                onOpenThought={local.onSelectThought}
-                onEventsSnapshot={(sid, evs, isStreaming) => {
-                  setActiveChatSessionId(sid);
-                  setActiveChatEvents(evs);
-                  setActiveChatStreaming(isStreaming);
-                }}
-                onJumpAnchorReady={(jump) => {
-                  jumpToCanvasChatAnchor = jump;
-                }}
-                onActiveOutlineChange={(anchorId) => {
-                  setActiveOutlineAnchorId(anchorId);
-                }}
-              />
-            </div>
+                  streaming={
+                    activeChatSessionId() === (activeChatTab()?.sessionId ?? null) &&
+                    activeChatStreaming()
+                  }
+                  activeOutlineAnchorId={activeOutlineAnchorId()}
+                  onJumpToOutline={(anchorId) => {
+                    setShowChatContext(false);
+                    window.requestAnimationFrame(() => {
+                      jumpToCanvasChatAnchor?.(anchorId);
+                    });
+                  }}
+                  onToggleCollapse={() => setShowChatContext(false)}
+                  onSessionUpdated={() => {
+                    local.onBoardMutated();
+                  }}
+                />
+              </Show>
+              <div
+                class={cn('h-full min-h-0 w-full overflow-hidden', showChatContext() && 'hidden')}
+              >
+                <ChatCenterPane
+                  compact={true}
+                  boardId={activeChatTab()?.boardId ?? local.boardId}
+                  repoPath={local.repoPath}
+                  thoughtId={activeChatTab()?.scopeThoughtIds?.[0] ?? null}
+                  scopeThoughtIds={activeChatTab()?.scopeThoughtIds ?? []}
+                  scopedThoughtsSummary={activeScopedSummaries()}
+                  initialAgent={activeChatTab()?.initialAgent}
+                  initialPrompt={activeChatTab()?.seedPrompt}
+                  sessionId={activeChatTab()?.sessionId ?? null}
+                  sessionTitle={activeChatTab()?.title ?? ''}
+                  onSessionCreated={(bid, session) => {
+                    const tabId = activeChatTab()?.tabId;
+                    if (tabId === undefined) {
+                      return;
+                    }
+                    local.onSessionCreated(tabId, bid, session);
+                  }}
+                  onAutoTitle={local.onAutoTitle}
+                  onBoardMutated={local.onBoardMutated}
+                  onOpenThought={local.onSelectThought}
+                  onEventsSnapshot={(sid, evs, isStreaming) => {
+                    setActiveChatSessionId(sid);
+                    setActiveChatEvents(evs);
+                    setActiveChatStreaming(isStreaming);
+                  }}
+                  onJumpAnchorReady={(jump) => {
+                    jumpToCanvasChatAnchor = jump;
+                  }}
+                  onActiveOutlineChange={(anchorId) => {
+                    setActiveOutlineAnchorId(anchorId);
+                  }}
+                />
+              </div>
+            </Show>
           </Show>
         </div>
       </div>

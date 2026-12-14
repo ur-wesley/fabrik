@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- GraphCard owns card chrome, swarm pill/dim states, quick actions and context menu wiring. */
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
@@ -20,6 +21,7 @@ import type {
   ThoughtThreadSummary,
 } from './graph-build-links';
 import type { DoneCandidate } from './done-candidates';
+import type { SwarmTarget, ThoughtSwarmSummary } from './graph-swarm-links';
 import { GraphCardActions } from './graph-card-actions';
 import { GraphCardStatus, SubtreeProgressPill } from './graph-card-status';
 import { GraphNodeContextMenu, type GraphNodeMenuMove } from './graph-node-context-menu';
@@ -49,6 +51,12 @@ export interface GraphCardProps {
   readonly threadSummary?: ThoughtThreadSummary;
   readonly subtreeProgress?: SubtreeBuildProgress;
   readonly doneCandidate?: DoneCandidate;
+  readonly swarmSummary?: ThoughtSwarmSummary;
+  readonly swarmDimmed?: boolean;
+  readonly swarmLens?: boolean;
+  readonly swarmTargets?: readonly SwarmTarget[];
+  readonly onOpenSwarm?: (thoughtId: string) => void;
+  readonly onRunWithSwarm?: (agentRef: string) => void;
   readonly onDismissDone?: (id: string) => void;
   readonly class?: string;
   readonly onSelect?: (id: string) => void;
@@ -102,6 +110,12 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
     'threadSummary',
     'subtreeProgress',
     'doneCandidate',
+    'swarmSummary',
+    'swarmDimmed',
+    'swarmLens',
+    'swarmTargets',
+    'onOpenSwarm',
+    'onRunWithSwarm',
     'onDismissDone',
     'class',
     'onSelect',
@@ -139,6 +153,26 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
   const issueStatus = (): string => local.buildSummary?.issueStatus ?? '';
   const postBuild = () => recommendedPostBuildState(local.buildSummary?.jobs ?? []);
   const isFolded = (): boolean => (local.foldedCount ?? 0) > 0;
+  const swarmHighlight = (): boolean =>
+    local.swarmLens === true &&
+    local.swarmDimmed !== true &&
+    local.swarmSummary !== undefined &&
+    local.swarmSummary.activeCount +
+      local.swarmSummary.queuedCount +
+      local.swarmSummary.failedCount >
+      0;
+  const swarmFocusClass = (): string => {
+    if (!swarmHighlight() || local.swarmSummary === undefined) {
+      return '';
+    }
+    if (local.swarmSummary.failedCount > 0) {
+      return 'border-danger/70 ring-1 ring-danger/30';
+    }
+    if (local.swarmSummary.activeCount > 0) {
+      return 'border-purple/70 ring-1 ring-purple/30';
+    }
+    return 'border-warning/70 ring-1 ring-warning/30';
+  };
 
   const handleSelect = (event: MouseEvent): void => {
     const additive = event.shiftKey || event.ctrlKey || event.metaKey;
@@ -182,6 +216,11 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
             local.selected !== true &&
             local.dragging !== true &&
             'opacity-60 hover:opacity-100 focus-within:opacity-100',
+          local.swarmDimmed === true &&
+            local.selected !== true &&
+            local.dragging !== true &&
+            'opacity-45 hover:opacity-100 focus-within:opacity-100',
+          swarmFocusClass(),
           local.dragging === true
             ? 'cursor-grabbing border-accent ring-2 ring-accent/40 shadow-lg'
             : 'cursor-grab',
@@ -344,6 +383,8 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
           threadSummary={local.threadSummary}
           livePhase={local.livePhase}
           doneCandidate={local.doneCandidate}
+          swarmSummary={local.swarmSummary}
+          onOpenSwarm={local.onOpenSwarm}
           onOpenJob={local.onOpenJob}
           onOpenThread={local.onOpenThread}
           onShipArchive={local.onShipArchive}
@@ -372,6 +413,8 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
           onArchiveTree={local.onArchiveTree}
           onDebugFailed={local.onDebugFailed}
           onOpenGantt={local.onOpenGantt}
+          swarmTargets={local.swarmTargets}
+          onRunWithSwarm={local.onRunWithSwarm}
         />
       </ContextMenuTrigger>
       <Show
@@ -455,6 +498,8 @@ export function GraphCard(props: GraphCardProps): JSX.Element {
               folded: isFolded(),
             }}
             move={local.moveMenu?.(local.thought.id)}
+            swarmTargets={local.swarmTargets}
+            onRunWithSwarm={local.onRunWithSwarm}
           />
         }
       >

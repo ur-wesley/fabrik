@@ -33,6 +33,19 @@ type CanvasThoughtView struct {
 	PositionDefault bool    `json:"position_default"`
 }
 
+// CanvasQueueSummary is a compact active queue-job row in canvas_state.
+type CanvasQueueSummary struct {
+	ID             string `json:"id"`
+	ThoughtID      string `json:"thought_id,omitempty"`
+	IssueID        string `json:"issue_id,omitempty"`
+	Status         string `json:"status"`
+	Kind           string `json:"kind"`
+	Agent          string `json:"agent,omitempty"`
+	AgentProfileID string `json:"agent_profile_id,omitempty"`
+	SquadID        string `json:"squad_id,omitempty"`
+	RunID          string `json:"run_id,omitempty"`
+}
+
 // CanvasStateOut is the canvas_state shape (spec 8.2).
 type CanvasStateOut struct {
 	Decisions     map[string]canvasstore.DecisionRecord `json:"decisions"`
@@ -42,6 +55,7 @@ type CanvasStateOut struct {
 	Thoughts      []CanvasThoughtView                   `json:"thoughts"`
 	Edges         []canvasstore.Edge                    `json:"edges"`
 	ACPSessions   []canvasstore.ACPSession              `json:"acp_sessions"`
+	ActiveJobs    []CanvasQueueSummary                  `json:"active_jobs,omitempty"`
 	Notes         []string                              `json:"notes,omitempty"`
 	LayoutSummary canvasstore.BoardLayoutBounds         `json:"layout_summary"`
 	TotalThoughts int                                   `json:"total_thoughts"`
@@ -59,11 +73,41 @@ type canvasStateIn struct {
 
 const (
 	maxCanvasStateChars     = 60000
+	maxCanvasActiveJobs     = 20
 	canvasStateDefaultDepth = 2
 	canvasStateMaxDepth     = 5
 	canvasStateFinalNote    = "board too large for one snapshot: call canvas_state with focus_ids " +
 		"(e.g. a feature card id) and depth for full detail"
 )
+
+// activeCanvasJobs filters queue jobs to queued/running and maps them to the
+// compact summary kept in canvas_state, capped at maxCanvasActiveJobs.
+func activeCanvasJobs(jobs []canvasstore.QueueJob) []CanvasQueueSummary {
+	out := make([]CanvasQueueSummary, 0, min(len(jobs), maxCanvasActiveJobs))
+	for _, j := range jobs {
+		if j.Status != canvasstore.QueueStatusQueued && j.Status != canvasstore.QueueStatusRunning {
+			continue
+		}
+		if len(out) >= maxCanvasActiveJobs {
+			break
+		}
+		s := CanvasQueueSummary{
+			ID: j.ID, Status: j.Status, Kind: j.Kind, Agent: j.Agent,
+			AgentProfileID: j.AgentProfileID, SquadID: j.SquadID, RunID: j.RunID,
+		}
+		if j.ThoughtID != nil {
+			s.ThoughtID = strings.TrimSpace(*j.ThoughtID)
+		}
+		if j.IssueID != nil {
+			s.IssueID = strings.TrimSpace(*j.IssueID)
+		}
+		out = append(out, s)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
 
 // CanvasState loads the full board snapshot (read-only).
 func CanvasState(ctx context.Context, boardID string) (CanvasStateOut, error) {
@@ -96,6 +140,10 @@ func CanvasState(ctx context.Context, boardID string) (CanvasStateOut, error) {
 		return CanvasStateOut{}, err
 	}
 	sessions, err := canvasstore.ListACPSessions(ctx, boardID)
+	if err != nil {
+		return CanvasStateOut{}, err
+	}
+	queueJobs, err := canvasstore.ListQueueJobs(ctx, boardID)
 	if err != nil {
 		return CanvasStateOut{}, err
 	}
@@ -140,6 +188,7 @@ func CanvasState(ctx context.Context, boardID string) (CanvasStateOut, error) {
 	return CanvasStateOut{
 		Project: project, Board: board, Branches: branches,
 		Thoughts: views, Edges: edges, Decisions: decisions, ACPSessions: sessions,
+		ActiveJobs:    activeCanvasJobs(queueJobs),
 		LayoutSummary: summary, TotalThoughts: len(thoughts),
 	}, nil
 }
@@ -341,6 +390,10 @@ func applyCanvasStateBudget(out *CanvasStateOut) {
 			}
 			out.Decisions = map[string]canvasstore.DecisionRecord{}
 			note("bodies and decisions omitted")
+		},
+		func() {
+			out.ActiveJobs = nil
+			note("active_jobs omitted")
 		},
 	}
 	for i := 0; i < len(steps) && sizeWithNote(*out) > maxCanvasStateChars; i++ {

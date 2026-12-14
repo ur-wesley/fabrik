@@ -279,7 +279,10 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     opts.setConnectMode(false);
   };
 
-  const applySelectionSet = (next: ReadonlySet<string>): void => {
+  const applySelectionSet = (
+    next: ReadonlySet<string>,
+    options?: { readonly preservePanelTab?: boolean },
+  ): void => {
     opts.setSelectedEdgeId(null);
     opts.setSplitOpen(false);
     if (next.size === 0) {
@@ -293,7 +296,9 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
       const onlyId = only ?? null;
       opts.setSelectedId(onlyId);
       opts.setSelectedIds(new Set(next));
-      opts.setActivePanelTab('node');
+      if (options?.preservePanelTab !== true) {
+        opts.setActivePanelTab('node');
+      }
       opts.onSyncThoughtParam?.(onlyId);
       return;
     }
@@ -302,16 +307,19 @@ export function useGraphCrudActions(opts: UseGraphCrudActionsOptions) {
     opts.onSyncThoughtParam?.(null);
   };
 
-  const selectSingle = (id: string | null): void => {
+  const selectSingle = (
+    id: string | null,
+    options?: { readonly preservePanelTab?: boolean },
+  ): void => {
     if (id !== null && opts.connectMode()) {
       void handleConnectPick(id);
       return;
     }
     if (id === null) {
-      applySelectionSet(new Set<string>());
+      applySelectionSet(new Set<string>(), options);
       return;
     }
-    applySelectionSet(new Set([id]));
+    applySelectionSet(new Set([id]), options);
   };
 
   const selectMultiple = (

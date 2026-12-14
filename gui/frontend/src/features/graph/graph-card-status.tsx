@@ -10,6 +10,7 @@ import { cn } from '../../lib/utils';
 import type { CanvasThought } from '../../types/canvas';
 import { formatTokenCount, shortModelLabel } from '../../lib/format-metrics';
 import type { DoneCandidate } from './done-candidates';
+import type { ThoughtSwarmSummary } from './graph-swarm-links';
 import {
   threadDisplayLabel,
   threadDisplayState,
@@ -91,6 +92,8 @@ export interface GraphCardStatusProps {
   readonly threadSummary?: ThoughtThreadSummary;
   readonly livePhase?: string;
   readonly doneCandidate?: DoneCandidate;
+  readonly swarmSummary?: ThoughtSwarmSummary;
+  readonly onOpenSwarm?: (thoughtId: string) => void;
   readonly onOpenJob?: (jobId: string) => void;
   readonly onOpenThread?: (sessionId: string) => void;
   readonly onShipArchive?: (id: string) => void;
@@ -139,6 +142,8 @@ export function GraphCardStatus(props: GraphCardStatusProps): JSX.Element {
     'threadSummary',
     'livePhase',
     'doneCandidate',
+    'swarmSummary',
+    'onOpenSwarm',
     'onOpenJob',
     'onOpenThread',
     'onShipArchive',
@@ -190,8 +195,105 @@ export function GraphCardStatus(props: GraphCardStatusProps): JSX.Element {
     return `+${String(diff.additions)} -${String(diff.deletions)}`;
   };
 
+  const showSwarm = (): boolean => {
+    const summary = local.swarmSummary;
+    if (summary === undefined) {
+      return false;
+    }
+    const hasLead =
+      (summary.squadId ?? '').trim() !== '' ||
+      (summary.squadSlug ?? '').trim() !== '' ||
+      (summary.squadName ?? '').trim() !== '' ||
+      (summary.leadName ?? '').trim() !== '';
+    return hasLead || summary.activeCount + summary.queuedCount + summary.failedCount > 0;
+  };
+
+  const swarmName = (): string => {
+    const summary = local.swarmSummary;
+    if (summary === undefined) {
+      return 'Swarm';
+    }
+    const squadName = (summary.squadName ?? '').trim();
+    if (squadName !== '') {
+      return squadName;
+    }
+    const squadSlug = (summary.squadSlug ?? '').trim();
+    if (squadSlug !== '') {
+      return squadSlug;
+    }
+    const leadName = (summary.leadName ?? '').trim();
+    if (leadName !== '') {
+      return leadName;
+    }
+    return 'Swarm';
+  };
+
+  const swarmCountsLabel = (): string => {
+    const summary = local.swarmSummary;
+    if (summary === undefined) {
+      return '';
+    }
+    const parts: string[] = [];
+    if (summary.activeCount > 0) {
+      parts.push(`${String(summary.activeCount)} working`);
+    }
+    if (summary.queuedCount > 0) {
+      parts.push(`${String(summary.queuedCount)} queued`);
+    }
+    if (summary.failedCount > 0) {
+      parts.push(`${String(summary.failedCount)} failed`);
+    }
+    if (summary.doneCount > 0) {
+      parts.push(`${String(summary.doneCount)} done`);
+    }
+    return parts.join(' · ');
+  };
+
+  const swarmTone = (): Tone => {
+    const summary = local.swarmSummary;
+    if (summary === undefined) {
+      return 'neutral';
+    }
+    if (summary.failedCount > 0) {
+      return 'danger';
+    }
+    if (summary.activeCount > 0) {
+      return 'success';
+    }
+    if (summary.queuedCount > 0) {
+      return 'warning';
+    }
+    return 'purple';
+  };
+
   return (
     <>
+      <Show when={showSwarm()}>
+        <FastTip
+          label={`Open Swarm board focused on ${local.thought.title || local.thought.id}`}
+          triggerClass="w-full"
+        >
+          <RowButton
+            data-no-drag="true"
+            data-testid="graph-card-swarm-pill"
+            aria-label="Open Swarm"
+            onClick={(event: MouseEvent) => {
+              event.stopPropagation();
+              local.onOpenSwarm?.(local.thought.id);
+            }}
+            class={cn(
+              'tnum gap-1.5 border px-2 py-1 text-meta hover:border-purple',
+              toneChipClass(swarmTone()),
+            )}
+          >
+            <span class="i-mdi-account-group-outline size-3.5 shrink-0" aria-hidden="true" />
+            <span class="min-w-0 truncate font-medium text-fg">{swarmName()}</span>
+            <Show when={swarmCountsLabel() !== ''}>
+              <span class="min-w-0 flex-1 truncate">{swarmCountsLabel()}</span>
+            </Show>
+          </RowButton>
+        </FastTip>
+      </Show>
       <Show when={threadState() !== null && local.threadSummary !== undefined}>
         <FastTip
           label={`Open ${local.threadSummary?.threadKind ?? 'build'} chat`}

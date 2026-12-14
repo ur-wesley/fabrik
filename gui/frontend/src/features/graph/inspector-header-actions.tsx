@@ -7,6 +7,8 @@ import { IconButton } from '../../components/ui/icon-button';
 import { SelectField } from '../../components/ui/select';
 import { cn } from '../../lib/utils';
 import type { CanvasChatAgentId, CanvasThought } from '../../types/canvas';
+import type { SwarmTarget } from './graph-swarm-links';
+import { SwarmRunMenu } from './swarm-run-menu';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
@@ -63,6 +65,8 @@ export interface InspectorHeaderActionsProps {
   readonly onMaterialize?: (thoughtId: string) => void;
   readonly onEnqueue?: (thoughtId: string) => void;
   readonly onOpenGantt?: (thoughtId: string) => void;
+  readonly swarmTargets?: readonly SwarmTarget[];
+  readonly onRunWithSwarm?: (agentRef: string) => void;
 }
 
 /**
@@ -92,6 +96,8 @@ export function InspectorHeaderActions(props: InspectorHeaderActionsProps): JSX.
     'onMaterialize',
     'onEnqueue',
     'onOpenGantt',
+    'swarmTargets',
+    'onRunWithSwarm',
   ]);
 
   const nodeActionItems = createMemo<readonly ActionBarItem[]>(() => {
@@ -281,6 +287,18 @@ export function InspectorHeaderActions(props: InspectorHeaderActionsProps): JSX.
           overflowLabel="More node actions"
           items={nodeActionItems()}
           class="bg-panel/30 py-1.5"
+          trailing={
+            <Show
+              when={(local.swarmTargets?.length ?? 0) > 0 && local.onRunWithSwarm !== undefined}
+            >
+              <SwarmRunMenu
+                targets={local.swarmTargets ?? []}
+                onRunWithSwarm={(agentRef) => local.onRunWithSwarm?.(agentRef)}
+                label="Run with"
+                triggerClass="text-meta gap-1 border-line bg-panel hover:text-fg"
+              />
+            </Show>
+          }
         />
       </Show>
     </>

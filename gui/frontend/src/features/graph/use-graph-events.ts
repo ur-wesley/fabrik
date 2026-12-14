@@ -1,20 +1,32 @@
+/* oxlint-disable eslint/max-lines -- GraphView event subscriptions, live refresh and keyboard shortcuts live in one cohesive hook. */
 import { createEffect, onCleanup, onMount, untrack, type Accessor, type Setter } from 'solid-js';
 import { Events } from '@wailsio/runtime';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
 import type { RollupTranscriptEntry } from '../../components/graph/rollup-preview-modal';
 import type { AppState } from '../../context/app-context';
+import { api } from '../../lib/api';
+import {
+  TEAM_UPDATED_EVENT,
+  type TeamAgent,
+  type TeamSquad,
+  type TeamSquadActivity,
+} from '../../lib/api/team-api';
 import { onPaletteCommand } from '../../lib/palette-events';
 import { fetchCanvasChatHistory } from '../../lib/queries';
 import {
+  CANVAS_EVENT_DELEGATE_UPDATED,
   CANVAS_EVENT_QUEUE_STREAM,
   CANVAS_EVENT_QUEUE_UPDATED,
   type CanvasACPSession,
   type CanvasThought,
+  type DelegatedTask,
 } from '../../types/canvas';
 import type { NewRootForm } from '../../schemas/forms';
+import type { CanvasSidePanelTabId } from './canvas-chat-tabs';
 import { saveGraphPrefs, type GraphPrefs } from './graph-background';
 import type { LivePhaseMap, LiveTokenMap } from './graph-build-links';
 import type { CanvasInteractionMode } from './graph-selection';
+import { loadSquadActivity } from './graph-board-machine';
 import { findSessionFor, type PlacedNode } from './graph-view-helpers';
 import type { createNodeGeometryStore, WorldPos } from './node-geometry-store';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
@@ -70,11 +82,16 @@ export interface UseGraphEventsOptions {
   readonly boardId: Accessor<string>;
   readonly setBoardId: Setter<string>;
   readonly setRepoPath?: Setter<string>;
+  readonly repoPath?: Accessor<string>;
+  readonly setSquadActivity?: Setter<readonly TeamSquadActivity[]>;
   readonly thoughts: Accessor<readonly CanvasThought[]>;
   readonly visibleThoughts: Accessor<readonly CanvasThought[]>;
   readonly sessions: Accessor<readonly CanvasACPSession[]>;
   readonly queueJobs: Accessor<readonly CanvasQueueJob[]>;
   readonly setQueueJobs: Setter<readonly CanvasQueueJob[]>;
+  readonly setBoardDelegates: Setter<readonly DelegatedTask[]>;
+  readonly setTeamAgents: Setter<readonly TeamAgent[]>;
+  readonly setTeamSquads: Setter<readonly TeamSquad[]>;
   readonly setLiveTokens: Setter<LiveTokenMap>;
   readonly setLivePhases: Setter<LivePhaseMap>;
   readonly prefs: Accessor<GraphPrefs>;
@@ -99,6 +116,7 @@ export interface UseGraphEventsOptions {
   readonly setRootOpen: Setter<boolean>;
   readonly setNewRootPos: Setter<WorldPos | null>;
   readonly setNewRootKind: Setter<NewRootForm['kind']>;
+  readonly activePanelTab?: Accessor<CanvasSidePanelTabId>;
   readonly setActivePanelTab: (tab: 'node') => void;
   readonly setActiveBranchId: Setter<string | null>;
   readonly rollupId: Accessor<string | null>;
@@ -143,6 +161,67 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
   const isLiveScreen = (): boolean => opts.appState.screen === 'graph';
   let dirtyWhileHidden = false;
 
+  const refreshDelegatesForBoard = async (board: string): Promise<void> => {
+    try {
+      const res = await api.canvasChatListBoardDelegates(board);
+      if (res.isOk() && untrack(opts.activeBoard) === board) {
+        opts.setBoardDelegates(res.value);
+      }
+    } catch {
+      /* keep the current board delegates */
+    }
+  };
+
+  const refreshSquadActivityForBoard = async (board: string): Promise<void> => {
+    const setSquadActivity = opts.setSquadActivity;
+    if (setSquadActivity === undefined) {
+      return;
+    }
+    try {
+      const squadIds = [
+        ...new Set(
+          untrack(opts.queueJobs)
+            .map((job) => (job.squad_id ?? '').trim())
+            .filter((squadId) => squadId !== ''),
+        ),
+      ];
+      const repo = (opts.repoPath?.() ?? '').trim();
+      const rows = await loadSquadActivity(squadIds, repo);
+      if (untrack(opts.activeBoard) === board) {
+        setSquadActivity(rows);
+      }
+    } catch {
+      /* keep the current squad activity */
+    }
+  };
+
+  const refreshTeamData = async (): Promise<void> => {
+    try {
+      const [agentsRes, squadsRes] = await Promise.all([
+        api.listAgents(false),
+        api.listSquads(false),
+      ]);
+      if (agentsRes.isOk()) {
+        opts.setTeamAgents(agentsRes.value);
+      }
+      if (squadsRes.isOk()) {
+        opts.setTeamSquads(squadsRes.value);
+      }
+    } catch {
+      /* keep the current team registry */
+    }
+  };
+
+  const onTeamUpdated = (): void => {
+    untrack(() => {
+      if (!isLiveScreen()) {
+        dirtyWhileHidden = true;
+        return;
+      }
+      void refreshTeamData();
+    });
+  };
+
   createEffect(() => {
     const branchId = opts.appState.canvas.branchId;
     if (branchId !== null && branchId !== '') {
@@ -160,7 +239,9 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
     }
     opts.setSelectedId(thoughtId);
     opts.setSelectedIds(new Set([thoughtId]));
-    opts.setActivePanelTab('node');
+    if (opts.activePanelTab?.() !== 'swarm') {
+      opts.setActivePanelTab('node');
+    }
     const pos = opts.nodeGeo.getPos(thoughtId) ?? opts.fallbackPos(thoughtId) ?? null;
     if (pos !== null) {
       opts.centerOnThought(pos);
@@ -263,6 +344,8 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
     };
     let offQueueUpdated: (() => void) | undefined;
     let offQueueStream: (() => void) | undefined;
+    let offDelegateUpdated: (() => void) | undefined;
+    let offTeamUpdated: (() => void) | undefined;
     try {
       offQueueUpdated = Events.On(CANVAS_EVENT_QUEUE_UPDATED, (payload) => {
         untrack(() => {
@@ -304,6 +387,7 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
             }
           }
           void opts.refreshBoard(board, true);
+          void refreshSquadActivityForBoard(board);
         });
       });
       offQueueStream = Events.On(CANVAS_EVENT_QUEUE_STREAM, (payload) => {
@@ -338,6 +422,25 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
           }
         });
       });
+      offDelegateUpdated = Events.On(CANVAS_EVENT_DELEGATE_UPDATED, (payload) => {
+        untrack(() => {
+          if (!isLiveScreen()) {
+            dirtyWhileHidden = true;
+            return;
+          }
+          const board = opts.activeBoard();
+          if (board === '') {
+            return;
+          }
+          const eventBoard = readQueueEventData(payload.data).boardId;
+          if (eventBoard !== '' && eventBoard !== board) {
+            return;
+          }
+          void refreshDelegatesForBoard(board);
+          void refreshSquadActivityForBoard(board);
+        });
+      });
+      offTeamUpdated = Events.On(TEAM_UPDATED_EVENT, () => onTeamUpdated());
     } catch {
       /* vite dev: no Wails event bus */
     }
@@ -464,6 +567,7 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       opts.setSpacePanning(false);
     };
     window.addEventListener('fabrik:graph-changed', onGraphChanged);
+    window.addEventListener(TEAM_UPDATED_EVENT, onTeamUpdated);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
@@ -471,7 +575,10 @@ export function useGraphEvents(opts: UseGraphEventsOptions): void {
       offPalette();
       offQueueUpdated?.();
       offQueueStream?.();
+      offDelegateUpdated?.();
+      offTeamUpdated?.();
       window.removeEventListener('fabrik:graph-changed', onGraphChanged);
+      window.removeEventListener(TEAM_UPDATED_EVENT, onTeamUpdated);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);

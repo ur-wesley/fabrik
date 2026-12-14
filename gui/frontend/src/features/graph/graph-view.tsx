@@ -1,8 +1,19 @@
-import { Show, Suspense, lazy, splitProps, type JSX } from 'solid-js';
+import {
+  Show,
+  Suspense,
+  createEffect,
+  createMemo,
+  createSignal,
+  lazy,
+  on,
+  splitProps,
+  type JSX,
+} from 'solid-js';
 import { cn } from '../../lib/utils';
 import { GraphCanvasStage } from './graph-canvas-stage';
 import { GraphSideOverlays } from './graph-side-overlays';
 import { GraphToolbar } from './graph-toolbar';
+import { buildSwarmTargets } from './graph-swarm-links';
 import type { GraphViewProps } from './graph-view-helpers';
 import { useGraphController } from './use-graph-controller';
 
@@ -21,6 +32,38 @@ export type { GraphViewProps };
 export function GraphView(props: GraphViewProps): JSX.Element {
   const [local, others] = splitProps(props, ['boardId', 'initialNodeId', 'repoPath', 'class']);
   const ctrl = useGraphController(local);
+  const [swarmFocusId, setSwarmFocusId] = createSignal<string | null>(null);
+  createEffect(
+    on(
+      () => ctrl.state.boardId(),
+      () => {
+        setSwarmFocusId(null);
+      },
+      { defer: true },
+    ),
+  );
+  const swarmTargets = createMemo(() =>
+    buildSwarmTargets(ctrl.state.teamSquads(), ctrl.state.teamAgents()),
+  );
+  const openSwarmForThought = (thoughtId: string): void => {
+    setSwarmFocusId(thoughtId);
+    ctrl.crud.selectSingle(thoughtId, { preservePanelTab: true });
+    ctrl.viewport.centerOnThought(ctrl.derivations.nodePosFor(thoughtId));
+    ctrl.chatTabs.setActivePanelTab('swarm');
+  };
+  const focusSwarmThought = (thoughtId: string): void => {
+    ctrl.crud.selectSingle(thoughtId, { preservePanelTab: true });
+    ctrl.viewport.centerOnThought(ctrl.derivations.nodePosFor(thoughtId));
+  };
+  const openSwarmThread = (sessionId: string, thoughtId?: string): void => {
+    ctrl.chatTabs.openChatForThoughts(
+      thoughtId !== undefined && thoughtId !== '' ? [thoughtId] : [],
+      { sessionId },
+    );
+  };
+  const runWithSwarm = (thoughtId: string, agentRef: string): void => {
+    ctrl.buildArchive.enqueueSwarmBuild(thoughtId, agentRef);
+  };
 
   return (
     <Show
@@ -76,6 +119,10 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               onFocusThought={ctrl.buildArchive.focusDoneThought}
               featureRoots={ctrl.derivations.featureRoots()}
               onOpenGantt={ctrl.chatTabs.openGanttForThought}
+              swarmLens={ctrl.state.swarmLens()}
+              onToggleSwarmLens={() => ctrl.state.setSwarmLens((prev) => !prev)}
+              swarmActiveCount={ctrl.boardSwarmOverview().activeWorkersCount}
+              onOpenSwarmPanel={() => ctrl.chatTabs.setActivePanelTab('swarm')}
             />
             <GraphCanvasStage
               loading={ctrl.state.boardMachine.loading()}
@@ -107,6 +154,11 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               threadSummaries={ctrl.derivations.threadSummaries()}
               subtreeProgress={ctrl.derivations.subtreeProgress()}
               doneById={ctrl.derivations.doneResult().byId}
+              swarmLens={ctrl.state.swarmLens()}
+              swarmSummaries={ctrl.swarmSummaries()}
+              swarmTargets={swarmTargets()}
+              onOpenSwarm={openSwarmForThought}
+              onRunWithSwarm={runWithSwarm}
               selectedId={ctrl.state.selectedId()}
               selectedIds={ctrl.state.selectedIds()}
               selectedEdgeId={ctrl.state.selectedEdgeId()}
@@ -194,6 +246,13 @@ export function GraphView(props: GraphViewProps): JSX.Element {
             splitOpen={ctrl.state.splitOpen()}
             hasChildren={ctrl.selectedPanelHasChildren()}
             foldedCount={ctrl.selectedPanelFoldCount()}
+            boardSwarmOverview={ctrl.boardSwarmOverview()}
+            swarmTargets={swarmTargets()}
+            swarmFocusId={swarmFocusId()}
+            onFocusSwarmThought={focusSwarmThought}
+            onOpenSwarmThread={openSwarmThread}
+            onRunWithSwarm={runWithSwarm}
+            onClearSwarmFocus={() => setSwarmFocusId(null)}
             rollupId={ctrl.state.rollupId()}
             rollupTranscript={ctrl.state.rollupTranscript()}
             rollupText={ctrl.state.rollupText()}

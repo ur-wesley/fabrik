@@ -16,6 +16,7 @@ export interface GraphEdgeLayerProps {
   readonly fallbackPos: (id: string) => WorldPos | undefined;
   readonly curved: boolean;
   readonly edgeActivity: ReadonlyMap<string, EdgeActivityState>;
+  readonly swarmLens?: boolean;
   readonly selectedEdgeId: string | null;
   readonly selectedEdge: CanvasEdge | null;
   readonly thoughtsById: ReadonlyMap<string, CanvasThought>;
@@ -44,35 +45,44 @@ function edgeDashFor(edge: CanvasEdge): string | undefined {
   return undefined;
 }
 
-function edgeClassFor(edge: CanvasEdge, activity: EdgeActivityState, isSelected: boolean): string {
+function edgeClassFor(
+  edge: CanvasEdge,
+  activity: EdgeActivityState,
+  isSelected: boolean,
+  swarmLens: boolean,
+): string {
   if (isSelected) {
     return 'stroke-danger';
   }
   if (activity === 'running') {
-    return 'stroke-success graph-edge-flow';
+    return swarmLens
+      ? 'stroke-success graph-edge-flow opacity-100'
+      : 'stroke-success graph-edge-flow';
   }
   if (activity === 'chat') {
     return 'stroke-accent graph-edge-flow';
   }
   if (activity === 'queued') {
-    return 'stroke-warning graph-edge-flow-slow';
+    return swarmLens
+      ? 'stroke-warning graph-edge-flow-slow opacity-100'
+      : 'stroke-warning graph-edge-flow-slow';
   }
   if (activity === 'failed') {
-    return 'stroke-danger';
+    return swarmLens ? 'stroke-danger opacity-100' : 'stroke-danger';
   }
   if (edge.kind === 'rollup') {
-    return 'stroke-accent';
+    return cn('stroke-accent', swarmLens && activity === 'idle' && 'opacity-35');
   }
   if (edge.kind === 'blocks') {
-    return 'stroke-warning';
+    return cn('stroke-warning', swarmLens && activity === 'idle' && 'opacity-35');
   }
   if (isSoftEdge(edge)) {
-    return 'stroke-muted opacity-45';
+    return cn('stroke-muted opacity-45', swarmLens && activity === 'idle' && 'opacity-35');
   }
   if (edge.kind === 'context') {
-    return 'stroke-muted opacity-70';
+    return cn('stroke-muted opacity-70', swarmLens && activity === 'idle' && 'opacity-25');
   }
-  return 'stroke-muted';
+  return cn('stroke-muted', swarmLens && activity === 'idle' && 'opacity-35');
 }
 
 function activeTrackClassFor(activity: EdgeActivityState): string | null {
@@ -101,6 +111,7 @@ interface GraphEdgeItemProps {
   readonly rollup: boolean;
   readonly activity: EdgeActivityState;
   readonly selected: boolean;
+  readonly swarmLens: boolean;
   readonly interactive: boolean;
   readonly onSelect: (edgeId: string) => void;
 }
@@ -109,7 +120,13 @@ function GraphEdgeItem(props: GraphEdgeItemProps): JSX.Element {
   const pathD = (): string => props.route()?.pathD ?? '';
   const soft = (): boolean => isSoftEdge(props.edge) || props.edge.kind === 'context';
   const isActive = (): boolean => props.activity !== 'idle';
+  const swarmEmphasized = (): boolean =>
+    props.swarmLens &&
+    (props.activity === 'running' || props.activity === 'queued' || props.activity === 'failed');
   const strokeWidth = (): number => {
+    if (swarmEmphasized()) {
+      return 2.75;
+    }
     if (props.rollup || isActive() || props.selected) {
       return 2.25;
     }
@@ -117,7 +134,8 @@ function GraphEdgeItem(props: GraphEdgeItemProps): JSX.Element {
   };
   const trackClass = (): string | null =>
     props.selected ? null : activeTrackClassFor(props.activity);
-  const edgeClass = (): string => edgeClassFor(props.edge, props.activity, props.selected);
+  const edgeClass = (): string =>
+    edgeClassFor(props.edge, props.activity, props.selected, props.swarmLens);
   const dashArray = (): string | undefined =>
     trackClass() !== null ? undefined : edgeDashFor(props.edge);
 
@@ -171,6 +189,7 @@ export function GraphEdgeLayer(props: GraphEdgeLayerProps): JSX.Element {
     'fallbackPos',
     'curved',
     'edgeActivity',
+    'swarmLens',
     'selectedEdgeId',
     'selectedEdge',
     'thoughtsById',
@@ -248,6 +267,7 @@ export function GraphEdgeLayer(props: GraphEdgeLayerProps): JSX.Element {
                 rollup={edge.kind === 'rollup'}
                 activity={local.edgeActivity.get(edge.id) ?? 'idle'}
                 selected={local.selectedEdgeId === edge.id}
+                swarmLens={local.swarmLens === true}
                 interactive={local.interactive}
                 onSelect={local.onSelectEdge}
               />

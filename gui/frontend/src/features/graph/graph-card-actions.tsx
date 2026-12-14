@@ -4,7 +4,9 @@ import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
 import type { CanvasThought } from '../../types/canvas';
 import { hasIssue } from './graph-card-meta';
+import type { SwarmTarget } from './graph-swarm-links';
 import type { PostBuildState } from './graph-tree-ops';
+import { SwarmRunMenu } from './swarm-run-menu';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
@@ -30,6 +32,8 @@ export interface GraphCardActionsProps {
   readonly onArchiveTree?: (id: string) => void;
   readonly onDebugFailed?: (id: string) => void;
   readonly onOpenGantt?: (id: string) => void;
+  readonly swarmTargets?: readonly SwarmTarget[];
+  readonly onRunWithSwarm?: (agentRef: string) => void;
 }
 
 export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
@@ -339,6 +343,14 @@ export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
               Build
             </Button>
           </FastTip>
+        </Show>
+        <Show when={(props.swarmTargets?.length ?? 0) > 0 && props.onRunWithSwarm !== undefined}>
+          <SwarmRunMenu
+            targets={props.swarmTargets ?? []}
+            onRunWithSwarm={(agentRef) => props.onRunWithSwarm?.(agentRef)}
+            label="Run with"
+            triggerClass="text-meta gap-1 border-line bg-panel hover:text-fg"
+          />
         </Show>
       </div>
     </>

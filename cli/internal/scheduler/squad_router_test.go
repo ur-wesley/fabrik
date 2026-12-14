@@ -270,6 +270,7 @@ func TestBriefingGolden(t *testing.T) {
 		Status: "active"}, true)
 	for _, want := range []string{"Squad Operating Protocol", "mention://agent/", "fabrik squad activity",
 		"squad_activity", "no_action", "Stop immediately", "in_review", "never `done`",
+		"Canvas Blackboard", "canvas_state", "canvas_patch", "ephemeral per-step",
 		"Squad Roster", "Squad Instructions", "custom routing", "TDD"} {
 		if !strings.Contains(owns, want) {
 			t.Fatalf("leader brief missing %q", want)
@@ -287,6 +288,7 @@ func TestBriefingGolden(t *testing.T) {
 	}
 	mb := BuildMemberBriefing(sq, self, members, skillsByAgent)
 	for _, want := range []string{"Member Briefing", "Peer Roster", "mention://agent/",
+		"Canvas Blackboard", "canvas_state", "canvas_patch", "ephemeral per-step",
 		"Squad Instructions", "custom routing", "Handoff Instructions"} {
 		if !strings.Contains(mb, want) {
 			t.Fatalf("member brief missing %q", want)

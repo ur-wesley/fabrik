@@ -61,7 +61,9 @@ export function useGraphChatTabs(opts: UseGraphChatTabsOptions) {
     opts.setDismissedDone(loadDismissedDone(board));
     const persisted = loadPersistedChatTabs(board);
     setOpenChatTabs(persisted.tabs);
-    if (
+    if (persisted.activeTabId === 'swarm') {
+      setActivePanelTab('swarm');
+    } else if (
       persisted.activeTabId !== null &&
       persisted.tabs.some((tab) => tab.tabId === persisted.activeTabId)
     ) {

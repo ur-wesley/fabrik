@@ -358,6 +358,12 @@ func ListDelegatedTasks(boardID, parentSessionID string) ([]canvasstore.Delegate
 	return out, nil
 }
 
+// ListBoardDelegatedTasks returns all delegated tasks belonging to a board,
+// newest first.
+func ListBoardDelegatedTasks(boardID string) ([]canvasstore.DelegatedTask, error) {
+	return canvasstore.ListDelegatedTasksByBoard(background(), strings.TrimSpace(boardID))
+}
+
 // CancelDelegatedTask cancels the child turn and marks the task cancelled.
 func CancelDelegatedTask(ctx context.Context, boardID, taskID string) (canvasstore.DelegatedTask, error) {
 	taskID = strings.TrimSpace(taskID)

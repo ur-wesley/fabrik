@@ -75,6 +75,10 @@ export function useGraphController(local: GraphControllerLocal) {
     chatActivity,
     nodeGeo: state.nodeGeo,
     canvasThoughtId: () => appState.canvas.thoughtId,
+    teamAgents: state.teamAgents,
+    teamSquads: state.teamSquads,
+    boardDelegates: state.boardDelegates,
+    squadActivity: state.squadActivity,
   });
 
   const chatTabs = useGraphChatTabs({
@@ -255,11 +259,16 @@ export function useGraphController(local: GraphControllerLocal) {
     boardId: state.boardId,
     setBoardId: state.setBoardId,
     setRepoPath: state.setRepoPath,
+    repoPath: state.effectiveRepoPath,
     thoughts: state.thoughts,
     visibleThoughts: derivations.visibleThoughts,
     sessions: state.sessions,
     queueJobs: state.queueJobs,
     setQueueJobs: state.setQueueJobs,
+    setBoardDelegates: state.setBoardDelegates,
+    setSquadActivity: state.setSquadActivity,
+    setTeamAgents: state.setTeamAgents,
+    setTeamSquads: state.setTeamSquads,
     setLiveTokens: state.setLiveTokens,
     setLivePhases: state.setLivePhases,
     prefs: state.prefs,
@@ -284,6 +293,7 @@ export function useGraphController(local: GraphControllerLocal) {
     setRootOpen: state.setRootOpen,
     setNewRootPos: state.setNewRootPos,
     setNewRootKind: state.setNewRootKind,
+    activePanelTab: chatTabs.activePanelTab,
     setActivePanelTab: () => chatTabs.setActivePanelTab('node'),
     setActiveBranchId: state.setActiveBranchId,
     rollupId: state.rollupId,
@@ -364,6 +374,8 @@ export function useGraphController(local: GraphControllerLocal) {
     connectHint,
     toggleFilter,
     toggleConnectMode,
+    swarmSummaries: derivations.swarmSummaries,
+    boardSwarmOverview: derivations.boardSwarmOverview,
   };
 }
 

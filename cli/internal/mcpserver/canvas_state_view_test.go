@@ -153,6 +153,63 @@ func TestCanvasStateViewArchivedFocusStaysVisibleWithNote(t *testing.T) {
 	assert.Contains(t, out.Notes, "focus card "+gone.ID+" is archived")
 }
 
+func TestCanvasStateViewIncludesActiveQueueJobs(t *testing.T) {
+	ctx, boardID, branchID, a, _ := setupCanvasBoard(t)
+	_ = branchID // unused in this test; kept for fixture arity.
+	queued, err := canvasstore.CreateQueueJob(ctx, boardID, canvasstore.QueueJobInput{
+		Title: "build", Kind: canvasstore.QueueKindBuild, Agent: "agent:builder",
+		ThoughtID: a.ID, IssueID: "f-abc12345", AgentProfileID: "agent-1",
+		SquadID: "squad-1", RunID: "run-1",
+	})
+	require.NoError(t, err)
+	running, err := canvasstore.CreateQueueJob(ctx, boardID, canvasstore.QueueJobInput{
+		Title: "verify", Kind: canvasstore.QueueKindVerify, Status: canvasstore.QueueStatusRunning,
+	})
+	require.NoError(t, err)
+	_, err = canvasstore.CreateQueueJob(ctx, boardID, canvasstore.QueueJobInput{
+		Title: "old", Kind: canvasstore.QueueKindBuild, Status: canvasstore.QueueStatusDone,
+	})
+	require.NoError(t, err)
+
+	out, err := CanvasStateView(ctx, canvasStateIn{BoardID: boardID})
+	require.NoError(t, err)
+	require.Len(t, out.ActiveJobs, 2)
+	byID := map[string]CanvasQueueSummary{}
+	for _, j := range out.ActiveJobs {
+		byID[j.ID] = j
+	}
+	assert.Equal(t, canvasstore.QueueStatusQueued, byID[queued.ID].Status)
+	assert.Equal(t, a.ID, byID[queued.ID].ThoughtID)
+	assert.Equal(t, "f-abc12345", byID[queued.ID].IssueID)
+	assert.Equal(t, canvasstore.QueueKindBuild, byID[queued.ID].Kind)
+	assert.Equal(t, "agent:builder", byID[queued.ID].Agent)
+	assert.Equal(t, "agent-1", byID[queued.ID].AgentProfileID)
+	assert.Equal(t, "squad-1", byID[queued.ID].SquadID)
+	assert.Equal(t, "run-1", byID[queued.ID].RunID)
+	assert.Equal(t, canvasstore.QueueStatusRunning, byID[running.ID].Status)
+
+	raw, err := json.Marshal(out)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"active_jobs"`)
+}
+
+func TestCanvasStateViewActiveJobsAreBounded(t *testing.T) {
+	ctx, boardID, _, _, _ := setupCanvasBoard(t)
+	for i := 0; i < maxCanvasActiveJobs+15; i++ {
+		_, err := canvasstore.CreateQueueJob(ctx, boardID, canvasstore.QueueJobInput{
+			Title: "job", Kind: canvasstore.QueueKindBuild, Agent: "agent:builder",
+			AgentProfileID: "agent-1", SquadID: "squad-1", RunID: "run-1",
+		})
+		require.NoError(t, err)
+	}
+	out, err := CanvasStateView(ctx, canvasStateIn{BoardID: boardID})
+	require.NoError(t, err)
+	assert.Len(t, out.ActiveJobs, maxCanvasActiveJobs)
+	raw, err := json.Marshal(out)
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(raw), maxCanvasStateChars)
+}
+
 func TestCanvasStateViewManyLongBranchesFitBudget(t *testing.T) {
 	ctx, boardID, branchID, _, _ := setupCanvasBoard(t)
 	_ = branchID // unused in this test; kept for fixture arity.

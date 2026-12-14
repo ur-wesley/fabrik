@@ -27,7 +27,7 @@ export interface OpenChatTabRequest {
   readonly seedPrompt?: string;
 }
 
-export type CanvasSidePanelTabId = 'node' | (string & {});
+export type CanvasSidePanelTabId = 'node' | 'swarm' | (string & {});
 
 interface PersistedBoardChatTabs {
   readonly tabs: readonly CanvasChatTab[];

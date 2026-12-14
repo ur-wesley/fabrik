@@ -19,6 +19,7 @@ export interface CanvasSidePanelTabsProps {
   readonly activeSessionId: string | null;
   readonly hasActiveChatTab: boolean;
   readonly showChatContext: boolean;
+  readonly swarmActiveCount?: number;
   readonly onSelectTab: (tabId: CanvasSidePanelTabId) => void;
   readonly onCloseTab: (tabId: CanvasSidePanelTabId) => void;
   readonly onNewBoardChat: () => void;
@@ -49,6 +50,31 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
             </DocTabTrigger>
           </FastTip>
         </Show>
+
+        <FastTip label="Open Swarm board" triggerClass="max-w-32 shrink-0">
+          <DocTabTrigger
+            active={props.activeTabId === 'swarm'}
+            data-testid="canvas-swarm-tab"
+            onClick={() => props.onSelectTab('swarm')}
+            class="max-w-32"
+          >
+            <span class="relative inline-flex shrink-0">
+              <span class="i-mdi-account-group-outline size-3.5 text-purple" aria-hidden="true" />
+              <Show when={(props.swarmActiveCount ?? 0) > 0}>
+                <span
+                  class="absolute -right-0.5 -top-0.5 size-1.5 animate-pulse rounded-pill bg-success"
+                  aria-hidden="true"
+                />
+              </Show>
+            </span>
+            <span class="truncate">Swarm</span>
+            <Show when={(props.swarmActiveCount ?? 0) > 0}>
+              <span class="tnum shrink-0 rounded-pill bg-purple-bg px-1.5 py-px text-dense font-medium text-purple">
+                {props.swarmActiveCount}
+              </span>
+            </Show>
+          </DocTabTrigger>
+        </FastTip>
 
         <For each={props.chatTabs}>
           {(tab) => {

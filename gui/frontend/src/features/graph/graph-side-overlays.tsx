@@ -15,6 +15,7 @@ import {
 } from './canvas-chat-tabs';
 import type { WorldPos } from './node-geometry-store';
 import type { ThoughtThreadSummary } from './graph-build-links';
+import type { BoardSwarmOverview, SwarmTarget } from './graph-swarm-links';
 
 // Every overlay here is heavy and closed most of the time: `ghostty-web` and the chat pane
 // ride with CanvasSidePanel, `@pierre/diffs` with the diff panel, `@tanstack/solid-form`
@@ -50,6 +51,13 @@ export interface GraphSideOverlaysProps {
   readonly splitOpen: boolean;
   readonly hasChildren: boolean;
   readonly foldedCount: number;
+  readonly boardSwarmOverview?: BoardSwarmOverview;
+  readonly swarmTargets?: readonly SwarmTarget[];
+  readonly swarmFocusId?: string | null;
+  readonly onFocusSwarmThought?: (thoughtId: string) => void;
+  readonly onOpenSwarmThread?: (sessionId: string, thoughtId?: string) => void;
+  readonly onRunWithSwarm?: (thoughtId: string, agentRef: string) => void;
+  readonly onClearSwarmFocus?: () => void;
   readonly rollupId: string | null;
   readonly rollupTranscript: readonly RollupTranscriptEntry[];
   readonly rollupText: string;
@@ -124,7 +132,13 @@ export interface GraphSideOverlaysProps {
 export function GraphSideOverlays(props: GraphSideOverlaysProps): JSX.Element {
   return (
     <>
-      <Show when={props.selectedThought !== null || props.chatTabs.length > 0}>
+      <Show
+        when={
+          props.selectedThought !== null ||
+          props.chatTabs.length > 0 ||
+          props.activeTabId === 'swarm'
+        }
+      >
         <Suspense>
           <LazyCanvasSidePanel
             boardId={props.boardId}
@@ -145,6 +159,13 @@ export function GraphSideOverlays(props: GraphSideOverlaysProps): JSX.Element {
             hasChildren={props.hasChildren}
             foldedCount={props.foldedCount}
             isFolded={props.foldedCount > 0}
+            boardSwarmOverview={props.boardSwarmOverview}
+            swarmTargets={props.swarmTargets}
+            swarmFocusId={props.swarmFocusId}
+            onFocusSwarmThought={props.onFocusSwarmThought}
+            onOpenSwarmThread={props.onOpenSwarmThread}
+            onRunWithSwarm={props.onRunWithSwarm}
+            onClearSwarmFocus={props.onClearSwarmFocus}
             onSelectTab={(tabId) => {
               props.onSetActiveTab(tabId);
               savePersistedChatTabs(props.boardId, props.chatTabs, tabId);

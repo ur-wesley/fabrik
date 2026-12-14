@@ -85,6 +85,40 @@ func TestDelegateLifecycleFinishAndWakeup(t *testing.T) {
 	assert.True(t, found, "finished delegate must wake the parent via continuation")
 }
 
+func TestListBoardDelegatedTasks(t *testing.T) {
+	boardID, parent := setupDelegateBoard(t)
+	ctx := background()
+	restore := SetDelegatedTurnRunnerForTest(func(ctx context.Context, childID, prompt string) (string, error) {
+		return "ok", nil
+	})
+	defer restore()
+	first, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{
+		BoardID: boardID, ParentSessionID: parent.ID, Task: "first",
+	})
+	require.NoError(t, err)
+	waitForTaskStatus(t, first.ID, canvasstore.DelegatedStatusDone)
+	time.Sleep(time.Millisecond)
+	second, err := StartDelegatedTask(ctx, StartDelegatedTaskInput{
+		BoardID: boardID, ParentSessionID: parent.ID, Task: "second",
+	})
+	require.NoError(t, err)
+	waitForTaskStatus(t, second.ID, canvasstore.DelegatedStatusDone)
+
+	tasks, err := ListBoardDelegatedTasks(boardID)
+	require.NoError(t, err)
+	require.Len(t, tasks, 2)
+	assert.Equal(t, second.ID, tasks[0].ID, "newest task first")
+	assert.Equal(t, first.ID, tasks[1].ID)
+
+	empty, err := ListBoardDelegatedTasks("missing-board")
+	require.NoError(t, err)
+	assert.NotNil(t, empty)
+	assert.Empty(t, empty)
+
+	_, err = ListBoardDelegatedTasks(" ")
+	require.Error(t, err)
+}
+
 func TestDelegateDepthLimit(t *testing.T) {
 	boardID, parent := setupDelegateBoard(t)
 	ctx := background()

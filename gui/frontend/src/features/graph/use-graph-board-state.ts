@@ -3,7 +3,8 @@ import { toast } from 'solid-sonner';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models.js';
 import type { RollupTranscriptEntry } from '../../components/graph/rollup-preview-modal';
 import type { CanvasACPSession, CanvasBranch, CanvasEdge, CanvasThought } from '../../types/canvas';
-import type { SessionDiffStat } from '../../types/canvas';
+import type { DelegatedTask, SessionDiffStat } from '../../types/canvas';
+import type { TeamAgent, TeamSquad, TeamSquadActivity } from '../../lib/api/team-api';
 import type { Issue } from '../../types/issue';
 import type { NewRootForm } from '../../schemas/forms';
 import type { DismissedDoneMap } from './done-candidates';
@@ -32,6 +33,11 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
   const [edges, setEdges] = createSignal<readonly CanvasEdge[]>([]);
   const nodeGeo = createNodeGeometryStore();
   const [queueJobs, setQueueJobs] = createSignal<readonly CanvasQueueJob[]>([]);
+  const [teamAgents, setTeamAgents] = createSignal<readonly TeamAgent[]>([]);
+  const [teamSquads, setTeamSquads] = createSignal<readonly TeamSquad[]>([]);
+  const [boardDelegates, setBoardDelegates] = createSignal<readonly DelegatedTask[]>([]);
+  const [squadActivity, setSquadActivity] = createSignal<readonly TeamSquadActivity[]>([]);
+  const [swarmLens, setSwarmLens] = createSignal(false);
   const [issuesById, setIssuesById] = createSignal<ReadonlyMap<string, Issue>>(new Map());
   const [liveTokens, setLiveTokens] = createSignal<LiveTokenMap>({});
   const [livePhases, setLivePhases] = createSignal<LivePhaseMap>({});
@@ -82,6 +88,11 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
       setBoardId('');
       setThoughts([]);
       setEdges([]);
+      setQueueJobs([]);
+      setTeamAgents([]);
+      setTeamSquads([]);
+      setBoardDelegates([]);
+      setSquadActivity([]);
       nodeGeo.clearPositions();
       setSelectedId(null);
       opts.onRestoreTabsForBoard('');
@@ -94,6 +105,10 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
         true,
       );
       setQueueJobs(payload.queueList);
+      setTeamAgents(payload.teamAgentList ?? []);
+      setTeamSquads(payload.teamSquadList ?? []);
+      setBoardDelegates(payload.delegateList ?? []);
+      setSquadActivity(payload.squadActivityList ?? []);
       setBranches(payload.branchList);
       setSessions(payload.sessionList);
       setDiffStats(payload.diffStatsList ?? []);
@@ -159,6 +174,10 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     setThoughts([]);
     setEdges([]);
     setQueueJobs([]);
+    setTeamAgents([]);
+    setTeamSquads([]);
+    setBoardDelegates([]);
+    setSquadActivity([]);
     setBranches([]);
     setSessions([]);
     setDiffStats([]);
@@ -178,6 +197,16 @@ export function useGraphBoardState(opts: UseGraphBoardStateOptions) {
     nodeGeo,
     queueJobs,
     setQueueJobs,
+    teamAgents,
+    setTeamAgents,
+    teamSquads,
+    setTeamSquads,
+    boardDelegates,
+    setBoardDelegates,
+    squadActivity,
+    setSquadActivity,
+    swarmLens,
+    setSwarmLens,
     issuesById,
     liveTokens,
     setLiveTokens,

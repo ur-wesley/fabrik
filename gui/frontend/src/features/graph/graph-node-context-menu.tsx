@@ -8,6 +8,7 @@ import {
   ContextMenuSubTrigger,
 } from '../../components/ui/context-menu';
 import { isFormableToFeature, isSplittableKind, isTaskKind } from './inspector-header-actions';
+import type { SwarmTarget } from './graph-swarm-links';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
@@ -293,11 +294,20 @@ export interface GraphNodeContextMenuProps {
   readonly callbacks: GraphNodeMenuCallbacks;
   readonly context?: GraphNodeMenuContext;
   readonly move?: GraphNodeMenuMove;
+  readonly swarmTargets?: readonly SwarmTarget[];
+  readonly onRunWithSwarm?: (agentRef: string) => void;
 }
 
 export function GraphNodeContextMenu(props: GraphNodeContextMenuProps): JSX.Element {
   const perms = useRemotePermissions();
-  const [local] = splitProps(props, ['kind', 'callbacks', 'context', 'move']);
+  const [local] = splitProps(props, [
+    'kind',
+    'callbacks',
+    'context',
+    'move',
+    'swarmTargets',
+    'onRunWithSwarm',
+  ]);
   const items = (): readonly GraphNodeMenuItem[] =>
     getGraphNodeMenuItems(local.kind, local.callbacks, local.context ?? {});
   const mainItems = (): readonly GraphNodeMenuItem[] =>
@@ -311,6 +321,9 @@ export function GraphNodeContextMenu(props: GraphNodeContextMenuProps): JSX.Elem
   const beforeMoveItems = (): readonly GraphNodeMenuItem[] => mainItems().slice(0, shipIndex());
   const afterMoveItems = (): readonly GraphNodeMenuItem[] => mainItems().slice(shipIndex());
   const hasMove = (): boolean => local.move !== undefined;
+  const swarmTargets = (): readonly SwarmTarget[] => local.swarmTargets ?? [];
+  const showSwarmMenu = (): boolean =>
+    swarmTargets().length > 0 && local.onRunWithSwarm !== undefined;
   const moveRefusal = (scope: 'node' | 'subtree'): string =>
     local.move?.disabledReasons[scope] ?? '';
   const moveLabel = (scope: 'node' | 'subtree'): string => {
@@ -413,7 +426,49 @@ export function GraphNodeContextMenu(props: GraphNodeContextMenuProps): JSX.Elem
           </ContextMenuItem>
         )}
       </For>
-      <Show when={mainItems().length > 0 && destructiveItems().length > 0}>
+      <Show when={showSwarmMenu()}>
+        <Show when={mainItems().length > 0 || hasMove()}>
+          <ContextMenuSeparator />
+        </Show>
+        <ContextMenuSub>
+          <ContextMenuSubTrigger iconClass="i-mdi-account-group-outline">
+            Run with Squad / Agent
+          </ContextMenuSubTrigger>
+          <ContextMenuSubContent>
+            <For each={swarmTargets().filter((target) => target.kind === 'squad')}>
+              {(target) => (
+                <ContextMenuItem
+                  iconClass="i-mdi-account-group-outline"
+                  disabled={!perms.can(Capability.CapRun)}
+                  onSelect={() => local.onRunWithSwarm?.(target.ref)}
+                >
+                  {target.label}
+                </ContextMenuItem>
+              )}
+            </For>
+            <Show
+              when={
+                swarmTargets().some((target) => target.kind === 'squad') &&
+                swarmTargets().some((target) => target.kind === 'agent')
+              }
+            >
+              <ContextMenuSeparator />
+            </Show>
+            <For each={swarmTargets().filter((target) => target.kind === 'agent')}>
+              {(target) => (
+                <ContextMenuItem
+                  iconClass="i-mdi-account-outline"
+                  disabled={!perms.can(Capability.CapRun)}
+                  onSelect={() => local.onRunWithSwarm?.(target.ref)}
+                >
+                  {target.label}
+                </ContextMenuItem>
+              )}
+            </For>
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+      </Show>
+      <Show when={(mainItems().length > 0 || showSwarmMenu()) && destructiveItems().length > 0}>
         <ContextMenuSeparator />
       </Show>
       <For each={destructiveItems()}>

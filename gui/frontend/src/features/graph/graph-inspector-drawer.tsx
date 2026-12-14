@@ -29,6 +29,7 @@ import { emitGraphChanged, useNodeInspector } from './use-node-inspector';
 import { PaneHeader } from '../../components/ui/pane-header';
 import { EmptyState } from '../../components/ui/empty-state';
 import type { ThoughtThreadSummary } from './graph-build-links';
+import type { SwarmTarget } from './graph-swarm-links';
 
 export interface NodeInspectorBodyProps {
   readonly thought: CanvasThought;
@@ -82,6 +83,8 @@ export interface NodeInspectorBodyProps {
   readonly onSelectThought?: (id: string) => void;
   readonly onBoardMutated?: () => void;
   readonly onAfterTaskSplit?: () => void | Promise<void>;
+  readonly swarmTargets?: readonly SwarmTarget[];
+  readonly onRunWithSwarm?: (thoughtId: string, agentRef: string) => void;
 }
 
 export interface GraphInspectorDrawerProps {
@@ -140,6 +143,8 @@ export function NodeInspectorBody(props: NodeInspectorBodyProps): JSX.Element {
     'onSelectThought',
     'onBoardMutated',
     'onAfterTaskSplit',
+    'swarmTargets',
+    'onRunWithSwarm',
   ]);
 
   const vm = useNodeInspector({
@@ -213,6 +218,12 @@ export function NodeInspectorBody(props: NodeInspectorBodyProps): JSX.Element {
           onMaterialize={local.onMaterialize}
           onEnqueue={local.onEnqueue}
           onOpenGantt={local.onOpenGantt}
+          swarmTargets={local.swarmTargets}
+          onRunWithSwarm={
+            local.onRunWithSwarm === undefined
+              ? undefined
+              : (agentRef) => local.onRunWithSwarm?.(thought().id, agentRef)
+          }
         />
 
         <div class="min-h-0 flex-1 overflow-y-auto p-3">

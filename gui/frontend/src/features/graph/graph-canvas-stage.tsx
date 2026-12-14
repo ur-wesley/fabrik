@@ -15,6 +15,7 @@ import type {
   ThoughtThreadSummary,
 } from './graph-build-links';
 import { GraphCard } from './graph-card';
+import type { SwarmTarget, ThoughtSwarmSummary } from './graph-swarm-links';
 import type { GraphNodeMenuMove } from './graph-node-context-menu';
 import type { SelectionCapabilities, CanvasInteractionMode, WorldRect } from './graph-selection';
 import { GraphSelectionBar } from './graph-selection-bar';
@@ -60,6 +61,11 @@ export interface GraphCanvasStageProps {
   readonly threadSummaries: ReadonlyMap<string, ThoughtThreadSummary>;
   readonly subtreeProgress: ReadonlyMap<string, SubtreeBuildProgress>;
   readonly doneById: ReadonlyMap<string, DoneCandidate>;
+  readonly swarmLens?: boolean;
+  readonly swarmSummaries?: ReadonlyMap<string, ThoughtSwarmSummary>;
+  readonly swarmTargets?: readonly SwarmTarget[];
+  readonly onOpenSwarm?: (thoughtId: string) => void;
+  readonly onRunWithSwarm?: (thoughtId: string, agentRef: string) => void;
   readonly selectedId: string | null;
   readonly selectedIds: ReadonlySet<string>;
   readonly selectedEdgeId: string | null;
@@ -204,6 +210,7 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
               fallbackPos={props.fallbackPos}
               curved={props.prefs.edgeStyle === 'curved'}
               edgeActivity={props.edgeActivity}
+              swarmLens={props.swarmLens === true}
               selectedEdgeId={props.selectedEdgeId}
               selectedEdge={props.selectedEdge}
               thoughtsById={props.thoughtsById}
@@ -216,6 +223,14 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
               {(thought) => {
                 const pos = (): WorldPos => props.nodePosFor(thought.id);
                 const activity = () => props.nodeActivity.get(thought.id);
+                const swarm = () => props.swarmSummaries?.get(thought.id);
+                const swarmInvolved = (): boolean => {
+                  const summary = swarm();
+                  return (
+                    summary !== undefined &&
+                    summary.activeCount + summary.queuedCount + summary.failedCount > 0
+                  );
+                };
                 return (
                   <div
                     ref={(el) => props.bindCardMeasure(thought.id, el)}
@@ -257,6 +272,16 @@ export function GraphCanvasStage(props: GraphCanvasStageProps): JSX.Element {
                       threadSummary={props.threadSummaries.get(thought.id)}
                       subtreeProgress={props.subtreeProgress.get(thought.id)}
                       doneCandidate={props.doneById.get(thought.id)}
+                      swarmSummary={swarm()}
+                      swarmDimmed={props.swarmLens === true && !swarmInvolved()}
+                      swarmLens={props.swarmLens === true}
+                      swarmTargets={props.swarmTargets}
+                      onOpenSwarm={props.onOpenSwarm}
+                      onRunWithSwarm={
+                        props.onRunWithSwarm === undefined
+                          ? undefined
+                          : (agentRef) => props.onRunWithSwarm?.(thought.id, agentRef)
+                      }
                       onDismissDone={(id) => props.onDismissDone([id])}
                       onSelect={props.onSelectSingle}
                       onToggleSelect={props.onToggleSelect}

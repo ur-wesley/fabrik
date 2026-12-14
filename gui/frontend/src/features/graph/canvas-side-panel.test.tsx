@@ -5,6 +5,7 @@ import { AppProvider } from '../../context/app-context';
 import type { CanvasThought } from '../../types/canvas';
 import type { CanvasChatTab, CanvasSidePanelTabId } from './canvas-chat-tabs';
 import { CanvasSidePanel } from './canvas-side-panel';
+import type { BoardSwarmOverview } from './graph-swarm-links';
 
 function pressCombo(
   keys: readonly {
@@ -148,6 +149,90 @@ describe('CanvasSidePanel tab hotkeys', () => {
         { key: 'T', ctrlKey: true, shiftKey: true },
       ]);
       expect(calls).toEqual(['new', 'close:c2', 'reopen']);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('shows the Swarm tab with active worker badge and renders the Swarm panel', () => {
+    const thought: CanvasThought = {
+      id: 'th-1',
+      board_id: 'b-1',
+      kind: 'task',
+      title: 'Task',
+      body: '',
+      file_refs_json: '[]',
+      meta_json: '{}',
+      issue_id: null,
+      created_at: '',
+      updated_at: '',
+    };
+    const overview: BoardSwarmOverview = {
+      activeWorkersCount: 2,
+      queuedCount: 1,
+      failedCount: 0,
+      activeSquadsCount: 1,
+      runs: [],
+      delegates: [],
+    };
+    const [active, setActive] = createSignal<CanvasSidePanelTabId>('node');
+    let selectedTab: CanvasSidePanelTabId = 'node';
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <CanvasSidePanel
+            boardId="b-1"
+            repoPath=""
+            selectedThought={thought}
+            thoughtsById={new Map([[thought.id, thought]])}
+            edges={[]}
+            sessions={[]}
+            chatTabs={[]}
+            activeTabId={active()}
+            splitOpen={false}
+            boardSwarmOverview={overview}
+            onSelectTab={(next) => {
+              selectedTab = next;
+              setActive(next);
+            }}
+            onCloseTab={() => {}}
+            onNewBoardChat={() => {}}
+            onOpenChatForThought={() => {}}
+            onSessionCreated={() => {}}
+            onAutoTitle={() => {}}
+            onPopOutChat={() => {}}
+            onSplitOpenChange={() => {}}
+            onCloseNode={() => {}}
+            onCloseAll={() => {}}
+            onSelectThought={() => {}}
+            onSpinDiscuss={() => {}}
+            onConvertKind={() => {}}
+            onMaterialize={() => {}}
+            onEnqueue={() => {}}
+            onDeleteThought={() => {}}
+            onUpdateThought={() => {}}
+            onDeleteEdge={() => {}}
+            onBoardMutated={() => {}}
+          />
+        </AppProvider>
+      ),
+      host,
+    );
+    try {
+      const tab = host.querySelector<HTMLElement>('[data-testid="canvas-swarm-tab"]');
+      expect(tab).not.toBeNull();
+      expect(tab?.textContent ?? '').toContain('Swarm');
+      expect(tab?.textContent ?? '').toContain('2');
+      tab?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      expect(selectedTab).toBe('swarm');
+      const panel = host.querySelector('[data-testid="canvas-swarm-panel"]');
+      expect(panel).not.toBeNull();
+      expect(panel?.textContent ?? '').toContain('2 active');
+      expect(panel?.textContent ?? '').toContain('1 queued');
+      expect(panel?.textContent ?? '').toContain('1 squads');
     } finally {
       dispose();
       host.remove();

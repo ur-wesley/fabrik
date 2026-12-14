@@ -5,8 +5,10 @@ import {
   type CanvasACPSession,
   type CanvasEdge,
   type CanvasThought,
+  type DelegatedTask,
   type SessionDiffStat,
 } from '../../types/canvas';
+import type { TeamAgent, TeamSquad, TeamSquadActivity } from '../../lib/api/team-api';
 import type { Issue } from '../../types/issue';
 import { isSessionWorking, type ChatActivityState } from '../chats/chat-activity';
 import { computeDoneCandidates, type DismissedDoneMap } from './done-candidates';
@@ -20,6 +22,7 @@ import {
   type LivePhaseMap,
   type LiveTokenMap,
 } from './graph-build-links';
+import { buildBoardSwarmOverview, buildThoughtSwarmSummaries } from './graph-swarm-links';
 import { computeHiddenByFold } from './graph-tree-ops';
 import { computeSelectionCapabilities } from './graph-selection';
 import { scopeIncludes, type PlacedNode } from './graph-view-helpers';
@@ -46,6 +49,10 @@ export interface UseGraphDerivationsOptions {
   readonly chatActivity: Accessor<ChatActivityState>;
   readonly nodeGeo: ReturnType<typeof createNodeGeometryStore>;
   readonly canvasThoughtId: Accessor<string | null>;
+  readonly teamAgents?: Accessor<readonly TeamAgent[]>;
+  readonly teamSquads?: Accessor<readonly TeamSquad[]>;
+  readonly boardDelegates?: Accessor<readonly DelegatedTask[]>;
+  readonly squadActivity?: Accessor<readonly TeamSquadActivity[]>;
 }
 
 export function collectIsolatedPathIds(
@@ -180,6 +187,22 @@ export function useGraphDerivations(opts: UseGraphDerivationsOptions) {
       chatActivity: opts.chatActivity(),
       diffStats: opts.diffStats(),
     }),
+  );
+
+  const swarmContext = () => ({
+    sessions: opts.sessions(),
+    delegates: opts.boardDelegates?.() ?? [],
+    teamAgents: opts.teamAgents?.() ?? [],
+    teamSquads: opts.teamSquads?.() ?? [],
+    squadActivity: opts.squadActivity?.() ?? [],
+  });
+
+  const swarmSummaries = createMemo(() =>
+    buildThoughtSwarmSummaries(opts.thoughts(), opts.edges(), opts.queueJobs(), swarmContext()),
+  );
+
+  const boardSwarmOverview = createMemo(() =>
+    buildBoardSwarmOverview(opts.thoughts(), opts.queueJobs(), swarmContext()),
   );
 
   const doneResult = createMemo(() =>
@@ -333,6 +356,8 @@ export function useGraphDerivations(opts: UseGraphDerivationsOptions) {
     thoughtsById,
     buildSummaries,
     threadSummaries,
+    swarmSummaries,
+    boardSwarmOverview,
     doneResult,
     nodeActivity,
     visibleEdges,

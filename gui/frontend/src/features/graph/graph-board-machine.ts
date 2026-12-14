@@ -1,6 +1,8 @@
 import { createSignal } from 'solid-js';
+import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import { api } from '../../lib/api';
+import type { TeamAgent, TeamSquad, TeamSquadActivity } from '../../lib/api/team-api';
 import { ensureProjectBoardForRepo } from '../../lib/canvas-project';
 import {
   fetchCanvasACPSessions,
@@ -17,7 +19,7 @@ import {
 } from '../../lib/queries';
 import { queryClient } from '../../lib/query-client';
 import type { CanvasACPSession, CanvasBranch, CanvasEdge, CanvasThought } from '../../types/canvas';
-import type { SessionDiffStat } from '../../types/canvas';
+import type { DelegatedTask, SessionDiffStat } from '../../types/canvas';
 import type {
   CanvasOutcome,
   CanvasPosition,
@@ -35,6 +37,10 @@ export interface GraphBoardLoadedPayload {
   readonly outcomeList: readonly CanvasOutcome[];
   readonly issueList: readonly Issue[] | null;
   readonly diffStatsList: readonly SessionDiffStat[];
+  readonly teamAgentList: readonly TeamAgent[];
+  readonly teamSquadList: readonly TeamSquad[];
+  readonly delegateList: readonly DelegatedTask[];
+  readonly squadActivityList: readonly TeamSquadActivity[];
 }
 
 export interface GraphBoardMachineOptions {
@@ -43,6 +49,39 @@ export interface GraphBoardMachineOptions {
   readonly onBoardMissing: () => void;
   readonly onBoardLoaded: (payload: GraphBoardLoadedPayload) => void;
   readonly onBoardError: (message: string) => void;
+}
+
+async function listSafe<T>(load: () => ResultAsync<readonly T[], Error>): Promise<readonly T[]> {
+  try {
+    const res = await load();
+    return res.isOk() ? [...res.value] : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function loadSquadActivity(
+  squadIds: readonly string[],
+  repo: string,
+): Promise<readonly TeamSquadActivity[]> {
+  if (squadIds.length === 0) {
+    return [];
+  }
+  const lists = await Promise.all(
+    squadIds.map((squadID) => listSafe(() => api.listSquadActivity(squadID, repo, '', 50))),
+  );
+  const byId = new Map<string, TeamSquadActivity>();
+  for (const list of lists) {
+    for (const row of list) {
+      if (!byId.has(row.id)) {
+        byId.set(row.id, row);
+      }
+    }
+  }
+  return [...byId.values()].toSorted((a, b) => {
+    const diff = (a.created_at ?? '').localeCompare(b.created_at ?? '');
+    return diff !== 0 ? diff : a.id.localeCompare(b.id);
+  });
 }
 
 function getCachedBoard(board: string, repo: string): GraphBoardLoadedPayload | null {
@@ -81,6 +120,10 @@ function getCachedBoard(board: string, repo: string): GraphBoardLoadedPayload | 
     outcomeList,
     issueList,
     diffStatsList: [],
+    teamAgentList: [],
+    teamSquadList: [],
+    delegateList: [],
+    squadActivityList: [],
   };
 }
 
@@ -108,6 +151,9 @@ export function createGraphBoardMachine(options: GraphBoardMachineOptions) {
         outcomeList,
         issueList,
         diffStatsList,
+        teamAgentList,
+        teamSquadList,
+        delegateList,
       ] = await Promise.all([
         fetchCanvasThoughts(board),
         fetchCanvasEdges(board),
@@ -125,7 +171,16 @@ export function createGraphBoardMachine(options: GraphBoardMachineOptions) {
             return [];
           }
         })(),
+        listSafe(() => api.listAgents(false)),
+        listSafe(() => api.listSquads(false)),
+        listSafe(() => api.canvasChatListBoardDelegates(board)),
       ]);
+      const activeSquadIds = [
+        ...new Set(
+          queueList.map((job) => (job.squad_id ?? '').trim()).filter((squadId) => squadId !== ''),
+        ),
+      ];
+      const squadActivityList = await loadSquadActivity(activeSquadIds, repo);
       return {
         thoughtList,
         edgeList,
@@ -136,6 +191,10 @@ export function createGraphBoardMachine(options: GraphBoardMachineOptions) {
         outcomeList,
         issueList,
         diffStatsList,
+        teamAgentList,
+        teamSquadList,
+        delegateList,
+        squadActivityList,
       };
     },
     onTransition: (entry, snap) => {

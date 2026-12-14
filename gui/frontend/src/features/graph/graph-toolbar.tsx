@@ -59,6 +59,10 @@ export interface GraphToolbarProps {
   readonly onFocusThought?: (id: string) => void;
   readonly featureRoots?: readonly CanvasThought[];
   readonly onOpenGantt?: (thoughtId: string) => void;
+  readonly swarmLens?: boolean;
+  readonly onToggleSwarmLens?: () => void;
+  readonly swarmActiveCount?: number;
+  readonly onOpenSwarmPanel?: () => void;
 }
 
 const pillGroupClass =
@@ -113,6 +117,10 @@ export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
     'onFocusThought',
     'featureRoots',
     'onOpenGantt',
+    'swarmLens',
+    'onToggleSwarmLens',
+    'swarmActiveCount',
+    'onOpenSwarmPanel',
   ]);
 
   const clearGate = createConfirmGatePreset<'clear'>({
@@ -292,6 +300,42 @@ export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
             Connect
           </Button>
         </FastTip>
+        <Show when={local.onToggleSwarmLens !== undefined}>
+          <span class="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
+          <FastTip label="Swarm lens: spotlight active squads and workers">
+            <Button
+              variant={local.swarmLens === true ? 'secondary' : 'ghost'}
+              size="sm"
+              onClick={() => local.onToggleSwarmLens?.()}
+              aria-pressed={local.swarmLens === true}
+              aria-label="Toggle Swarm lens"
+            >
+              <span class="i-mdi-account-group-outline size-4 text-purple" aria-hidden="true" />
+              Swarm
+              <Show when={(local.swarmActiveCount ?? 0) > 0}>
+                <span
+                  class="tnum rounded-pill bg-purple-bg px-1.5 py-px text-dense font-medium text-purple"
+                  aria-label={`${String(local.swarmActiveCount ?? 0)} active swarm workers`}
+                >
+                  {local.swarmActiveCount}
+                </span>
+              </Show>
+            </Button>
+          </FastTip>
+          <Show when={local.onOpenSwarmPanel !== undefined}>
+            <FastTip label="Open Swarm board panel">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => local.onOpenSwarmPanel?.()}
+                aria-label="Open Swarm panel"
+                class="size-7"
+              >
+                <span class="i-mdi-account-supervisor-outline size-4" aria-hidden="true" />
+              </Button>
+            </FastTip>
+          </Show>
+        </Show>
         <FastTip label={confirmClear() ? 'Confirm clear canvas' : 'Clear canvas'}>
           <Button
             variant={confirmClear() ? 'danger' : 'ghost'}

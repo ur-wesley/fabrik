@@ -115,6 +115,9 @@ func BuildLeaderBriefing(squad canvasstore.Squad, members []canvasstore.SquadMem
 		"within the same run.\n")
 	b.WriteString("Stop immediately after dispatch; leave the parent issue `active`. Only move to " +
 		"`in_review` once the overall goal is met (never `done`).\n")
+	b.WriteString("Canvas Blackboard: when a Canvas board is linked, inspect context via `canvas_state` " +
+		"and persist concrete findings, decisions, or subtasks via `canvas_patch`; do not create " +
+		"ephemeral per-step nodes.\n")
 	if ownsStatus {
 		b.WriteString("You own this issue's status: you may move it to `in_review` when the goal is met.\n")
 	} else {
@@ -233,6 +236,9 @@ func BuildMemberBriefing(squad canvasstore.Squad, selfMember canvasstore.SquadMe
 	} else {
 		b.WriteString("(no custom squad instructions)\n")
 	}
+	b.WriteString("Canvas Blackboard: when a Canvas board is linked, inspect context via `canvas_state` " +
+		"and persist concrete findings, decisions, or subtasks via `canvas_patch`; do not create " +
+		"ephemeral per-step nodes.\n")
 	b.WriteString("\n## Handoff Instructions\n")
 	if strings.ToLower(strings.TrimSpace(squad.HandoffMode)) == canvasstore.SquadHandoffDirect {
 		b.WriteString("Members hand off directly: mention the next owner with " +

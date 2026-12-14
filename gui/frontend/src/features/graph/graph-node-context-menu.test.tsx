@@ -290,6 +290,63 @@ describe('GraphCard node context menu', () => {
     }
   });
 
+  test('Run with Squad / Agent submenu lists squads and agents and forwards the ref', async () => {
+    const calls: string[] = [];
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <GraphCard
+          thought={makeThought('feature')}
+          swarmTargets={[
+            { ref: 'squad:delivery', label: 'Delivery Squad', kind: 'squad' },
+            { ref: 'agent:builder', label: 'Builder', kind: 'agent' },
+          ]}
+          onRunWithSwarm={(ref) => calls.push(ref)}
+        />
+      ),
+      host,
+    );
+    const uninstallSuppression = installNativeContextMenuSuppression();
+    try {
+      fireContextMenu(host.querySelector('[data-thought-id="th-feature"]') as Element);
+      await waitForMenuItem();
+      const trigger = menuItemByLabel('Run with Squad / Agent') as HTMLElement;
+      expect(trigger.getAttribute('aria-haspopup')).toBe('true');
+      trigger.focus();
+      trigger.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }),
+      );
+      const started = Date.now();
+      while (
+        !menuLabels().some((label) => label.includes('Delivery Squad')) &&
+        Date.now() - started < 400
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      if (!menuLabels().some((label) => label.includes('Delivery Squad'))) {
+        trigger.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+        trigger.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true }));
+      }
+      while (
+        !menuLabels().some((label) => label.includes('Delivery Squad')) &&
+        Date.now() - started < 3000
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(menuLabels().some((label) => label.includes('Delivery Squad'))).toBe(true);
+      expect(menuLabels().some((label) => label.includes('Builder'))).toBe(true);
+      activateMenuItem(menuItemByLabel('Delivery Squad'));
+      const callStarted = Date.now();
+      while (calls.length === 0 && Date.now() - callStarted < 1000) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      expect(calls).toEqual(['squad:delivery']);
+    } finally {
+      cleanup(host, dispose, uninstallSuppression);
+    }
+  });
+
   test('quick-handle Open Chat on the card still forwards the thought id', () => {
     const chatIds: string[] = [];
     const host = document.createElement('div');
