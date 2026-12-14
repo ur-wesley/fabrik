@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 )
 
@@ -299,6 +300,142 @@ func TestServerInfoToolsIncludesSandboxTools(t *testing.T) {
 		if !slices.Contains(serverInfoTools, legacy) {
 			t.Fatalf("serverInfoTools = %v, missing legacy entry %q", serverInfoTools, legacy)
 		}
+	}
+}
+
+// isolateServerCreateProjectEnv isolates the canvas store and user-home files a
+// project creation with git/fabrik initialization may touch.
+func isolateServerCreateProjectEnv(t *testing.T) {
+	t.Helper()
+	useTempCanvasDir(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("FABRIK_HOME_DIR", filepath.Join(home, ".fabrik"))
+}
+
+// TestServerInfoCreateProjectInsideSharedRoot creates a new project inside a
+// server root with git and Fabrik initialization and verifies the canvas
+// project/board registration.
+func TestServerInfoCreateProjectInsideSharedRoot(t *testing.T) {
+	isolateServerCreateProjectEnv(t)
+	svc, root := newCloneTestService(t)
+
+	res, err := svc.CreateProject(context.Background(), "new-project", root, "New Project", true, true)
+	if err != nil {
+		t.Fatalf("CreateProject: %v", err)
+	}
+	wantPath := filepath.Join(root, "new-project")
+	if res.Path != wantPath {
+		t.Fatalf("CreateProject path = %q, want %q", res.Path, wantPath)
+	}
+	if res.Title != "New Project" {
+		t.Fatalf("CreateProject title = %q, want New Project", res.Title)
+	}
+	if !res.GitInitialized || !res.FabrikInitialized {
+		t.Fatalf("CreateProject flags = git:%v fabrik:%v, want both true", res.GitInitialized, res.FabrikInitialized)
+	}
+	if res.ProjectID == "" || res.BoardID == "" {
+		t.Fatalf("CreateProject ids = project:%q board:%q, want both non-empty", res.ProjectID, res.BoardID)
+	}
+	if _, err := os.Stat(filepath.Join(res.Path, ".git")); err != nil {
+		t.Fatalf("new project has no .git: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(res.Path, ".fabrik", "issues.db")); err != nil {
+		t.Fatalf("new project has no .fabrik/issues.db: %v", err)
+	}
+
+	proj, err := canvasapi.GetProject(res.ProjectID)
+	if err != nil {
+		t.Fatalf("GetProject(%q): %v", res.ProjectID, err)
+	}
+	if proj.RepoPath == nil || *proj.RepoPath != res.Path {
+		t.Fatalf("registered project repo_path = %v, want %q", proj.RepoPath, res.Path)
+	}
+	boards, err := canvasapi.ListBoards(res.ProjectID)
+	if err != nil {
+		t.Fatalf("ListBoards(%q): %v", res.ProjectID, err)
+	}
+	found := false
+	for _, b := range boards {
+		if b.ID == res.BoardID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("registered boards = %+v, want board %s", boards, res.BoardID)
+	}
+}
+
+// TestServerInfoCreateProjectRejectsOutsideRoots refuses a parent folder that
+// is not inside the server's shared roots.
+func TestServerInfoCreateProjectRejectsOutsideRoots(t *testing.T) {
+	isolateServerCreateProjectEnv(t)
+	svc, _ := newCloneTestService(t)
+	outside := t.TempDir()
+
+	if _, err := svc.CreateProject(context.Background(), "escape", outside, "", false, false); err == nil {
+		t.Fatal("CreateProject outside the shared roots succeeded, want error")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "escape")); !os.IsNotExist(err) {
+		t.Fatalf("outside folder was created: stat err = %v", err)
+	}
+}
+
+// TestServerInfoCreateProjectRejectsEmptyParentDir refuses a missing parent
+// folder instead of falling back to the host's default projects directory.
+func TestServerInfoCreateProjectRejectsEmptyParentDir(t *testing.T) {
+	isolateServerCreateProjectEnv(t)
+	svc, _ := newCloneTestService(t)
+
+	_, err := svc.CreateProject(context.Background(), "new-project", "", "", false, false)
+	if err == nil {
+		t.Fatal("CreateProject with empty parentDir succeeded, want error")
+	}
+	if !strings.Contains(err.Error(), "parent folder is required") {
+		t.Fatalf("CreateProject empty parentDir error = %q, want parent folder is required", err)
+	}
+}
+
+// TestServerInfoCreateProjectRejectsInvalidNames refuses traversal and nested
+// names before creating any folder.
+func TestServerInfoCreateProjectRejectsInvalidNames(t *testing.T) {
+	isolateServerCreateProjectEnv(t)
+	svc, root := newCloneTestService(t)
+
+	for _, name := range []string{"../evil", "a/b", ""} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := svc.CreateProject(context.Background(), name, root, "", false, false); err == nil {
+				t.Fatalf("CreateProject name %q succeeded, want error", name)
+			}
+		})
+	}
+}
+
+// TestServerInfoCreateProjectRejectsExistingDestination refuses to overwrite an
+// existing folder.
+func TestServerInfoCreateProjectRejectsExistingDestination(t *testing.T) {
+	isolateServerCreateProjectEnv(t)
+	svc, root := newCloneTestService(t)
+	existing := filepath.Join(root, "existing")
+	mustMkdirAll(t, existing)
+	marker := filepath.Join(existing, "keep.txt")
+	if err := os.WriteFile(marker, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := svc.CreateProject(context.Background(), "existing", root, "", false, false)
+	if err == nil {
+		t.Fatal("CreateProject over an existing folder succeeded, want error")
+	}
+	if !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("CreateProject existing destination error = %q, want already exists", err)
+	}
+	body, readErr := os.ReadFile(marker)
+	if readErr != nil || string(body) != "keep" {
+		t.Fatalf("existing destination was modified: body=%q err=%v", body, readErr)
 	}
 }
 

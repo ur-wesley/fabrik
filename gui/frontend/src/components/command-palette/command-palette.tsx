@@ -82,6 +82,8 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
     'onSelectThread',
     'onSelectProject',
     'onOpenProjectPicker',
+    'onNewProject',
+    'onMoveChatToProject',
     'onSelectFile',
     'onRevealFileInExplorer',
     'onOpenFileInEditor',
@@ -259,6 +261,8 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
       onOpenRightTab: local.onOpenRightTab,
       onOpenOverviewSubroute: local.onOpenOverviewSubroute,
       onOpenProjectPicker: local.onOpenProjectPicker,
+      onNewProject: local.onNewProject,
+      onMoveChatToProject: local.onMoveChatToProject,
       onRevealRepoInExplorer:
         (local.repoPath ?? '').trim() !== '' && local.onRevealFileInExplorer !== undefined
           ? () => local.onRevealFileInExplorer?.('.')

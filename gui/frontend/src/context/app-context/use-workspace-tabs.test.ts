@@ -1,6 +1,7 @@
 import { fromPromise } from '@ur-wesley/ts-prelude/result';
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
-import { createRoot } from 'solid-js';
+import { Events } from '@wailsio/runtime';
+import { createRoot, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
 import {
   clearOverviewCache,
@@ -11,6 +12,10 @@ import { api } from '../../lib/api';
 import { FABRIK_ISSUES_CHANGED } from '../../lib/issue-events';
 import { buildMockProjectOverview } from '../../lib/api/mock/mock-workspace-overview';
 import { FABRIK_REPO_INITIALIZED } from '../../lib/repo-events';
+import {
+  CANVAS_EVENT_CHAT_SESSION_MOVED,
+  CANVAS_EVENT_WORKSPACE_PROJECT_ADDED,
+} from '../../types/canvas';
 import { persistedWorkspaceDefaults } from '../workspace-persistence';
 import { useWorkspaceTabs } from './use-workspace-tabs';
 
@@ -128,6 +133,137 @@ describe('useWorkspaceTabs.initProject', () => {
       initSpy.mockRestore();
       toastErrSpy.mockRestore();
       dispose();
+    }
+  });
+});
+
+describe('useWorkspaceTabs live workspace and chat events', () => {
+  it('adds and switches to a project created elsewhere, idempotently, with a toast', async () => {
+    const base = persistedWorkspaceDefaults();
+    const alpha = 'C:\\Arbeit\\alpha';
+    const beta = 'C:\\Work\\beta';
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const eventsOnSpy = spyOn(Events, 'On').mockImplementation(((name: string, cb: unknown) => {
+      handlers.set(name, cb as (payload: unknown) => void);
+      return () => undefined;
+    }) as never);
+    const recentSpy = spyOn(api, 'getRecentRepos').mockImplementation(() => ok([]));
+    const isFabrikSpy = spyOn(api, 'isFabrikRepo').mockImplementation(() => ok(true));
+    const isGitSpy = spyOn(api, 'isGitRepo').mockImplementation(() => ok(true));
+    const toastSpy = spyOn(toast, 'success').mockImplementation(() => '');
+
+    let disposeTabs!: () => void;
+    let tabs!: ReturnType<typeof useWorkspaceTabs>;
+    createRoot((dispose) => {
+      disposeTabs = dispose;
+      tabs = useWorkspaceTabs({
+        initial: { ...base, openTabs: [alpha], recents: [alpha], selectedTab: alpha },
+        screen: () => 'overview',
+        onRepoReset: () => undefined,
+      });
+    });
+
+    try {
+      expect(handlers.has(CANVAS_EVENT_WORKSPACE_PROJECT_ADDED)).toBe(true);
+      expect(handlers.has(CANVAS_EVENT_CHAT_SESSION_MOVED)).toBe(true);
+
+      const payload = {
+        data: {
+          repo_path: beta,
+          title: 'Beta',
+          project_id: 'cp-beta',
+          board_id: 'cb-beta',
+          open_tab: true,
+          switch_to: true,
+        },
+      };
+      handlers.get(CANVAS_EVENT_WORKSPACE_PROJECT_ADDED)?.(payload);
+      handlers.get(CANVAS_EVENT_WORKSPACE_PROJECT_ADDED)?.(payload);
+
+      expect(tabs.openTabs().filter((path) => path === beta)).toHaveLength(1);
+      expect(tabs.currentRepo()).toBe(beta);
+      expect(tabs.recentRepos().some((repo) => repo.path === beta)).toBe(true);
+      expect(toastSpy).toHaveBeenCalledWith('Created project Beta');
+      expect(recentSpy).toHaveBeenCalled();
+    } finally {
+      disposeTabs();
+      eventsOnSpy.mockRestore();
+      recentSpy.mockRestore();
+      isFabrikSpy.mockRestore();
+      isGitSpy.mockRestore();
+      toastSpy.mockRestore();
+    }
+  });
+
+  it('follows a moved active chat to the target project and restores its selection callback', () => {
+    const base = persistedWorkspaceDefaults();
+    const alpha = 'C:\\Arbeit\\alpha';
+    const gamma = 'C:\\Arbeit\\gamma';
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const eventsOnSpy = spyOn(Events, 'On').mockImplementation(((name: string, cb: unknown) => {
+      handlers.set(name, cb as (payload: unknown) => void);
+      return () => undefined;
+    }) as never);
+    const recentSpy = spyOn(api, 'getRecentRepos').mockImplementation(() => ok([]));
+    const isFabrikSpy = spyOn(api, 'isFabrikRepo').mockImplementation(() => ok(true));
+    const isGitSpy = spyOn(api, 'isGitRepo').mockImplementation(() => ok(true));
+    const toastSpy = spyOn(toast, 'success').mockImplementation(() => '');
+    const [activeSession, setActiveSession] = createSignal<string | null>('cas-active');
+    const moved: unknown[] = [];
+
+    let disposeTabs!: () => void;
+    let tabs!: ReturnType<typeof useWorkspaceTabs>;
+    createRoot((dispose) => {
+      disposeTabs = dispose;
+      tabs = useWorkspaceTabs({
+        initial: { ...base, openTabs: [alpha], recents: [alpha], selectedTab: alpha },
+        screen: () => 'chats',
+        onRepoReset: () => undefined,
+        activeChatSessionId: () => activeSession(),
+        onChatSessionMoved: (info) => moved.push(info),
+      });
+    });
+
+    try {
+      handlers.get(CANVAS_EVENT_CHAT_SESSION_MOVED)?.({
+        data: {
+          board_id: 'cb-gamma',
+          session_id: 'cas-active',
+          project_id: 'cp-gamma',
+          project_title: 'Gamma',
+          repo_path: gamma,
+          switch_to: false,
+        },
+      });
+
+      expect(tabs.openTabs()).toContain(gamma);
+      expect(tabs.currentRepo()).toBe(gamma);
+      expect(moved).toEqual([
+        { boardId: 'cb-gamma', sessionId: 'cas-active', repoPath: gamma, switchTo: false },
+      ]);
+      expect(toastSpy).toHaveBeenCalledWith('Moved chat to Gamma');
+
+      // A non-active chat with switch_to=false only adds the tab; it does not hijack the tab.
+      setActiveSession('someone-else');
+      tabs.setCurrentRepo(alpha);
+      handlers.get(CANVAS_EVENT_CHAT_SESSION_MOVED)?.({
+        data: {
+          board_id: 'cb-other',
+          session_id: 'cas-other',
+          project_title: 'Other',
+          repo_path: 'C:\\Arbeit\\other',
+          switch_to: false,
+        },
+      });
+      expect(tabs.currentRepo()).toBe(alpha);
+      expect(moved).toHaveLength(1);
+    } finally {
+      disposeTabs();
+      eventsOnSpy.mockRestore();
+      recentSpy.mockRestore();
+      isFabrikSpy.mockRestore();
+      isGitSpy.mockRestore();
+      toastSpy.mockRestore();
     }
   });
 });

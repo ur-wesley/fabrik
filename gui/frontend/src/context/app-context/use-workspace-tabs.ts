@@ -1,15 +1,21 @@
-import { createEffect, createSignal, type Accessor } from 'solid-js';
+import { Events } from '@wailsio/runtime';
+import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { STORAGE_ACTIVE_SCREEN_KEY } from '../../core/constants';
 import { writeString } from '../../core/storage';
 import { invalidateOverviewCache } from '../../features/overview/overview-cache';
 import { api } from '../../lib/api';
 import { repoDisplayName } from '../../lib/canvas-project';
+import { eventBool, eventDataRecord, eventString } from '../../lib/event-payload';
 import { notifyIssuesChanged } from '../../lib/issue-events';
 import { invalidateIssueQueries } from '../../lib/queries';
 import { normalizeRepoPath, repoPathKey, toRecentRepo } from '../../lib/repo';
 import { notifyRepoInitialized } from '../../lib/repo-events';
 import { useTerminalStore } from '../../stores/terminal-store';
+import {
+  CANVAS_EVENT_CHAT_SESSION_MOVED,
+  CANVAS_EVENT_WORKSPACE_PROJECT_ADDED,
+} from '../../types/canvas';
 import type { RecentRepo, Screen } from '../../types/workspace';
 import {
   hasPersistedWorkspace,
@@ -19,11 +25,22 @@ import {
 } from '../workspace-persistence';
 import { MAX_RECENTS, MAX_TABS, MAX_TAB_SLOT } from './types';
 
+export interface ChatSessionMovedInfo {
+  readonly boardId: string;
+  readonly sessionId: string;
+  readonly repoPath: string;
+  readonly switchTo: boolean;
+}
+
 export interface UseWorkspaceTabsOptions {
   readonly initial: PersistedWorkspace;
   readonly screen: Accessor<Screen>;
   readonly onRepoReset: () => void;
   readonly onRepoSwitched?: (repo: string | null) => void;
+  /** The chat session currently open in the chat viewer, used to follow moved chats. */
+  readonly activeChatSessionId?: Accessor<string | null | undefined>;
+  /** Restores the moved chat selection after a moved-session event switched the repo. */
+  readonly onChatSessionMoved?: (info: ChatSessionMovedInfo) => void;
 }
 
 export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
@@ -403,6 +420,73 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
       setInitInProgress(false);
     }
   };
+
+  // Live workspace/chat control-plane events: a new project folder created anywhere adds
+  // its workspace tab (and switches when asked), and a moved chat follows its session to the
+  // target project's tab so the chat viewer keeps showing it.
+  createEffect(() => {
+    const offs: (() => void)[] = [];
+    try {
+      offs.push(
+        // oxlint-disable-next-line solid/reactivity -- Wails event callbacks run outside a tracking scope
+        Events.On(CANVAS_EVENT_WORKSPACE_PROJECT_ADDED, (payload: unknown) => {
+          const data = eventDataRecord(payload);
+          const repo = normalizeRepoPath(
+            eventString(data, 'repo_path') || eventString(data, 'path'),
+          );
+          if (repo === '') {
+            return;
+          }
+          pushTab(repo);
+          pushRecent(repo);
+          void refreshRepos();
+          const title = eventString(data, 'title') || repoDisplayName(repo);
+          toast.success(`Created project ${title}`);
+          if (eventBool(data, 'switch_to')) {
+            setCurrentRepo(repo);
+          }
+        }),
+      );
+      offs.push(
+        // oxlint-disable-next-line solid/reactivity -- Wails event callbacks run outside a tracking scope
+        Events.On(CANVAS_EVENT_CHAT_SESSION_MOVED, (payload: unknown) => {
+          const data = eventDataRecord(payload);
+          const repo = normalizeRepoPath(eventString(data, 'repo_path'));
+          if (repo === '') {
+            return;
+          }
+          const sessionId = eventString(data, 'session_id');
+          const boardId = eventString(data, 'board_id');
+          const switchTo = eventBool(data, 'switch_to');
+          const active = untrack(() => opts.activeChatSessionId?.() ?? null);
+          const followsActive = sessionId !== '' && active === sessionId;
+          pushTab(repo);
+          pushRecent(repo);
+          void refreshRepos();
+          const title =
+            eventString(data, 'project_title') ||
+            eventString(data, 'title') ||
+            repoDisplayName(repo);
+          toast.success(`Moved chat to ${title}`);
+          if (switchTo || followsActive) {
+            setCurrentRepo(repo);
+            opts.onChatSessionMoved?.({ boardId, sessionId, repoPath: repo, switchTo });
+          }
+        }),
+      );
+    } catch {
+      /* vite dev: no Wails event bus */
+    }
+    onCleanup(() => {
+      for (const off of offs) {
+        try {
+          off();
+        } catch {
+          /* already unsubscribed */
+        }
+      }
+    });
+  });
 
   // Persist workspace state (recents12/tabs8/selected) to SQLite gui_state.
   createEffect(() => {

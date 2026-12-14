@@ -34,5 +34,7 @@ func Primer() string {
 		"Read and additive operations run immediately. Change and destructive operations are staged; " +
 			"tell the user they must click Apply in Fabrik before they take effect.",
 		"Keep scripts small and prefer read operations to inspect state before changing it.",
+		"To create a new project from this Home chat and move the chat into it, use fabrik_search " +
+			"for project_create; use session_move_project to move this chat into an existing project.",
 	}, "\n")
 }

@@ -159,6 +159,24 @@ export const WORKSPACE_MOCK_HANDLERS = {
     }
     return normalizeRepoPathLocal(`${appendPathSeparator(parent)}${name}`);
   },
+  DefaultProjectsDir: () => 'C:\\Arbeit',
+  CreateProject: (args: readonly unknown[]) => {
+    const name = rawStrArg(args, 0).trim();
+    const parentRaw = rawStrArg(args, 1).trim();
+    const parent = parentRaw === '' ? 'C:\\Arbeit' : normalizeRepoPathLocal(parentRaw);
+    const title = rawStrArg(args, 2).trim() || name;
+    const gitInit = args[3] !== false;
+    const fabrikInit = args[4] !== false;
+    const path = normalizeRepoPathLocal(`${appendPathSeparator(parent)}${name}`);
+    return {
+      path,
+      title,
+      project_id: `cp-${name || 'project'}`,
+      board_id: `cb-${name || 'project'}`,
+      git_initialized: gitInit,
+      fabrik_initialized: fabrikInit,
+    };
+  },
   NormalizeRepoPath: (args: readonly unknown[]) => normalizeRepoPathLocal(rawStrArg(args, 0)),
   IsFabrikRepo: () => true,
   IsGitRepo: () => true,

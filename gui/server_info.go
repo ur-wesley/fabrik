@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 	"github.com/ur-wesley/fabrik/gui/internal/workspace"
@@ -498,6 +499,35 @@ func (s *ServerInfoService) CloneRepo(ctx context.Context, url, parentDir, name 
 		return "", fmt.Errorf("clone: parent folder: %w", err)
 	}
 	return workspace.CloneRepo(ctx, url, parentDir, name)
+}
+
+// CreateProject creates a new local project folder under parentDir inside a server root and
+// registers its canvas project/board. It never switches the client's active workspace tab.
+func (s *ServerInfoService) CreateProject(
+	ctx context.Context, name, parentDir, title string, gitInit, fabrikInit bool,
+) (CreateWorkspaceProjectResult, error) {
+	if err := canvasapi.ValidateProjectName(name); err != nil {
+		return CreateWorkspaceProjectResult{}, err
+	}
+	guard, err := remoteserver.NewPathGuard(s.roots)
+	if err != nil {
+		return CreateWorkspaceProjectResult{}, err
+	}
+	if parentDir == "" {
+		return CreateWorkspaceProjectResult{}, errors.New("create project: parent folder is required")
+	}
+	if err := guard.CheckAbsPath(parentDir); err != nil {
+		return CreateWorkspaceProjectResult{}, fmt.Errorf("create project: parent folder: %w", err)
+	}
+	switchFalse := false
+	return canvasapi.CreateWorkspaceProject(ctx, canvasapi.CreateWorkspaceProjectInput{
+		Name:       name,
+		ParentDir:  parentDir,
+		Title:      title,
+		GitInit:    &gitInit,
+		FabrikInit: &fabrikInit,
+		SwitchTo:   &switchFalse,
+	})
 }
 
 // The clone helpers below are thin wrappers over internal/workspace, so the shared implementation is

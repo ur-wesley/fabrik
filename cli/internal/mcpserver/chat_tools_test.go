@@ -14,7 +14,7 @@ func TestChatCatalogAndScopedCalls(t *testing.T) {
 	repo := initSessionRepo(t, "Ticket from this project")
 	cfg := SessionConfig{RawTools: "chat", Cwd: repo, AccessMode: "read-only"}
 	cs := connectTestClient(t, NewServerWithConfig(cfg))
-	require.Equal(t, []string{"fabrik_call", "fabrik_search"}, listToolNames(t, cs))
+	require.Equal(t, []string{"chat_render_html", "fabrik_call", "fabrik_search"}, listToolNames(t, cs))
 	require.NotContains(t, cs.InitializeResult().Instructions, "issue_claim")
 	result := callSessionTool(t, cs, "fabrik_search", map[string]any{"query": "ticket"})
 	require.Contains(t, result, "issue_show")
@@ -73,4 +73,18 @@ func TestChatTurnCapabilitiesAndRetries(t *testing.T) {
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "fabrik_search", Arguments: map[string]string{"query": "ticket"}})
 	require.NoError(t, err)
 	require.True(t, res.IsError)
+}
+
+// TestChatInstructionsMentionRenderHTML: every provider reads the display tool
+// contract from the MCP server instructions, so no turn has to learn it from an
+// agent template or a slash command.
+func TestChatInstructionsMentionRenderHTML(t *testing.T) {
+	repo := initSessionRepo(t, "chart")
+	cfg := SessionConfig{RawTools: "chat", Cwd: repo, AccessMode: "read-only"}
+	cs := connectTestClient(t, NewServerWithConfig(cfg))
+	instructions := cs.InitializeResult().Instructions
+	require.Contains(t, instructions, "chat_render_html")
+	require.Contains(t, instructions, "mermaid")
+	require.NotContains(t, instructions, "fabrik-widget")
+	require.NotContains(t, instructions, "visualize")
 }

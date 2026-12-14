@@ -1,3 +1,5 @@
+import type { CanvasACPSession } from './canvas';
+
 export type Screen =
   | 'overview'
   | 'next'
@@ -108,6 +110,52 @@ export interface OpenCodeProject {
   readonly updated_at: number;
   readonly is_fabrik: boolean;
   readonly is_git: boolean;
+}
+
+/** Result of creating a new project folder and registering its canvas project/board. */
+export interface CreateWorkspaceProjectResult {
+  readonly path: string;
+  readonly title: string;
+  readonly project_id: string;
+  readonly board_id: string;
+  readonly git_initialized: boolean;
+  readonly fabrik_initialized: boolean;
+  readonly warnings?: readonly string[] | null;
+}
+
+/** Result of moving a chat session to the project board linked to a repo path. */
+export interface MoveChatSessionResult {
+  readonly ok: boolean;
+  readonly session: CanvasACPSession;
+  readonly project_id: string;
+  readonly project_title: string;
+  readonly board_id: string;
+  readonly repo_path: string;
+  readonly deferred?: boolean;
+  readonly queued?: boolean;
+  readonly old_board_id?: string;
+}
+
+/** Payload of the `workspace-project-added` event (also accepts a legacy `path` alias). */
+export interface WorkspaceProjectAddedEvent {
+  readonly repo_path?: string;
+  readonly path?: string;
+  readonly title?: string;
+  readonly project_id?: string;
+  readonly board_id?: string;
+  readonly open_tab?: boolean;
+  readonly switch_to?: boolean;
+}
+
+/** Payload of the `canvas-chat-session-moved` event. */
+export interface ChatSessionMovedEvent {
+  readonly board_id?: string;
+  readonly session_id?: string;
+  readonly project_id?: string;
+  readonly project_title?: string;
+  readonly repo_path?: string;
+  readonly switch_to?: boolean;
+  readonly old_board_id?: string;
 }
 
 export interface ToastMessage {

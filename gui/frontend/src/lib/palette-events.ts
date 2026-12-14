@@ -5,6 +5,7 @@ export type PaletteCommand =
   | { readonly type: 'chats-new-home-thread' }
   | { readonly type: 'chats-toggle-threads' }
   | { readonly type: 'chats-toggle-context' }
+  | { readonly type: 'chats-move-to-project' }
   | { readonly type: 'chats-switch-model'; readonly model: string }
   | { readonly type: 'chats-switch-agent'; readonly agent: CanvasChatAgentId }
   | { readonly type: 'chats-switch-thinking'; readonly thinking: ThinkingLevel }

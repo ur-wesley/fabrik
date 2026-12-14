@@ -14,6 +14,7 @@ export interface ChatThreadContextMenuProps {
   readonly onOpen: () => void;
   readonly onTogglePin: () => void;
   readonly onRename: () => void;
+  readonly onMoveToProject?: () => void;
   readonly onStop?: () => void;
   readonly onToggleArchive: () => void;
   readonly onDelete: () => void;
@@ -30,6 +31,7 @@ export function ChatThreadContextMenu(props: ChatThreadContextMenuProps): JSX.El
     'onOpen',
     'onTogglePin',
     'onRename',
+    'onMoveToProject',
     'onStop',
     'onToggleArchive',
     'onDelete',
@@ -49,6 +51,14 @@ export function ChatThreadContextMenu(props: ChatThreadContextMenuProps): JSX.El
       <ContextMenuItem iconClass="i-mdi-pencil-outline" onSelect={() => local.onRename()}>
         Rename
       </ContextMenuItem>
+      <Show when={local.onMoveToProject !== undefined}>
+        <ContextMenuItem
+          iconClass="i-mdi-folder-move-outline"
+          onSelect={() => local.onMoveToProject?.()}
+        >
+          Move to project…
+        </ContextMenuItem>
+      </Show>
       <Show when={local.showStop && local.onStop !== undefined}>
         <ContextMenuItem iconClass="i-mdi-stop-circle-outline" onSelect={() => local.onStop?.()}>
           Stop

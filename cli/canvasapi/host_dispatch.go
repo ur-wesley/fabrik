@@ -35,41 +35,54 @@ type HostDispatchDeps struct {
 	Emit EmitFunc
 	// Continuation wakes origin threads when runs/delegates finish.
 	Continuation *ChatContinuationService
+	// HostKind identifies the host process ("gui" or "server") in host.json.
+	HostKind string
+	// ExePath is the host executable path recorded in host.json.
+	ExePath string
+	// CLIChat serves the `fabrik chat` CLI endpoints (desktop GUI only).
+	CLIChat *CLIChatHostDeps
 }
 
 // hostDispatchRequest is the parsed JSON body for every dispatch endpoint.
 type hostDispatchRequest struct {
-	Action         string `json:"action"`
-	BoardID        string `json:"board_id"`
-	ThoughtID      string `json:"thought_id"`
-	JobID          string `json:"job_id"`
-	RunID          string `json:"run_id"`
-	TaskID         string `json:"task_id"`
-	Agent          string `json:"agent"`
-	Prompt         string `json:"prompt"`
-	Reason         string `json:"reason"`
-	ContinuePrompt string `json:"continue_prompt"`
-	Task           string `json:"task"`
-	Title          string `json:"title"`
-	Message        string `json:"message"`
-	Body           string `json:"body"`
-	Base           string `json:"base"`
-	BranchSlug     string `json:"branch_slug"`
-	Provider       string `json:"provider"`
-	Model          string `json:"model"`
-	Isolation      string `json:"isolation"`
-	SessionID      string `json:"session_id"`
-	ParentSessID   string `json:"parent_session_id"`
-	TurnID         string `json:"turn_id"`
-	OriginTurnID   string `json:"origin_turn_id"`
-	ParentTurnID   string `json:"parent_turn_id"`
-	Limit          int    `json:"limit"`
-	Force          bool   `json:"force"`
-	StageAll       bool   `json:"stage_all"`
-	SetUpstream    bool   `json:"set_upstream"`
-	Draft          bool   `json:"draft"`
-	RemoveAfter    bool   `json:"remove_after"`
-	SkipSelf       bool   `json:"skip_self"`
+	Action          string `json:"action"`
+	BoardID         string `json:"board_id"`
+	ThoughtID       string `json:"thought_id"`
+	JobID           string `json:"job_id"`
+	RunID           string `json:"run_id"`
+	TaskID          string `json:"task_id"`
+	Agent           string `json:"agent"`
+	Prompt          string `json:"prompt"`
+	Reason          string `json:"reason"`
+	ContinuePrompt  string `json:"continue_prompt"`
+	Task            string `json:"task"`
+	Title           string `json:"title"`
+	Message         string `json:"message"`
+	Body            string `json:"body"`
+	Base            string `json:"base"`
+	BranchSlug      string `json:"branch_slug"`
+	Provider        string `json:"provider"`
+	Model           string `json:"model"`
+	Isolation       string `json:"isolation"`
+	SessionID       string `json:"session_id"`
+	Name            string `json:"name"`
+	ParentDir       string `json:"parent_dir"`
+	RepoPath        string `json:"repo_path"`
+	ProjectID       string `json:"project_id"`
+	ParentSessID    string `json:"parent_session_id"`
+	TurnID          string `json:"turn_id"`
+	OriginTurnID    string `json:"origin_turn_id"`
+	ParentTurnID    string `json:"parent_turn_id"`
+	Limit           int    `json:"limit"`
+	Force           bool   `json:"force"`
+	StageAll        bool   `json:"stage_all"`
+	SetUpstream     bool   `json:"set_upstream"`
+	Draft           bool   `json:"draft"`
+	RemoveAfter     bool   `json:"remove_after"`
+	SkipSelf        bool   `json:"skip_self"`
+	GitInit         *bool  `json:"git_init,omitempty"`
+	FabrikInit      *bool  `json:"fabrik_init,omitempty"`
+	MoveCurrentChat *bool  `json:"move_current_chat,omitempty"`
 	// chat_action fields: the operation a live chat turn asks the host to
 	// execute, the user's exact words supporting it, the inspected snapshot and
 	// the proposed commit groups. The target checkout always comes from the
@@ -109,6 +122,18 @@ func dispatchTurnID(r hostDispatchRequest) string {
 // the caller's session and board are always re-read from SQLite under the
 // authenticated token claims — client-supplied access modes are never trusted.
 func NewHostDispatchHandler(deps HostDispatchDeps) hostipc.Handlers {
+	cli := deps.CLIChat
+	cliFn := func(pick func(*CLIChatHostDeps) func([]byte) (int, any)) hostipc.HandlerFunc {
+		var fn func([]byte) (int, any)
+		if cli != nil {
+			fn = pick(cli)
+		}
+		return wireCLIChatHandler(fn)
+	}
+	var cliStream func(http.ResponseWriter, *http.Request, []byte)
+	if cli != nil {
+		cliStream = cli.Stream
+	}
 	return hostipc.Handlers{
 		QueueDispatch: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
 			return handleHostQueue(deps, sessionID, boardID, admin, parseDispatchRequest(body))
@@ -138,6 +163,14 @@ func NewHostDispatchHandler(deps HostDispatchDeps) hostipc.Handlers {
 		SubagentPrompt: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
 			return handleHostSubagentPrompt(sessionID, boardID, admin, body)
 		},
+		CLIChatOpen:   cliFn(func(c *CLIChatHostDeps) func([]byte) (int, any) { return c.Open }),
+		CLIChatList:   cliFn(func(c *CLIChatHostDeps) func([]byte) (int, any) { return c.List }),
+		CLIChatStatus: cliFn(func(c *CLIChatHostDeps) func([]byte) (int, any) { return c.Status }),
+		CLIChatCancel: cliFn(func(c *CLIChatHostDeps) func([]byte) (int, any) { return c.Cancel }),
+		CLIChatLogs:   cliFn(func(c *CLIChatHostDeps) func([]byte) (int, any) { return c.Logs }),
+		CLIChatModels: cliFn(func(c *CLIChatHostDeps) func([]byte) (int, any) { return c.Models }),
+		CLIChatStream: wireCLIChatStream(cliStream),
+		CLIGUIWindow:  cliFn(func(c *CLIChatHostDeps) func([]byte) (int, any) { return c.Window }),
 	}
 }
 
@@ -525,10 +558,14 @@ func (in queueAction) dispatch(action string) (int, any) {
 		return in.status()
 	case "switch_agent":
 		return in.switchAgent()
+	case "create":
+		return in.createProject()
+	case "move_project":
+		return in.moveProject()
 	default:
 		return hostErr(http.StatusBadRequest, fmt.Errorf(
 			"fabrik: invalid queue action %q (want enqueue_subtree|start|pause|resume|cancel|retry|status|"+
-				"switch_agent)",
+				"switch_agent|create|move_project)",
 			in.req.Action))
 	}
 }
@@ -729,6 +766,168 @@ func (in queueAction) status() (int, any) {
 		jobs = []canvasstore.QueueJob{}
 	}
 	return http.StatusOK, map[string]any{"ok": true, "action": "status", "state": st, "jobs": jobs}
+}
+
+// targetSessionID resolves the chat session a project action acts on: the
+// verified token session, or an admin-supplied session_id.
+func (in queueAction) targetSessionID() string {
+	sid := strings.TrimSpace(in.sess.ID)
+	if in.admin {
+		if explicit := strings.TrimSpace(in.req.SessionID); explicit != "" {
+			sid = explicit
+		}
+	}
+	return sid
+}
+
+// requireProjectActionAllowed enforces the read-only session ceiling for
+// project creation and chat moves. Home sessions without a repo are explicitly
+// allowed: creating and moving into projects from Home is a primary workflow.
+func (in queueAction) requireProjectActionAllowed(ctx context.Context, targetSID string) error {
+	sess := in.sess
+	if in.admin && targetSID != "" && strings.TrimSpace(sess.ID) != targetSID {
+		loaded, err := canvasstore.GetACPSession(ctx, targetSID)
+		if err != nil {
+			return err
+		}
+		sess = loaded
+	}
+	if strings.TrimSpace(sess.ID) != "" &&
+		sessionSwitchAccessMode(ctx, sess) == canvasstore.AccessModeReadOnly {
+		return fmt.Errorf("fabrik: session %s is read-only", strings.TrimSpace(sess.ID))
+	}
+	return nil
+}
+
+// createProject handles project.create: it creates a new local project folder
+// and canvas project/board, then (by default for Home chats) moves the current
+// chat there after its live turn finishes.
+func (in queueAction) createProject() (int, any) {
+	ctx := background()
+	sid := in.targetSessionID()
+	if err := in.requireProjectActionAllowed(ctx, sid); err != nil {
+		if strings.Contains(err.Error(), "read-only") {
+			return hostErr(http.StatusForbidden, err)
+		}
+		return hostErr(http.StatusUnauthorized, err)
+	}
+	moveCurrent := !in.hasRepo
+	if in.req.MoveCurrentChat != nil {
+		moveCurrent = *in.req.MoveCurrentChat
+	}
+	// Avoid yanking the active tab mid-turn before a deferred move commits, or when
+	// creating a sibling project without moving the current chat. When no session
+	// is attached (admin/CLI), keep the default switchTo=true.
+	switchTo := sid == ""
+	res, err := CreateWorkspaceProject(ctx, CreateWorkspaceProjectInput{
+		Name:       in.req.Name,
+		ParentDir:  in.req.ParentDir,
+		Title:      in.req.Title,
+		GitInit:    in.req.GitInit,
+		FabrikInit: in.req.FabrikInit,
+		Apps:       nil,
+		SwitchTo:   &switchTo,
+	})
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	out := map[string]any{
+		"ok":                 true,
+		"action":             "create",
+		"path":               res.Path,
+		"title":              res.Title,
+		"project_id":         res.ProjectID,
+		"board_id":           res.BoardID,
+		"git_initialized":    res.GitInitialized,
+		"fabrik_initialized": res.FabrikInitialized,
+	}
+	if len(res.Warnings) > 0 {
+		out["warnings"] = res.Warnings
+	}
+	if moveCurrent && sid != "" {
+		moved, merr := MoveChatSessionToBoard(ctx, sid, res.BoardID, MoveChatSessionOptions{
+			ContinuePrompt: in.req.ContinuePrompt,
+			SwitchTo:       true,
+			InFlight:       true,
+		})
+		if merr != nil {
+			return hostErr(http.StatusBadRequest, fmt.Errorf(
+				"fabrik: project created at %s, but moving chat failed: %w", res.Path, merr))
+		}
+		out["session"] = moved.Session
+		out["project_title"] = moved.ProjectTitle
+		out["repo_path"] = moved.RepoPath
+		out["deferred"] = moved.Deferred
+		out["queued"] = moved.Queued
+	}
+	return http.StatusOK, out
+}
+
+// moveProject handles session.move_project: it moves the calling chat session
+// into the project linked to repo_path (or project_id).
+func (in queueAction) moveProject() (int, any) {
+	ctx := background()
+	sid := in.targetSessionID()
+	if sid == "" {
+		return hostErr(http.StatusBadRequest, fmt.Errorf("fabrik: session id is required for session.move_project"))
+	}
+	if err := in.requireProjectActionAllowed(ctx, sid); err != nil {
+		if strings.Contains(err.Error(), "read-only") {
+			return hostErr(http.StatusForbidden, err)
+		}
+		return hostErr(http.StatusUnauthorized, err)
+	}
+	opts := MoveChatSessionOptions{
+		ContinuePrompt: in.req.ContinuePrompt,
+		SwitchTo:       true,
+		InFlight:       true,
+	}
+	var (
+		moved MoveChatSessionResult
+		err   error
+	)
+	repoPath := strings.TrimSpace(in.req.RepoPath)
+	projectID := strings.TrimSpace(in.req.ProjectID)
+	switch {
+	case repoPath != "":
+		moved, err = MoveChatSessionToRepo(ctx, sid, repoPath, opts)
+	case projectID != "":
+		proj, perr := canvasstore.GetProject(ctx, projectID)
+		if perr != nil {
+			return hostErr(http.StatusBadRequest, perr)
+		}
+		boards, berr := canvasstore.ListBoards(ctx, proj.ID)
+		if berr != nil {
+			return hostErr(http.StatusBadRequest, berr)
+		}
+		var targetBoard canvasstore.Board
+		if len(boards) > 0 {
+			targetBoard = boards[0]
+		} else {
+			targetBoard, berr = canvasstore.CreateBoard(ctx, proj.ID, "Main")
+			if berr != nil {
+				return hostErr(http.StatusBadRequest, berr)
+			}
+		}
+		moved, err = MoveChatSessionToBoard(ctx, sid, targetBoard.ID, opts)
+	default:
+		return hostErr(http.StatusBadRequest, fmt.Errorf(
+			"fabrik: repo_path or project_id is required for session.move_project"))
+	}
+	if err != nil {
+		return hostErr(http.StatusBadRequest, err)
+	}
+	return http.StatusOK, map[string]any{
+		"ok":            true,
+		"action":        "move_project",
+		"session":       moved.Session,
+		"project_id":    moved.ProjectID,
+		"project_title": moved.ProjectTitle,
+		"board_id":      moved.BoardID,
+		"repo_path":     moved.RepoPath,
+		"deferred":      moved.Deferred,
+		"queued":        moved.Queued,
+	}
 }
 
 // delegateAction is the resolved dispatch context of one delegate action.

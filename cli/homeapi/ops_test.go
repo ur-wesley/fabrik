@@ -30,6 +30,8 @@ func TestDefaultRegistryHasAllOps(t *testing.T) {
 		"docs.read":              RiskRead,
 		"system.info":            RiskRead,
 		"projects.list":          RiskRead,
+		"projects.defaultParent": RiskRead,
+		"projects.create":        RiskAdditive,
 		"quickreach.listGroups":  RiskRead,
 		"quickreach.listItems":   RiskRead,
 		"quickreach.addGroup":    RiskAdditive,
@@ -58,6 +60,94 @@ func TestDefaultRegistryHasAllOps(t *testing.T) {
 		if op.Doc == "" {
 			t.Errorf("op %s has no Doc", name)
 		}
+	}
+}
+
+func TestProjectsCreateViaExec(t *testing.T) {
+	isolateHomeEnv(t)
+	parent := t.TempDir()
+	repo := filepath.Join(t.TempDir(), "recent")
+	requireDir(t, repo)
+	res := Exec(context.Background(), Default(),
+		`return fabrik.projects.create({name:'demo-app', parent_dir:'`+filepath.ToSlash(parent)+
+			`', git_init:false, fabrik_init:false})`, ExecOptions{})
+	if !res.OK {
+		t.Fatalf("projects.create: OK=false Error=%q", res.Error)
+	}
+	m, ok := res.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("result type = %T, want object", res.Result)
+	}
+	path, _ := m["path"].(string)
+	if path == "" {
+		t.Fatalf("missing path in %v", m)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("project folder not created: %v", err)
+	}
+
+	ctx := context.Background()
+	projects, err := canvasstore.ListProjects(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(projects) != 1 {
+		t.Fatalf("projects = %+v, want one", projects)
+	}
+	boards, err := canvasstore.ListBoards(ctx, projects[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(boards) != 1 || boards[0].Title != "Main" {
+		t.Fatalf("boards = %+v, want Main", boards)
+	}
+
+	if err := canvasstore.SetGUIState(ctx, "fabrik.workspace.v1",
+		`{"recents":["`+filepath.ToSlash(repo)+`"]}`); err != nil {
+		t.Fatal(err)
+	}
+	got := Exec(ctx, Default(), `return fabrik.projects.defaultParent()`, ExecOptions{})
+	if !got.OK {
+		t.Fatalf("defaultParent: OK=false Error=%q", got.Error)
+	}
+	parentGot, _ := got.Result.(string)
+	if filepath.Clean(parentGot) != filepath.Clean(filepath.Dir(repo)) {
+		t.Fatalf("defaultParent = %q, want %q", parentGot, filepath.Dir(repo))
+	}
+}
+
+func TestProjectsCreateEmitsProjectAddedHook(t *testing.T) {
+	isolateHomeEnv(t)
+	var got []ProjectAddedEvent
+	SetProjectAddedHook(func(ev ProjectAddedEvent) { got = append(got, ev) })
+	t.Cleanup(func() { SetProjectAddedHook(nil) })
+	parent := t.TempDir()
+	res := Exec(context.Background(), Default(),
+		`return fabrik.projects.create({name:'hooked-app', parent_dir:'`+filepath.ToSlash(parent)+
+			`', title:'Hooked App', git_init:false, fabrik_init:false})`, ExecOptions{})
+	if !res.OK {
+		t.Fatalf("projects.create: OK=false Error=%q", res.Error)
+	}
+	m, ok := res.Result.(map[string]any)
+	if !ok {
+		t.Fatalf("result type = %T, want object", res.Result)
+	}
+	if len(got) != 1 {
+		t.Fatalf("project added hook calls = %d, want 1", len(got))
+	}
+	ev := got[0]
+	if ev.BoardID != m["board_id"] || ev.ProjectID != m["project_id"] {
+		t.Fatalf("hook event = %+v, want matching result ids %v", ev, m)
+	}
+	if ev.Title != "Hooked App" || ev.RepoPath != filepath.Join(parent, "hooked-app") || !ev.SwitchTo {
+		t.Fatalf("hook event = %+v, want title/repo/switch_to set", ev)
+	}
+}
+
+func requireDir(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -23,6 +23,8 @@ func scanACPSessionFields(dest *ACPSession) []any {
 		&dest.WorktreePath, &dest.WorktreeBranch, &dest.BaseBranch,
 		&dest.AutoContinue, &dest.AutoContinueCount,
 		&dest.ThreadKind, &dest.ParentSessionID, &dest.BuildStatus,
+		&dest.PromptCacheExpiresAt, &dest.PromptCacheTTLMS, &dest.AutoCompactThreshold,
+		&dest.LastCompactedAt, &dest.CompactionDismissed,
 	}
 }
 
@@ -166,7 +168,9 @@ const acpSessionSelectCols = `
 	s.tools_config_json, s.last_turn_at, s.created_at, s.queue_paused, s.replay_pending,
 	COALESCE(MAX(m.created_at), s.created_at) AS last_message_at, COUNT(m.id) AS message_count,
 	s.worktree_path, s.worktree_branch, s.base_branch, s.auto_continue, s.auto_continue_count,
-	s.thread_kind, s.parent_session_id, s.build_status`
+	s.thread_kind, s.parent_session_id, s.build_status,
+	s.prompt_cache_expires_at, s.prompt_cache_ttl_ms, s.auto_compact_threshold,
+	s.last_compacted_at, s.compaction_dismissed`
 
 // GetACPSession fetches a session by id.
 func GetACPSession(ctx context.Context, id string) (ACPSession, error) {
@@ -221,7 +225,9 @@ func ListACPSessions(ctx context.Context, boardID string) ([]ACPSession, error) 
 	return out, nil
 }
 
-// DeleteACPSession removes a session (messages cascade via FK).
+// DeleteACPSession removes a session (messages cascade via FK). Inline HTML
+// renders are deleted explicitly as well so sessions migrated before the FK
+// existed never leak their page blobs.
 func DeleteACPSession(ctx context.Context, id string) error {
 	id, err := requireID(id, "acp session")
 	if err != nil {
@@ -233,7 +239,13 @@ func DeleteACPSession(ctx context.Context, id string) error {
 	}
 	defer releaseDB(db)
 
-	res, err := execWrite(ctx, db, `DELETE FROM canvas_acp_sessions WHERE id = ?`, id)
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	res, err := tx.ExecContext(ctx, `DELETE FROM canvas_acp_sessions WHERE id = ?`, id)
 	if err != nil {
 		return err
 	}
@@ -244,7 +256,11 @@ func DeleteACPSession(ctx context.Context, id string) error {
 	if n == 0 {
 		return fmt.Errorf("fabrik: acp session %s not found", id)
 	}
-	return nil
+	if _, err := tx.ExecContext(ctx,
+		`DELETE FROM canvas_chat_html_renders WHERE session_id = ?`, id); err != nil {
+		return err
+	}
+	return commitWriteTx(tx, cleanup)
 }
 
 // UpdateACPSessionProviderID persists the provider-native session id when the agent reports one.
@@ -274,6 +290,35 @@ func UpdateACPSessionProviderID(ctx context.Context, id, providerSessionID strin
 		return fmt.Errorf("fabrik: acp session %s not found", id)
 	}
 	return nil
+}
+
+// SetACPSessionProviderSessionID persists the provider-native session id and
+// returns the updated session.
+func SetACPSessionProviderSessionID(ctx context.Context, id, providerSessionID string) (ACPSession, error) {
+	id, err := requireID(id, "acp session")
+	if err != nil {
+		return ACPSession{}, err
+	}
+	providerSessionID = strings.TrimSpace(providerSessionID)
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	defer releaseDB(db)
+
+	res, err := execWrite(ctx, db, `
+		UPDATE canvas_acp_sessions SET provider_session_id = ? WHERE id = ?`, providerSessionID, id)
+	if err != nil {
+		return ACPSession{}, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return ACPSession{}, err
+	}
+	if n == 0 {
+		return ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", id)
+	}
+	return getACPSessionWithDB(ctx, db, id)
 }
 
 // SetACPSessionThinking updates the session thinking_level override (""
@@ -366,6 +411,77 @@ func SetACPSessionReplayPending(ctx context.Context, id string, pending bool) er
 		return fmt.Errorf("fabrik: acp session %s not found", id)
 	}
 	return nil
+}
+
+// MoveACPSessionBoard moves a chat session to another board (project). It keeps
+// messages, artifacts, inline HTML renders and queued messages, resets the
+// session's board-local scope, drops its provider-native binding and marks the
+// next turn for transcript replay. Archived sessions, sessions with an active
+// worktree and child/delegated threads are rejected.
+func MoveACPSessionBoard(ctx context.Context, sessionID, targetBoardID string) (string, ACPSession, error) {
+	sid, err := requireID(sessionID, "acp session")
+	if err != nil {
+		return "", ACPSession{}, err
+	}
+	target, err := requireID(targetBoardID, "board")
+	if err != nil {
+		return "", ACPSession{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return "", ACPSession{}, err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return "", ACPSession{}, err
+	}
+	defer cleanup()
+
+	var oldBoardID, archivedAt, worktreePath, parentSessionID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT board_id, archived_at, worktree_path, parent_session_id
+		FROM canvas_acp_sessions WHERE id = ?`, sid).
+		Scan(&oldBoardID, &archivedAt, &worktreePath, &parentSessionID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ACPSession{}, fmt.Errorf("fabrik: acp session %s not found", sid)
+	}
+	if err != nil {
+		return "", ACPSession{}, err
+	}
+	if strings.TrimSpace(archivedAt) != "" {
+		return "", ACPSession{}, errors.New("fabrik: cannot move an archived chat session")
+	}
+	if strings.TrimSpace(worktreePath) != "" {
+		return "", ACPSession{}, errors.New("fabrik: cannot move a chat with an active git worktree")
+	}
+	if strings.TrimSpace(parentSessionID) != "" {
+		return "", ACPSession{}, errors.New("fabrik: cannot move a child/delegated thread")
+	}
+	if ok, existsErr := rowExistsTx(ctx, tx, "canvas_boards", target); existsErr != nil {
+		return "", ACPSession{}, existsErr
+	} else if !ok {
+		return "", ACPSession{}, fmt.Errorf("fabrik: canvas board %s not found", target)
+	}
+	if strings.TrimSpace(oldBoardID) == target {
+		return "", ACPSession{}, errors.New("fabrik: chat session is already in this project")
+	}
+	if _, execErr := tx.ExecContext(ctx, `
+		UPDATE canvas_acp_sessions
+		SET board_id = ?, scope_json = '[]', provider_session_id = '', replay_pending = 1,
+			prompt_cache_expires_at = '', prompt_cache_ttl_ms = 0
+		WHERE id = ?`, target, sid); execErr != nil {
+		return "", ACPSession{}, execErr
+	}
+	if commitErr := commitWriteTx(tx, cleanup); commitErr != nil {
+		return "", ACPSession{}, commitErr
+	}
+	updated, err := GetACPSession(ctx, sid)
+	if err != nil {
+		return "", ACPSession{}, err
+	}
+	return oldBoardID, updated, nil
 }
 
 // SetACPSessionProvider switches a session to another provider/model and drops

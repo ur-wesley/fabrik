@@ -15,6 +15,7 @@ import {
   CANVAS_EVENT_CHAT_BOARD_CHANGED,
   CANVAS_EVENT_CHAT_PATCH,
   CANVAS_EVENT_CHAT_SESSION_CREATED,
+  CANVAS_EVENT_CHAT_SESSION_MOVED,
   type CanvasACPSession,
 } from '../../types/canvas';
 import { useChatsThreads } from './use-chats-threads';
@@ -38,6 +39,8 @@ afterEach(() => {
 // The loader reads the project, its boards, and each board's sessions from the server. The tests change
 // serverSessions to stand for chats another window (or this one) has written.
 let serverSessions: CanvasACPSession[] = [];
+let activeCanvasSessionId: string | null = null;
+let listSessionsCalls = 0;
 let hook!: ReturnType<typeof useChatsThreads>;
 
 function Harness(): null {
@@ -47,7 +50,7 @@ function Harness(): null {
     repoPath: () => undefined,
     initialSessionId: () => null,
     screen: () => 'chats',
-    canvasSessionId: () => null,
+    canvasSessionId: () => activeCanvasSessionId,
     onToggleLeftCollapsed: () => undefined,
     onToggleRightCollapsed: () => undefined,
   });
@@ -92,9 +95,10 @@ function mountList(): { handlers: Map<string, Handler> } {
     spyOn(api, 'canvasListBoards').mockImplementation(() =>
       okAsync([{ id: 'board-1', title: 'Board', project_id: 'project-1' }] as never),
     ) as unknown as { mockRestore: () => void },
-    spyOn(api, 'canvasListACPSessions').mockImplementation(() =>
-      okAsync([...serverSessions]),
-    ) as unknown as { mockRestore: () => void },
+    spyOn(api, 'canvasListACPSessions').mockImplementation(() => {
+      listSessionsCalls += 1;
+      return okAsync([...serverSessions]);
+    }) as unknown as { mockRestore: () => void },
     spyOn(api, 'canvasListThoughts').mockImplementation(() => okAsync([])) as unknown as {
       mockRestore: () => void;
     },
@@ -145,6 +149,36 @@ describe('useChatsThreads live list', () => {
     });
     expect(names).toContain(CANVAS_EVENT_CHAT_BOARD_CHANGED);
     expect(names).toContain(CANVAS_EVENT_CHAT_SESSION_CREATED);
+    expect(names).toContain(CANVAS_EVENT_CHAT_SESSION_MOVED);
+  });
+
+  it('a moved active session refreshes the list and stays selected on the target board', async () => {
+    serverSessions = [session('sess-active')];
+    activeCanvasSessionId = null;
+    listSessionsCalls = 0;
+    const { handlers } = mountList();
+    await waitFor(() => !hook.loading());
+    await waitFor(() => hook.selectedSessionId() === 'sess-active');
+    const callsBeforeMove = listSessionsCalls;
+
+    serverSessions = [];
+    activeCanvasSessionId = 'sess-active';
+    handlers.get(CANVAS_EVENT_CHAT_SESSION_MOVED)?.({
+      data: {
+        board_id: 'board-target',
+        session_id: 'sess-active',
+        project_id: 'project-target',
+        project_title: 'Target',
+        repo_path: 'C:\\Arbeit\\target',
+        switch_to: true,
+      },
+    });
+
+    await waitFor(() => listSessionsCalls > callsBeforeMove);
+    await waitFor(() => hook.threads().length === 0);
+    expect(hook.selectedSessionId()).toBe('sess-active');
+    expect(hook.effectiveBoardId()).toBe('board-target');
+    activeCanvasSessionId = null;
   });
 
   it('a session created elsewhere reloads the list and shows up without a manual refresh', async () => {

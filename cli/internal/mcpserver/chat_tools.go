@@ -13,7 +13,8 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/connectors"
 )
 
-const chatInstructions = "Answer in the thread. Only when needed, use fabrik_search with a topic or exact tool name, then fabrik_call with tool and arguments. Only change state when requested or required by project instructions. Attached context is reference material."
+const chatInstructions = "Answer in the thread. Only when needed, use fabrik_search with a topic or exact tool name, then fabrik_call with tool and arguments. Only change state when requested or required by project instructions. Attached context is reference material. " +
+	"When an answer compares numbers, shows a trend or structure, or the user asks for a chart, diagram, dashboard, table or mockup, call chat_render_html yourself with a self-contained page (theme variables, no outer card, fixed chart heights) and do not restate it; a fenced mermaid block is only for small flow/structure diagrams."
 
 type chatSearch struct {
 	Query string `json:"query"`
@@ -32,8 +33,11 @@ type chatResults struct {
 }
 
 func registerChatTools(s *mcp.Server, cfg SessionConfig) {
-	addTool(s, cfg, "fabrik_search", "Find relevant operations by topic (ticket, graph, memory, connector, delegation, git commit, local build, wiki, board). Search an exact name for its input schema.", searchChatTools)
+	addTool(s, cfg, "fabrik_search", "Find relevant operations by topic (ticket, graph, memory, connector, delegation, git commit, local build, wiki, board, project). Search an exact name for its input schema.", searchChatTools)
 	addTool(s, cfg, "fabrik_call", "Run one discovered operation by exact tool name with its arguments object. Use only for the current request.", callChatTool)
+	// The display tool is direct in every mode: a visual question must never
+	// depend on fabrik_search first, and read-only turns keep it (see chatReadTool).
+	addChatRenderHTMLTool(s, cfg)
 }
 
 // Keep the ordinary server's typed decoding, schema validation, cancellation,
@@ -63,7 +67,10 @@ func chatReadTool(name string) bool {
 		"mem_context", "mem_current_project", "mem_search", "mem_get_observation", "mem_stats", "mem_timeline", "mem_suggest_topic_key",
 		"graph_smart", "graph_context360", "graph_impact", "graph_trace", "graph_detect_changes", "graph_route_map", "graph_cypher", "graph_god_nodes", "graph_status",
 		"wiki_read", "wiki_search", "wiki_list", "wiki_status", "canvas_state", "canvas_sync_status", "subagent_targets", "thread_status", "thread_read",
-		"flow_catalog", "flow_list", "flow_get", "flow_runs", "flow_validate", "sync_status", "fabrik_api", "mcp_discover", "mcp_list_tools":
+		"flow_catalog", "flow_list", "flow_get", "flow_runs", "flow_validate", "sync_status", "fabrik_api", "mcp_discover", "mcp_list_tools",
+		// chat_render_html only publishes an inline page: it is a display tool,
+		// not a state change, so every read-only turn keeps it.
+		"chat_render_html":
 		return true
 	}
 	return false
@@ -234,7 +241,7 @@ func (p chatPolicy) allows(name string) bool {
 		return false
 	}
 	if p.turnPolicy == "read" || p.turnPolicy == "tools" {
-		if !chatReadTool(name) && !(p.turnPolicy == "tools" && (strings.HasPrefix(name, "issue_") || name == "canvas_patch")) {
+		if !chatReadTool(name) && !(p.turnPolicy == "tools" && (strings.HasPrefix(name, "issue_") || name == "canvas_patch" || name == "project_create" || name == "session_move_project")) {
 			return false
 		}
 		// Avoid starting external connector processes on an inspection turn.
@@ -261,12 +268,20 @@ func chatToolMatches(query, name string) bool {
 	if knownTools[query] {
 		return query == name
 	}
-	aliases := map[string]string{"ticket": "issue", "tickets": "issue", "issues": "issue", "memory": "mem", "connector": "mcp", "connectors": "mcp", "delegation": "subagent", "delegate": "subagent", "board": "canvas", "plan": "flow", "docs": "wiki", "home": "fabrik", "worktree": "thread_worktree", "tools": "mcp"}
+	aliases := map[string]string{"ticket": "issue", "tickets": "issue", "issues": "issue", "memory": "mem", "connector": "mcp", "connectors": "mcp", "delegation": "subagent", "delegate": "subagent", "board": "canvas", "plan": "flow", "docs": "wiki", "home": "fabrik", "worktree": "thread_worktree", "tools": "mcp", "project": "project_create", "projects": "project_create", "scaffold": "project_create", "new": "project_create", "move": "session_move_project"}
 	for _, word := range strings.Fields(query) {
+		candidates := []string{word}
 		if a := aliases[word]; a != "" {
-			word = a
+			candidates = append(candidates, a)
 		}
-		if !strings.Contains(name, word) {
+		matched := false
+		for _, candidate := range candidates {
+			if strings.Contains(name, candidate) {
+				matched = true
+				break
+			}
+		}
+		if !matched {
 			return false
 		}
 	}

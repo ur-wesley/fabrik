@@ -1,7 +1,13 @@
 /* oxlint-disable eslint/max-lines -- Workspace API owns desktop, files, git, and overview endpoints in one cohesive module. */
 import { fromPromise, type ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { Browser } from '@wailsio/runtime';
-import { DesktopService, FilesService, GitService, WorkspaceService } from './services.gen';
+import {
+  ChatService,
+  DesktopService,
+  FilesService,
+  GitService,
+  WorkspaceService,
+} from './services.gen';
 import type {
   EditorInfo,
   FilePreview,
@@ -17,10 +23,12 @@ import type { RepoTaskItem as RawRepoTaskItem } from '../../../bindings/github.c
 import type {
   AppUpdateStatus,
   CLIStatus,
+  CreateWorkspaceProjectResult,
   DirectoryBrowseResult,
   DirectorySuggestions,
   LiveStatus,
   MCPHostRegistration,
+  MoveChatSessionResult,
   OpenCodeProject,
   ProjectOverview,
   RTKGainSummary,
@@ -31,8 +39,12 @@ import type {
   RepoTaskItem,
 } from '../../types/workspace';
 import { appUpdateApi } from './app-update-api';
+import { isRemoteActive } from './env-runtime';
 import { gitApi } from './git';
+import { CANVAS_CHAT_MOCK_HANDLERS } from './mock/mock-canvas-chat';
+// moveChatSessionToProject uses the chat mock; workspace create/clone mocks live in mock-workspace.
 import { WORKSPACE_MOCK_HANDLERS } from './mock/mock-workspace';
+import { createServerProject } from './server-info';
 import {
   callBackend,
   callResult,
@@ -193,6 +205,73 @@ export const workspaceApi = {
       () => WorkspaceService.CloneRepo(url, parentDir, name),
       'CloneRepo',
       () => WORKSPACE_MOCK_HANDLERS.CloneRepo([url, parentDir, name]),
+    );
+  },
+
+  async defaultProjectsDir(): Promise<string> {
+    if (isRemoteActive()) {
+      return '';
+    }
+    const res = await callResult<string>(
+      () => WorkspaceService.DefaultProjectsDir(),
+      'DefaultProjectsDir',
+      WORKSPACE_MOCK_HANDLERS.DefaultProjectsDir,
+    );
+    return res.isOk() ? res.value.trim() : '';
+  },
+
+  async createProject(opts: {
+    readonly name: string;
+    readonly parentDir?: string;
+    readonly title?: string;
+    readonly gitInit?: boolean;
+    readonly fabrikInit?: boolean;
+  }): Promise<CreateWorkspaceProjectResult> {
+    const name = opts.name.trim();
+    const parentDir = (opts.parentDir ?? '').trim();
+    const title = (opts.title ?? '').trim() || name;
+    const gitInit = opts.gitInit ?? true;
+    const fabrikInit = opts.fabrikInit ?? true;
+    if (isRemoteActive()) {
+      const res = await createServerProject(name, parentDir, title, gitInit, fabrikInit);
+      if (res.isErr()) {
+        throw res.error;
+      }
+      return res.value;
+    }
+    return callBackend<CreateWorkspaceProjectResult>(
+      async () => {
+        const res = await WorkspaceService.CreateProject(
+          name,
+          parentDir,
+          title,
+          gitInit,
+          fabrikInit,
+        );
+        return {
+          path: res.path,
+          title: res.title,
+          project_id: res.project_id,
+          board_id: res.board_id,
+          git_initialized: res.git_initialized,
+          fabrik_initialized: res.fabrik_initialized,
+          warnings: res.warnings ?? undefined,
+        };
+      },
+      'CreateProject',
+      () => WORKSPACE_MOCK_HANDLERS.CreateProject([name, parentDir, title, gitInit, fabrikInit]),
+    );
+  },
+
+  async moveChatSessionToProject(
+    sessionId: string,
+    repoPath: string,
+    switchTo = true,
+  ): Promise<MoveChatSessionResult> {
+    return callBackend<MoveChatSessionResult>(
+      () => ChatService.MoveSessionToProject(sessionId, repoPath, switchTo),
+      'MoveSessionToProject',
+      () => CANVAS_CHAT_MOCK_HANDLERS.MoveSessionToProject([sessionId, repoPath, switchTo]),
     );
   },
 

@@ -1,4 +1,5 @@
 import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
+import type { CreateWorkspaceProjectResult } from '../../types/workspace';
 import { invokeRemote } from './env-runtime';
 import { callResult } from './runtime';
 
@@ -34,6 +35,27 @@ export function cloneRepo(
   return callResult<string>(
     () => invokeRemote<string>('ServerInfoService.CloneRepo', [url, parentDir, name]),
     'ServerInfoService.CloneRepo',
+  );
+}
+
+// oxlint-disable-next-line eslint/max-params -- positional arguments mirror the ServerInfoService.CreateProject RPC
+export function createServerProject(
+  name: string,
+  parentDir: string,
+  title: string,
+  gitInit: boolean,
+  fabrikInit: boolean,
+): ResultAsync<CreateWorkspaceProjectResult, Error> {
+  return callResult<CreateWorkspaceProjectResult>(
+    () =>
+      invokeRemote<CreateWorkspaceProjectResult>('ServerInfoService.CreateProject', [
+        name,
+        parentDir,
+        title,
+        gitInit,
+        fabrikInit,
+      ]),
+    'ServerInfoService.CreateProject',
   );
 }
 

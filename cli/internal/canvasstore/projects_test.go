@@ -118,6 +118,51 @@ func TestCanvasDBNeverInsideRepo(t *testing.T) {
 	assert.Contains(t, got, "canvas.db")
 }
 
+func TestEnsureProjectBoardForRepoCreatesAndReuses(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	repo := t.TempDir()
+
+	proj, board, err := EnsureProjectBoardForRepo(ctx, "", repo)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Base(repo), proj.Title)
+	require.NotNil(t, proj.RepoPath)
+	assert.Equal(t, repo, *proj.RepoPath)
+	assert.Equal(t, "Main", board.Title)
+	assert.Equal(t, proj.ID, board.ProjectID)
+
+	againProj, againBoard, err := EnsureProjectBoardForRepo(ctx, "Ignored", repo)
+	require.NoError(t, err)
+	assert.Equal(t, proj.ID, againProj.ID)
+	assert.Equal(t, board.ID, againBoard.ID)
+	projects, err := ListProjects(ctx)
+	require.NoError(t, err)
+	assert.Len(t, projects, 1)
+
+	otherRepo := t.TempDir()
+	otherProj, otherBoard, err := EnsureProjectBoardForRepo(ctx, "Custom Title", otherRepo)
+	require.NoError(t, err)
+	assert.Equal(t, "Custom Title", otherProj.Title)
+	assert.Equal(t, "Main", otherBoard.Title)
+	assert.NotEqual(t, proj.ID, otherProj.ID)
+}
+
+func TestEnsureProjectBoardForRepoReusesExistingProjectWithoutBoard(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	repo := t.TempDir()
+	existing, err := CreateProject(ctx, "Existing", repo)
+	require.NoError(t, err)
+
+	proj, board, err := EnsureProjectBoardForRepo(ctx, "Another", repo)
+	require.NoError(t, err)
+	assert.Equal(t, existing.ID, proj.ID)
+	assert.Equal(t, "Main", board.Title)
+	boards, err := ListBoards(ctx, proj.ID)
+	require.NoError(t, err)
+	assert.Len(t, boards, 1)
+}
+
 func TestCommitWriteTxEmitsNoRollbackNoiseAndSharedPoolRetriesErrors(t *testing.T) {
 	useTempCanvas(t)
 

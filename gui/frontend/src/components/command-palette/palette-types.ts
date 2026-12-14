@@ -177,6 +177,8 @@ export interface CommandPaletteProps {
   readonly onSelectThread?: (boardId: string, sessionId: string) => void;
   readonly onSelectProject?: (path: string) => void;
   readonly onOpenProjectPicker?: () => void;
+  readonly onNewProject?: () => void;
+  readonly onMoveChatToProject?: () => void;
   readonly onSelectFile?: (filePath: string) => void;
   readonly onRevealFileInExplorer?: (filePath: string) => void;
   readonly onOpenFileInEditor?: (filePath: string) => void;

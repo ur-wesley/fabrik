@@ -4,6 +4,7 @@ import { EnvironmentService } from './services.gen';
 import {
   browseServerDirectories,
   cloneRepo,
+  createServerProject,
   getServerInfo,
   suggestServerDirectories,
 } from './server-info';
@@ -65,6 +66,71 @@ describe('server-info API', () => {
 
     expect(res.isErr()).toBe(true);
     expect(res.isErr() ? res.error.message : '').toContain('clone failed: boom');
+  });
+
+  it('createServerProject calls ServerInfoService.CreateProject with all project options', async () => {
+    const created = {
+      path: '/home/u/fabrik-projects/widgets',
+      title: 'Widgets',
+      project_id: 'cp-1',
+      board_id: 'cb-1',
+      git_initialized: true,
+      fabrik_initialized: true,
+      warnings: ['git identity not set'],
+    };
+    invoke.mockImplementation(() => Promise.resolve(JSON.stringify(created)) as never);
+
+    const res = await createServerProject(
+      'widgets',
+      '/home/u/fabrik-projects',
+      'Widgets',
+      true,
+      true,
+    );
+
+    expect(invoke).toHaveBeenCalledWith(
+      'remote-1',
+      'ServerInfoService.CreateProject',
+      JSON.stringify(['widgets', '/home/u/fabrik-projects', 'Widgets', true, true]),
+    );
+    expect(res.isOk()).toBe(true);
+    expect(res.isOk() ? res.value : null).toEqual(created);
+  });
+
+  it('createServerProject passes false booleans for disabled initializers', async () => {
+    invoke.mockImplementation(
+      () =>
+        Promise.resolve(
+          JSON.stringify({
+            path: '/srv/plain',
+            title: 'plain',
+            project_id: 'cp-2',
+            board_id: 'cb-2',
+            git_initialized: false,
+            fabrik_initialized: false,
+          }),
+        ) as never,
+    );
+
+    await createServerProject('plain', '/srv', 'plain', false, false);
+
+    expect(invoke).toHaveBeenCalledWith(
+      'remote-1',
+      'ServerInfoService.CreateProject',
+      JSON.stringify(['plain', '/srv', 'plain', false, false]),
+    );
+  });
+
+  it('createServerProject surfaces the server error message', async () => {
+    invoke.mockImplementation(
+      () =>
+        Promise.reject(new Error('create project: parent folder: outside shared roots')) as never,
+    );
+
+    const res = await createServerProject('widgets', '/etc', 'Widgets', true, true);
+
+    expect(res.isErr()).toBe(true);
+    expect(res.isErr() ? res.error.message : '').toContain('outside shared roots');
   });
 });
 

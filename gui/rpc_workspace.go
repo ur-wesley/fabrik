@@ -117,6 +117,27 @@ func (s *WorkspaceService) CloneRepo(ctx context.Context, url, parentDir, name s
 	return workspace.CloneRepo(ctx, url, parentDir, name)
 }
 
+// DefaultProjectsDir returns the default parent folder for a new project.
+func (s *WorkspaceService) DefaultProjectsDir() string {
+	return canvasapi.DefaultProjectsDir(context.Background())
+}
+
+// CreateProject creates a new local project folder and registers its canvas project/board.
+// Remote callers use ServerInfoService.CreateProject, which confines parentDir to the shared roots.
+func (s *WorkspaceService) CreateProject(
+	ctx context.Context, name, parentDir, title string, gitInit, fabrikInit bool,
+) (CreateWorkspaceProjectResult, error) {
+	switchFalse := false
+	return canvasapi.CreateWorkspaceProject(ctx, canvasapi.CreateWorkspaceProjectInput{
+		Name:       name,
+		ParentDir:  parentDir,
+		Title:      title,
+		GitInit:    &gitInit,
+		FabrikInit: &fabrikInit,
+		SwitchTo:   &switchFalse,
+	})
+}
+
 func (s *WorkspaceService) SelectDirectory(initialDir string) (string, error) {
 	if s.pickDir == nil {
 		return "", nil

@@ -1,4 +1,12 @@
-import { createEffect, createMemo, createSignal, splitProps, untrack, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  splitProps,
+  untrack,
+  type JSX,
+} from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AgentStreamEvent } from '../../components/agent-stream/agent-stream-console';
 import { ResizableSplitPane } from '../../components/layout';
@@ -10,12 +18,15 @@ import {
 } from '../../core/constants';
 import { api } from '../../lib/api';
 import { createAppHotkey } from '../../lib/hotkeys';
+import { onPaletteCommand } from '../../lib/palette-events';
+import { consumeMoveChatRequest, peekMoveChatRequest } from '../../lib/move-chat-intent';
 import { cn } from '../../lib/utils';
-import type { CanvasChatMCPStatus, SessionDiffStat } from '../../types/canvas';
+import type { CanvasACPSession, CanvasChatMCPStatus, SessionDiffStat } from '../../types/canvas';
 import { ChatCenterPane } from './chat-center-pane';
 import { ChatMiniContext } from './chat-mini-context';
 import type { ContextTab } from './context-sidebar/chat-context-tabs';
-import { chatSessionTitle, sessionParentId } from './chats-types';
+import { chatSessionTitle, sessionParentId, type ChatThreadItem } from './chats-types';
+import { MoveChatDialog } from './move-chat-dialog';
 import type { DelegatedTask } from '../../types/canvas';
 import {
   applyToolsConfigOverride,
@@ -93,6 +104,11 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     [],
   );
   const [activeOutlineAnchorId, setActiveOutlineAnchorId] = createSignal<string | null>(null);
+  const [moveDialogOpen, setMoveDialogOpen] = createSignal(false);
+  const [moveTarget, setMoveTarget] = createSignal<{
+    readonly item: ChatThreadItem;
+    readonly currentRepoPath: string;
+  } | null>(null);
   let jumpToChatAnchor: ((anchorId: string) => void) | null = null;
   let insertMentionIntoComposer: ((path: string) => void) | null = null;
 
@@ -165,6 +181,70 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     onToggleRightCollapsed: handleToggleRightCollapsed,
   });
 
+  const openMoveDialogForItem = (item: ChatThreadItem | null): void => {
+    if (item === null) {
+      return;
+    }
+    setMoveTarget({
+      item,
+      currentRepoPath: item.isHome ? '' : vm.resolvedRepoPath() || local.repoPath || '',
+    });
+    setMoveDialogOpen(true);
+  };
+
+  const openMoveDialogForSession = (sessionId: string): void => {
+    const item =
+      vm.threads().find((entry) => entry.session.id === sessionId) ?? vm.selectedThread();
+    openMoveDialogForItem(item);
+  };
+
+  const moveSession = () => moveTarget()?.item.session ?? null;
+  const moveSessionTitle = (): string | null => {
+    const target = moveTarget();
+    return target === null ? null : chatSessionTitle(target.item);
+  };
+  const moveCurrentRepoPath = (): string => moveTarget()?.currentRepoPath ?? '';
+
+  const openMoveDialogForSelectedThread = (): boolean => {
+    const selected = vm.selectedThread();
+    if (selected === null) {
+      return false;
+    }
+    openMoveDialogForItem(selected);
+    return true;
+  };
+
+  createEffect(() => {
+    const off = onPaletteCommand((command) => {
+      if (command.type !== 'chats-move-to-project' || state.screen !== 'chats') {
+        return;
+      }
+      const selected = untrack(() => vm.selectedThread());
+      if (selected === null) {
+        toast.message('Select a chat thread to move.');
+        return;
+      }
+      openMoveDialogForItem(selected);
+    });
+    onCleanup(off);
+  });
+
+  // The palette may request a move before this view mounts or while it is hidden.
+  createEffect(() => {
+    if (state.screen !== 'chats' || !peekMoveChatRequest()) {
+      return;
+    }
+    if (!openMoveDialogForSelectedThread()) {
+      if (vm.loading()) {
+        return;
+      }
+      consumeMoveChatRequest();
+      toast.message('Select a chat thread to move.');
+      return;
+    }
+    consumeMoveChatRequest();
+  });
+
   const selectedParentId = createMemo<string>(() =>
     sessionParentId(vm.selectedThread()?.session ?? {}),
   );
@@ -195,6 +275,13 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     }
     return vm.diffStatsBySessionId()[sid] ?? null;
   });
+
+  const handleSessionUpdated = (session: CanvasACPSession): void => {
+    if (session.id === vm.selectedSessionId()) {
+      setActiveLiveUsage(null);
+    }
+    vm.handleSessionUpdated(session);
+  };
 
   const isChatSidebarShortcutEnabled = (event: KeyboardEvent | null): boolean => {
     if (state.screen !== 'chats' || document.querySelector('[role="dialog"]') !== null) {
@@ -298,6 +385,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onArchive={vm.handleArchive}
             onDelete={vm.handleDelete}
             onRename={vm.handleRename}
+            onMoveToProject={openMoveDialogForSession}
             onStop={vm.handleStop}
             onClearArchived={vm.handleClearArchived}
             onSelect={vm.handleSelect}
@@ -319,6 +407,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             }
             thoughtId={vm.selectedThread()?.thoughtId ?? null}
             sessionId={vm.selectedSessionId()}
+            session={vm.selectedThread()?.session ?? null}
             sessionTitle={vm.selectedThread()?.session.title ?? null}
             archived={vm.selectedArchived()}
             scopedThoughtsSummary={scopedThoughtsSummary()}
@@ -341,6 +430,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onArchive={vm.handleArchive}
             onDelete={vm.handleDelete}
             onRename={vm.handleRename}
+            onMoveToProject={openMoveDialogForSession}
             onAutoTitle={vm.handleAutoTitle}
             draftToolsConfigJSON={draftToolsConfigJSON()}
             sessionToolsConfigJSON={vm.selectedThread()?.session.tools_config_json}
@@ -349,7 +439,7 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             onEnableMCPServer={handleEnableMCPServer}
             onClearDraftTools={() => setDraftToolsConfigJSON('{}')}
             onSessionCreated={vm.handleSessionCreated}
-            onSessionUpdated={vm.handleSessionUpdated}
+            onSessionUpdated={handleSessionUpdated}
             onStreamingChange={vm.markWorking}
             onEventsSnapshot={(sid, evs, isStreaming) => {
               setActiveEventsSessionId(sid);
@@ -400,8 +490,11 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
             collapsed={rightCollapsed()}
             active={() => state.screen === 'chats'}
             onToggleCollapse={handleToggleRightCollapsed}
-            onSessionUpdated={vm.handleSessionUpdated}
-            onSessionCompacted={() => void vm.fetchThreads()}
+            onSessionUpdated={handleSessionUpdated}
+            onSessionCompacted={() => {
+              setActiveLiveUsage(null);
+              void vm.fetchThreads();
+            }}
             requestedTab={requestedTab()}
             requestedTabNonce={requestedTabNonce()}
             inspectedDelegates={inspectedDelegates()}
@@ -411,6 +504,19 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
           />
         </div>
       </ResizableSplitPane>
+      <MoveChatDialog
+        open={moveDialogOpen()}
+        onOpenChange={setMoveDialogOpen}
+        session={moveSession()}
+        sessionTitle={moveSessionTitle()}
+        currentRepoPath={moveCurrentRepoPath()}
+        onMoved={(moved) => {
+          if (vm.selectedSessionId() === moved.session.id) {
+            vm.handleSelect(moved.board_id, moved.session.id);
+          }
+          void vm.fetchThreads();
+        }}
+      />
     </div>
   );
 }

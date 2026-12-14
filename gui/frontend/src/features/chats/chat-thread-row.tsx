@@ -45,6 +45,7 @@ export interface ChatThreadRowProps {
   readonly onSelect: (boardId: string, sessionId: string) => void;
   readonly onOpenInGraph?: (boardId: string, thoughtId: string) => void;
   readonly onStop?: (sessionId: string) => void;
+  readonly onMoveToProject?: (sessionId: string) => void;
   readonly onTogglePin: (sessionId: string) => void;
   readonly onStartRename: (item: ChatThreadItem) => void;
   readonly onRenameDraftChange: (value: string) => void;
@@ -394,6 +395,11 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
         }}
         onTogglePin={() => props.onTogglePin(props.item.session.id)}
         onRename={() => props.onStartRename(props.item)}
+        onMoveToProject={
+          props.onMoveToProject === undefined
+            ? undefined
+            : () => props.onMoveToProject?.(props.item.session.id)
+        }
         onStop={
           props.onStop === undefined ? undefined : () => props.onStop?.(props.item.session.id)
         }

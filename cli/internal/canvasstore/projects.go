@@ -244,6 +244,51 @@ func ValidateRepoPath(repoPath string) (string, error) {
 	return abs, nil
 }
 
+// EnsureProjectBoardForRepo returns the project linked to repoPath (creating it
+// when none matches) and that project's first board (creating "Main" when none
+// exists). title defaults to the repo folder name for a new project.
+func EnsureProjectBoardForRepo(ctx context.Context, title, repoPath string) (Project, Board, error) {
+	abs, err := ValidateRepoPath(repoPath)
+	if err != nil {
+		return Project{}, Board{}, err
+	}
+	projects, err := ListProjects(ctx)
+	if err != nil {
+		return Project{}, Board{}, err
+	}
+	var proj *Project
+	for i := range projects {
+		if projects[i].RepoPath != nil && sameRepoPath(*projects[i].RepoPath, abs) {
+			p := projects[i]
+			proj = &p
+			break
+		}
+	}
+	if proj == nil {
+		effectiveTitle := strings.TrimSpace(title)
+		if effectiveTitle == "" {
+			effectiveTitle = filepath.Base(abs)
+		}
+		created, cerr := CreateProject(ctx, effectiveTitle, abs)
+		if cerr != nil {
+			return Project{}, Board{}, cerr
+		}
+		proj = &created
+	}
+	boards, err := ListBoards(ctx, proj.ID)
+	if err != nil {
+		return Project{}, Board{}, err
+	}
+	if len(boards) > 0 {
+		return *proj, boards[0], nil
+	}
+	board, err := CreateBoard(ctx, proj.ID, "Main")
+	if err != nil {
+		return Project{}, Board{}, err
+	}
+	return *proj, board, nil
+}
+
 // IsVirtual reports whether a project has no linked repo (repo_path NULL).
 // Virtual projects get no graph grounding and no promote until linked (G03/P01).
 func IsVirtual(p Project) bool {

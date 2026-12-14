@@ -46,6 +46,7 @@ export interface ChatThreadListProps {
   readonly onArchive: (sessionId: string, archived: boolean) => void;
   readonly onDelete: (sessionId: string) => void;
   readonly onRename: (sessionId: string, title: string) => void | Promise<void>;
+  readonly onMoveToProject?: (sessionId: string) => void;
   readonly onStop?: (sessionId: string) => void;
   readonly onClearArchived: () => void;
   readonly onSelect: (boardId: string, sessionId: string) => void;
@@ -193,6 +194,7 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
     'onArchive',
     'onDelete',
     'onRename',
+    'onMoveToProject',
     'onStop',
     'onClearArchived',
     'onSelect',
@@ -308,6 +310,7 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
       onDismissHover={hover.dismissHoverPreview}
       onSelect={local.onSelect}
       onOpenInGraph={local.onOpenInGraph}
+      onMoveToProject={local.onMoveToProject}
       onStop={local.onStop}
       onTogglePin={local.onTogglePin}
       onStartRename={startRename}

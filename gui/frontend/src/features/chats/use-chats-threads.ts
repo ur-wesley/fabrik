@@ -146,6 +146,10 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     effectiveBoardId,
   });
 
+  // A moved chat stays selected across the source-board refresh until its target project's
+  // list arrives, so the viewer never flashes another thread while the workspace switches.
+  let pendingMovedSession: { readonly boardId: string; readonly sessionId: string } | null = null;
+
   const applyLoadedThreads = (result: ThreadsLoadResult): void => {
     home.setHomeBoardIds(result.homeBoardIds);
     if (result.clearSelection) {
@@ -163,6 +167,22 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
       result,
       fallbackBoardId: opts.boardId() ?? result.firstBoardId,
     });
+    const pinned = pendingMovedSession;
+    if (pinned !== null && selectedSessionId() === pinned.sessionId) {
+      const row = result.rows.find((entry) => entry.session.id === pinned.sessionId);
+      if (row !== undefined) {
+        pendingMovedSession = null;
+        setSelectedBoardId(row.boardId);
+        setSelectedSessionId(row.session.id);
+        return;
+      }
+      setSelectedBoardId(pinned.boardId !== '' ? pinned.boardId : next.boardId);
+      setSelectedSessionId(pinned.sessionId);
+      return;
+    }
+    if (pinned !== null) {
+      pendingMovedSession = null;
+    }
     setSelectedBoardId(next.boardId);
     setSelectedSessionId(next.sessionId);
   };
@@ -315,7 +335,22 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     if (consumeNewHomeChatRequest()) void handleNewHomeThread();
     setPinnedIds(getPinned(pinProjectId()));
     window.addEventListener('fabrik:graph-changed', markDirtyOrRefresh);
-    const offListEvents = subscribeChatListRefresh(markDirtyOrRefresh);
+    const offListEvents = subscribeChatListRefresh(markDirtyOrRefresh, (moved) => {
+      const sid = moved.session_id ?? '';
+      if (sid === '') {
+        return;
+      }
+      const selected = selectedSessionId();
+      const active = selected ?? opts.canvasSessionId() ?? opts.initialSessionId() ?? null;
+      if (active !== sid) {
+        return;
+      }
+      pendingMovedSession = { boardId: moved.board_id ?? '', sessionId: sid };
+      if ((moved.board_id ?? '') !== '') {
+        setSelectedBoardId(moved.board_id ?? null);
+      }
+      setSelectedSessionId(sid);
+    });
     const offPalette = onPaletteCommand((cmd) => {
       if (opts.screen() !== 'chats') {
         return;
@@ -362,24 +397,6 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     setPinnedIds(getPinned(pinProjectId()));
   });
 
-  let lastAppliedExternalSessionId: string | null = null;
-  createEffect(() => {
-    const wanted = opts.canvasSessionId() ?? opts.initialSessionId() ?? null;
-    if (wanted === null || wanted === '') {
-      lastAppliedExternalSessionId = null;
-      return;
-    }
-    if (wanted === lastAppliedExternalSessionId) {
-      return;
-    }
-    const match = threads().find((e) => e.session.id === wanted);
-    if (match !== undefined) {
-      lastAppliedExternalSessionId = match.session.id;
-      setSelectedBoardId(match.boardId);
-      setSelectedSessionId(match.session.id);
-    }
-  });
-
   let prevScopeKey: string | null = null;
   createEffect(() => {
     const pid = opts.projectId() ?? '';
@@ -419,6 +436,39 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
       untrack(() => void fetchThreads(Boolean(opts.canvasSessionId() ?? opts.initialSessionId())));
     } else {
       threadsDirty = true;
+    }
+  });
+
+  // An external session (desktop:open-chat / deep link) selects its board and thread even when the
+  // live CLI-started session is not in the list yet, and refreshes the list once so it appears.
+  let lastAppliedExternalSelection: string | null = null;
+  createEffect(() => {
+    const screen = opts.screen();
+    const wanted = opts.canvasSessionId() ?? opts.initialSessionId() ?? null;
+    if (wanted === null || wanted === '') {
+      lastAppliedExternalSelection = null;
+      return;
+    }
+    if (screen !== 'chats') {
+      return;
+    }
+    const hintBoardId = opts.boardId() ?? null;
+    const key = `${wanted}|${hintBoardId ?? ''}`;
+    if (key === lastAppliedExternalSelection) {
+      return;
+    }
+    lastAppliedExternalSelection = key;
+    const match = untrack(threads).find((entry) => entry.session.id === wanted);
+    const boardId = match?.boardId ?? hintBoardId;
+    if (boardId !== null) {
+      setSelectedBoardId(boardId);
+    }
+    setSelectedSessionId(wanted);
+    if (match === undefined) {
+      const status = threadsMachine.status();
+      if (status !== 'loading' && status !== 'revalidating') {
+        void fetchThreads(true);
+      }
     }
   });
 

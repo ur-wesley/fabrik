@@ -39,6 +39,8 @@ import type {
 } from '../../types/workspace';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { CloneRepoForm } from './clone-repo-form';
+import { NewProjectForm } from './new-project-form';
+import { consumeProjectPickerIntent } from './project-picker-intent';
 import type { PickerMode } from './project-picker-mode';
 import { ProjectPickerOpenCodePane } from './project-picker-opencode';
 import { ProjectPickerRecentPane } from './project-picker-recent';
@@ -180,20 +182,33 @@ function filterOpenCode(
   return scored.map((row) => row.project);
 }
 
+export interface ProjectPickerProps {
+  readonly initialMode?: PickerMode;
+  readonly initialProjectName?: string;
+  readonly initialMoveCurrentChat?: boolean;
+  readonly activeChatSessionId?: string | null;
+}
+
 /**
  * The project picker: a two-pane dialog. The left column switches sources (recent projects,
- * quick places, clone, OpenCode); the right pane browses folders, lists recent projects, or
- * hosts the clone form. In browse mode a row click, Enter and ArrowRight walk into the folder,
- * the trailing Add button and Mod+Enter commit it, and ArrowLeft/ArrowRight walk browse history.
- * In the Recent and OpenCode panes a row click opens that project.
+ * quick places, new project, clone, OpenCode); the right pane browses folders, lists recent
+ * projects, or hosts the new-project/clone forms. In browse mode a row click, Enter and
+ * ArrowRight walk into the folder, the trailing Add button and Mod+Enter commit it, and
+ * ArrowLeft/ArrowRight walk browse history. In the Recent and OpenCode panes a row click
+ * opens that project.
  */
-export function ProjectPicker(): JSX.Element {
+export function ProjectPicker(props: ProjectPickerProps = {}): JSX.Element {
   const perms = useRemotePermissions();
   const [state, actions] = useAppContext();
   const remote = !isLocalEnv();
   const opencode = useOpenCodeProjects();
 
   const [mode, setMode] = createSignal<PickerMode>('browse');
+  const [createName, setCreateName] = createSignal('');
+  const [createMoveCurrentChat, setCreateMoveCurrentChat] = createSignal(false);
+  const [createActiveChatSessionId, setCreateActiveChatSessionId] = createSignal<string | null>(
+    null,
+  );
   const [browsing, setBrowsing] = createSignal(false);
   const [dirError, setDirError] = createSignal('');
   const [showHidden, setShowHidden] = createSignal(false);
@@ -531,7 +546,19 @@ export function ProjectPicker(): JSX.Element {
           return;
         }
         untrack(() => {
-          setMode('browse');
+          const intent = consumeProjectPickerIntent();
+          const nextMode: PickerMode = intent?.mode ?? props.initialMode ?? 'browse';
+          setMode(nextMode);
+          setCreateName(intent?.projectName ?? props.initialProjectName ?? '');
+          setCreateMoveCurrentChat(
+            intent?.moveCurrentChat ?? props.initialMoveCurrentChat ?? false,
+          );
+          setCreateActiveChatSessionId(
+            intent?.activeChatSessionId ??
+              props.activeChatSessionId ??
+              state.canvas.sessionId ??
+              null,
+          );
           setSelectedIndex(0);
           setDirError('');
           setHistory([]);
@@ -604,7 +631,7 @@ export function ProjectPicker(): JSX.Element {
     state.pickerQuery === '' || caretAllowsEdge(event.target, edge);
 
   const handleKeyDown = (event: KeyboardEvent): void => {
-    if (mode() === 'clone') {
+    if (mode() === 'clone' || mode() === 'create') {
       return;
     }
     const mod = event.ctrlKey || event.metaKey;
@@ -694,6 +721,7 @@ export function ProjectPicker(): JSX.Element {
             quickPlaces={quickPlaces()}
             currentDir={mode() === 'browse' ? currentBrowseDir() : ''}
             canClone={!remote || perms.can(Capability.CapAddProjects)}
+            canCreate={!remote || perms.can(Capability.CapAddProjects)}
             showOpenCode={!remote}
             onSelectRecent={() => {
               actions.setPickerQuery('');
@@ -704,6 +732,10 @@ export function ProjectPicker(): JSX.Element {
             onSelectClone={() => {
               actions.setPickerQuery('');
               setMode('clone');
+            }}
+            onSelectCreate={() => {
+              actions.setPickerQuery('');
+              setMode('create');
             }}
             onSelectOpenCode={() => {
               actions.setPickerQuery('');
@@ -821,6 +853,18 @@ export function ProjectPicker(): JSX.Element {
                   onCancel={() => setMode('browse')}
                 />
               </Show>
+              <Show when={mode() === 'create'}>
+                <NewProjectForm
+                  remote={remote}
+                  roots={serverInfo()?.roots ?? []}
+                  defaultParentDir={remote ? currentBrowseDir() : undefined}
+                  initialName={createName()}
+                  activeChatSessionId={createActiveChatSessionId()}
+                  initialMoveCurrentChat={createMoveCurrentChat()}
+                  onCreated={() => actions.setPicker(false)}
+                  onCancel={() => setMode('browse')}
+                />
+              </Show>
               <Show when={mode() === 'opencode'}>
                 <ProjectPickerOpenCodePane
                   projects={visibleProjects()}
@@ -834,69 +878,73 @@ export function ProjectPicker(): JSX.Element {
               </Show>
             </div>
 
-            <div class="flex items-center justify-between gap-2 border-t border-line bg-sunken/50 px-3 py-2">
-              <div class="flex items-center gap-2 text-meta">
-                <Show when={mode() === 'browse'}>
-                  <span class="flex items-center gap-1">
-                    <Kbd combo="ArrowUp" />
-                    <Kbd combo="ArrowDown" />
-                    <span>Select</span>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span class="flex items-center gap-1">
-                    <Kbd combo="ArrowLeft" />
-                    <Kbd combo="ArrowRight" />
-                    <span>Back/Open</span>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span class="flex items-center gap-1">
-                    <Kbd combo="Enter" />
-                    <span>Into folder</span>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span class="flex items-center gap-1">
-                    <Kbd combo="Mod+Enter" />
-                    <span>Add</span>
-                  </span>
-                </Show>
-                <Show when={mode() === 'recent' || mode() === 'opencode'}>
-                  <span class="flex items-center gap-1">
-                    <Kbd combo="ArrowUp" />
-                    <Kbd combo="ArrowDown" />
-                    <span>Navigate</span>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span class="flex items-center gap-1">
-                    <Kbd combo="Enter" />
-                    <span>Open</span>
-                  </span>
-                </Show>
-              </div>
-              <div class="flex items-center gap-2">
-                <Show when={!remote && (mode() === 'browse' || mode() === 'recent')}>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={currentBrowseDir() === ''}
-                    onClick={revealInExplorer}
+            <Show when={mode() !== 'create'}>
+              <div class="flex items-center justify-between gap-2 border-t border-line bg-sunken/50 px-3 py-2">
+                <div class="flex items-center gap-2 text-meta">
+                  <Show when={mode() === 'browse'}>
+                    <span class="flex items-center gap-1">
+                      <Kbd combo="ArrowUp" />
+                      <Kbd combo="ArrowDown" />
+                      <span>Select</span>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span class="flex items-center gap-1">
+                      <Kbd combo="ArrowLeft" />
+                      <Kbd combo="ArrowRight" />
+                      <span>Back/Open</span>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span class="flex items-center gap-1">
+                      <Kbd combo="Enter" />
+                      <span>Into folder</span>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span class="flex items-center gap-1">
+                      <Kbd combo="Mod+Enter" />
+                      <span>Add</span>
+                    </span>
+                  </Show>
+                  <Show when={mode() === 'recent' || mode() === 'opencode'}>
+                    <span class="flex items-center gap-1">
+                      <Kbd combo="ArrowUp" />
+                      <Kbd combo="ArrowDown" />
+                      <span>Navigate</span>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span class="flex items-center gap-1">
+                      <Kbd combo="Enter" />
+                      <span>Open</span>
+                    </span>
+                  </Show>
+                </div>
+                <div class="flex items-center gap-2">
+                  <Show when={!remote && (mode() === 'browse' || mode() === 'recent')}>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={currentBrowseDir() === ''}
+                      onClick={revealInExplorer}
+                    >
+                      Open in File Explorer
+                    </Button>
+                  </Show>
+                  <Show
+                    when={
+                      (mode() === 'browse' || mode() === 'recent') && currentFolderLabel() !== ''
+                    }
                   >
-                    Open in File Explorer
-                  </Button>
-                </Show>
-                <Show
-                  when={(mode() === 'browse' || mode() === 'recent') && currentFolderLabel() !== ''}
-                >
-                  <Button
-                    variant="primary"
-                    size="sm"
-                    disabled={currentBrowseDir() === ''}
-                    onClick={() => choose(currentBrowseDir())}
-                  >
-                    {`Add "${currentFolderLabel()}"`}
-                  </Button>
-                </Show>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={currentBrowseDir() === ''}
+                      onClick={() => choose(currentBrowseDir())}
+                    >
+                      {`Add "${currentFolderLabel()}"`}
+                    </Button>
+                  </Show>
+                </div>
               </div>
-            </div>
+            </Show>
           </div>
         </div>
       </DialogContent>

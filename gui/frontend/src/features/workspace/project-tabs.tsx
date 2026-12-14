@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- Project tabs own the sortable tab strip, context menu and live connection in one component. */
 import { RestrictToHorizontalAxis } from '@dnd-kit/abstract/modifiers';
 import {
   AutoScroller,
@@ -27,6 +28,9 @@ import {
   getPathDisplayPrefsStore,
 } from '../../stores/path-display-prefs';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
+import { requestProjectPickerIntent } from './project-picker-intent';
 import {
   notificationKindTone,
   useNotificationCenter,
@@ -238,6 +242,7 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
   const notificationCenter = useNotificationCenter();
   const pathDisplayStore = getPathDisplayPrefsStore();
   const hotkeys = useHotkeyPrefs();
+  const perms = useRemotePermissions();
 
   const [tablistEl, setTablistEl] = createSignal<HTMLDivElement | undefined>(undefined);
   let dragStartOrder: { readonly path: string; readonly index: number } | null = null;
@@ -355,10 +360,35 @@ function RepoProjectTabs(props: ProjectTabsProps): JSX.Element {
           variant="ghost"
           size="icon"
           aria-label="Add or open project"
-          onClick={() => actions.setPicker(true)}
+          onClick={() => {
+            requestProjectPickerIntent({ mode: 'browse' });
+            actions.setPicker(true);
+          }}
           class="size-7 shrink-0 hover:text-accent-fg"
         >
           <span class="i-mdi-plus size-4" aria-hidden="true" />
+        </Button>
+      </FastTip>
+      <FastTip
+        label={
+          perms.can(Capability.CapAddProjects)
+            ? 'New project'
+            : (perms.deniedTitle(Capability.CapAddProjects) ?? 'New project')
+        }
+      >
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="New project"
+          disabled={!perms.can(Capability.CapAddProjects)}
+          title={perms.deniedTitle(Capability.CapAddProjects)}
+          onClick={() => {
+            requestProjectPickerIntent({ mode: 'create' });
+            actions.setPicker(true);
+          }}
+          class="size-7 shrink-0 hover:text-accent-fg"
+        >
+          <span class="i-mdi-folder-plus-outline size-4" aria-hidden="true" />
         </Button>
       </FastTip>
       <Show when={state.openTabs.length === 0}>

@@ -63,6 +63,8 @@ export interface BuildPaletteActionsInput {
   readonly onOpenRepoInEditor?: () => void;
   readonly onOpenOverviewSubroute?: (subroute: OverviewSubroute) => void;
   readonly onOpenProjectPicker?: () => void;
+  readonly onNewProject?: () => void;
+  readonly onMoveChatToProject?: () => void;
   readonly onOpenAbout?: () => void;
   readonly onCheckUpdates?: () => void;
   readonly onReload?: () => void;
@@ -147,6 +149,19 @@ function appendChatActions(out: ActionEntry[], input: BuildPaletteActionsInput):
       run: () => {
         input.onToggleChatContext?.();
         input.commitPick('action:chat-toggle-context');
+      },
+    });
+  }
+  if (input.onMoveChatToProject !== undefined) {
+    out.push({
+      id: 'chat-move-to-project',
+      label: 'Chat: Move to Project…',
+      keywords: ['chat', 'thread', 'move', 'project', 'folder', 'workspace'],
+      icon: 'i-mdi-folder-move-outline',
+      group: chatOrGraph ? 'context' : 'action',
+      run: () => {
+        input.onMoveChatToProject?.();
+        input.commitPick('action:chat-move-to-project');
       },
     });
   }

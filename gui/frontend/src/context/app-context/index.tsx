@@ -4,7 +4,7 @@ import { loadPersistedWorkspace, resolveInitialSelectedRepo } from '../workspace
 import { AppContext, type AppActions, type AppContextValue, type AppState } from './types';
 import { useAppNavigation } from './use-app-navigation';
 import { useAppShortcuts } from './use-app-shortcuts';
-import { useWorkspaceTabs } from './use-workspace-tabs';
+import { useWorkspaceTabs, type ChatSessionMovedInfo } from './use-workspace-tabs';
 
 export {
   AppContext,
@@ -16,6 +16,7 @@ export {
 
 const noopVoid = (): void => undefined;
 const noopRepo = (_repo: string): void => undefined;
+const noChatSession = (): string | null => null;
 
 export function AppProvider(props: ParentProps): JSX.Element {
   const initial = loadPersistedWorkspace();
@@ -28,6 +29,8 @@ export function AppProvider(props: ParentProps): JSX.Element {
 
   let resetNavForRepoSwitch: () => void = noopVoid;
   let switchRepo: (repo: string) => void = noopRepo;
+  let activeChatSessionForTabs: () => string | null = noChatSession;
+  let applyMovedChatSelection: (info: ChatSessionMovedInfo) => void = noopVoid;
 
   const tabs = useWorkspaceTabs({
     initial,
@@ -40,6 +43,10 @@ export function AppProvider(props: ParentProps): JSX.Element {
     onRepoSwitched: (repo) => {
       nav.recordRepoSwitch(repo);
     },
+    activeChatSessionId: () => activeChatSessionForTabs(),
+    onChatSessionMoved: (info) => {
+      applyMovedChatSelection(info);
+    },
   });
 
   const nav = useAppNavigation({
@@ -50,6 +57,16 @@ export function AppProvider(props: ParentProps): JSX.Element {
 
   resetNavForRepoSwitch = nav.resetForRepoSwitch;
   switchRepo = tabs.setCurrentRepo;
+  activeChatSessionForTabs = () => nav.canvasLink().sessionId ?? null;
+  applyMovedChatSelection = (info) => {
+    if (info.boardId === '' && info.sessionId === '') {
+      return;
+    }
+    nav.navigateCanvas({
+      boardId: info.boardId !== '' ? info.boardId : undefined,
+      sessionId: info.sessionId !== '' ? info.sessionId : undefined,
+    });
+  };
 
   const setCommandPaletteOpen = (open: boolean): void => {
     setCommandPaletteOpenSignal(open);

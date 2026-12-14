@@ -30,6 +30,19 @@ export function appendWorkspaceActions(out: ActionEntry[], input: BuildPaletteAc
       },
     });
   }
+  if (input.onNewProject !== undefined) {
+    out.push({
+      id: 'create-project',
+      label: 'Project: New Project…',
+      keywords: ['project', 'new', 'create', 'folder', 'workspace', 'init', 'git'],
+      icon: 'i-mdi-folder-plus-outline',
+      group: 'action',
+      run: () => {
+        input.commitPick('action:create-project');
+        input.onNewProject?.();
+      },
+    });
+  }
   if (input.onReviewDiff !== undefined) {
     out.push({
       id: 'review-working-tree-diff',

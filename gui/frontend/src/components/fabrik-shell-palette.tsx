@@ -18,6 +18,8 @@ import { resolvedTheme } from '../lib/theme';
 import { ScopedErrorBoundary } from './scoped-error-boundary';
 import { Capability } from '../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { useRemotePermissions } from '../features/environments/use-remote-permissions';
+import { requestProjectPickerIntent } from '../features/workspace/project-picker-intent';
+import { requestMoveChatToProject } from '../lib/move-chat-intent';
 
 export interface FabrikShellOverlaysProps {
   readonly state: AppState;
@@ -61,6 +63,8 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
   // Passing undefined hides a palette action, so a restricted remote never offers (or fires) a
   // terminal command, and its shell list stays empty instead of asking the engine.
   const canTerminal = (): boolean => perms.can(Capability.CapTerminal);
+  const canAddProjects = (): boolean => perms.can(Capability.CapAddProjects);
+  const canChat = (): boolean => perms.can(Capability.CapChat);
   const paletteProjects = createMemo(() => {
     const openKeys = new Set(props.state.openTabs.map(repoPathKey));
     return [
@@ -90,10 +94,31 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
             props.actions.setCurrentRepo(path);
           }}
           onOpenProjectPicker={() => {
+            requestProjectPickerIntent({ mode: 'browse' });
             // Let the palette dialog finish closing (and restore focus) before
             // the picker dialog grabs focus.
             setTimeout(() => props.actions.setPicker(true), 0);
           }}
+          onNewProject={
+            canAddProjects()
+              ? () => {
+                  requestProjectPickerIntent({ mode: 'create' });
+                  setTimeout(() => props.actions.setPicker(true), 0);
+                }
+              : undefined
+          }
+          onMoveChatToProject={
+            canChat()
+              ? () => {
+                  if (props.state.screen !== 'chats') {
+                    requestMoveChatToProject();
+                    props.actions.setScreen('chats');
+                    return;
+                  }
+                  dispatchPaletteCommand({ type: 'chats-move-to-project' });
+                }
+              : undefined
+          }
           nodes={props.nodes}
           issues={props.issues}
           threads={props.threads}

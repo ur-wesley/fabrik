@@ -59,10 +59,12 @@ export interface ProjectPickerSidebarProps {
   /** Folder the right pane is browsing; highlights the matching quick place. */
   readonly currentDir: string;
   readonly canClone: boolean;
+  readonly canCreate: boolean;
   readonly showOpenCode: boolean;
   readonly onSelectRecent: () => void;
   readonly onSelectPlace: (path: string) => void;
   readonly onSelectClone: () => void;
+  readonly onSelectCreate: () => void;
   readonly onSelectOpenCode: () => void;
 }
 
@@ -99,6 +101,13 @@ export function ProjectPickerSidebar(props: ProjectPickerSidebarProps): JSX.Elem
           )}
         </For>
         <div class="mx-2 my-1.5 border-t border-line-subtle" />
+        <SidebarItem
+          icon="i-mdi-folder-plus-outline"
+          label="New project"
+          active={props.mode === 'create'}
+          disabled={!props.canCreate}
+          onClick={props.onSelectCreate}
+        />
         <SidebarItem
           icon="i-mdi-source-branch"
           label="Clone repository"
