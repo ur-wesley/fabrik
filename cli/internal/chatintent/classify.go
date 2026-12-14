@@ -303,10 +303,7 @@ func toolsRequest(ws []string) bool {
 	if hasAny(ws, stepNouns) && hasAny(ws, trackerVerbs) {
 		return true
 	}
-	if hasAny(ws, boardNouns) && hasAny(ws, boardVerbs) {
-		return true
-	}
-	return hasAny(ws, visualizeVerbs)
+	return hasAny(ws, boardNouns) && hasAny(ws, boardVerbs)
 }
 
 func toolsTarget(ws []string) string {
@@ -315,8 +312,6 @@ func toolsTarget(ws []string) string {
 		return "issues"
 	case hasAny(ws, boardNouns):
 		return "board"
-	case hasAny(ws, visualizeNouns), hasAny(ws, visualizeVerbs):
-		return "visualize"
 	}
 	return "tool"
 }

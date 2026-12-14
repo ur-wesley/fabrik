@@ -1,9 +1,19 @@
-import { okAsync } from '@ur-wesley/ts-prelude/result';
-import { describe, expect, it, spyOn } from 'bun:test';
-import { createRoot, createSignal } from 'solid-js';
+import { fromPromise, okAsync } from '@ur-wesley/ts-prelude/result';
+import { afterEach, beforeEach, describe, expect, it, spyOn } from 'bun:test';
+import { createComponent, createRoot, createSignal } from 'solid-js';
+import { render } from 'solid-js/web';
 import { toast } from 'solid-sonner';
+import type { CanvasChatQueueItem } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import { AppProvider } from '../../context/app-context';
 import { api } from '../../lib/api';
-import type { CanvasChatMCPStatus } from '../../types/canvas';
+import { resetComposerPrefsStoreForTest } from '../../stores/composer-prefs';
+import type { CanvasChatMCPStatus, CanvasConfigPublic } from '../../types/canvas';
+import { resetRemotePermissionsForTest } from '../environments/use-remote-permissions';
+import {
+  createDefaultCanvasConfig,
+  resetSettingsConfigStoreForTest,
+} from '../settings/settings-config-store';
+import { ChatComposer, type ChatComposerProps } from './chat-composer';
 import {
   AGENT_MENTIONS,
   activeMentionQuery,
@@ -23,7 +33,6 @@ describe('ChatComposer Canvas subagents and project file mentions', () => {
       'canvas-writer',
       'canvas-context',
       'canvas-queue',
-      'visualize',
     ]);
   });
 
@@ -54,11 +63,10 @@ describe('ChatComposer Canvas subagents and project file mentions', () => {
 
   it('separates mentioned Canvas subagents, MCP servers, and project files', () => {
     const draft =
-      '@canvas-planner @visualize @mcp:dokploy-mcp Plan tasks for @docs/CANVAS.md and @cli/canvasapi/files.go with @canvas-tasks';
+      '@canvas-planner @mcp:dokploy-mcp Plan tasks for @docs/CANVAS.md and @cli/canvasapi/files.go with @canvas-tasks';
     expect(extractMentionedAgents(draft).map((a) => a.handle)).toEqual([
       '@canvas-planner',
       '@canvas-tasks',
-      '@visualize',
     ]);
     expect(extractMentionedMCPServers(draft)).toEqual(['dokploy-mcp']);
     expect(extractMentionedFiles(draft)).toEqual(['docs/CANVAS.md', 'cli/canvasapi/files.go']);
@@ -79,7 +87,7 @@ describe('ChatComposer Canvas subagents and project file mentions', () => {
       { name: 'disabled-mcp', source: 'cursor', transport: 'stdio', enabled: false },
     ];
     const all = filterMentionOptions('', files, mcps);
-    expect(all.filter((item) => item.kind === 'agent').length).toBe(6);
+    expect(all.filter((item) => item.kind === 'agent').length).toBe(5);
     expect(all.filter((item) => item.kind === 'mcp').length).toBe(1);
     expect(all.filter((item) => item.kind === 'file').length).toBe(2);
 
@@ -280,5 +288,249 @@ describe('ChatComposer Canvas subagents and project file mentions', () => {
     } finally {
       warnSpy.mockRestore();
     }
+  });
+});
+
+function okResult<T>(value: T) {
+  return fromPromise(Promise.resolve(value), (err) =>
+    err instanceof Error ? err : new Error(String(err)),
+  );
+}
+
+function queuedItem(overrides: Partial<CanvasChatQueueItem> = {}): CanvasChatQueueItem {
+  return {
+    id: 'q-1',
+    session_id: 's-1',
+    body: 'queued message',
+    attachments_json: '',
+    source: 'user',
+    position: 1,
+    created_at: '2026-01-01T00:00:00Z',
+    ...overrides,
+  };
+}
+
+function buttonByText(root: HTMLElement, text: string): HTMLButtonElement | undefined {
+  return Array.from(root.querySelectorAll('button')).find(
+    (entry) => entry.textContent?.trim() === text,
+  );
+}
+
+function baseComposerProps(overrides: Partial<ChatComposerProps> = {}): ChatComposerProps {
+  return {
+    draft: 'hello there',
+    onDraftChange: () => undefined,
+    agent: 'general',
+    onAgentChange: () => undefined,
+    accessMode: 'full',
+    onAccessModeChange: () => undefined,
+    provider: 'anthropic',
+    onProviderChange: () => undefined,
+    providerOptions: [],
+    providerLocked: false,
+    model: 'model-a',
+    onModelChange: () => undefined,
+    modelOptions: [],
+    thinkingLevel: '',
+    onThinkingChange: () => undefined,
+    thinkingOptions: [],
+    sending: false,
+    canSend: true,
+    allProvidersDisabled: false,
+    noModels: false,
+    turnCount: 0,
+    threadTokensEst: 0,
+    discussDisabled: false,
+    onSend: () => undefined,
+    onCancel: () => undefined,
+    onSpinDiscuss: () => undefined,
+    onCopyTranscript: () => undefined,
+    onCommitRename: () => undefined,
+    attachments: [],
+    onAddAttachments: () => undefined,
+    onRemoveAttachment: () => undefined,
+    ...overrides,
+  };
+}
+
+describe('ChatComposer queue and steer primary action', () => {
+  let container: HTMLDivElement | undefined;
+  let dispose: (() => void) | undefined;
+
+  beforeEach(() => {
+    resetSettingsConfigStoreForTest();
+    resetComposerPrefsStoreForTest();
+    resetRemotePermissionsForTest();
+    const saved: CanvasConfigPublic = createDefaultCanvasConfig();
+    spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(saved));
+    spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult([]));
+  });
+
+  afterEach(() => {
+    dispose?.();
+    dispose = undefined;
+    container?.remove();
+    container = undefined;
+    resetSettingsConfigStoreForTest();
+    resetComposerPrefsStoreForTest();
+    resetRemotePermissionsForTest();
+  });
+
+  function mount(overrides: Partial<ChatComposerProps> = {}): HTMLDivElement {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    const props = baseComposerProps(overrides);
+    dispose = render(
+      () =>
+        createComponent(AppProvider, {
+          get children() {
+            return createComponent(ChatComposer, props);
+          },
+        }),
+      container,
+    );
+    return container;
+  }
+
+  it('shows the editing banner and saves or cancels from its buttons', () => {
+    const saves: boolean[] = [];
+    let cancels = 0;
+    const root = mount({
+      sending: true,
+      editingQueued: queuedItem(),
+      onSaveQueuedEdit: (steerAfter) => saves.push(steerAfter),
+      onCancelQueuedEdit: () => {
+        cancels += 1;
+      },
+    });
+
+    expect(root.textContent).toContain('Editing queued message');
+    expect(root.querySelector('button[aria-label="Save queued edit"]')).not.toBeNull();
+    expect(root.querySelector('button[aria-label="Cancel streaming"]')).not.toBeNull();
+
+    buttonByText(root, 'Cancel')?.click();
+    expect(cancels).toBe(1);
+
+    const save = buttonByText(root, 'Save');
+    save?.click();
+    expect(saves).toEqual([false]);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }));
+    save?.click();
+    expect(saves).toEqual([false, true]);
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', ctrlKey: false }));
+  });
+
+  it('disables saving a queued edit while the save request is in flight', () => {
+    const root = mount({
+      sending: true,
+      editingQueued: queuedItem(),
+      editingQueuedSaving: true,
+    });
+
+    expect(buttonByText(root, 'Save')?.disabled).toBe(true);
+    expect(
+      root.querySelector<HTMLButtonElement>('button[aria-label="Save queued edit"]')?.disabled,
+    ).toBe(true);
+  });
+
+  it('disables both Save buttons when the queued edit is empty and has no attachments', () => {
+    const root = mount({
+      sending: true,
+      draft: '   ',
+      editingQueued: queuedItem(),
+    });
+
+    expect(buttonByText(root, 'Save')?.disabled).toBe(true);
+    expect(
+      root.querySelector<HTMLButtonElement>('button[aria-label="Save queued edit"]')?.disabled,
+    ).toBe(true);
+  });
+
+  it('keeps Save enabled for an empty draft when the queued item has attachments', () => {
+    const root = mount({
+      sending: true,
+      draft: '   ',
+      editingQueued: queuedItem({ attachments_json: '[{"id":"a"}]' }),
+    });
+
+    expect(buttonByText(root, 'Save')?.disabled).toBe(false);
+    expect(
+      root.querySelector<HTMLButtonElement>('button[aria-label="Save queued edit"]')?.disabled,
+    ).toBe(false);
+  });
+
+  it('flips the sending primary action between queue and steer as Mod is held', () => {
+    const root = mount({
+      draft: 'follow up',
+      sending: true,
+      followUpBehavior: 'queue',
+      canSteer: true,
+    });
+
+    expect(root.querySelector('button[aria-label="Queue message"]')).not.toBeNull();
+    expect(root.querySelector('.i-mdi-playlist-plus')).not.toBeNull();
+    expect(root.querySelector('button[aria-label="Steer current turn"]')).toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }));
+    expect(root.querySelector('button[aria-label="Steer current turn"]')).not.toBeNull();
+    expect(root.querySelector('button[aria-label="Queue message"]')).toBeNull();
+    expect(root.querySelector('.i-mdi-subdirectory-arrow-right')).not.toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', ctrlKey: false }));
+    expect(root.querySelector('button[aria-label="Queue message"]')).not.toBeNull();
+    expect(root.querySelector('button[aria-label="Steer current turn"]')).toBeNull();
+  });
+
+  it('shows the stale-thread compact banner and fires its actions', () => {
+    let compactAndSend = 0;
+    let sent = 0;
+    let dismissed = 0;
+    const root = mount({
+      staleCompactTokens: 250_000,
+      onCompactAndSend: () => {
+        compactAndSend += 1;
+      },
+      onSend: () => {
+        sent += 1;
+      },
+      onDismissCompactionPrompt: () => {
+        dismissed += 1;
+      },
+    });
+
+    expect(root.textContent).toContain(
+      'Session cache expired (~250k tokens). Compact before sending to avoid a cold re-read.',
+    );
+    buttonByText(root, 'Compact & send')?.click();
+    buttonByText(root, 'Send as-is')?.click();
+    buttonByText(root, "Don't ask again")?.click();
+    expect(compactAndSend).toBe(1);
+    expect(sent).toBe(1);
+    expect(dismissed).toBe(1);
+  });
+
+  it('hides the stale-thread compact banner when no stale tokens are reported', () => {
+    const root = mount({ staleCompactTokens: null });
+    expect(root.textContent).not.toContain('Session cache expired');
+  });
+
+  it('submits the resolved follow-up mode from the primary button while sending', () => {
+    const modes: ('queue' | 'steer')[] = [];
+    const root = mount({
+      draft: 'follow up',
+      sending: true,
+      followUpBehavior: 'steer',
+      canSteer: true,
+      onSendWithMode: (mode) => modes.push(mode),
+    });
+
+    root.querySelector<HTMLButtonElement>('button[aria-label="Steer current turn"]')?.click();
+    expect(modes).toEqual(['steer']);
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }));
+    root.querySelector<HTMLButtonElement>('button[aria-label="Queue message"]')?.click();
+    expect(modes).toEqual(['steer', 'queue']);
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', ctrlKey: false }));
   });
 });

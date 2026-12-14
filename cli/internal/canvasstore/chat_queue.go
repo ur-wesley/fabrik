@@ -71,6 +71,142 @@ func getChatQueueItemTx(ctx context.Context, tx *sql.Tx, id string) (ChatQueueIt
 	return it, nil
 }
 
+// GetChatQueueItem reads a single queued message by id.
+func GetChatQueueItem(ctx context.Context, id string) (ChatQueueItem, error) {
+	id, err := requireID(id, "chat queue item")
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	defer releaseDB(db)
+	it, err := chatQueueItemFromRow(db.QueryRowContext(ctx, `
+		SELECT `+chatQueueSelectCols+` FROM canvas_chat_queue WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ChatQueueItem{}, fmt.Errorf("fabrik: chat queue item %s not found", id)
+	}
+	if err != nil {
+		return ChatQueueItem{}, err
+	}
+	return it, nil
+}
+
+// ReorderChatQueueItem moves a user-queued message within its session's user
+// lane. Automatic queue items (source continuation) stay in their own lane ahead
+// of user items and cannot be moved or crossed.
+func ReorderChatQueueItem(ctx context.Context, sessionID, queueID, beforeQueueID string) error {
+	sessionID, err := chatQueueSessionID(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	queueID, err = requireID(queueID, "chat queue item")
+	if err != nil {
+		return err
+	}
+	beforeQueueID = strings.TrimSpace(beforeQueueID)
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return err
+	}
+	defer releaseDB(db)
+
+	tx, cleanup, err := beginWriteTx(ctx, db)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT `+chatQueueSelectCols+`
+		FROM canvas_chat_queue WHERE session_id = ?
+		ORDER BY position ASC, created_at ASC, rowid ASC`, sessionID)
+	if err != nil {
+		return err
+	}
+	items, err := scanChatQueueRows(rows)
+	if err != nil {
+		return err
+	}
+	var target *ChatQueueItem
+	for i := range items {
+		if items[i].ID == queueID {
+			target = &items[i]
+			break
+		}
+	}
+	if target == nil {
+		return fmt.Errorf("fabrik: chat queue item %s not found in session %s", queueID, sessionID)
+	}
+	if target.Source != "user" {
+		return errors.New("fabrik: automatic queue items cannot be reordered")
+	}
+	if beforeQueueID != "" {
+		if beforeQueueID == queueID {
+			return nil
+		}
+		var before *ChatQueueItem
+		for i := range items {
+			if items[i].ID == beforeQueueID {
+				before = &items[i]
+				break
+			}
+		}
+		if before == nil {
+			return fmt.Errorf("fabrik: chat queue item %s not found in session %s", beforeQueueID, sessionID)
+		}
+		if before.Source != "user" {
+			return errors.New("fabrik: cannot reorder ahead of automatic queue items")
+		}
+	}
+
+	autoItems := make([]ChatQueueItem, 0, len(items))
+	userItems := make([]ChatQueueItem, 0, len(items))
+	for _, it := range items {
+		if it.Source == "user" {
+			userItems = append(userItems, it)
+		} else {
+			autoItems = append(autoItems, it)
+		}
+	}
+	remaining := make([]ChatQueueItem, 0, len(userItems))
+	for _, it := range userItems {
+		if it.ID == queueID {
+			continue
+		}
+		remaining = append(remaining, it)
+	}
+	reorderedUser := make([]ChatQueueItem, 0, len(remaining)+1)
+	if beforeQueueID == "" {
+		reorderedUser = append(reorderedUser, remaining...)
+		reorderedUser = append(reorderedUser, *target)
+	} else {
+		inserted := false
+		for _, it := range remaining {
+			if it.ID == beforeQueueID && !inserted {
+				reorderedUser = append(reorderedUser, *target)
+				inserted = true
+			}
+			reorderedUser = append(reorderedUser, it)
+		}
+		if !inserted {
+			reorderedUser = append(reorderedUser, *target)
+		}
+	}
+	reordered := append(autoItems, reorderedUser...)
+	for i, it := range reordered {
+		if it.Position == i+1 {
+			continue
+		}
+		if _, execErr := tx.ExecContext(ctx,
+			`UPDATE canvas_chat_queue SET position = ? WHERE id = ?`, i+1, it.ID); execErr != nil {
+			return execErr
+		}
+	}
+	return commitWriteTx(tx, cleanup)
+}
+
 // EnqueueChatMessage appends a message to the tail of a session's queue.
 // A message needs a non-empty body or non-empty attachments JSON. It is a
 // trusted local message, so its per-send Git ceiling defaults to enabled.

@@ -141,6 +141,11 @@ describe('control-plane slash commands', () => {
     expect(slashSubmitDecision('/rewind')).toEqual({ kind: 'local', id: 'rewind' });
     expect(slashSubmitDecision('  /REWIND  ')).toEqual({ kind: 'local', id: 'rewind' });
   });
+
+  it('routes /compact with or without focus instructions to the local compact handler', () => {
+    expect(slashSubmitDecision('/compact')).toEqual({ kind: 'local', id: 'compact' });
+    expect(slashSubmitDecision('/compact focus auth')).toEqual({ kind: 'local', id: 'compact' });
+  });
 });
 
 describe('flow slash commands', () => {
@@ -160,7 +165,8 @@ describe('flow slash commands', () => {
   });
 });
 
-it('keeps diagrams in the current mode and runs board and approval commands locally', () => {
+it('sends the retired /visualize as plain text and runs board and approval commands locally', () => {
+  expect(SLASH_COMMANDS.map((cmd) => cmd.id)).not.toContain('visualize');
   for (const text of ['/visualize', '/visualize this', '@visualize this'])
     expect(slashSubmitDecision(text)).toEqual({ kind: 'send' });
   for (const id of ['accept', 'canvas', 'link-files'])

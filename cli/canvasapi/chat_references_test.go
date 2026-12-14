@@ -54,42 +54,6 @@ func TestChatReferencesReachProvider(t *testing.T) {
 	}
 }
 
-func TestVisualizeOnlyInRequestedTurn(t *testing.T) {
-	_, b := setupToolsTestBoard(t)
-	ResetForTest()
-	sess, err := StartChatWithOptions(b.ID, "opencode", "fake-default", "[]", StartChatOptions{Agent: "architect"})
-	require.NoError(t, err)
-	var sent []string
-	prov := &scriptedChatProvider{onSend: func(_ context.Context, h SessionHandle, msg string, out chan<- PatchEvent) {
-		sent = append(sent, h.Agent+" "+msg)
-		out <- PatchEvent{Kind: canvasacp.EventKindText, Reply: "ok"}
-	}}
-	defaultChatStore.set(sess.ID, chatEntry{provider: prov, handle: SessionHandle{
-		ID: "h-visual", Provider: canvasacp.ProviderOpenCode, BoardID: b.ID, Model: "fake-default",
-	}})
-	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
-	turns := []string{"/visualize login", "Revise the plan", "Please @visualize this", "Explain mail@visualize.test"}
-	for _, typed := range turns {
-		_, err := StreamChat(sess.ID, typed, nil)
-		require.NoError(t, err)
-	}
-	require.Len(t, sent, len(turns))
-	var saved []string
-	history, err := canvasstore.ListChatMessages(t.Context(), sess.ID)
-	require.NoError(t, err)
-	for _, m := range history {
-		if m.Role == "user" {
-			saved = append(saved, m.Body)
-		}
-	}
-	require.Equal(t, turns, saved)
-	for i, msg := range sent {
-		require.True(t, strings.HasPrefix(msg, "architect "))
-		require.Contains(t, msg, turns[i])
-		require.Equal(t, i%2 == 0, strings.Contains(msg, "fabrik-widget"), msg)
-	}
-}
-
 func TestOpenIssueChat(t *testing.T) {
 	repo, b := setupToolsTestBoard(t)
 	ctx := t.Context()

@@ -156,13 +156,11 @@ func TestResolveKinds(t *testing.T) {
 			reason:  "tools",
 		},
 		{
-			name:    "draw the flow is a diagram action",
+			name:    "draw the flow is an ordinary answer",
 			message: "Draw the flow",
 			agent:   "general",
-			kind:    KindTools,
-			target:  "visualize",
-			tracker: true,
-			reason:  "tools",
+			kind:    KindAnswer,
+			reason:  "no-explicit-action",
 		},
 		{
 			name:    "thanks is acknowledgement only",
@@ -398,6 +396,37 @@ func TestResolveKinds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Visual wording is an ordinary answer request. It names no target, so no
+// route sends it to a restricted turn that cannot call chat_render_html.
+func TestVisualWordingKeepsDefaultRouting(t *testing.T) {
+	t.Parallel()
+
+	for _, message := range []string{
+		"show the issue counts as a chart",
+		"draw a diagram of the auth flow",
+	} {
+		for _, agent := range allAgents {
+			decision := Resolve(message, agent)
+			assert.NotEqual(t, "visualize", decision.Target, "%s/%s", agent, message)
+		}
+	}
+
+	drawn := Resolve("draw a diagram of the auth flow", "general")
+	assert.Equal(t, KindAnswer, drawn.Kind)
+	assert.Empty(t, drawn.Target)
+}
+
+// TestNoVisualizeSlashCommand pins the removal of the /visualize composer
+// command: it stays plain text and is never a routed tool action.
+func TestNoVisualizeSlashCommand(t *testing.T) {
+	t.Parallel()
+
+	decision := Resolve("/visualize foo", "general")
+	assert.Equal(t, KindAnswer, decision.Kind)
+	assert.Empty(t, decision.Target)
+	assert.NotEqual(t, "command", decision.Source)
 }
 
 func TestResolveIsPure(t *testing.T) {

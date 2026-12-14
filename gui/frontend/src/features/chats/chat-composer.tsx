@@ -1,12 +1,21 @@
 /* oxlint-disable eslint/max-lines -- Chat composer owns draft, overlays, and plus-menu in one cohesive module. */
-import { Show, createEffect, createMemo, createSignal, createUniqueId, type JSX } from 'solid-js';
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+  type JSX,
+} from 'solid-js';
+import type { CanvasChatQueueItem } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import { Button } from '../../components/ui/button';
 import { FormField } from '../../components/ui/form-field';
 import { Input } from '../../components/ui/input';
-import { Button } from '../../components/ui/button';
+import { Kbd } from '../../components/ui/kbd';
 import { IconButton } from '../../components/ui/icon-button';
 import { Textarea } from '../../components/ui/textarea';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
-import { isLocalEnv } from '../../lib/api/env-runtime';
 import { createPointerDropBinder } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
 import type {
@@ -16,12 +25,19 @@ import type {
   CanvasProjectFile,
   ProviderCapabilities,
 } from '../../types/canvas';
-import { AccessModePopover } from './access-mode-popover';
 import { AgentPickerPopover } from './agent-picker-popover';
 import { TeammateStarterChips } from './teammate-starter-chips';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
-import { CompressionPopover } from './compression-popover';
-import { ComposerAskChip } from './composer-ask-chip';
+import { ComposerActiveOptions } from './composer-active-options';
+import { ComposerOptionsPopover } from './composer-options-popover';
+import {
+  DEFAULT_COMPRESSION_SETTINGS,
+  buildActiveComposerOptions,
+  type ActiveComposerOptionKind,
+  type CompressionSettings,
+} from './composer-options-model';
+import { toggleAskDraft } from './chat-ask-mode';
+import { useSettingsConfigStore } from '../settings/settings-config-store';
 import type { ChatAttachment } from './chat-attachments';
 import type { BuildFlowActionName } from './build-flow/build-flow-actions';
 import type { FlowSlashCommand, SlashSubmitDecision } from './slash-commands';
@@ -38,8 +54,14 @@ import { ComposerContextTray, ComposerPopupMenus, composerOptionId } from './com
 import { ComposerDraftHighlight } from './composer-draft-highlight';
 import { ComposerPlusMenu } from './composer-plus-menu';
 import { ModelThinkingPicker } from './model-thinking-picker';
-import { getComposerPrefsStore } from '../../stores/composer-prefs';
+import { getComposerPrefsStore, type FollowUpBehavior } from '../../stores/composer-prefs';
+import { formatCompactTokens } from '../../stores/provider-usage-store';
 import { useComposerController } from './use-composer-controller';
+import {
+  isSlashCommandDraft,
+  parseQueuedAttachmentsCount,
+  resolveComposerDispatchMode,
+} from './chat-queue-dispatch';
 
 export {
   AGENT_MENTIONS,
@@ -75,6 +97,8 @@ export interface ChatComposerProps {
   readonly onAgentChange: (value: CanvasChatAgentId) => void;
   readonly accessMode: CanvasAccessMode;
   readonly onAccessModeChange: (value: CanvasAccessMode) => void;
+  /** Mode the thread resets to; the active-options strip treats it as "default". */
+  readonly defaultAccessMode?: CanvasAccessMode;
   /** Native capability matrix for the active provider; gates the Ask access mode. */
   readonly accessModeCapabilities?: ProviderCapabilities | null;
   readonly provider: string;
@@ -90,6 +114,17 @@ export interface ChatComposerProps {
   readonly thinkingOptions: readonly ChatComposerOption[];
   readonly sending: boolean;
   readonly canSend: boolean;
+  /** What Enter does while a turn runs; Mod inverts it for one message. */
+  readonly followUpBehavior?: FollowUpBehavior;
+  /** Whether the active session/provider can steer a running turn. */
+  readonly canSteer?: boolean;
+  readonly onSendWithMode?: (mode: 'queue' | 'steer') => void;
+  readonly editingQueued?: CanvasChatQueueItem | null;
+  readonly editingQueuedSaving?: boolean;
+  readonly onSaveQueuedEdit?: (steerAfter: boolean) => void;
+  readonly onCancelQueuedEdit?: () => void;
+  readonly onSteerNextQueued?: () => boolean;
+  readonly onEditLatestQueued?: () => boolean;
   readonly allProvidersDisabled: boolean;
   readonly noModels: boolean;
   readonly turnCount: number;
@@ -107,6 +142,13 @@ export interface ChatComposerProps {
   readonly onBuildFlow?: (name: BuildFlowActionName) => void;
   /** Opens the rewind dialog on the latest turn (`/rewind`, double-Esc). */
   readonly onRewind?: () => void;
+  /** Compacts the thread context (`/compact [focus]`). */
+  readonly onCompact?: (instructions: string) => void | Promise<void>;
+  /** Non-null when the prompt cache expired and the thread should compact before sending. */
+  readonly staleCompactTokens?: number | null;
+  readonly compacting?: boolean;
+  readonly onCompactAndSend?: () => void;
+  readonly onDismissCompactionPrompt?: () => void;
   readonly onSlashSubmit?: (decision: SlashSubmitDecision, text: string) => void;
   readonly onFlowCommand?: (cmd: FlowSlashCommand) => void;
   readonly placeholder?: string;
@@ -117,7 +159,7 @@ export interface ChatComposerProps {
 
 const WARN_CHARS = 4000;
 const MAX_CHARS = 12000;
-const COMPOSER_MAX = 192;
+const COMPOSER_MAX = 224;
 
 function autoGrow(element: HTMLTextAreaElement): void {
   element.style.height = 'auto';
@@ -126,24 +168,47 @@ function autoGrow(element: HTMLTextAreaElement): void {
   element.style.overflowY = element.scrollHeight > COMPOSER_MAX ? 'auto' : 'hidden';
 }
 
-// The worktree toggle starts the thread on the project's checkout; only a remote machine has a
-// repository checkout separate from the local folder.
-function checkoutLabel(): string {
-  return isLocalEnv() ? 'Local' : 'Checkout';
-}
-
-function checkoutTitle(): string {
-  return isLocalEnv() ? 'Start on the local checkout' : 'Start on the repository checkout';
-}
-
 export function ChatComposer(props: ChatComposerProps): JSX.Element {
   const inputId = createUniqueId();
+  const defaultAccessMode = (): CanvasAccessMode => props.defaultAccessMode ?? 'full';
   let textareaRef: HTMLTextAreaElement | undefined;
   let fileInputRef: HTMLInputElement | undefined;
   let surfaceRef: HTMLDivElement | undefined;
   const [dragActive, setDragActive] = createSignal(false);
   // Mirrors the textarea's scroll offset so the mention highlight layer stays aligned.
   const [scrollTop, setScrollTop] = createSignal(0);
+  const [modHeld, setModHeld] = createSignal(false);
+  const isEditingQueued = (): boolean => props.editingQueued != null;
+  const handleModKey = (event: KeyboardEvent): void => {
+    setModHeld(event.metaKey || event.ctrlKey);
+  };
+  const handleModBlur = (): void => {
+    setModHeld(false);
+  };
+  // Track the platform modifier live while the primary button can flip between queue and steer.
+  createEffect(() => {
+    if (!(props.sending || props.editingQueued != null)) {
+      setModHeld(false);
+      return;
+    }
+    window.addEventListener('keydown', handleModKey);
+    window.addEventListener('keyup', handleModKey);
+    window.addEventListener('blur', handleModBlur);
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleModKey);
+      window.removeEventListener('keyup', handleModKey);
+      window.removeEventListener('blur', handleModBlur);
+    });
+  });
+  const resolvedFollowUp = () =>
+    resolveComposerDispatchMode({
+      running: props.sending,
+      alternateModifier: modHeld(),
+      followUpBehavior: props.followUpBehavior ?? 'queue',
+      canSteer: props.canSteer === true,
+      isSlashCommand: isSlashCommandDraft(props.draft),
+      hasAttachments: props.attachments.length > 0,
+    });
   // Only typing runs onInput, so a draft refilled from elsewhere (a rewind, a starter prompt, a
   // slash patch) reaches neither the field's height nor its scroll by itself.
   createEffect(() => {
@@ -168,7 +233,13 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
   /** While a turn runs, a non-empty draft is queued instead of sent. */
   const queueable = (): boolean =>
     props.sending && (props.draft.trim() !== '' || props.attachments.length > 0);
-  const submitAllowed = (): boolean => sendAllowed() || (queueable() && chatAllowed());
+  const editingHasContent = (): boolean =>
+    props.draft.trim() !== '' ||
+    parseQueuedAttachmentsCount(props.editingQueued?.attachments_json ?? '') > 0;
+  const submitAllowed = (): boolean =>
+    sendAllowed() ||
+    (queueable() && chatAllowed()) ||
+    (isEditingQueued() && editingHasContent() && chatAllowed());
 
   const focusInput = (): void => {
     textareaRef?.focus();
@@ -188,6 +259,14 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     sending: () => props.sending,
     canSend: () => submitAllowed(),
     onSend: () => props.onSend(),
+    onSendWithMode: (mode) => props.onSendWithMode?.(mode),
+    followUpBehavior: () => props.followUpBehavior ?? 'queue',
+    canSteer: () => props.canSteer === true,
+    isEditingQueued,
+    onSaveQueuedEdit: (steerAfter) => props.onSaveQueuedEdit?.(steerAfter),
+    onCancelQueuedEdit: () => props.onCancelQueuedEdit?.(),
+    onSteerNextQueued: () => props.onSteerNextQueued?.() === true,
+    onEditLatestQueued: () => props.onEditLatestQueued?.() === true,
     onCancel: () => props.onCancel(),
     onChatCommand: (id, arg) => props.onChatCommand?.(id, arg),
     onSpinDiscuss: (topic) => props.onSpinDiscuss(topic),
@@ -197,6 +276,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
     onSlashSubmit: (decision, text) => props.onSlashSubmit?.(decision, text),
     onFlowCommand: (cmd) => props.onFlowCommand?.(cmd),
     onRewind: () => props.onRewind?.(),
+    onCompact: (instructions) => props.onCompact?.(instructions),
     onAddAttachments: (items) => props.onAddAttachments(items),
     attachments: () => props.attachments,
     focusInput,
@@ -252,6 +332,37 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
 
   const composerBusy = (): boolean => props.allProvidersDisabled || props.sending;
 
+  // One popover owns permissions, Answer only, worktree and compression; the strip beside
+  // the toolbar only echoes the settings that differ from their defaults.
+  const settingsStore = useSettingsConfigStore();
+  const [optionsOpen, setOptionsOpen] = createSignal(false);
+  const compressionCfg = (): CompressionSettings =>
+    settingsStore.config().compression ?? DEFAULT_COMPRESSION_SETTINGS;
+  const activeOptions = createMemo(() =>
+    buildActiveComposerOptions({
+      accessMode: props.accessMode,
+      defaultAccessMode: defaultAccessMode(),
+      draft: props.draft,
+      showWorktreeToggle: props.showWorktreeToggle,
+      worktreeNewThread: props.worktreeNewThread,
+      compression: compressionCfg(),
+    }),
+  );
+
+  const handleRemoveActiveOption = (kind: ActiveComposerOptionKind): void => {
+    if (kind === 'permissions') {
+      props.onAccessModeChange(defaultAccessMode());
+    } else if (kind === 'ask') {
+      props.onDraftChange(toggleAskDraft(props.draft));
+    } else if (kind === 'worktree') {
+      props.onWorktreeNewThreadChange?.(false);
+    } else {
+      const cur = compressionCfg();
+      void settingsStore.persistCompression({ ...cur, in_enabled: false, out_enabled: false });
+    }
+    focusInput();
+  };
+
   /** Teammate/squad pick from the agent picker; starters fill the empty composer. */
   const [teammateRef, setTeammateRef] = createSignal<string | null>(null);
 
@@ -303,6 +414,10 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
         class="pointer-events-auto relative"
         onSubmit={(event) => {
           event.preventDefault();
+          if (props.sending && !isEditingQueued()) {
+            ctrl.submitDraft(resolvedFollowUp() === 'steer' ? 'steer' : 'queue');
+            return;
+          }
           ctrl.submitDraft();
         }}
       >
@@ -340,12 +455,43 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
               void ctrl.attachFiles(files);
             }
           }}
-          class="composer-surface @container/composer relative flex flex-col gap-2 rounded-dialog px-3 pb-2 pt-3"
+          class="composer-surface @container/composer relative flex flex-col gap-2.5 rounded-dialog px-3.5 pb-2.5 pt-3.5"
         >
           <Show when={dragActive()}>
             <div class="composer-drop-overlay gap-1.5 text-meta font-medium text-accent-text">
               <span class="i-mdi-tray-arrow-down size-4" aria-hidden="true" />
               Drop to attach
+            </div>
+          </Show>
+
+          <Show when={isEditingQueued()}>
+            <div class="flex min-w-0 flex-wrap items-center gap-2 rounded-card border border-accent-border bg-accent/6 px-2.5 py-1.5 text-meta text-fg">
+              <span
+                class="i-mdi-pencil-outline size-3.5 shrink-0 text-accent-text"
+                aria-hidden="true"
+              />
+              <span class="min-w-0 flex-1 text-body-strong text-fg">Editing queued message</span>
+              <span class="hidden items-center gap-1 text-meta text-muted sm:inline-flex">
+                <Kbd combo="Enter" variant="inline" />
+                <span>save</span>
+                <Kbd combo="Escape" variant="inline" />
+                <span>cancel</span>
+              </span>
+              <div class="flex shrink-0 items-center gap-1">
+                <Button size="sm" variant="ghost" onClick={() => props.onCancelQueuedEdit?.()}>
+                  Cancel
+                </Button>
+                <Button
+                  size="sm"
+                  variant="default"
+                  disabled={
+                    !editingHasContent() || !chatAllowed() || props.editingQueuedSaving === true
+                  }
+                  onClick={() => props.onSaveQueuedEdit?.(modHeld())}
+                >
+                  Save
+                </Button>
+              </div>
             </div>
           </Show>
 
@@ -370,6 +516,44 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             attachments={props.attachments}
             onRemoveAttachment={props.onRemoveAttachment}
           />
+
+          <Show when={props.staleCompactTokens !== null && props.staleCompactTokens !== undefined}>
+            <div
+              data-testid="stale-compact-banner"
+              class="flex flex-wrap items-center justify-between gap-2 border-b border-line-subtle bg-panel px-3 py-1.5 text-meta"
+            >
+              <span class="min-w-0 flex-1">
+                Session cache expired (~{formatCompactTokens(props.staleCompactTokens ?? 0)}{' '}
+                tokens). Compact before sending to avoid a cold re-read.
+              </span>
+              <div class="flex shrink-0 flex-wrap items-center gap-1">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={props.compacting === true}
+                  onClick={() => props.onCompactAndSend?.()}
+                >
+                  Compact &amp; send
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={props.compacting === true}
+                  onClick={() => props.onSend()}
+                >
+                  Send as-is
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={props.compacting === true}
+                  onClick={() => props.onDismissCompactionPrompt?.()}
+                >
+                  Don&apos;t ask again
+                </Button>
+              </div>
+            </div>
+          </Show>
 
           <FormField label="Message" for={inputId} labelClass="sr-only" class="contents">
             <div class="relative">
@@ -396,7 +580,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 value={props.draft}
                 placeholder={props.placeholder ?? 'Ask Canvas…'}
                 onPaste={(event) => ctrl.handlePaste(event)}
-                class="relative max-h-48 min-h-7 text-transparent caret-fg selection:bg-accent/25 selection:text-transparent"
+                class="relative max-h-56 min-h-10 text-composer text-transparent caret-fg selection:bg-accent/25 selection:text-transparent"
                 onInput={(event) => {
                   props.onDraftChange(event.currentTarget.value);
                   autoGrow(event.currentTarget);
@@ -419,6 +603,12 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
             teammateRef={teammateRef()}
             draftEmpty={props.draft === ''}
             onFill={fillStarter}
+          />
+          <ComposerActiveOptions
+            items={activeOptions()}
+            disabled={composerBusy()}
+            onOpenOptions={() => setOptionsOpen(true)}
+            onRemove={handleRemoveActiveOption}
           />
           <div
             data-testid="composer-toolbar"
@@ -452,60 +642,25 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                 teammateRef={teammateRef()}
                 onTeammateChange={setTeammateRef}
               />
-              <AccessModePopover
+              <ComposerOptionsPopover
+                open={optionsOpen()}
+                onOpenChange={setOptionsOpen}
                 accessMode={props.accessMode}
+                defaultAccessMode={defaultAccessMode()}
                 onAccessModeChange={props.onAccessModeChange}
-                disabled={composerBusy()}
                 capabilities={props.accessModeCapabilities}
                 provider={props.provider}
-                onCloseFocusInput={focusInput}
-              />
-              <ComposerAskChip
                 draft={props.draft}
                 onDraftChange={props.onDraftChange}
-                onFocusInput={focusInput}
+                showWorktreeToggle={props.showWorktreeToggle}
+                worktreeNewThread={props.worktreeNewThread}
+                onWorktreeNewThreadChange={props.onWorktreeNewThreadChange}
+                disabled={composerBusy()}
+                onCloseFocusInput={focusInput}
               />
-              <CompressionPopover disabled={composerBusy()} onCloseFocusInput={focusInput} />
             </div>
 
             <div class="ml-auto flex max-w-full min-w-0 flex-wrap items-center justify-end gap-1">
-              <Show when={props.showWorktreeToggle === true}>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  data-testid="composer-worktree-toggle"
-                  aria-pressed={props.worktreeNewThread === true}
-                  disabled={!perms.can(Capability.CapEdit)}
-                  title={
-                    props.worktreeNewThread === true
-                      ? 'Start in a new isolated worktree'
-                      : checkoutTitle()
-                  }
-                  onClick={() =>
-                    props.onWorktreeNewThreadChange?.(!(props.worktreeNewThread === true))
-                  }
-                  class={cn(
-                    'rounded-pill border',
-                    props.worktreeNewThread === true
-                      ? 'border-success/40 bg-success-bg text-success'
-                      : 'border-line bg-panel text-muted hover:text-fg',
-                  )}
-                >
-                  <span
-                    class={cn(
-                      'size-3.5 shrink-0',
-                      props.worktreeNewThread === true
-                        ? 'i-mdi-source-branch-plus'
-                        : 'i-mdi-source-branch',
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span class="hidden @md/composer:inline">
-                    {props.worktreeNewThread === true ? 'New Worktree' : checkoutLabel()}
-                  </span>
-                </Button>
-              </Show>
               <Show when={stats().chars > WARN_CHARS}>
                 <span
                   data-testid="composer-length-indicator"
@@ -535,7 +690,7 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                   noModels={props.noModels}
                 />
                 <Show
-                  when={props.sending}
+                  when={isEditingQueued() || props.sending}
                   fallback={
                     <IconButton
                       type="submit"
@@ -548,25 +703,60 @@ export function ChatComposer(props: ChatComposerProps): JSX.Element {
                     />
                   }
                 >
-                  <IconButton
-                    type="submit"
-                    icon="i-mdi-send-clock-outline"
-                    label="Queue message (Enter)"
-                    aria-label="Queue message"
-                    disabled={!submitAllowed()}
-                    title={perms.deniedTitle(Capability.CapChat)}
-                    class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
-                  />
-                  <IconButton
-                    label="Cancel streaming (Esc)"
-                    aria-label="Cancel streaming"
-                    disabled={!chatAllowed()}
-                    title={perms.deniedTitle(Capability.CapChat)}
-                    onClick={() => props.onCancel()}
-                    class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-danger/30 bg-danger-bg text-danger transition-colors hover:bg-danger hover:text-on-accent"
+                  <Show
+                    when={isEditingQueued()}
+                    fallback={
+                      <Show
+                        when={resolvedFollowUp() === 'steer'}
+                        fallback={
+                          <IconButton
+                            type="submit"
+                            icon="i-mdi-playlist-plus"
+                            label="Queue message"
+                            aria-label="Queue message"
+                            disabled={!submitAllowed()}
+                            title={perms.deniedTitle(Capability.CapChat)}
+                            class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
+                          />
+                        }
+                      >
+                        <IconButton
+                          type="submit"
+                          icon="i-mdi-subdirectory-arrow-right"
+                          label="Steer current turn"
+                          aria-label="Steer current turn"
+                          disabled={!submitAllowed()}
+                          title={perms.deniedTitle(Capability.CapChat)}
+                          class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
+                        />
+                      </Show>
+                    }
                   >
-                    <span class="i-mdi-stop size-4" aria-hidden="true" />
-                  </IconButton>
+                    <IconButton
+                      type="button"
+                      icon="i-mdi-check"
+                      label="Save queued edit (Enter)"
+                      aria-label="Save queued edit"
+                      disabled={
+                        !editingHasContent() || !chatAllowed() || props.editingQueuedSaving === true
+                      }
+                      title={perms.deniedTitle(Capability.CapChat)}
+                      onClick={() => props.onSaveQueuedEdit?.(modHeld())}
+                      class="size-8 shrink-0 rounded-pill border border-fg/10 bg-btn-primary text-btn-primary-fg shadow-xs hover:bg-btn-primary-hover active:scale-[0.98]"
+                    />
+                  </Show>
+                  <Show when={props.sending}>
+                    <IconButton
+                      label="Cancel streaming (Esc)"
+                      aria-label="Cancel streaming"
+                      disabled={!chatAllowed()}
+                      title={perms.deniedTitle(Capability.CapChat)}
+                      onClick={() => props.onCancel()}
+                      class="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-pill border border-danger/30 bg-danger-bg text-danger transition-colors hover:bg-danger hover:text-on-accent"
+                    >
+                      <span class="i-mdi-stop size-4" aria-hidden="true" />
+                    </IconButton>
+                  </Show>
                 </Show>
               </div>
             </div>

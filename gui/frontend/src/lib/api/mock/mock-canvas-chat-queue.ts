@@ -2,6 +2,7 @@ import type {
   CanvasChatQueueEvent,
   CanvasChatQueueItem,
 } from '../../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { SteerOutcome } from '../../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models.js';
 import { rawStrArg, strArg } from './helpers';
 
 /** In-memory queues so the vite-dev mocks behave like a session that keeps queueing work. */
@@ -30,7 +31,26 @@ function mockQueueEvent(sessionID: string, startedID = ''): CanvasChatQueueEvent
     session_id: sessionID,
     items: mockQueueItems(sessionID).map((entry) => ({ ...entry })),
     paused: MOCK_PAUSED.has(sessionID),
+    can_steer: true,
     ...(startedID === '' ? {} : { started_id: startedID }),
+  };
+}
+
+function mockQueueEntry(
+  sessionID: string,
+  body: string,
+  attachmentsJSON: string,
+  position: number,
+): CanvasChatQueueItem {
+  mockQueueCounter += 1;
+  return {
+    id: `cq-mock-${mockQueueCounter}`,
+    session_id: sessionID,
+    body,
+    attachments_json: attachmentsJSON,
+    source: 'user',
+    position,
+    created_at: new Date().toISOString(),
   };
 }
 
@@ -38,16 +58,12 @@ export const CANVAS_CHAT_QUEUE_MOCK_HANDLERS = {
   CanvasChatEnqueue: (args: readonly unknown[]): CanvasChatQueueItem => {
     const sessionID = strArg(args, 0, 'cas-mock');
     const items = mockQueueItems(sessionID);
-    mockQueueCounter += 1;
-    const entry: CanvasChatQueueItem = {
-      id: `cq-mock-${mockQueueCounter}`,
-      session_id: sessionID,
-      body: rawStrArg(args, 1),
-      attachments_json: rawStrArg(args, 2),
-      source: 'user',
-      position: items.length + 1,
-      created_at: new Date().toISOString(),
-    };
+    const entry = mockQueueEntry(
+      sessionID,
+      rawStrArg(args, 1),
+      rawStrArg(args, 2),
+      items.length + 1,
+    );
     items.push(entry);
     return { ...entry };
   },
@@ -89,6 +105,39 @@ export const CANVAS_CHAT_QUEUE_MOCK_HANDLERS = {
     const [steered] = items.splice(index, 1);
     if (steered !== undefined) {
       items.unshift(steered);
+    }
+    renumberQueue(items);
+  },
+  CanvasChatSteerDirect: (args: readonly unknown[]): SteerOutcome => {
+    const sessionID = strArg(args, 0, 'cas-mock');
+    const items = mockQueueItems(sessionID);
+    const entry = mockQueueEntry(sessionID, rawStrArg(args, 1), rawStrArg(args, 2), 1);
+    items.unshift(entry);
+    renumberQueue(items);
+    return { mode: 'started', start_now: true };
+  },
+  CanvasChatReorderQueued: (args: readonly unknown[]): void => {
+    const sessionID = strArg(args, 0, 'cas-mock');
+    const queueID = rawStrArg(args, 1);
+    const beforeQueueID = rawStrArg(args, 2);
+    const items = mockQueueItems(sessionID);
+    const index = items.findIndex((entry) => entry.id === queueID);
+    if (index < 0) {
+      return;
+    }
+    const [moved] = items.splice(index, 1);
+    if (moved === undefined) {
+      return;
+    }
+    if (beforeQueueID === '') {
+      items.push(moved);
+    } else {
+      const beforeIndex = items.findIndex((entry) => entry.id === beforeQueueID);
+      if (beforeIndex < 0) {
+        items.splice(index, 0, moved);
+        return;
+      }
+      items.splice(beforeIndex, 0, moved);
     }
     renumberQueue(items);
   },

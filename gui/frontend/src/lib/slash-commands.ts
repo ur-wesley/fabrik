@@ -18,7 +18,6 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     hint: '/ask <question>',
     desc: 'Answer only this turn — no edits or commands',
   },
-  { id: 'visualize', hint: '/visualize [what]', desc: 'Draw an inline diagram in this reply' },
   { id: 'idea', hint: '/idea [text]', desc: 'Capture an idea' },
   { id: 'accept', hint: '/accept', desc: 'Approve the plan in chat' },
   { id: 'delegate', hint: '/delegate <agent> <task>', desc: 'Spawn a tracked subagent' },
@@ -44,10 +43,20 @@ export const SLASH_COMMANDS: readonly SlashCommand[] = [
     desc: 'Link mentioned files to the selected card',
   },
   { id: 'tangent', hint: '/tangent <topic>', desc: 'Fork this conversation' },
+  {
+    id: 'new-project',
+    hint: '/new-project [name]',
+    desc: 'Create a new project and optionally move this chat into it',
+  },
   { id: 'rename', hint: '/rename <title>', desc: 'Rename this thread' },
   { id: 'copy', hint: '/copy', desc: 'Copy transcript' },
   { id: 'clear', hint: '/clear', desc: 'Clear draft' },
   { id: 'rewind', hint: '/rewind', desc: 'Rewind to the latest turn' },
+  {
+    id: 'compact',
+    hint: '/compact [focus]',
+    desc: 'Compact conversation context to free token budget',
+  },
 ];
 
 /** The primary agent each command hands the thread to. */

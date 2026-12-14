@@ -190,6 +190,7 @@
   --text-xs: 12px;
   --text-sm: 13px;
   --text-base: 14px;
+  --text-composer: 15px;
 
   /* Sizes: control heights, pane header, list row (h-control-md, size-control-sm, h-pane-header, h-row). */
   --spacing-control-sm: 24px;
@@ -431,6 +432,12 @@
   font-family: var(--font-sans);
   font-size: var(--text-sm);
   line-height: 1.45;
+}
+
+@utility text-composer {
+  font-family: var(--font-prose);
+  font-size: var(--text-composer);
+  line-height: 1.55;
 }
 
 @utility text-body-strong {
@@ -923,6 +930,7 @@ html[data-dither='halftone']::after {
   --text-xs: 11px;
   --text-sm: 12px;
   --text-base: 13px;
+  --text-composer: 14px;
 }
 
 :root[data-density='comfortable'] {
@@ -934,6 +942,7 @@ html[data-dither='halftone']::after {
   --text-xs: 12.5px;
   --text-sm: 14px;
   --text-base: 15px;
+  --text-composer: 16px;
 }
 
 /* Surface recipes: bg + border + glass edge/shadow + blur in one class.

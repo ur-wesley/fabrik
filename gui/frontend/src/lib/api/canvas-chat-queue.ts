@@ -4,11 +4,12 @@ import type {
   CanvasChatQueueEvent,
   CanvasChatQueueItem,
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { SteerOutcome } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models.js';
 import { CANVAS_CHAT_MOCK_HANDLERS } from './mock/mock-canvas-chat';
 import { callResult, requireNonNull } from './runtime';
 
-/** The queue as a window shows it: a queue event carries more, the chips need only these two fields. */
-export type CanvasChatQueueState = Pick<CanvasChatQueueEvent, 'items' | 'paused'>;
+/** The queue as a window shows it: a queue event carries more, the chips need only these fields. */
+export type CanvasChatQueueState = Pick<CanvasChatQueueEvent, 'items' | 'paused' | 'can_steer'>;
 
 /** One chat session's pending messages: enqueue, edit, drop, steer, and resume. */
 export const canvasChatQueueApi = {
@@ -32,7 +33,7 @@ export const canvasChatQueueApi = {
     return callResult<CanvasChatQueueState>(
       async () => {
         const event = requireNonNull(await ChatService.ListQueue(sessionID), 'CanvasChatListQueue');
-        return { items: event.items ?? [], paused: event.paused };
+        return { items: event.items ?? [], paused: event.paused, can_steer: event.can_steer };
       },
       'CanvasChatListQueue',
       () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatListQueue([sessionID]),
@@ -68,6 +69,34 @@ export const canvasChatQueueApi = {
       () => ChatService.Steer(sessionID, queueID),
       'CanvasChatSteer',
       () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSteer([sessionID, queueID]),
+    );
+  },
+
+  canvasChatSteerDirect(
+    sessionID: string,
+    message: string,
+    attachmentsJSON: string,
+  ): ResultAsync<SteerOutcome, Error> {
+    return callResult<SteerOutcome>(
+      async () =>
+        requireNonNull(
+          await ChatService.SteerDirect(sessionID, message, attachmentsJSON),
+          'CanvasChatSteerDirect',
+        ),
+      'CanvasChatSteerDirect',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSteerDirect([sessionID, message, attachmentsJSON]),
+    );
+  },
+
+  canvasChatReorderQueued(
+    sessionID: string,
+    queueID: string,
+    beforeQueueID: string,
+  ): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => ChatService.ReorderQueued(sessionID, queueID, beforeQueueID),
+      'CanvasChatReorderQueued',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatReorderQueued([sessionID, queueID, beforeQueueID]),
     );
   },
 

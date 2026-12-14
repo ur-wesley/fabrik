@@ -13,15 +13,12 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"log"
-	"regexp"
 	"strings"
 	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
-
-var visualRequest = regexp.MustCompile(`(?i)(?:^/visualize|(?:^|\s)@visualize)(?:$|\s|[,!?:])`)
 
 func liveEntry(ctx context.Context, sess ACPSession, turnID string) (chatEntry, error) {
 	return liveEntryForRequest(ctx, sess, turnID, chatRequest{policy: "execute"})
@@ -159,6 +156,13 @@ func StreamChatWithGitAccess(
 		cancelTurn()
 		return ChatSendOut{}, err
 	}
+	defaultActiveTurns.setGitWrite(sid, activeTurn, gitWrite)
+	controlIdleCompaction().Cancel(sid)
+	if controlBackgroundCompaction().MaybeApplyBeforeTurn(ctx, sid, sess, message) {
+		if updated, gerr := canvasstore.GetACPSession(ctx, sid); gerr == nil {
+			sess = updated
+		}
+	}
 	if request.buildStatus() {
 		markBuildStatusRunning(ctx, sid)
 	}
@@ -166,7 +170,7 @@ func StreamChatWithGitAccess(
 	// agent-led turn resumes once in execution policy.
 	settleBuildStatus := request.buildStatus()
 	defer func() {
-		finishChatTurn(ctx, sid, activeTurn, turnCtx, cancelTurn, &turnFailed, &err, settleBuildStatus)
+		finishChatTurn(ctx, sid, activeTurn, turnCtx, cancelTurn, &turnFailed, &err, &out, settleBuildStatus)
 	}()
 
 	// seenArtifactPaths tracks store paths already upserted this turn so a path
@@ -177,7 +181,8 @@ func StreamChatWithGitAccess(
 	var userMsg canvasstore.ChatMessage
 	attempts := chatTurnAttempts{
 		ctx: ctx, turnCtx: turnCtx, sess: sess, sid: sid, message: message, request: request,
-		turnID: activeTurn.turnID, attachments: attachments,
+		turnID: activeTurn.turnID, attachments: attachments, activeTurn: activeTurn,
+		renders: newRenderSweeper(sid, activeTurn.turnID, activeTurn.startedAt),
 	}
 	recordAndEmit, recordAndEmitIndexed := bindTurnEmitters(turnEmitterBindings{
 		ctx: ctx, sid: sid, attempts: &attempts, activeTurn: activeTurn, userMsg: &userMsg,
@@ -269,7 +274,8 @@ func StreamChatWithGitAccess(
 		turnFailed = true
 	}
 	return finalizeChatTurn(ctx, sid, attempts.sess, userMsg.ID, attempts.turnRepo, message,
-		events, activity, streamErr, seenArtifactPaths, &artifactsChanged)
+		events, activity, streamErr, seenArtifactPaths, &artifactsChanged, attempts.renders,
+		attempts.recordAndEmit)
 }
 
 // turnEmitterBindings is what a turn's emitters need to stay in sync with the
@@ -318,6 +324,7 @@ type chatTurnAttempts struct {
 	ctx           context.Context
 	turnCtx       context.Context
 	recordAndEmit func(ev PatchEvent)
+	renders       *renderSweeper
 	sid           string
 	message       string
 	userMsgID     string
@@ -326,6 +333,7 @@ type chatTurnAttempts struct {
 	attachments   []canvasacp.Attachment
 	startEv       PatchEvent
 	sess          canvasstore.ACPSession
+	activeTurn    *inFlightChatTurn
 	// endCheckpointScheduled guards the deferred after snapshot so a stale retry
 	// never stacks snapshots.
 	endCheckpointScheduled bool
@@ -419,6 +427,7 @@ func (a *chatTurnAttempts) run(activeTurn *inFlightChatTurn) chatTurnOutcome {
 		events, activity, turnLevelErr, streamErr := drainChatEvents(
 			a.turnCtx, a.sid, ch, a.startEv,
 			func(ev PatchEvent, _ int) { a.recordAndEmit(ev) },
+			a.renders,
 			activeTurn.drainInjectedActivity,
 		)
 		if len(carriedEvents) > 0 || len(carriedActivity) > 0 {
@@ -624,8 +633,29 @@ func finishChatTurn(
 	cancelTurn context.CancelFunc,
 	turnFailed *bool,
 	err *error,
+	out *ChatSendOut,
 	buildStatus bool,
 ) {
+	// A move requested while this turn was live commits only after finalization
+	// (including clearReplayPending) has finished, and before the turn slot is
+	// released so the session never runs a turn under two boards.
+	if mv := activeTurn.takePendingSessionMove(); mv != nil {
+		moved, moveErr := commitSessionMove(context.WithoutCancel(ctx), sid,
+			mv.TargetBoardID, mv.ProjectID, mv.ProjectTitle, mv.RepoPath, mv.SwitchTo)
+		if moveErr != nil {
+			if *err == nil {
+				*err = moveErr
+			} else {
+				*err = errors.Join(*err, moveErr)
+			}
+		} else {
+			moved.ReplayPending = true
+			moved.ProviderSessionID = ""
+			if out != nil {
+				out.Session = moved
+			}
+		}
+	}
 	var turnErr *TurnError
 	if *err != nil && !errors.As(*err, &turnErr) {
 		code := string(classifyTurnError(*err))
@@ -640,8 +670,35 @@ func finishChatTurn(
 	if buildStatus {
 		settleBuildThreadStatus(ctx, sid, turnCtx, *turnFailed, *err)
 	}
+	// A direct steer parked before the provider became ready would die with the
+	// turn when Send failed or cancelled early. Put it in the session queue so
+	// the user's message is never silently lost; queued steers still have their
+	// queue row and need nothing here.
+	preserveDeferredSteers(ctx, sid, defaultActiveTurns.takeDeferredSteers(sid, activeTurn))
 	defaultActiveTurns.end(sid, activeTurn)
 	cancelTurn()
+}
+
+// preserveDeferredSteers moves every un-drained direct deferred steer into the
+// session's queue, keeping its Git ceiling.
+func preserveDeferredSteers(ctx context.Context, sid string, parked []deferredSteer) {
+	if len(parked) == 0 {
+		return
+	}
+	storeCtx := context.WithoutCancel(ctx)
+	for _, ds := range parked {
+		if ds.queueID != "" {
+			continue
+		}
+		if strings.TrimSpace(ds.body) == "" && strings.TrimSpace(ds.attachmentsJSON) == "" {
+			continue
+		}
+		if _, _, err := canvasstore.EnqueueChatMessageWithGitAccess(
+			storeCtx, sid, ds.body, ds.attachmentsJSON, "user", "", ds.gitWrite,
+		); err != nil {
+			log.Printf("canvas chat: preserve deferred steer session=%s: %v", sid, err)
+		}
+	}
 }
 
 // settleBuildThreadStatus moves a build/verify thread to its terminal build
@@ -733,12 +790,6 @@ func (attempts *chatTurnAttempts) startProviderTurn(
 	// provider-bound message carries the stored transcript. Only the provider
 	// sees it: the persisted user message stays as typed.
 	providerMessage := message
-	// Some providers have no agent templates. Keep this instruction with the
-	// current request only, outside the stored message and reusable handle.
-	if visualRequest.MatchString(strings.TrimSpace(message)) {
-		providerMessage = "For this reply only, draw the requested subject or current plan inline using a fenced mermaid or fabrik-widget block. " +
-			"Include a brief text explanation. Keep the current mode and leave the board unchanged.\n\n" + message
-	}
 	started := time.Now()
 	refs, labels := chatReferences(turnCtx, sess, entry.handle, message)
 	if refs != "" {
@@ -764,7 +815,55 @@ func (attempts *chatTurnAttempts) startProviderTurn(
 		}
 		return turnRepo, nil, nil, serr
 	}
+	parked := defaultActiveTurns.markProviderReady(sid, attempts.activeTurn)
+	drainDeferredSteers(ctx, turnCtx, sid, entry, parked)
 	return turnRepo, ch, nil, nil
+}
+
+// drainDeferredSteers injects the steers parked while the provider was still
+// starting. A queued steer re-reads its row first so a deletion or edit made in
+// the meantime wins; a queued steer whose injection fails moves back to the
+// front of the queue instead of losing its priority. A direct steer whose
+// injection fails is re-queued at the front.
+func drainDeferredSteers(
+	ctx, turnCtx context.Context, sid string, entry chatEntry, parked []deferredSteer,
+) {
+	for _, ds := range parked {
+		body, attachmentsJSON := ds.body, ds.attachmentsJSON
+		if ds.queueID != "" {
+			item, gerr := canvasstore.GetChatQueueItem(ctx, ds.queueID)
+			if gerr != nil {
+				// The user deleted the queued message while the provider was starting.
+				continue
+			}
+			body, attachmentsJSON = item.Body, item.AttachmentsJSON
+		}
+		var ierr error
+		if hasAttachmentsJSON(attachmentsJSON) {
+			ierr = fmt.Errorf("fabrik: attachments cannot be live-steered")
+		} else {
+			ierr = injectLiveSteerToEntry(turnCtx, sid, entry, body)
+		}
+		if ierr == nil {
+			if ds.queueID != "" {
+				if derr := canvasstore.DeleteChatQueueItem(ctx, ds.queueID); derr != nil {
+					log.Printf("canvas chat: delete injected queued message %s session=%s: %v", ds.queueID, sid, derr)
+				}
+			}
+			continue
+		}
+		if ds.queueID != "" {
+			if merr := canvasstore.MoveChatQueueItemToFront(ctx, ds.queueID); merr != nil {
+				log.Printf("canvas chat: move deferred steer %s to front session=%s: %v", ds.queueID, sid, merr)
+			}
+			continue
+		}
+		if _, rerr := RequeueChatAtFront(sid, ChatQueueItem{
+			Body: body, AttachmentsJSON: attachmentsJSON, GitWrite: ds.gitWrite,
+		}); rerr != nil {
+			log.Printf("canvas chat: re-queue deferred steer session=%s: %v", sid, rerr)
+		}
+	}
 }
 
 // finalizeChatTurn persists the assistant message, backfills artifacts, records
@@ -778,7 +877,19 @@ func finalizeChatTurn(
 	streamErr error,
 	seenArtifactPaths map[string]struct{},
 	artifactsChanged *bool,
+	renders *renderSweeper,
+	recordAndEmit func(ev PatchEvent),
 ) (ChatSendOut, error) {
+	// Final sweep: a provider that never reported the tool_end (a cancelled
+	// turn, a renamed tool) still gets every page it stored into the activity
+	// feed the reload hydrates from, and emits it live before the reload too.
+	swept := renders.sweep(ctx)
+	if recordAndEmit != nil {
+		for _, ev := range swept {
+			recordAndEmit(ev)
+		}
+	}
+	events, activity = appendSweptRenders(events, activity, swept)
 	replies, body, patchJSON, activityJSON := collectRepliesAndPatches(events, activity)
 	if streamErr == nil || hasPersistedTurnContent(body, patchJSON, activityJSON) {
 		if _, aerr := canvasstore.AppendChatMessage(ctx, sid, "assistant", body, patchJSON, activityJSON); aerr != nil {
@@ -791,13 +902,17 @@ func finalizeChatTurn(
 	// deferred endTurnCheckpoint re-runs harmlessly.
 	endTurnCheckpoint(ctx, sid, userMsgID, turnRepo)
 	backfillTurnArtifacts(ctx, sid, userMsgID, turnRepo, seenArtifactPaths, artifactsChanged)
+	prevContextTokens := sess.LastContextTokens
 	sess = persistChatTurnUsage(ctx, sid, sess, message, body, events)
 	res := ChatSendOut{Session: sess, Events: events, Replies: replies, ArtifactsChanged: *artifactsChanged}
 	if streamErr != nil {
 		return res, streamErr
 	}
 	// The turn ran without error, so the transcript is delivered and the next turn must not repeat it.
-	return clearReplayPending(ctx, sid, sess, res), nil
+	res = clearReplayPending(ctx, sid, sess, res)
+	controlIdleCompaction().OnTurnCompleted(ctx, res.Session, message)
+	controlBackgroundCompaction().OnTurnCompleted(ctx, res.Session, prevContextTokens)
+	return res, nil
 }
 
 // chatAgentSlug maps a session agent label to an agent slug for attribution.
@@ -1096,18 +1211,30 @@ const (
 // the provider event being handled, so a subagent's steps land in the exact
 // order they happened, between tool_start(subagent_run) and its tool_end. The
 // feed is drained once more when the stream ends.
+//
+// renders, when given, is swept right after a chat_render_html tool_end so the
+// turn's inline pages reach the live stream and the persisted activity feed.
 func drainChatEvents(
 	ctx context.Context,
 	sid string,
 	ch <-chan PatchEvent,
 	startEv PatchEvent,
 	emit func(ev PatchEvent, index int),
+	renders *renderSweeper,
 	drainInjected ...func() []PatchEvent,
 ) (events []PatchEvent, activity []PatchEvent, turnLevelErr bool, err error) {
 	events = []PatchEvent{startEv}
 	activity = []PatchEvent{startEv}
 	var streamErr error
 	emittedCount := 1
+	appendEvent := func(ev PatchEvent) {
+		if len(events) >= maxDrainEvents {
+			copy(events, events[1:])
+			events[len(events)-1] = ev
+			return
+		}
+		events = append(events, ev)
+	}
 	pullInjected := func() {
 		for _, drain := range drainInjected {
 			if drain == nil {
@@ -1152,11 +1279,19 @@ func drainChatEvents(
 		if ev.Kind != canvasacp.EventKindFocus && ev.Kind != canvasacp.EventKindSession && (ev.Kind != "" || ev.BoardDirty) {
 			activity = appendActivityEvent(activity, ev)
 		}
-		if len(events) >= maxDrainEvents {
-			copy(events, events[1:])
-			events[len(events)-1] = ev
-		} else {
-			events = append(events, ev)
+		appendEvent(ev)
+		// Any finished tool may have been chat_render_html under a name the
+		// provider chose, so every tool_end is answered from the store, never
+		// from the provider's tool output: every provider's page shows mid-turn.
+		if ev.Kind == canvasacp.EventKindToolEnd {
+			for _, renderEv := range renders.sweep(ctx) {
+				if emit != nil {
+					emit(renderEv, emittedCount)
+				}
+				emittedCount++
+				activity = appendActivityEvent(activity, renderEv)
+				appendEvent(renderEv)
+			}
 		}
 	}
 	pullInjected()

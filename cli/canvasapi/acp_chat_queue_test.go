@@ -2,6 +2,8 @@ package canvasapi
 
 import (
 	"context"
+	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,9 +58,96 @@ func startQueueTestTurn(t *testing.T, sess ACPSession) <-chan error {
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for provider Send to start")
 	}
-	require.Eventually(t, func() bool { return GetActiveChatTurn(sess.ID).Active },
-		2*time.Second, 10*time.Millisecond)
+	require.Eventually(t, func() bool {
+		active, ready, _, _ := defaultActiveTurns.turnSteerState(sess.ID)
+		return active && ready
+	}, 2*time.Second, 10*time.Millisecond)
 	return sendErr
+}
+
+// blockingFakeTurn is a FakeProvider turn held inside its first scripted step so
+// a test can steer it while it is live, then release it to finish.
+type blockingFakeTurn struct {
+	fake        *canvasacp.FakeProvider
+	handle      SessionHandle
+	sid         string
+	started     chan struct{}
+	release     chan struct{}
+	releaseOnce sync.Once
+	sendErr     chan error
+	finished    chan struct{}
+}
+
+func startBlockingFakeTurn(t *testing.T, sess ACPSession) *blockingFakeTurn {
+	t.Helper()
+	fake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
+	handle, err := fake.StartSession(background(), sess.BoardID, sess.Model, nil)
+	require.NoError(t, err)
+	started := make(chan struct{})
+	release := make(chan struct{})
+	fake.SetScript(
+		canvasacp.FakeStep{ToolCall: func(ctx context.Context) {
+			close(started)
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+		}},
+		canvasacp.FakeStep{Text: "done"},
+	)
+	defaultChatStore.set(sess.ID, chatEntry{provider: fake, handle: handle})
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+	sendErr := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, err := StreamChat(sess.ID, "run long task", nil)
+		sendErr <- err
+	}()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for fake provider stream to start")
+	}
+	require.Eventually(t, func() bool {
+		active, ready, _, _ := defaultActiveTurns.turnSteerState(sess.ID)
+		return active && ready
+	}, 2*time.Second, 10*time.Millisecond)
+	turn := &blockingFakeTurn{
+		fake: fake, handle: handle, sid: sess.ID,
+		started: started, release: release, sendErr: sendErr, finished: finished,
+	}
+	t.Cleanup(func() {
+		turn.releaseStream()
+		if GetActiveChatTurn(sess.ID).Active {
+			_ = interruptTurn(context.Background(), sess.ID)
+		}
+		select {
+		case <-finished:
+		case <-time.After(5 * time.Second):
+		}
+	})
+	return turn
+}
+
+func (b *blockingFakeTurn) releaseStream() {
+	b.releaseOnce.Do(func() { close(b.release) })
+}
+
+func (b *blockingFakeTurn) waitEnded(t *testing.T) {
+	t.Helper()
+	select {
+	case err := <-b.sendErr:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for fake turn to end")
+	}
+	select {
+	case <-b.finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for fake turn goroutine to finish")
+	}
+	require.False(t, GetActiveChatTurn(b.sid).Active)
 }
 
 func TestEnqueueWithNoActiveTurnSignalsStart(t *testing.T) {
@@ -599,4 +688,477 @@ func TestEditQueuedChatNeverRaisesGitCeiling(t *testing.T) {
 	edited, err = EditQueuedChat(sess.ID, trusted.ID, "trusted kept")
 	require.NoError(t, err)
 	assert.False(t, edited.GitWrite, "the old edit keeps the narrowed ceiling")
+}
+
+func TestSteerChatSmartLiveInjectsIntoRunningFakeTurn(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	turn := startBlockingFakeTurn(t, sess)
+
+	queued, startNow, err := EnqueueChat(sess.ID, "steer me", "")
+	require.NoError(t, err)
+	require.False(t, startNow)
+
+	outcome, err := SteerChatSmart(background(), sess.ID, queued.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "live_injected", outcome.Mode)
+	assert.False(t, outcome.StartNow)
+
+	assert.Equal(t, []string{"steer me"}, turn.fake.Supplements(turn.handle.ID))
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	assert.Empty(t, list, "a live-injected message is removed from the queue")
+
+	active := GetActiveChatTurn(sess.ID)
+	require.True(t, active.Active, "live steering must not interrupt the running turn")
+	select {
+	case err := <-turn.sendErr:
+		t.Fatalf("turn ended unexpectedly during live steer: %v", err)
+	default:
+	}
+	var steered *PatchEvent
+	for i := range active.Events {
+		if active.Events[i].Title == "Steered" {
+			steered = &active.Events[i]
+			break
+		}
+	}
+	require.NotNil(t, steered, "live steering must emit a synthetic Steered activity event")
+	assert.Equal(t, "steer me", steered.Detail)
+	assert.Equal(t, "done", steered.Status)
+	assert.Equal(t, "steer", steered.Tool)
+
+	turn.releaseStream()
+	turn.waitEnded(t)
+}
+
+type blockingSendFakeProvider struct {
+	*canvasacp.FakeProvider
+	sendStarted chan struct{}
+	releaseSend chan struct{}
+	sendOnce    sync.Once
+}
+
+func (p *blockingSendFakeProvider) Send(
+	ctx context.Context, handle SessionHandle, userMsg string,
+) (<-chan PatchEvent, error) {
+	p.sendOnce.Do(func() { close(p.sendStarted) })
+	select {
+	case <-p.releaseSend:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return p.FakeProvider.Send(ctx, handle, userMsg)
+}
+
+func TestSteerChatSmartDefersWhileTurnIsStarting(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	fake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
+	handle, err := fake.StartSession(background(), sess.BoardID, sess.Model, nil)
+	require.NoError(t, err)
+	prov := &blockingSendFakeProvider{
+		FakeProvider: fake,
+		sendStarted:  make(chan struct{}),
+		releaseSend:  make(chan struct{}),
+	}
+	defaultChatStore.set(sess.ID, chatEntry{provider: prov, handle: handle})
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	sendErr := make(chan error, 1)
+	go func() {
+		_, err := StreamChat(sess.ID, "run long task", nil)
+		sendErr <- err
+	}()
+	select {
+	case <-prov.sendStarted:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for provider Send to start")
+	}
+	require.Eventually(t, func() bool {
+		active, ready, _, _ := defaultActiveTurns.turnSteerState(sess.ID)
+		return active && !ready
+	}, 2*time.Second, 10*time.Millisecond)
+
+	queued, startNow, err := EnqueueChat(sess.ID, "late steer", "")
+	require.NoError(t, err)
+	require.False(t, startNow)
+
+	outcome, err := SteerChatSmart(background(), sess.ID, queued.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "deferred", outcome.Mode)
+	assert.False(t, outcome.StartNow)
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1, "a deferred steer keeps its queue row until it is injected")
+	assert.Equal(t, queued.ID, list[0].ID)
+
+	close(prov.releaseSend)
+	select {
+	case err := <-sendErr:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the turn to finish")
+	}
+	require.Eventually(t, func() bool {
+		return len(fake.Supplements(handle.ID)) == 1
+	}, 2*time.Second, 10*time.Millisecond, "the deferred steer must be injected once the provider is ready")
+	assert.Equal(t, []string{"late steer"}, fake.Supplements(handle.ID))
+	require.Eventually(t, func() bool {
+		items, lerr := ListChatQueue(sess.ID)
+		return lerr == nil && len(items) == 0
+	}, 2*time.Second, 10*time.Millisecond, "the injected deferred steer must delete its queue row")
+}
+
+func TestSteerChatSmartFallsBackWhenProviderCannotSteer(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	sendErr := startQueueTestTurn(t, sess)
+
+	queued, _, err := EnqueueChat(sess.ID, "fallback", "")
+	require.NoError(t, err)
+
+	outcome, err := SteerChatSmart(background(), sess.ID, queued.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "interrupted", outcome.Mode)
+	assert.False(t, outcome.StartNow)
+
+	require.NoError(t, <-sendErr)
+	require.False(t, GetActiveChatTurn(sess.ID).Active)
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, queued.ID, list[0].ID, "a fallback steer leaves the message queued at the front")
+}
+
+func TestSteerChatSmartFallsBackWhenMessageHasAttachments(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	turn := startBlockingFakeTurn(t, sess)
+
+	const attachments = `[{"name":"a.txt","mime_type":"text/plain","kind":"file"}]`
+	queued, _, err := EnqueueChat(sess.ID, "with file", attachments)
+	require.NoError(t, err)
+
+	outcome, err := SteerChatSmart(background(), sess.ID, queued.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "interrupted", outcome.Mode)
+	assert.False(t, outcome.StartNow)
+	turn.waitEnded(t)
+
+	assert.Empty(t, turn.fake.Supplements(turn.handle.ID), "attachments cannot be live-injected")
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, queued.ID, list[0].ID)
+}
+
+func TestSteerChatSmartSlashCommandMovesToFrontWithoutInterrupt(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	turn := startBlockingFakeTurn(t, sess)
+
+	_, _, err := EnqueueChat(sess.ID, "first", "")
+	require.NoError(t, err)
+	slash, _, err := EnqueueChat(sess.ID, "/compact", "")
+	require.NoError(t, err)
+
+	outcome, err := SteerChatSmart(background(), sess.ID, slash.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "moved_to_front", outcome.Mode)
+	assert.False(t, outcome.StartNow)
+
+	assert.Equal(t, []string{"/compact", "first"}, chatQueueBodies(t, background(), sess.ID))
+	assert.True(t, GetActiveChatTurn(sess.ID).Active, "a slash command must not interrupt the running turn")
+	assert.Empty(t, turn.fake.Supplements(turn.handle.ID))
+
+	turn.releaseStream()
+	turn.waitEnded(t)
+}
+
+func chatQueueBodies(t *testing.T, ctx context.Context, sessionID string) []string {
+	t.Helper()
+	items, err := canvasstore.ListChatQueue(ctx, sessionID)
+	require.NoError(t, err)
+	bodies := make([]string, 0, len(items))
+	for _, it := range items {
+		bodies = append(bodies, it.Body)
+	}
+	return bodies
+}
+
+func TestSteerChatSmartRespectsGitWriteCeiling(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	turn := startBlockingFakeTurn(t, sess)
+
+	queued, _, err := EnqueueChatWithGitAccess(sess.ID, "restricted", "", false)
+	require.NoError(t, err)
+	require.False(t, queued.GitWrite)
+
+	outcome, err := SteerChatSmart(background(), sess.ID, queued.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "interrupted", outcome.Mode, "a gitWrite=false steer cannot enter a gitWrite=true turn live")
+	assert.False(t, outcome.StartNow)
+	turn.waitEnded(t)
+
+	assert.Empty(t, turn.fake.Supplements(turn.handle.ID))
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, queued.ID, list[0].ID)
+	assert.False(t, list[0].GitWrite)
+}
+
+func TestSteerDirectWithGitAccessStartsWhenIdle(t *testing.T) {
+	sess := setupQueueTestSession(t)
+
+	outcome, err := SteerDirectWithGitAccess(background(), sess.ID, "hello", "", true)
+	require.NoError(t, err)
+	assert.Equal(t, "started", outcome.Mode)
+	assert.True(t, outcome.StartNow)
+
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "hello", list[0].Body)
+	assert.True(t, list[0].GitWrite)
+}
+
+func TestSteerDirectWithGitAccessLiveInjectsWhenActive(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	turn := startBlockingFakeTurn(t, sess)
+
+	outcome, err := SteerDirectWithGitAccess(background(), sess.ID, "inject now", "", true)
+	require.NoError(t, err)
+	assert.Equal(t, "live_injected", outcome.Mode)
+	assert.False(t, outcome.StartNow)
+	assert.Equal(t, []string{"inject now"}, turn.fake.Supplements(turn.handle.ID))
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	assert.Empty(t, list)
+	assert.True(t, GetActiveChatTurn(sess.ID).Active)
+
+	turn.releaseStream()
+	turn.waitEnded(t)
+}
+
+func TestSteerDirectWithGitAccessRespectsGitCeiling(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	turn := startBlockingFakeTurn(t, sess)
+
+	outcome, err := SteerDirectWithGitAccess(background(), sess.ID, "restricted", "", false)
+	require.NoError(t, err)
+	assert.Equal(t, "interrupted", outcome.Mode)
+	assert.False(t, outcome.StartNow)
+	turn.waitEnded(t)
+
+	assert.Empty(t, turn.fake.Supplements(turn.handle.ID))
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Equal(t, "restricted", list[0].Body)
+	assert.False(t, list[0].GitWrite)
+}
+
+func TestSteerDeferredDedupeByQueueID(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	turn, err := defaultActiveTurns.begin(sess.ID, func() {})
+	require.NoError(t, err)
+	t.Cleanup(func() { defaultActiveTurns.end(sess.ID, turn) })
+
+	require.True(t, defaultActiveTurns.tryParkDeferredSteer(sess.ID, deferredSteer{
+		body: "first text", queueID: "ccq-same", gitWrite: true,
+	}))
+	require.True(t, defaultActiveTurns.tryParkDeferredSteer(sess.ID, deferredSteer{
+		body: "edited text", queueID: "ccq-same", gitWrite: true,
+	}))
+	parked := defaultActiveTurns.markProviderReady(sess.ID, turn)
+	require.Len(t, parked, 1, "the same queued steer must be parked once")
+	assert.Equal(t, "edited text", parked[0].body)
+}
+
+func TestSteerDeferredDeletedQueuedItemIsSkipped(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	queued, _, err := EnqueueChat(sess.ID, "delete me", "")
+	require.NoError(t, err)
+	fake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
+	handle, err := fake.StartSession(background(), sess.BoardID, sess.Model, nil)
+	require.NoError(t, err)
+	entry := chatEntry{provider: fake, handle: handle}
+	turn, err := defaultActiveTurns.begin(sess.ID, func() {})
+	require.NoError(t, err)
+	t.Cleanup(func() { defaultActiveTurns.end(sess.ID, turn) })
+
+	require.True(t, defaultActiveTurns.tryParkDeferredSteer(sess.ID, deferredSteer{
+		body: "delete me", queueID: queued.ID, gitWrite: true,
+	}))
+	require.NoError(t, canvasstore.DeleteChatQueueItem(background(), queued.ID))
+	parked := defaultActiveTurns.markProviderReady(sess.ID, turn)
+	drainDeferredSteers(background(), background(), sess.ID, entry, parked)
+	assert.Empty(t, fake.Supplements(handle.ID), "a queued steer deleted while starting must not be injected")
+}
+
+func TestSteerDeferredEditedQueuedItemUsesFreshText(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	queued, _, err := EnqueueChat(sess.ID, "original", "")
+	require.NoError(t, err)
+	fake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
+	handle, err := fake.StartSession(background(), sess.BoardID, sess.Model, nil)
+	require.NoError(t, err)
+	entry := chatEntry{provider: fake, handle: handle}
+	turn, err := defaultActiveTurns.begin(sess.ID, func() {})
+	require.NoError(t, err)
+	t.Cleanup(func() { defaultActiveTurns.end(sess.ID, turn) })
+
+	require.True(t, defaultActiveTurns.tryParkDeferredSteer(sess.ID, deferredSteer{
+		body: "original", queueID: queued.ID, gitWrite: true,
+	}))
+	_, err = canvasstore.UpdateChatQueueItem(background(), queued.ID, "edited while starting")
+	require.NoError(t, err)
+	parked := defaultActiveTurns.markProviderReady(sess.ID, turn)
+	drainDeferredSteers(background(), background(), sess.ID, entry, parked)
+	assert.Equal(t, []string{"edited while starting"}, fake.Supplements(handle.ID),
+		"the deferred steer must inject the edited queue row body")
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	assert.Empty(t, list, "the injected queue row is deleted")
+}
+
+// failingSteerFakeProvider keeps FakeProvider's stream behavior but rejects
+// every live supplement.
+type failingSteerFakeProvider struct {
+	*canvasacp.FakeProvider
+}
+
+func (p *failingSteerFakeProvider) InjectSupplement(
+	context.Context, SessionHandle, string,
+) error {
+	return errors.New("inject failed")
+}
+
+func TestSteerDeferredInjectionFailureKeepsQueuePriority(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	first, _, err := EnqueueChat(sess.ID, "first", "")
+	require.NoError(t, err)
+	second, _, err := EnqueueChat(sess.ID, "second", "")
+	require.NoError(t, err)
+	fake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
+	handle, err := fake.StartSession(background(), sess.BoardID, sess.Model, nil)
+	require.NoError(t, err)
+	entry := chatEntry{provider: &failingSteerFakeProvider{FakeProvider: fake}, handle: handle}
+	turn, err := defaultActiveTurns.begin(sess.ID, func() {})
+	require.NoError(t, err)
+	t.Cleanup(func() { defaultActiveTurns.end(sess.ID, turn) })
+
+	require.True(t, defaultActiveTurns.tryParkDeferredSteer(sess.ID, deferredSteer{
+		body: "second", queueID: second.ID, gitWrite: true,
+	}))
+	parked := defaultActiveTurns.markProviderReady(sess.ID, turn)
+	drainDeferredSteers(background(), background(), sess.ID, entry, parked)
+
+	assert.Equal(t, []string{"second", "first"}, chatQueueBodies(t, background(), sess.ID),
+		"a failed queued injection must move back to the front of the queue")
+	_ = first
+}
+
+// earlyFailSendProvider blocks Send until released, then fails it before the
+// provider marks itself ready.
+type earlyFailSendProvider struct {
+	*canvasacp.FakeProvider
+	started   chan struct{}
+	release   chan struct{}
+	startOnce sync.Once
+}
+
+func (p *earlyFailSendProvider) Send(
+	context.Context, SessionHandle, string,
+) (<-chan PatchEvent, error) {
+	p.startOnce.Do(func() { close(p.started) })
+	<-p.release
+	return nil, errors.New("send failed before ready")
+}
+
+func TestSteerDirectDeferredSurvivesEarlySendFailure(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	fake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
+	handle, err := fake.StartSession(background(), sess.BoardID, sess.Model, nil)
+	require.NoError(t, err)
+	prov := &earlyFailSendProvider{
+		FakeProvider: fake,
+		started:      make(chan struct{}),
+		release:      make(chan struct{}),
+	}
+	defaultChatStore.set(sess.ID, chatEntry{provider: prov, handle: handle})
+	t.Cleanup(func() { defaultChatStore.delete(sess.ID) })
+
+	sendErr := make(chan error, 1)
+	go func() {
+		_, err := StreamChat(sess.ID, "run long task", nil)
+		sendErr <- err
+	}()
+	select {
+	case <-prov.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for provider Send to start")
+	}
+	require.Eventually(t, func() bool {
+		active, ready, _, _ := defaultActiveTurns.turnSteerState(sess.ID)
+		return active && !ready
+	}, 2*time.Second, 10*time.Millisecond)
+
+	outcome, err := SteerDirectWithGitAccess(background(), sess.ID, "do not lose me", "", true)
+	require.NoError(t, err)
+	require.Equal(t, "deferred", outcome.Mode)
+
+	close(prov.release)
+	select {
+	case err := <-sendErr:
+		require.Error(t, err, "the early provider failure still surfaces")
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the failed turn to finish")
+	}
+	list, err := ListChatQueue(sess.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1, "an un-drained direct steer must be parked in the session queue")
+	assert.Equal(t, "do not lose me", list[0].Body)
+	assert.True(t, list[0].GitWrite, "the parked steer keeps its Git ceiling")
+}
+
+func TestHasAttachmentsJSON(t *testing.T) {
+	assert.False(t, hasAttachmentsJSON(""))
+	assert.False(t, hasAttachmentsJSON("   "))
+	assert.False(t, hasAttachmentsJSON("[]"))
+	assert.False(t, hasAttachmentsJSON(" [ ] "))
+	assert.False(t, hasAttachmentsJSON("null"))
+	assert.True(t, hasAttachmentsJSON(`[{"name":"a.png"}]`))
+	assert.True(t, hasAttachmentsJSON("not-json"))
+}
+
+func TestReorderQueuedChat(t *testing.T) {
+	sess := setupQueueTestSession(t)
+	a, _, err := EnqueueChat(sess.ID, "a", "")
+	require.NoError(t, err)
+	b, _, err := EnqueueChat(sess.ID, "b", "")
+	require.NoError(t, err)
+	c, _, err := EnqueueChat(sess.ID, "c", "")
+	require.NoError(t, err)
+
+	require.NoError(t, ReorderQueuedChat(sess.ID, c.ID, b.ID))
+	assert.Equal(t, []string{"a", "c", "b"}, chatQueueBodies(t, background(), sess.ID))
+
+	require.NoError(t, ReorderQueuedChat(sess.ID, a.ID, ""))
+	assert.Equal(t, []string{"c", "b", "a"}, chatQueueBodies(t, background(), sess.ID))
+
+	other, err := StartChatWithOptions(sess.BoardID, "opencode", "fake-default", "[]", StartChatOptions{})
+	require.NoError(t, err)
+	err = ReorderQueuedChat(other.ID, c.ID, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found in session")
+
+	err = ReorderQueuedChat(sess.ID, "ccq-missing", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found in session")
+
+	err = ReorderQueuedChat(" ", c.ID, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "session id is required")
+
+	err = ReorderQueuedChat(sess.ID, " ", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "queued message id is required")
 }

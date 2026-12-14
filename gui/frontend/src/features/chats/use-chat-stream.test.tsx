@@ -26,7 +26,7 @@ afterEach(() => {
   }
 });
 
-type QueueSend = Pick<UseChatStreamOptions, 'onQueueWhileSending'>;
+type QueueSend = Pick<UseChatStreamOptions, 'onQueueWhileSending' | 'onSteerWhileSending'>;
 
 function mountHarness(initialSessionId: string | null, extra: QueueSend = {}) {
   const [sessionId, setSessionId] = createSignal<string | null>(initialSessionId);
@@ -593,6 +593,40 @@ describe('useChatStream send while a turn is running', () => {
     expect(h.state.draft()).toBe('still here');
     expect(sendSpy).not.toHaveBeenCalled();
   });
+
+  it('steers the draft instead of queueing when followUpMode is steer', async () => {
+    const sendSpy = spyOn(api, 'canvasChatSendStream').mockImplementation(() =>
+      errAsync(new Error('must not send')),
+    );
+    activeSpies.push(
+      sendSpy,
+      spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+      spyOn(api, 'canvasChatHistory').mockImplementation(() => okAsync([])),
+      spyOn(api, 'canvasChatActiveTurn').mockImplementation(() => inactiveTurn(T0) as never),
+    );
+    const queued: string[] = [];
+    const steered: string[] = [];
+    const h = mountHarness('cas-steer-1', {
+      onQueueWhileSending: async (queuedText) => {
+        queued.push(queuedText);
+        return true;
+      },
+      onSteerWhileSending: async (steeredText) => {
+        steered.push(steeredText);
+        return true;
+      },
+    });
+    await flushMicrotasks();
+
+    h.state.setSendingForSession('cas-steer-1', true);
+    h.state.setDraft('  steer this  ');
+    await h.stream.sendMessage(undefined, undefined, false, 'steer');
+
+    expect(steered).toEqual(['steer this']);
+    expect(queued).toEqual([]);
+    expect(h.state.draft()).toBe('');
+    expect(sendSpy).not.toHaveBeenCalled();
+  });
 });
 
 function mountNewChatHarness() {
@@ -947,5 +981,30 @@ describe('useChatStream file mentions stay read-only', () => {
 
     expect(updateThought).not.toHaveBeenCalled();
     expect(send.mock.calls).toEqual([['cas-mention', 'look at @src/app.ts']]);
+  });
+});
+
+describe('useChatStream live html renders', () => {
+  it('adds a page to the active turn the moment its html_render event arrives', async () => {
+    const live = liveHarness('cas-live-render', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    live.raw(T1, 0, {
+      kind: 'tool_start',
+      tool: 'fabrik_chat_render_html',
+      title: 'Issue status mix',
+      status: 'running',
+    });
+    live.raw(T1, 1, {
+      kind: 'html_render',
+      html_render: { id: 'hr_0123456789ab', title: 'Issue status mix', height: 280 },
+    });
+    await flushMicrotasks();
+
+    const part = live.h.state.events().find((ev) => ev.kind === 'html_render');
+    expect(part?.htmlRender).toEqual({
+      id: 'hr_0123456789ab',
+      title: 'Issue status mix',
+      height: 280,
+    });
   });
 });

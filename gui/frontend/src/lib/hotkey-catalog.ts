@@ -465,6 +465,24 @@ export const BUILTIN_HOTKEYS: readonly BuiltinHotkeyEntry[] = [
     category: 'Editing',
   },
   {
+    id: 'chat.invertFollowUp',
+    label: 'Invert follow-up mode (Steer / Queue)',
+    binding: 'Mod+Enter',
+    category: 'Editing',
+  },
+  {
+    id: 'chat.steerOldestQueued',
+    label: 'Send oldest queued message now',
+    binding: 'Mod+Shift+Enter',
+    category: 'Editing',
+  },
+  {
+    id: 'chat.editLatestQueued',
+    label: 'Edit latest queued message',
+    binding: 'Alt+ArrowUp',
+    category: 'Editing',
+  },
+  {
     id: 'picker.browse',
     label: 'Browse folder in project picker',
     binding: 'Mod+O',

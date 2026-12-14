@@ -17,7 +17,17 @@ type CanvasChatQueueEvent struct {
 	Items     []CanvasChatQueueItem `json:"items"`
 	Paused    bool                  `json:"paused"`
 	StartedID string                `json:"started_id,omitempty"`
+	CanSteer  bool                  `json:"can_steer"`
 }
+
+// chat queue RPC seams, replaced by tests to drive outcome branches.
+//
+//nolint:gochecknoglobals // test seams for chat queue steering RPCs.
+var (
+	steerChatSmart           = canvasapi.SteerChatSmart
+	steerDirectWithGitAccess = canvasapi.SteerDirectWithGitAccess
+	reorderQueuedChat        = canvasapi.ReorderQueuedChat
+)
 
 // Enqueue appends a message to a session's queue and starts draining it when no turn is running. The request's
 // trusted Git ceiling is stored with the row, so this message keeps it no matter which sender's drain pops it later.
@@ -69,31 +79,42 @@ func (s *ChatService) RemoveQueued(sessionID, queueID string) error {
 // caller's request context only: the drain runs each message with its own stored Git ceiling.
 func (s *ChatService) Steer(ctx context.Context, sessionID, queueID string) error {
 	sid := strings.TrimSpace(sessionID)
-	// Live steering: when the session's provider advertises ActiveSteering,
-	// attempt in-turn injection first; any failure falls back cleanly to
-	// interrupt-and-drain below.
-	if sess, serr := canvasapi.GetACPSession(sid); serr == nil {
-		if canvasapi.ActiveSteeringForProvider(sess.Provider) {
-			if items, lerr := canvasapi.ListChatQueue(sid); lerr == nil {
-				for _, it := range items {
-					if it.ID == strings.TrimSpace(queueID) {
-						_ = it.Body
-						break
-					}
-				}
-			}
-			// Best-effort: live injection is handled by the scheduler's
-			// registered (provider, handle); fall through to drain on error.
-		}
-	}
-	startNow, err := canvasapi.SteerChat(sid, queueID)
+	outcome, err := steerChatSmart(ctx, sid, queueID)
 	if err != nil {
 		return err
 	}
 	s.emitQueue(sid, "")
-	if startNow {
+	if outcome.StartNow {
 		s.drainQueueAsync(sid)
 	}
+	return nil
+}
+
+// SteerDirect steers a message directly, injecting it into a live turn when possible or queueing it otherwise.
+func (s *ChatService) SteerDirect(
+	ctx context.Context, sessionID, message, attachmentsJSON string,
+) (*canvasapi.SteerOutcome, error) {
+	sid := strings.TrimSpace(sessionID)
+	outcome, err := steerDirectWithGitAccess(ctx, sid, message, attachmentsJSON, allowAgentGitWrite(ctx))
+	if err != nil {
+		return nil, err
+	}
+	if outcome.Mode != "live_injected" {
+		s.emitQueue(sid, "")
+	}
+	if outcome.StartNow {
+		s.drainQueueAsync(sid)
+	}
+	return &outcome, nil
+}
+
+// ReorderQueued moves a queued message before another queued message (or to the end when beforeQueueID is empty).
+func (s *ChatService) ReorderQueued(sessionID, queueID, beforeQueueID string) error {
+	sid := strings.TrimSpace(sessionID)
+	if err := reorderQueuedChat(sid, queueID, beforeQueueID); err != nil {
+		return err
+	}
+	s.emitQueue(sid, "")
 	return nil
 }
 
@@ -120,14 +141,17 @@ func (s *ChatService) queueEvent(sessionID, startedID string) (CanvasChatQueueEv
 		return CanvasChatQueueEvent{}, err
 	}
 	paused := false
+	canSteer := false
 	if sess, sessErr := canvasapi.GetACPSession(sessionID); sessErr == nil {
 		paused = sess.QueuePaused
+		canSteer = canvasapi.ActiveSteeringForProvider(sess.Provider)
 	}
 	return CanvasChatQueueEvent{
 		SessionID: sessionID,
 		Items:     nonNilSlice(items),
 		Paused:    paused,
 		StartedID: startedID,
+		CanSteer:  canSteer,
 	}, nil
 }
 

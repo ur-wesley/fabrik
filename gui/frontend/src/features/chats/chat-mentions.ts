@@ -69,12 +69,6 @@ export const AGENT_MENTIONS: readonly AgentMentionOption[] = [
     role: 'Execution packet & Build Queue dispatcher',
     tools: 'canvas_handoff · canvas_queue · issue_ready',
   },
-  {
-    id: 'visualize',
-    handle: '@visualize',
-    role: 'Inline visuals, diagrams & interactive MCP Apps',
-    tools: 'mermaid · fabrik-widget · mcp_*',
-  },
 ];
 
 export interface HintMentionOption {

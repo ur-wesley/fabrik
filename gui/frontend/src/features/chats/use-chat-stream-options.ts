@@ -43,4 +43,12 @@ export interface UseChatStreamOptions {
     text: string,
     attachments: readonly ChatAttachment[],
   ) => Promise<boolean>;
+  /**
+   * Where a send goes when the user asks to steer the running turn instead of queueing behind it. Absent, the send
+   * falls back to the queue callback.
+   */
+  readonly onSteerWhileSending?: (
+    text: string,
+    attachments: readonly ChatAttachment[],
+  ) => Promise<boolean>;
 }

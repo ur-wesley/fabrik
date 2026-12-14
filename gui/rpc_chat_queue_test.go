@@ -605,6 +605,176 @@ func TestEditQueuedGitCeilingOnlyNarrows(t *testing.T) {
 	}
 }
 
+func TestSteerReportsOutcomeAndDrainsOnlyWhenStartNow(t *testing.T) {
+	app, rec, sess := chatQueueTestApp(t)
+	orig := steerChatSmart
+	t.Cleanup(func() { steerChatSmart = orig })
+
+	item := parkQueued(t, sess.ID, "steer me", true)
+
+	// Live injection: the queue is refreshed and no drain starts.
+	var gotSID, gotQID string
+	steerChatSmart = func(_ context.Context, sid, qid string) (canvasapi.SteerOutcome, error) {
+		gotSID, gotQID = sid, qid
+		return canvasapi.SteerOutcome{Mode: "live_injected", StartNow: false}, nil
+	}
+	if err := app.Chat.Steer(context.Background(), sess.ID, item.ID); err != nil {
+		t.Fatalf("Chat.Steer live: %v", err)
+	}
+	if gotSID != sess.ID || gotQID != item.ID {
+		t.Fatalf("Chat.Steer args = %q/%q, want %q/%q", gotSID, gotQID, sess.ID, item.ID)
+	}
+	if ev, ok := rec.lastQueue(); !ok || ev.SessionID != sess.ID {
+		t.Fatalf("lastQueue = %+v, want queue event for %s", ev, sess.ID)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if rec.doneCount() != 0 {
+		t.Fatalf("done count = %d, want 0 for live_injected", rec.doneCount())
+	}
+
+	// Fallback interrupt: same StartNow=false contract, no drain.
+	steerChatSmart = func(context.Context, string, string) (canvasapi.SteerOutcome, error) {
+		return canvasapi.SteerOutcome{Mode: "interrupted", StartNow: false}, nil
+	}
+	if err := app.Chat.Steer(context.Background(), sess.ID, item.ID); err != nil {
+		t.Fatalf("Chat.Steer fallback: %v", err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if rec.doneCount() != 0 {
+		t.Fatalf("done count = %d, want 0 for interrupted fallback", rec.doneCount())
+	}
+
+	// Idle start: StartNow=true starts the drain of the queued item.
+	steerChatSmart = func(context.Context, string, string) (canvasapi.SteerOutcome, error) {
+		return canvasapi.SteerOutcome{Mode: "started", StartNow: true}, nil
+	}
+	if err := app.Chat.Steer(context.Background(), sess.ID, item.ID); err != nil {
+		t.Fatalf("Chat.Steer start: %v", err)
+	}
+	waitFor(t, 5*time.Second, func() bool { return rec.doneCount() >= 1 },
+		"StartNow=true must start the queue drain")
+}
+
+func TestSteerDirectEnqueuesAndRunsWithCallerGitCeiling(t *testing.T) {
+	app, _, sess := chatQueueTestApp(t)
+	seam := installGitCeilingSeam(t, nil)
+
+	remoteCtx := remoteserver.WithRemoteGitWrite(context.Background(), false)
+	outcome, err := app.Chat.SteerDirect(remoteCtx, sess.ID, "direct steer", "")
+	if err != nil {
+		t.Fatalf("Chat.SteerDirect: %v", err)
+	}
+	if outcome == nil || outcome.Mode != "started" || !outcome.StartNow {
+		t.Fatalf("SteerDirect outcome = %+v, want started/start_now", outcome)
+	}
+	calls := seam.waitForCalls(t, 1)
+	if len(calls) != 1 || calls[0].body != "direct steer" || calls[0].gitWrite {
+		t.Fatalf("drained turns = %v, want direct steer without Git writes", calls)
+	}
+}
+
+func TestSteerDirectLiveInjectionDoesNotEmitQueue(t *testing.T) {
+	app, rec, sess := chatQueueTestApp(t)
+	orig := steerDirectWithGitAccess
+	t.Cleanup(func() { steerDirectWithGitAccess = orig })
+
+	var gotGitWrite bool
+	steerDirectWithGitAccess = func(
+		_ context.Context, sid, message, attachmentsJSON string, gitWrite bool,
+	) (canvasapi.SteerOutcome, error) {
+		if sid != sess.ID || message != "live" || attachmentsJSON != "" {
+			t.Fatalf("SteerDirect args = %q/%q/%q, want %q/live/empty", sid, message, attachmentsJSON, sess.ID)
+		}
+		gotGitWrite = gitWrite
+		return canvasapi.SteerOutcome{Mode: "live_injected", StartNow: false}, nil
+	}
+	remoteCtx := remoteserver.WithRemoteGitWrite(context.Background(), false)
+	outcome, err := app.Chat.SteerDirect(remoteCtx, sess.ID, "live", "")
+	if err != nil {
+		t.Fatalf("Chat.SteerDirect: %v", err)
+	}
+	if outcome == nil || outcome.Mode != "live_injected" {
+		t.Fatalf("SteerDirect outcome = %+v, want live_injected", outcome)
+	}
+	if gotGitWrite {
+		t.Fatal("SteerDirect must pass the caller's Git ceiling (remote without CapGitWrite = false)")
+	}
+	if ev, ok := rec.lastQueue(); ok {
+		t.Fatalf("live injection must not emit a queue event, got %+v", ev)
+	}
+}
+
+func TestReorderQueuedReordersAndEmitsQueue(t *testing.T) {
+	app, rec, sess := chatQueueTestApp(t)
+	first, _, err := canvasapi.EnqueueChat(sess.ID, "first", "")
+	if err != nil {
+		t.Fatalf("canvasapi.EnqueueChat first: %v", err)
+	}
+	second, _, err := canvasapi.EnqueueChat(sess.ID, "second", "")
+	if err != nil {
+		t.Fatalf("canvasapi.EnqueueChat second: %v", err)
+	}
+	third, _, err := canvasapi.EnqueueChat(sess.ID, "third", "")
+	if err != nil {
+		t.Fatalf("canvasapi.EnqueueChat third: %v", err)
+	}
+
+	if err := app.Chat.ReorderQueued(sess.ID, third.ID, second.ID); err != nil {
+		t.Fatalf("Chat.ReorderQueued: %v", err)
+	}
+	queue, err := app.Chat.ListQueue(sess.ID)
+	if err != nil {
+		t.Fatalf("Chat.ListQueue: %v", err)
+	}
+	want := []string{first.ID, third.ID, second.ID}
+	if len(queue.Items) != len(want) {
+		t.Fatalf("queue items = %+v, want %v", queue.Items, want)
+	}
+	for i, id := range want {
+		if queue.Items[i].ID != id {
+			t.Fatalf("queue items = %+v, want order %v", queue.Items, want)
+		}
+	}
+	ev, ok := rec.lastQueue()
+	if !ok || len(ev.Items) != len(want) || ev.Items[1].ID != third.ID {
+		t.Fatalf("lastQueue = %+v, want reordered queue event", ev)
+	}
+
+	if err := app.Chat.ReorderQueued(sess.ID, third.ID, ""); err != nil {
+		t.Fatalf("Chat.ReorderQueued to end: %v", err)
+	}
+	queue, err = app.Chat.ListQueue(sess.ID)
+	if err != nil {
+		t.Fatalf("Chat.ListQueue: %v", err)
+	}
+	if queue.Items[len(queue.Items)-1].ID != third.ID {
+		t.Fatalf("queue items = %+v, want %s last", queue.Items, third.ID)
+	}
+}
+
+func TestListQueueReportsCanSteerByProvider(t *testing.T) {
+	app, _, sess := chatQueueTestApp(t)
+	opencodeQueue, err := app.Chat.ListQueue(sess.ID)
+	if err != nil {
+		t.Fatalf("Chat.ListQueue opencode: %v", err)
+	}
+	if !opencodeQueue.CanSteer {
+		t.Fatalf("opencode queue = %+v, want can_steer=true", opencodeQueue)
+	}
+
+	cursorSess, err := app.Chat.Start(sess.BoardID, "cursor", "fake-default", "[]")
+	if err != nil {
+		t.Fatalf("Chat.Start cursor: %v", err)
+	}
+	cursorQueue, err := app.Chat.ListQueue(cursorSess.ID)
+	if err != nil {
+		t.Fatalf("Chat.ListQueue cursor: %v", err)
+	}
+	if cursorQueue.CanSteer {
+		t.Fatalf("cursor queue = %+v, want can_steer=false", cursorQueue)
+	}
+}
+
 // TestDrainRequeuePreservesDeniedGitCeiling: a denied message that lost the turn to a direct send goes back to the head
 // with its denial, and the next local drain still runs it without Git writes.
 func TestDrainRequeuePreservesDeniedGitCeiling(t *testing.T) {

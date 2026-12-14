@@ -13,15 +13,23 @@ import {
   type PersistenceConfig,
 } from '../lib/decision-machine';
 
+export type FollowUpBehavior = 'queue' | 'steer';
+
 export interface ComposerPrefs {
   /** Styles markdown markers in the draft and continues lists on Shift+Enter / Tab. */
   readonly markdown: boolean;
+  /** What Enter does while a turn is running: queue behind it, or steer into it. */
+  readonly followUpBehavior: FollowUpBehavior;
 }
 
-export const DEFAULT_COMPOSER_PREFS: ComposerPrefs = { markdown: true };
+export const DEFAULT_COMPOSER_PREFS: ComposerPrefs = {
+  markdown: true,
+  followUpBehavior: 'queue',
+};
 
 const ComposerPrefsSchema = z.object({
   markdown: z.boolean(),
+  followUpBehavior: z.enum(['queue', 'steer']).default('queue'),
 });
 
 const COMPOSER_PREFS_CONFIG: PersistenceConfig<'ready', ComposerPrefs> = {
@@ -34,6 +42,7 @@ const COMPOSER_PREFS_CONFIG: PersistenceConfig<'ready', ComposerPrefs> = {
 export interface ComposerPrefsStore {
   readonly prefs: () => ComposerPrefs;
   readonly setMarkdown: (markdown: boolean) => void;
+  readonly setFollowUpBehavior: (followUpBehavior: FollowUpBehavior) => void;
 }
 
 function loadInitialComposerPrefs(): ComposerPrefs {
@@ -56,6 +65,11 @@ function createComposerPrefsStore(): ComposerPrefsStore {
       setPrefs(next);
       saveZodPersisted(COMPOSER_PREFS_CONFIG, next);
     },
+    setFollowUpBehavior: (followUpBehavior) => {
+      const next: ComposerPrefs = { ...prefs(), followUpBehavior };
+      setPrefs(next);
+      saveZodPersisted(COMPOSER_PREFS_CONFIG, next);
+    },
   };
 }
 
@@ -66,4 +80,8 @@ export function getComposerPrefsStore(): ComposerPrefsStore {
     cachedStore = createRoot(() => createComposerPrefsStore());
   }
   return cachedStore;
+}
+
+export function resetComposerPrefsStoreForTest(): void {
+  cachedStore = null;
 }

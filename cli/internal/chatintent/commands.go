@@ -54,8 +54,6 @@ func slashDecision(norm string) (Decision, bool) {
 		return Decision{Kind: KindPlan, Reason: "slash:plan", Source: "command"}, true
 	case "/verify":
 		return Decision{Kind: KindImplement, Target: "quality gates", Reason: "slash:verify", Source: "command"}, true
-	case "/visualize":
-		return Decision{Kind: KindTools, Target: "visualize", Reason: "slash:visualize", Source: "command"}, true
 	case "/accept":
 		return Decision{Kind: KindAnswer, Reason: "slash:accept", Source: "command"}, true
 	case "/discuss", "/idea":

@@ -133,9 +133,6 @@ func gateChatRequest(sess ACPSession, r chatRequest) chatRequest {
 		if readOnly {
 			return chatRequest{kind: "answer", policy: "read", target: r.target}
 		}
-		if r.target == "visualize" {
-			return chatRequest{kind: "answer", policy: "read", target: r.target}
-		}
 		r.policy = "tools"
 		return r
 	case "plan", "inspect", "clarify", "answer":

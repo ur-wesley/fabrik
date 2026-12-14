@@ -128,6 +128,8 @@ interface Harness {
   readonly state: ReturnType<typeof useChatCenterState>;
   readonly forked: string[];
   readonly reloaded: string[];
+  readonly updated: CanvasACPSession[];
+  readonly setSessionId: (id: string | null) => void;
   readonly baseSession: CanvasACPSession;
 }
 
@@ -135,9 +137,10 @@ function mountHarness(
   initialSessionId: string | null,
   hooks: { readonly onReload?: (id: string) => void | Promise<void> } = {},
 ): Harness {
-  const [sessionId] = createSignal<string | null>(initialSessionId);
+  const [sessionId, setSessionId] = createSignal<string | null>(initialSessionId);
   const forked: string[] = [];
   const reloaded: string[] = [];
+  const updated: CanvasACPSession[] = [];
   let actionsRef!: ReturnType<typeof useChatPaneActions>;
   let stateRef!: ReturnType<typeof useChatCenterState>;
 
@@ -182,6 +185,9 @@ function mountHarness(
       onForkSelected: (session) => {
         forked.push(session.id);
       },
+      onSessionUpdated: (session) => {
+        updated.push(session);
+      },
     };
     actionsRef = useChatPaneActions(opts);
     stateRef = state;
@@ -212,6 +218,8 @@ function mountHarness(
     },
     forked,
     reloaded,
+    updated,
+    setSessionId,
     baseSession: SESSION,
   };
 }
@@ -823,6 +831,81 @@ describe('useChatPaneActions draft in progress', () => {
     await flushMicrotasks();
 
     expect(h.state.draft()).toBe('half-written\n\nnew text');
+  });
+});
+
+describe('useChatPaneActions compact session race', () => {
+  it('keeps session update and history invalidation but skips live usage and reload after a switch', async () => {
+    spyTurnReads();
+    const compactGate = deferred<CanvasACPSession>();
+    const compact = spyOn(api, 'canvasChatCompact').mockImplementation(
+      () => compactGate.resultAsync,
+    );
+    const toastSuccess = spyOn(toast, 'success').mockImplementation(() => '');
+    activeSpies.push(compact, toastSuccess);
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+    h.state.setLiveUsage({
+      contextTokens: 1234,
+      inputTokens: 100,
+      outputTokens: 50,
+      reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUSD: 0.01,
+    });
+
+    const pending = h.actions.handleCompact();
+    await flushMicrotasks();
+    expect(h.actions.compacting()).toBe(true);
+    h.setSessionId('cas-2');
+    // The session switch itself clears live usage; seed the new session's live usage so the
+    // stale compact response can be observed either preserving or clobbering it.
+    const newSessionUsage = {
+      contextTokens: 9999,
+      inputTokens: 200,
+      outputTokens: 75,
+      reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUSD: 0.02,
+    };
+    h.state.setLiveUsage(newSessionUsage);
+
+    const compacted = makeSession('cas-1', { last_context_tokens: 0 });
+    compactGate.resolve(ok(compacted));
+    expect(await pending).toBe(true);
+
+    expect(h.updated).toEqual([compacted]);
+    expect(h.state.liveUsage()).toEqual(newSessionUsage);
+    expect(h.reloaded).toEqual([]);
+    expect(toastSuccess).toHaveBeenCalledWith('Context compacted');
+  });
+
+  it('clears live usage and reloads history when still on the same session', async () => {
+    spyTurnReads();
+    const compacted = makeSession('cas-1', { last_context_tokens: 0 });
+    const compact = spyOn(api, 'canvasChatCompact').mockImplementation(() => okAsync(compacted));
+    const toastSuccess = spyOn(toast, 'success').mockImplementation(() => '');
+    activeSpies.push(compact, toastSuccess);
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+    h.state.setLiveUsage({
+      contextTokens: 1234,
+      inputTokens: 100,
+      outputTokens: 50,
+      reasoningTokens: 0,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+      costUSD: 0.01,
+    });
+
+    expect(await h.actions.handleCompact()).toBe(true);
+    await flushMicrotasks();
+
+    expect(h.state.liveUsage()).toBeNull();
+    expect(h.reloaded).toEqual(['cas-1']);
+    expect(h.updated).toEqual([compacted]);
   });
 });
 

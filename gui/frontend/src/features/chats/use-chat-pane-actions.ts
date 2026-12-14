@@ -4,6 +4,7 @@ import { toast } from 'solid-sonner';
 import { useAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { parseEntityId } from '../../lib/entity-links';
+import { invalidateChatHistoryQueries } from '../../lib/queries';
 import {
   normalizeCanvasAccessMode,
   type CanvasAccessMode,
@@ -241,6 +242,58 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     }
   };
 
+  const [compacting, setCompacting] = createSignal(false);
+
+  /** Compacts the active thread's context; empty instructions use the provider defaults. */
+  const handleCompact = async (instructions = ''): Promise<boolean> => {
+    const sid = opts.sessionId();
+    if (sid === null || sid === '' || state.sending() || compacting()) {
+      return false;
+    }
+    setCompacting(true);
+    try {
+      const clean = instructions.trim();
+      const res =
+        clean === ''
+          ? await api.canvasChatCompact(sid)
+          : await api.canvasChatCompactWithInstructions(sid, clean);
+      if (!res.isOk()) {
+        toast.error(`Compact failed: ${res.error.message}`);
+        return false;
+      }
+      opts.onSessionUpdated?.(res.value);
+      invalidateChatHistoryQueries(sid);
+      if (opts.sessionId() === sid) {
+        state.setLiveUsage(null);
+        await opts.reloadHistory?.(sid);
+      }
+      toast.success('Context compacted');
+      return true;
+    } catch (error) {
+      toast.error(`Compact failed: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    } finally {
+      setCompacting(false);
+    }
+  };
+
+  const handleDismissCompactionPrompt = async (): Promise<void> => {
+    const sid = opts.sessionId();
+    if (sid === null || sid === '') {
+      return;
+    }
+    try {
+      const res = await api.canvasChatDismissCompactionPrompt(sid, true);
+      if (!res.isOk()) {
+        toast.error(`Dismiss failed: ${res.error.message}`);
+        return;
+      }
+      opts.onSessionUpdated?.(res.value);
+    } catch (error) {
+      toast.error(`Dismiss failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
   const handleRefinePatch = (prompt: string): void => {
     state.setDraft(prompt);
     focusComposerInput();
@@ -416,6 +469,9 @@ export function useChatPaneActions(opts: UseChatPaneActionsOptions) {
     handleApplyPatch,
     handleSyncToCanvas,
     acceptingPlan,
+    compacting,
+    handleCompact,
+    handleDismissCompactionPrompt,
     handleRefinePatch,
     handleThinkingChange,
     handleAgentChange,

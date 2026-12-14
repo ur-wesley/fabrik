@@ -24,10 +24,12 @@ const LOCAL_SLASH_IDS: ReadonlySet<string> = new Set([
   'accept',
   'canvas',
   'link-files',
+  'new-project',
   'rename',
   'copy',
   'clear',
   'rewind',
+  'compact',
   // Chat control-plane commands: the composer controller runs them via the
   // typed control-plane APIs (worktree/ship/delegate/scheduler) with toast
   // feedback instead of sending them to the agent.

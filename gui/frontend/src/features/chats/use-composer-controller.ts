@@ -44,6 +44,8 @@ import {
 
 import { slashArgument } from './slash-commands';
 import { askBody, isAskDraft } from './chat-ask-mode';
+import type { FollowUpBehavior } from '../../stores/composer-prefs';
+import { isSlashCommandDraft, resolveComposerDispatchMode } from './chat-queue-dispatch';
 export {
   SLASH_AGENT,
   SLASH_BUILD_FLOW,
@@ -74,6 +76,15 @@ export interface UseComposerControllerOptions {
   readonly sending: () => boolean;
   readonly canSend: () => boolean;
   readonly onSend: () => void;
+  /** Sends the draft while a turn runs with the resolved follow-up mode. Falls back to `onSend`. */
+  readonly onSendWithMode?: (mode: 'queue' | 'steer') => void;
+  readonly followUpBehavior?: () => FollowUpBehavior;
+  readonly canSteer?: () => boolean;
+  readonly isEditingQueued?: () => boolean;
+  readonly onSaveQueuedEdit?: (steerAfter: boolean) => void;
+  readonly onCancelQueuedEdit?: () => void;
+  readonly onSteerNextQueued?: () => boolean;
+  readonly onEditLatestQueued?: () => boolean;
   readonly onCancel: () => void;
   readonly onChatCommand?: (id: string, arg: string) => void;
   readonly onSpinDiscuss: (topic?: string) => void;
@@ -82,6 +93,8 @@ export interface UseComposerControllerOptions {
   readonly onBuildFlow?: (name: BuildFlowActionName) => void;
   /** Opens the rewind dialog on the latest turn (`/rewind`, double-Esc). */
   readonly onRewind?: () => void;
+  /** Compacts the thread's context (`/compact [focus]`). */
+  readonly onCompact?: (instructions: string) => void | Promise<void>;
   /** Runs agent-switching slash commands (flow or agent kinds). Without it they fall back to flow/send. */
   readonly onSlashSubmit?: (decision: SlashSubmitDecision, text: string) => void;
   /** Runs `/skip`, `/mode` and `/why`. They are handled here even without it and never sent. */
@@ -113,6 +126,7 @@ const MUTATING_SLASH_CAPS: Readonly<Record<string, Capability>> = {
   retry: Capability.CapRun,
   delegate: Capability.CapRun,
   rewind: Capability.CapChat,
+  'new-project': Capability.CapAddProjects,
   rename: Capability.CapChat,
   build: Capability.CapChat,
   do: Capability.CapChat,
@@ -357,7 +371,7 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     if (flow !== null) {
       opts.onBuildFlow?.(flow);
       opts.onDraftChange('');
-    } else if (id === 'accept' || id === 'canvas' || id === 'link-files') {
+    } else if (id === 'accept' || id === 'canvas' || id === 'link-files' || id === 'new-project') {
       opts.onChatCommand?.(id, arg);
     } else if (id === 'tangent') {
       opts.onSpinDiscuss(arg);
@@ -370,6 +384,13 @@ export function useComposerController(opts: UseComposerControllerOptions) {
     } else if (id === 'rewind') {
       opts.onDraftChange('');
       opts.onRewind?.();
+    } else if (id === 'compact') {
+      const instructions = slashArgument(draft);
+      opts.onDraftChange('');
+      closeMenus();
+      opts.focusInput();
+      void opts.onCompact?.(instructions);
+      return;
     }
     if (draft.startsWith('/')) {
       opts.onDraftChange('');
@@ -553,7 +574,7 @@ export function useComposerController(opts: UseComposerControllerOptions) {
   /**
    * Submits the draft. Build-flow slash commands run locally and never reach the agent.
    */
-  const submitDraft = (): void => {
+  const submitDraft = (followUpMode?: 'queue' | 'steer'): void => {
     const draft = opts.draft();
     // Answer-only needs a question to answer: keep the draft and hint instead of spending a turn.
     if (isAskDraft(draft) && askBody(draft) === '') {
@@ -641,7 +662,11 @@ export function useComposerController(opts: UseComposerControllerOptions) {
           }
         }
       }
-      opts.onSend();
+      if (followUpMode !== undefined && opts.onSendWithMode !== undefined) {
+        opts.onSendWithMode(followUpMode);
+      } else {
+        opts.onSend();
+      }
     }
   };
 
@@ -778,9 +803,60 @@ export function useComposerController(opts: UseComposerControllerOptions) {
       opts.onAgentChange(cycleCanvasAgent(opts.agent()));
       return;
     }
-    if (event.key === 'Enter' && !event.shiftKey) {
-      event.preventDefault();
-      submitDraft();
+    if (slashList.length === 0 && mentionList.length === 0) {
+      if (event.key === 'Escape' && opts.isEditingQueued?.() === true) {
+        event.preventDefault();
+        opts.onCancelQueuedEdit?.();
+        return;
+      }
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.shiftKey &&
+        !event.altKey &&
+        event.key === 'Enter'
+      ) {
+        if (opts.onSteerNextQueued?.() === true) {
+          event.preventDefault();
+          return;
+        }
+      }
+      if (
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey &&
+        event.key === 'ArrowUp'
+      ) {
+        const el = opts.textarea?.();
+        const atCaretStart = el !== undefined && el.selectionStart === 0 && el.selectionEnd === 0;
+        if (
+          opts.isEditingQueued?.() !== true &&
+          (opts.draft() === '' || atCaretStart) &&
+          opts.onEditLatestQueued?.() === true
+        ) {
+          event.preventDefault();
+          return;
+        }
+      }
+      if (event.key === 'Enter' && !event.shiftKey && !event.altKey) {
+        const isMod = event.metaKey || event.ctrlKey;
+        if (opts.isEditingQueued?.() === true) {
+          event.preventDefault();
+          opts.onSaveQueuedEdit?.(isMod);
+          return;
+        }
+        const dispatch = resolveComposerDispatchMode({
+          running: opts.sending(),
+          alternateModifier: isMod,
+          followUpBehavior: opts.followUpBehavior?.() ?? 'queue',
+          canSteer: opts.canSteer?.() ?? false,
+          isSlashCommand: isSlashCommandDraft(opts.draft()),
+          hasAttachments: (opts.attachments?.().length ?? 0) > 0,
+        });
+        event.preventDefault();
+        submitDraft(dispatch === 'steer' || dispatch === 'queue' ? dispatch : undefined);
+        return;
+      }
     }
     if (event.key === 'Escape' && opts.sending()) {
       event.preventDefault();

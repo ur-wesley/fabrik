@@ -122,8 +122,7 @@ var verbGroups = map[string]verbGroup{
 	// Named tool actions.
 	"track": groupTools, "tracke": groupTools, "verfolge": groupTools, "file": groupTools,
 	"promote": groupTools, "assign": groupTools, "link": groupTools, "queue": groupTools,
-	"draw": groupTools, "visualize": groupTools, "visualise": groupTools, "render": groupTools,
-	"zeichne": groupTools, "zeichnen": groupTools, "veröffentliche": groupTools,
+	"veröffentliche": groupTools,
 }
 
 //nolint:gochecknoglobals // read-only vocabulary table.
@@ -229,14 +228,6 @@ var boardNouns = set("board", "boards", "canvas", "card", "cards", "backlog")
 var boardVerbs = set(
 	"add", "move", "promote", "publish", "queue", "create", "draw", "put", "sync", "update",
 	"verschiebe", "hinzufügen", "veröffentliche",
-)
-
-//nolint:gochecknoglobals // read-only vocabulary table.
-var visualizeVerbs = set("draw", "visualize", "visualise", "render", "zeichne", "zeichnen")
-
-//nolint:gochecknoglobals // read-only vocabulary table.
-var visualizeNouns = set(
-	"diagram", "diagrams", "diagramm", "chart", "charts", "flowchart", "flow", "graph", "visual",
 )
 
 //nolint:gochecknoglobals // read-only vocabulary table.

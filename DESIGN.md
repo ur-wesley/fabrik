@@ -193,6 +193,7 @@ Use these instead of ad-hoc `text-xs font-semibold uppercase tracking-wider text
 | --- | --- | --- | --- | --- |
 | `text-body` | 13px / 1.45 | 400 | inherit | default content: lists, cards, detail bodies |
 | `text-body-strong` | 13px / 1.45 | 500 | inherit | emphasis inside body text |
+| `text-composer` | 15px / 1.55 | 400 | inherit | chat composer input and draft highlight mirror; scales with density (14px compact / 16px comfortable) |
 | `text-meta` | 12px / 1.35 | 400 | muted | timestamps, descriptions, secondary info |
 | `text-label` | 12px / 1.35 | 600 | muted, uppercase, 0.05em | section and field labels (`SectionLabel`) |
 | `text-title` | 14px / 1.3 | 600 | inherit | pane, card and popover titles |

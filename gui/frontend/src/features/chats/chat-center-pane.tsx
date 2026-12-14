@@ -1,9 +1,22 @@
 /* oxlint-disable eslint/max-lines -- ChatCenterPane composes the thread header, stream console, cockpit strip and composer in one place; splitting would scatter one tightly coupled layout. */
-import { createMemo, For, Show, Suspense, lazy, splitProps, type JSX } from 'solid-js';
+import {
+  createEffect,
+  createMemo,
+  For,
+  Show,
+  Suspense,
+  lazy,
+  splitProps,
+  type JSX,
+} from 'solid-js';
 import { Dynamic } from 'solid-js/web';
 import { useAppContext } from '../../context/app-context';
 import {
+  isCanvasACPProvider,
+  isCanvasChatAgentId,
+  normalizeCanvasChatAgent,
   type CanvasAccessMode,
+  type CanvasACPSession,
   type CanvasChatAgentId,
   type ProviderCapabilities,
 } from '../../types/canvas';
@@ -40,8 +53,18 @@ import { useChatCenterState } from './use-chat-center-state';
 import { useChatPaneActions } from './use-chat-pane-actions';
 import { createChatTurnReviewHost } from './chat-turn-review-host';
 import { useWorkbenchStore } from '../../stores/workbench-prefs';
+import { getComposerPrefsStore } from '../../stores/composer-prefs';
+import { useQueuedEdit } from './use-queued-edit';
+import { consumeCliDraft, pendingCliDraft } from './open-chat-handler';
+import { requestProjectPickerIntent } from '../workspace/project-picker-intent';
+import { compactBeforeSendTokens } from './compaction-logic';
+import { useSettingsConfigStore } from '../settings/settings-config-store';
 
 export type { ChatCenterPaneProps, ScopedThoughtSummary };
+
+type ChatCenterPaneLocalProps = ChatCenterPaneProps & {
+  readonly session?: CanvasACPSession | null;
+};
 
 /**
  * Cached lazy component: the module is fetched on the first mount, and every later mount reads the
@@ -81,12 +104,13 @@ const NOOP_THINKING = async (_next: string): Promise<void> => {};
 const NOOP_AGENT = async (_next: CanvasChatAgentId): Promise<void> => {};
 const NOOP_ACCESS = async (_next: CanvasAccessMode): Promise<void> => {};
 
-export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
+export function ChatCenterPane(props: ChatCenterPaneLocalProps): JSX.Element {
   const [local] = splitProps(props, [
     'boardId',
     'repoPath',
     'thoughtId',
     'sessionId',
+    'session',
     'sessionTitle',
     'archived',
     'compact',
@@ -103,6 +127,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     'onArchive',
     'onDelete',
     'onRename',
+    'onMoveToProject',
     'onAutoTitle',
     'onBoardMutated',
     'onOpenThought',
@@ -216,6 +241,27 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     },
   });
 
+  const settingsStore = useSettingsConfigStore();
+  const staleCompactTokens = createMemo(() =>
+    compactBeforeSendTokens({
+      session: local.session ?? null,
+      usedTokens: state.liveUsage()?.contextTokens || local.session?.last_context_tokens || 0,
+      discovery: state.discovery(),
+      config: settingsStore.config(),
+      draft: state.draft(),
+      threadIdle: !state.sending(),
+      hasPendingPrompt:
+        state.pendingQuestions().length > 0 || state.pendingPermissions().length > 0,
+    }),
+  );
+
+  const handleCompactAndSend = async (): Promise<void> => {
+    const ok = await actions.handleCompact('');
+    if (ok && state.draft().trim() !== '') {
+      void actions.sendMessage();
+    }
+  };
+
   handleThinkingChangeFn = actions.handleThinkingChange;
   handleAgentChangeFn = actions.handleAgentChange;
   handleAccessModeChangeFn = actions.handleAccessModeChange;
@@ -225,6 +271,36 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
     getDraft: () => state.draft(),
     setDraft: (next) => state.setDraft(next),
     onInsertMentionReady: () => local.onInsertMentionReady,
+  });
+
+  // A CLI open request carries `--draft` options. Consume them once the pane shows its board and
+  // thread; empty provider/model values leave the composer's defaults untouched.
+  createEffect(() => {
+    const draft = pendingCliDraft();
+    if (draft === null || local.compact === true) {
+      return;
+    }
+    if (draft.boardId !== '' && local.boardId !== draft.boardId) {
+      return;
+    }
+    if (draft.sessionId !== null && local.sessionId !== draft.sessionId) {
+      return;
+    }
+    consumeCliDraft();
+    if (draft.prompt !== '') {
+      state.setDraft(draft.prompt);
+    }
+    if (draft.provider !== '' && isCanvasACPProvider(draft.provider)) {
+      state.setProvider(draft.provider);
+    }
+    if (draft.model !== '') {
+      state.setModel(draft.model);
+    }
+    if (draft.agent !== '' && isCanvasChatAgentId(draft.agent)) {
+      state.flags.userTouchedAgent = true;
+      state.setAgent(normalizeCanvasChatAgent(draft.agent));
+    }
+    focusComposerInput();
   });
 
   const handoff = createChatHandoff({
@@ -268,6 +344,24 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
       .discovery()
       .find((entry) => entry.provider === state.provider() && entry.enabled);
     return found?.capabilities ?? null;
+  });
+
+  const composerPrefs = getComposerPrefsStore();
+  const canSteer = (): boolean =>
+    accessModeCapabilities()?.active_steering === true || stream.queue.canSteer();
+  const editBlockedReason = (): string | null =>
+    state.pendingQuestions().length > 0 || state.pendingPermissions().length > 0
+      ? 'Answer the pending prompt to edit queued messages'
+      : null;
+  const queuedEdit = useQueuedEdit({
+    sessionId: () => local.sessionId,
+    queue: stream.queue,
+    draft: state.draft,
+    setDraft: state.setDraft,
+    attachments: state.attachments,
+    setAttachments: state.setAttachments,
+    blockedReason: editBlockedReason,
+    focusInput: focusComposerInput,
   });
 
   const promptBusy = (): boolean => state.promptReplyMachine.status() === 'submitting';
@@ -411,6 +505,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
         onArmConfirmDelete={() => state.deleteChatGate.arm('delete')}
         onDelete={local.onDelete}
         onArchive={local.onArchive}
+        onMoveToProject={local.onMoveToProject}
         onCancel={() => void stream.handleCancel()}
         onCopyTranscript={() => void actions.handleCopyTranscript()}
         onRegenerateTitle={() => void actions.handleRegenerateTitle()}
@@ -457,7 +552,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
               showTurnRail={local.compact !== true}
               centeredLayout={true}
               onSuggestedAction={actions.handleSuggestedAction}
-              onWidgetChatAction={(prompt, mode) =>
+              onFrameChatAction={(prompt, mode) =>
                 actions.handleSuggestedAction(
                   { label: 'MCP App action', prompt, kind: mode === 'draft' ? 'draft' : 'send' },
                   mode,
@@ -559,7 +654,16 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
               onInspectDelegate={local.onInspectDelegate}
             />
             <ChatTodoChecklist state={state.todos()} />
-            <ChatQueueStrip queue={stream.queue} running={state.sending()} />
+            <ChatQueueStrip
+              queue={stream.queue}
+              running={state.sending()}
+              editingQueueId={queuedEdit.editingId()}
+              editBlockedReason={editBlockedReason()}
+              onBeginEdit={(item) => {
+                queuedEdit.beginEdit(item);
+              }}
+              onCancelEdit={() => queuedEdit.cancelEdit()}
+            />
             <ChatComposer
               boardId={local.boardId}
               repoPath={local.repoPath ?? null}
@@ -571,6 +675,7 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
               agent={state.agent()}
               onAgentChange={(value) => void actions.handleAgentChange(value)}
               accessMode={state.accessMode()}
+              defaultAccessMode={state.defaultAccessMode()}
               onAccessModeChange={(value) => void actions.handleAccessModeChange(value)}
               accessModeCapabilities={accessModeCapabilities()}
               provider={state.provider()}
@@ -599,6 +704,24 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
               thinkingOptions={state.thinkingOptions()}
               sending={state.sending()}
               canSend={state.canSend() && !actions.busy()}
+              followUpBehavior={composerPrefs.prefs().followUpBehavior}
+              canSteer={canSteer()}
+              onSendWithMode={(mode) => void stream.sendMessage(undefined, undefined, true, mode)}
+              editingQueued={queuedEdit.editingItem()}
+              editingQueuedSaving={queuedEdit.saving()}
+              onSaveQueuedEdit={(steerAfter) => void queuedEdit.saveEdit(steerAfter)}
+              onCancelQueuedEdit={() => queuedEdit.cancelEdit()}
+              onSteerNextQueued={() => {
+                if (stream.queue.items().length === 0) {
+                  return false;
+                }
+                void stream.queue.steerNext();
+                return true;
+              }}
+              onEditLatestQueued={() => {
+                const item = stream.queue.latestEditable();
+                return item !== null && queuedEdit.beginEdit(item);
+              }}
               allProvidersDisabled={state.allProvidersDisabled()}
               noModels={state.models().length === 0}
               turnCount={state.turnCount()}
@@ -630,8 +753,17 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
                     arg,
                     local.onBoardMutated ?? (() => {}),
                   ).catch((err: unknown) => toast.error(String(err)));
-                } else if (arg === 'publish') {
+                } else if (id === 'canvas' && arg === 'publish') {
                   handleSyncToCanvas();
+                } else if (id === 'new-project') {
+                  const activeSession = local.sessionId;
+                  requestProjectPickerIntent({
+                    mode: 'create',
+                    projectName: arg,
+                    activeChatSessionId: activeSession,
+                    moveCurrentChat: activeSession !== null && activeSession !== '',
+                  });
+                  appActions.setPicker(true);
                 } else if (local.onFocusMiniCanvas) {
                   local.onFocusMiniCanvas();
                 } else toast.message('Canvas is unavailable in this chat');
@@ -640,6 +772,11 @@ export function ChatCenterPane(props: ChatCenterPaneProps): JSX.Element {
               onRewind={() => {
                 actions.beginRewindLatest();
               }}
+              onCompact={(instructions) => void actions.handleCompact(instructions)}
+              staleCompactTokens={staleCompactTokens()}
+              compacting={actions.compacting()}
+              onCompactAndSend={() => void handleCompactAndSend()}
+              onDismissCompactionPrompt={() => void actions.handleDismissCompactionPrompt()}
               onCopyTranscript={() => void actions.handleCopyTranscript()}
               onCommitRename={(title) => actions.commitRename(title)}
               onBuildFlow={() => {}}

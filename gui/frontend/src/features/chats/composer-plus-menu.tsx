@@ -56,7 +56,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
           size="icon"
           aria-label="Add context and actions"
           disabled={props.disabled === true}
-          class="size-7 rounded-control text-muted hover:bg-panel hover:text-fg"
+          class="size-control-md rounded-control text-muted hover:bg-panel hover:text-fg"
         >
           <span class="i-mdi-plus size-4" aria-hidden="true" />
         </DropdownMenuTrigger>

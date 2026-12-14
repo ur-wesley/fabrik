@@ -25,7 +25,11 @@ export function useChatStreamWithQueue(opts: UseChatStreamOptions): ChatStreamWi
       reloadHistory?.(started);
     },
   });
-  const stream = useChatStream({ ...opts, onQueueWhileSending: queue.enqueue });
+  const stream = useChatStream({
+    ...opts,
+    onQueueWhileSending: queue.enqueue,
+    onSteerWhileSending: queue.steerDirect,
+  });
   reloadHistory = (sessionId: string): void => void stream.loadHistory(sessionId);
   return { ...stream, queue };
 }

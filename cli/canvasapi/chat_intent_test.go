@@ -33,6 +33,10 @@ var agentLedFixtures = []struct {
 	{"suggest message", "Suggest a commit message for these changes."},
 	{"no push", "commit but don't push"},
 	{"pasted transcript", "Here is my terminal:\n\n```\n$ git status\n$ git diff\n```\n"},
+	// A visual request is an ordinary answer request: it reaches the selected
+	// primary agent, which keeps chat_render_html on its turn policy.
+	{"chart request", "Show the issue counts per status as a chart."},
+	{"diagram request", "Draw a diagram of the auth flow."},
 }
 
 func TestOrdinaryChatReachesThePrimaryAgent(t *testing.T) {
@@ -58,7 +62,6 @@ func TestExplicitControlsAndRoleGatesStayDeterministic(t *testing.T) {
 		{"build here", "general", "full", buildHerePrompt, "implement", "execute"},
 		{"verify slash", "general", "full", "/verify", "implement", "execute"},
 		{"build slash", "general", "full", "/build go build", "build", "execute"},
-		{"visualize", "general", "full", "/visualize the flow", "answer", "read"},
 		{"accept", "general", "full", "/accept", "answer", "read"},
 		{"plan role", "architect", "full", commitEverythingMessage, "plan", "read"},
 		{"discuss role", "discuss", "full", commitEverythingMessage, "answer", "read"},

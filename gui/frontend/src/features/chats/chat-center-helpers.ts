@@ -47,6 +47,7 @@ export interface ChatCenterPaneProps {
   readonly onArchive?: (sessionId: string, archived: boolean) => void;
   readonly onDelete?: (sessionId: string) => void;
   readonly onRename?: (sessionId: string, title: string) => void | Promise<void>;
+  readonly onMoveToProject?: (sessionId: string) => void;
   readonly onAutoTitle?: (sessionId: string, title: string) => void;
   readonly onBoardMutated?: () => void;
   readonly onOpenThought?: (thoughtId: string) => void;

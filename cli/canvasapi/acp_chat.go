@@ -67,11 +67,21 @@ func (e *TurnError) Error() string {
 // Unwrap exposes the underlying error to errors.Is and errors.As.
 func (e *TurnError) Unwrap() error { return e.Err }
 
+// deferredSteer is a live steer accepted while the turn's provider Send was
+// still starting. It is injected as soon as the provider is ready.
+type deferredSteer struct {
+	body            string
+	queueID         string
+	attachmentsJSON string
+	gitWrite        bool
+}
+
 // inFlightChatTurn is the live turn of one session. Fields are ordered for
 // pointer-word packing; the comments below keep their meaning.
 type inFlightChatTurn struct {
 	startedAt time.Time
 	cancel    context.CancelFunc
+	owner     *activeTurnStore
 	// emitFn is the turn's live emitter: artifact bookkeeping plus the
 	// caller's emit callback. It never appends to the turn buffer, so a
 	// synthetic event is recorded exactly once.
@@ -91,6 +101,15 @@ type inFlightChatTurn struct {
 	// provider stream and injected subagent events never race or emit
 	// out-of-order indexes.
 	emitMu sync.Mutex
+	// Steering state, guarded by activeTurnStore.mu.
+	providerReady  bool
+	stopping       bool
+	gitWrite       bool
+	deferredSteers []deferredSteer
+	// pendingMove is a chat-session move requested while this turn is live;
+	// finishChatTurn commits it after the turn's finalization, guarded by
+	// activeTurnStore.mu.
+	pendingMove *stagedSessionMove
 }
 
 // setEmitter registers the turn's live emitter. It is called once the turn has
@@ -160,6 +179,7 @@ func (s *activeTurnStore) begin(id string, cancel context.CancelFunc) (*inFlight
 	}
 	turn := &inFlightChatTurn{
 		cancel:    cancel,
+		owner:     s,
 		startedAt: time.Now().UTC(),
 		lastIndex: -1,
 	}
@@ -175,6 +195,42 @@ func (s *activeTurnStore) end(id string, turn *inFlightChatTurn) {
 		delete(s.turns, id)
 	}
 	s.mu.Unlock()
+}
+
+// stageSessionMove parks a move on the session's active turn. It reports false
+// when the session has no in-flight turn to defer to.
+func (s *activeTurnStore) stageSessionMove(id string, mv stagedSessionMove) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	turn := s.turns[id]
+	if turn == nil {
+		return false
+	}
+	turn.pendingMove = &mv
+	return true
+}
+
+// clearStagedSessionMove drops a move parked on the session's active turn so a
+// failed move request never moves the session later.
+func (s *activeTurnStore) clearStagedSessionMove(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if turn := s.turns[id]; turn != nil {
+		turn.pendingMove = nil
+	}
+}
+
+// takePendingSessionMove returns and clears the move parked on this turn. It is
+// called by finishChatTurn before the turn slot is released.
+func (t *inFlightChatTurn) takePendingSessionMove() *stagedSessionMove {
+	if t == nil || t.owner == nil {
+		return nil
+	}
+	t.owner.mu.Lock()
+	defer t.owner.mu.Unlock()
+	mv := t.pendingMove
+	t.pendingMove = nil
+	return mv
 }
 
 func (s *activeTurnStore) appendEvent(id string, turn *inFlightChatTurn, ev PatchEvent, index int) {
@@ -280,6 +336,7 @@ func (s *activeTurnStore) cancel(id string) bool {
 	turn := s.turns[id]
 	var fn context.CancelFunc
 	if turn != nil {
+		turn.stopping = true
 		fn = turn.cancel
 	}
 	s.mu.Unlock()
@@ -290,6 +347,89 @@ func (s *activeTurnStore) cancel(id string) bool {
 		fn()
 	}
 	return true
+}
+
+// setGitWrite records the per-send Git ceiling of turn when it is still the
+// session's active turn.
+func (s *activeTurnStore) setGitWrite(id string, turn *inFlightChatTurn, gitWrite bool) {
+	if turn == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turns[id] == turn {
+		turn.gitWrite = gitWrite
+	}
+}
+
+// markProviderReady marks the turn's provider Send as started and drains any
+// steers parked while it was starting. A newer or ended turn is never touched.
+func (s *activeTurnStore) markProviderReady(id string, turn *inFlightChatTurn) []deferredSteer {
+	if turn == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turns[id] != turn {
+		return nil
+	}
+	turn.providerReady = true
+	out := turn.deferredSteers
+	turn.deferredSteers = nil
+	return out
+}
+
+// tryParkDeferredSteer parks ds on the turn when it is still starting and the
+// steer is allowed to run with that turn's Git ceiling. A queued steer is
+// deduped by queue id: parking the same row twice updates the parked entry
+// instead of injecting the message twice.
+func (s *activeTurnStore) tryParkDeferredSteer(id string, ds deferredSteer) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	turn := s.turns[id]
+	if turn == nil || turn.stopping || turn.providerReady || (!ds.gitWrite && turn.gitWrite) {
+		return false
+	}
+	if ds.queueID != "" {
+		for i := range turn.deferredSteers {
+			if turn.deferredSteers[i].queueID == ds.queueID {
+				turn.deferredSteers[i].body = ds.body
+				turn.deferredSteers[i].attachmentsJSON = ds.attachmentsJSON
+				turn.deferredSteers[i].gitWrite = ds.gitWrite
+				return true
+			}
+		}
+	}
+	turn.deferredSteers = append(turn.deferredSteers, ds)
+	return true
+}
+
+// takeDeferredSteers returns and clears the steers still parked on turn. It is
+// called by finishChatTurn so steers accepted before an early provider failure
+// are not lost with the turn.
+func (s *activeTurnStore) takeDeferredSteers(id string, turn *inFlightChatTurn) []deferredSteer {
+	if turn == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.turns[id] != turn {
+		return nil
+	}
+	out := turn.deferredSteers
+	turn.deferredSteers = nil
+	return out
+}
+
+// turnSteerState reports the steering state of a session's active turn.
+func (s *activeTurnStore) turnSteerState(id string) (active, ready, stopping, gitWrite bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	turn := s.turns[id]
+	if turn == nil {
+		return false, false, false, false
+	}
+	return true, turn.providerReady, turn.stopping, turn.gitWrite
 }
 
 func (s *activeTurnStore) snapshot(id string) ActiveChatTurn {
@@ -331,6 +471,7 @@ func (s *activeTurnStore) reset() {
 		delete(s.turns, id)
 	}
 	s.mu.Unlock()
+	resetEmittedHTMLRenders()
 }
 
 // GetActiveChatTurn reports whether sessionID currently has an in-flight turn
@@ -613,6 +754,7 @@ func CloseChat(sessionID string) (ACPSession, error) {
 	if err := canvasstore.DeleteACPSession(ctx, sid); err != nil {
 		return ACPSession{}, err
 	}
+	forgetEmittedHTMLRenders(sid)
 	if entry, ok := defaultChatStore.get(sid); ok && entry.provider != nil {
 		//nolint:errcheck,gosec // best-effort cleanup when closing persisted chat session
 		entry.provider.Cancel(entry.handle)

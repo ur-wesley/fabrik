@@ -48,6 +48,7 @@ export interface ChatCenterHeaderProps {
   readonly onArmConfirmDelete: () => void;
   readonly onDelete?: (sessionId: string) => void;
   readonly onArchive?: (sessionId: string, archived: boolean) => void;
+  readonly onMoveToProject?: (sessionId: string) => void;
   readonly onCancel: () => void;
   readonly onCopyTranscript: () => void;
   readonly onRegenerateTitle: () => void;
@@ -318,6 +319,14 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
                     >
                       Regenerate title
                     </DropdownMenuItem>
+                    <Show when={props.onMoveToProject !== undefined}>
+                      <DropdownMenuItem
+                        iconClass="i-mdi-folder-move-outline"
+                        onSelect={() => props.onMoveToProject?.(sid())}
+                      >
+                        Move to project…
+                      </DropdownMenuItem>
+                    </Show>
                     <DropdownMenuItem
                       iconClass={
                         props.archived === true

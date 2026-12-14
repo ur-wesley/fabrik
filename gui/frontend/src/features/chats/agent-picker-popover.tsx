@@ -177,7 +177,7 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
             aria-label="Select primary agent"
             disabled={local.disabled === true}
             class={cn(
-              'flex h-7 cursor-pointer items-center gap-1 rounded-control border border-transparent px-2 text-meta font-medium text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50',
+              'flex h-control-md cursor-pointer items-center gap-1 rounded-control border border-transparent px-2 text-meta font-medium text-muted transition-fast hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50',
               open() && 'bg-panel text-fg',
             )}
           >

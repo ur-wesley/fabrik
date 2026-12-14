@@ -324,3 +324,114 @@ func TestChatQueueLegacyRowDeniesGitWrite(t *testing.T) {
 	require.Len(t, items, 1)
 	assert.False(t, items[0].GitWrite, "an unknown-provenance row defaults to deny")
 }
+
+func TestGetChatQueueItemReadsSingleRowAndReportsMissing(t *testing.T) {
+	ctx, board := setupBoard(t)
+	sess, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+
+	queued, err := EnqueueChatMessage(ctx, sess.ID, "hello", "")
+	require.NoError(t, err)
+
+	got, err := GetChatQueueItem(ctx, queued.ID)
+	require.NoError(t, err)
+	assert.Equal(t, queued.ID, got.ID)
+	assert.Equal(t, "hello", got.Body)
+	assert.Equal(t, queued.Position, got.Position)
+
+	_, err = GetChatQueueItem(ctx, "ccq-missing")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found")
+}
+
+func TestReorderChatQueueItemMovesUpDownAndToEnd(t *testing.T) {
+	ctx, board := setupBoard(t)
+	sess, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	sid := sess.ID
+
+	a, err := EnqueueChatMessage(ctx, sid, "a", "")
+	require.NoError(t, err)
+	b, err := EnqueueChatMessage(ctx, sid, "b", "")
+	require.NoError(t, err)
+	c, err := EnqueueChatMessage(ctx, sid, "c", "")
+	require.NoError(t, err)
+
+	// Move up: c before b.
+	require.NoError(t, ReorderChatQueueItem(ctx, sid, c.ID, b.ID))
+	assert.Equal(t, []string{"a", "c", "b"}, chatQueueBodies(t, ctx, sid))
+
+	// Move down: a before b moves past c.
+	require.NoError(t, ReorderChatQueueItem(ctx, sid, a.ID, b.ID))
+	assert.Equal(t, []string{"c", "a", "b"}, chatQueueBodies(t, ctx, sid))
+
+	// Move to end when beforeQueueID is empty.
+	require.NoError(t, ReorderChatQueueItem(ctx, sid, c.ID, ""))
+	assert.Equal(t, []string{"a", "b", "c"}, chatQueueBodies(t, ctx, sid))
+
+	// Reordering before itself is a clean no-op.
+	require.NoError(t, ReorderChatQueueItem(ctx, sid, a.ID, a.ID))
+	assert.Equal(t, []string{"a", "b", "c"}, chatQueueBodies(t, ctx, sid))
+
+	list, err := ListChatQueue(ctx, sid)
+	require.NoError(t, err)
+	for i, it := range list {
+		assert.Equal(t, i+1, it.Position)
+	}
+	assert.Equal(t, []string{a.ID, b.ID, c.ID}, []string{list[0].ID, list[1].ID, list[2].ID})
+}
+
+func TestReorderChatQueueItemRejectsForeignAndMissingIDs(t *testing.T) {
+	ctx, board := setupBoard(t)
+	owner, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	other, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+
+	mine, err := EnqueueChatMessage(ctx, owner.ID, "mine", "")
+	require.NoError(t, err)
+	theirs, err := EnqueueChatMessage(ctx, other.ID, "theirs", "")
+	require.NoError(t, err)
+
+	err = ReorderChatQueueItem(ctx, owner.ID, "ccq-missing", "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found in session")
+
+	err = ReorderChatQueueItem(ctx, owner.ID, mine.ID, "ccq-missing")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found in session")
+
+	err = ReorderChatQueueItem(ctx, other.ID, mine.ID, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found in session")
+
+	err = ReorderChatQueueItem(ctx, owner.ID, mine.ID, theirs.ID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found in session")
+}
+
+func TestReorderChatQueueItemProtectsAutomaticLane(t *testing.T) {
+	ctx, board := setupBoard(t)
+	sess, err := CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	sid := sess.ID
+
+	a, err := EnqueueChatMessage(ctx, sid, "a", "")
+	require.NoError(t, err)
+	auto, _, err := EnqueueChatMessageWithOptions(ctx, sid, "auto", "", "continuation", "")
+	require.NoError(t, err)
+	b, err := EnqueueChatMessage(ctx, sid, "b", "")
+	require.NoError(t, err)
+
+	err = ReorderChatQueueItem(ctx, sid, auto.ID, a.ID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "automatic queue items cannot be reordered")
+
+	err = ReorderChatQueueItem(ctx, sid, b.ID, auto.ID)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "cannot reorder ahead of automatic queue items")
+
+	// User items stay in their lane behind automatic items even when moved.
+	require.NoError(t, ReorderChatQueueItem(ctx, sid, b.ID, a.ID))
+	assert.Equal(t, []string{"auto", "b", "a"}, chatQueueBodies(t, ctx, sid))
+}

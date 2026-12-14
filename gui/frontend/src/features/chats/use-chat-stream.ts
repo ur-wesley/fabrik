@@ -13,7 +13,10 @@ import {
 } from '../../lib/queries';
 import { onPaletteCommand } from '../../lib/palette-events';
 import { CANVAS_ACP_CONFIG_CHANGED_EVENT, type CanvasACPDiscovery } from '../../types/canvas';
-import { CANVAS_EVENT_CHAT_HISTORY_CHANGED } from '../../types/canvas/events';
+import {
+  CANVAS_EVENT_CHAT_COMPACTED,
+  CANVAS_EVENT_CHAT_HISTORY_CHANGED,
+} from '../../types/canvas/events';
 import { isPlainRecord, recordString } from '../../lib/record-utils';
 import { subscribeEnvResync } from './chat-resync';
 import {
@@ -58,6 +61,8 @@ export function useChatStream(opts: UseChatStreamOptions) {
   let pendingLoadLiveBuffer: BufferedLivePatch[] = [];
   // Queues a message typed while a turn runs; it owns the double-Enter guard and the composer bookkeeping.
   const queueWhileTurnRuns = createComposerQueueing(state, opts.onQueueWhileSending);
+  // Steers a message into the running turn when the user chose steer instead of queue.
+  const steerWhileTurnRuns = createComposerQueueing(state, opts.onSteerWhileSending);
 
   // A hidden ChatsView stays mounted: config and resync events are recorded, not run,
   // and flushed once when the screen comes back.
@@ -206,6 +211,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
     overrideText?: string,
     overrideAttachments?: readonly ChatAttachment[],
     fromComposer = false,
+    followUpMode?: 'queue' | 'steer',
   ): Promise<void> => {
     const text = (overrideText ?? state.draft()).trim();
     let pendingAttachments: readonly ChatAttachment[];
@@ -221,11 +227,19 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
     // A turn is already running: queue the message for after it instead of sending.
     if (state.sending()) {
-      await queueWhileTurnRuns(
-        text,
-        pendingAttachments,
-        overrideText !== undefined && !fromComposer,
-      );
+      if (followUpMode === 'steer' && opts.onSteerWhileSending !== undefined) {
+        await steerWhileTurnRuns(
+          text,
+          pendingAttachments,
+          overrideText !== undefined && !fromComposer,
+        );
+      } else {
+        await queueWhileTurnRuns(
+          text,
+          pendingAttachments,
+          overrideText !== undefined && !fromComposer,
+        );
+      }
       return;
     }
     const target = await ensureSession();
@@ -469,6 +483,15 @@ export function useChatStream(opts: UseChatStreamOptions) {
         }
         live.ingestPatch(event, envelope.turn_id ?? '');
         reportBoardMutation(event, () => opts.onBoardMutated()?.());
+        const compactionStatus = (event.status ?? '').trim().toLowerCase();
+        if (
+          event.kind === 'compaction' &&
+          (compactionStatus === 'completed' ||
+            compactionStatus === 'compacted' ||
+            compactionStatus === 'done')
+        ) {
+          state.setLiveUsage(null);
+        }
       },
       onDone: (data) => {
         guard.end(data.turn_id ?? '');
@@ -553,6 +576,32 @@ export function useChatStream(opts: UseChatStreamOptions) {
     } catch {
       offHistoryChanged = null;
     }
+    let offCompacted: (() => void) | null = null;
+    try {
+      offCompacted = Events.On(CANVAS_EVENT_CHAT_COMPACTED, (payload) => {
+        const data = (payload as { readonly data?: unknown })?.data;
+        const sid = isPlainRecord(data) ? recordString(data, 'session_id') : '';
+        if (sid === '' || opts.sessionId() !== sid) {
+          return;
+        }
+        state.setLiveUsage(null);
+        invalidateTurnChanges(sid);
+        invalidateSessionArtifacts(sid);
+        invalidateChatHistoryQueries(sid);
+        if (!isLiveScreen()) {
+          resyncDirtyWhileHidden = true;
+          return;
+        }
+        void loadHistory(sid, { force: true, discardOptimistic: true });
+        void api.canvasGetACPSession(sid).then((res) => {
+          if (res.isOk() && opts.sessionId() === sid) {
+            opts.onSessionUpdated?.()?.(res.value);
+          }
+        });
+      });
+    } catch {
+      offCompacted = null;
+    }
     onCleanup(() => {
       live.discardPendingDeltas();
       offPalette();
@@ -560,6 +609,11 @@ export function useChatStream(opts: UseChatStreamOptions) {
       offResync();
       try {
         offHistoryChanged?.();
+      } catch {
+        /* already unsubscribed */
+      }
+      try {
+        offCompacted?.();
       } catch {
         /* already unsubscribed */
       }

@@ -1,6 +1,8 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { createRoot, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
+import type { ChatAttachment } from './chat-attachments';
+import type { FollowUpBehavior } from '../../stores/composer-prefs';
 import { BUILD_FLOW_ACTION_NAMES } from './build-flow/build-flow-actions';
 import {
   SLASH_AGENT,
@@ -100,14 +102,14 @@ describe('build-flow slash commands', () => {
     });
   });
 
-  it('switches agent only for bare agent commands, leaving visualization in the current mode', () => {
+  it('switches agent only for bare agent commands', () => {
     expect(slashSubmitDecision('/discuss')).toEqual({
       kind: 'agent',
       id: 'discuss',
       agent: 'discuss',
       message: null,
     });
-    expect(slashSubmitDecision('/visualize')).toEqual({ kind: 'send' });
+    expect(slashSubmitDecision('/canvas where is it')).toEqual({ kind: 'send' });
   });
 
   it('runs utility commands locally and sends everything else', () => {
@@ -145,6 +147,12 @@ function harness(
     forceSlash?: boolean;
     sending?: boolean;
     onRewind?: () => void;
+    followUpBehavior?: FollowUpBehavior;
+    canSteer?: boolean;
+    attachments?: number;
+    isEditingQueued?: boolean;
+    onSteerNextQueued?: () => boolean;
+    onEditLatestQueued?: () => boolean;
   } = {},
 ) {
   const caret = marked.indexOf('|');
@@ -153,7 +161,26 @@ function harness(
   document.body.appendChild(el);
   el.value = initial;
   el.setSelectionRange(caret, caret);
-  const counts = { agent: 0, sent: 0, rewind: 0, cancelled: 0 };
+  const counts = {
+    agent: 0,
+    sent: 0,
+    sentModes: [] as ('queue' | 'steer')[],
+    rewind: 0,
+    cancelled: 0,
+    cancelledEdits: 0,
+    savedEdits: [] as boolean[],
+    compactions: [] as string[],
+  };
+  const attachments: readonly ChatAttachment[] = Array.from(
+    { length: options.attachments ?? 0 },
+    (_, index) => ({
+      id: `a-${index}`,
+      name: `file-${index}.txt`,
+      mime_type: 'text/plain',
+      size: 1,
+      kind: 'file' as const,
+    }),
+  );
   const chatCommands: { readonly id: string; readonly arg: string }[] = [];
   let readDraft!: () => string;
   let ctrl!: ReturnType<typeof useComposerController>;
@@ -175,6 +202,22 @@ function harness(
       onSend: () => {
         counts.sent += 1;
       },
+      onSendWithMode: (mode) => {
+        counts.sent += 1;
+        counts.sentModes.push(mode);
+      },
+      followUpBehavior: () => options.followUpBehavior ?? 'queue',
+      canSteer: () => options.canSteer ?? true,
+      isEditingQueued: () => options.isEditingQueued ?? false,
+      onSaveQueuedEdit: (steerAfter) => {
+        counts.savedEdits.push(steerAfter);
+      },
+      onCancelQueuedEdit: () => {
+        counts.cancelledEdits += 1;
+      },
+      onSteerNextQueued: () => options.onSteerNextQueued?.() ?? false,
+      onEditLatestQueued: () => options.onEditLatestQueued?.() ?? false,
+      attachments: () => attachments,
       onCancel: () => {
         counts.cancelled += 1;
       },
@@ -187,6 +230,9 @@ function harness(
       onRewind: () => {
         counts.rewind += 1;
         options.onRewind?.();
+      },
+      onCompact: (instructions) => {
+        counts.compactions.push(instructions);
       },
       onAddAttachments: () => {},
       focusInput: () => {},
@@ -213,7 +259,13 @@ function harness(
 
 function keyEvent(
   key: string,
-  init: { shiftKey?: boolean; isComposing?: boolean; ctrlKey?: boolean } = {},
+  init: {
+    shiftKey?: boolean;
+    isComposing?: boolean;
+    ctrlKey?: boolean;
+    metaKey?: boolean;
+    altKey?: boolean;
+  } = {},
 ): KeyboardEvent {
   const event = new KeyboardEvent('keydown', { key, cancelable: true, ...init });
   if (init.isComposing === true) {
@@ -374,17 +426,15 @@ describe('local chat commands run in the app and never send', () => {
     }
   });
 
-  it('keeps /visualize and @visualize in the current mode and sends the draft', () => {
-    for (const draft of ['/visualize draw the flow', '@visualize draw the flow']) {
-      const h = harness(`${draft}|`);
-      try {
-        h.ctrl.submitDraft();
-        expect(h.counts.sent).toBe(1);
-        expect(h.counts.agent).toBe(0);
-        expect(h.chatCommands).toEqual([]);
-      } finally {
-        h.dispose();
-      }
+  it('keeps @canvas-queue in the current mode and sends the draft', () => {
+    const h = harness('@canvas-queue build the flow|');
+    try {
+      h.ctrl.submitDraft();
+      expect(h.counts.sent).toBe(1);
+      expect(h.counts.agent).toBe(0);
+      expect(h.chatCommands).toEqual([]);
+    } finally {
+      h.dispose();
     }
   });
 });
@@ -422,6 +472,32 @@ describe('answer-only slash command', () => {
       expect(String(warn.mock.calls[0]?.[0])).toContain('/ask');
     } finally {
       warn.mockRestore();
+    }
+  });
+});
+
+describe('compact slash command', () => {
+  it('runs /compact locally, passes focus instructions and clears the draft', () => {
+    const h = harness('/compact focus auth|');
+    try {
+      h.ctrl.submitDraft();
+      expect(h.counts.compactions).toEqual(['focus auth']);
+      expect(h.counts.sent).toBe(0);
+      expect(h.draft()).toBe('');
+    } finally {
+      h.dispose();
+    }
+  });
+
+  it('passes an empty instruction string for a bare /compact', () => {
+    const h = harness('/compact|');
+    try {
+      h.ctrl.submitDraft();
+      expect(h.counts.compactions).toEqual(['']);
+      expect(h.counts.sent).toBe(0);
+      expect(h.draft()).toBe('');
+    } finally {
+      h.dispose();
     }
   });
 });
@@ -485,6 +561,180 @@ describe('rewind quick triggers', () => {
       expect(h.counts.rewind).toBe(0);
     } finally {
       h.dispose();
+    }
+  });
+});
+
+describe('queue and steer composer shortcuts', () => {
+  it('dispatches Enter and Mod+Enter with the configured follow-up mode while sending', () => {
+    const queued = harness('hello|', { sending: true, followUpBehavior: 'queue' });
+    try {
+      queued.ctrl.handleComposerKeyDown(keyEvent('Enter'));
+      expect(queued.counts.sentModes).toEqual(['queue']);
+      queued.ctrl.handleComposerKeyDown(keyEvent('Enter', { ctrlKey: true }));
+      expect(queued.counts.sentModes).toEqual(['queue', 'steer']);
+    } finally {
+      queued.dispose();
+    }
+
+    const steered = harness('hello|', { sending: true, followUpBehavior: 'steer' });
+    try {
+      steered.ctrl.handleComposerKeyDown(keyEvent('Enter'));
+      expect(steered.counts.sentModes).toEqual(['steer']);
+      steered.ctrl.handleComposerKeyDown(keyEvent('Enter', { metaKey: true }));
+      expect(steered.counts.sentModes).toEqual(['steer', 'queue']);
+    } finally {
+      steered.dispose();
+    }
+  });
+
+  it('falls back to queue for slash commands, attachments, and sessions that cannot steer', () => {
+    const slash = harness('/unknown stuff|', { sending: true, followUpBehavior: 'steer' });
+    try {
+      slash.ctrl.handleComposerKeyDown(keyEvent('Enter'));
+      expect(slash.counts.sentModes).toEqual(['queue']);
+    } finally {
+      slash.dispose();
+    }
+
+    const attached = harness('hello|', {
+      sending: true,
+      followUpBehavior: 'steer',
+      attachments: 1,
+    });
+    try {
+      attached.ctrl.handleComposerKeyDown(keyEvent('Enter'));
+      expect(attached.counts.sentModes).toEqual(['queue']);
+    } finally {
+      attached.dispose();
+    }
+
+    const noSteer = harness('hello|', {
+      sending: true,
+      followUpBehavior: 'steer',
+      canSteer: false,
+    });
+    try {
+      noSteer.ctrl.handleComposerKeyDown(keyEvent('Enter'));
+      expect(noSteer.counts.sentModes).toEqual(['queue']);
+    } finally {
+      noSteer.dispose();
+    }
+  });
+
+  it('calls onSteerNextQueued on Mod+Shift+Enter only when it handles the key', () => {
+    let calls = 0;
+    const handled = harness('hello|', {
+      sending: true,
+      onSteerNextQueued: () => {
+        calls += 1;
+        return true;
+      },
+    });
+    try {
+      const event = keyEvent('Enter', { ctrlKey: true, shiftKey: true });
+      handled.ctrl.handleComposerKeyDown(event);
+      expect(calls).toBe(1);
+      expect(event.defaultPrevented).toBe(true);
+      expect(handled.counts.sent).toBe(0);
+    } finally {
+      handled.dispose();
+    }
+
+    const unhandled = harness('hello|', {
+      sending: true,
+      onSteerNextQueued: () => false,
+    });
+    try {
+      const event = keyEvent('Enter', { ctrlKey: true, shiftKey: true });
+      unhandled.ctrl.handleComposerKeyDown(event);
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      unhandled.dispose();
+    }
+  });
+
+  it('calls onEditLatestQueued on Alt+ArrowUp at an empty draft or caret zero', () => {
+    let calls = 0;
+    const empty = harness('|', {
+      onEditLatestQueued: () => {
+        calls += 1;
+        return true;
+      },
+    });
+    try {
+      const event = keyEvent('ArrowUp', { altKey: true });
+      empty.ctrl.handleComposerKeyDown(event);
+      expect(calls).toBe(1);
+      expect(event.defaultPrevented).toBe(true);
+    } finally {
+      empty.dispose();
+    }
+
+    const atStart = harness('|hello', {
+      onEditLatestQueued: () => {
+        calls += 1;
+        return true;
+      },
+    });
+    try {
+      const event = keyEvent('ArrowUp', { altKey: true });
+      atStart.ctrl.handleComposerKeyDown(event);
+      expect(calls).toBe(2);
+      expect(event.defaultPrevented).toBe(true);
+    } finally {
+      atStart.dispose();
+    }
+
+    const midText = harness('he|llo', {
+      onEditLatestQueued: () => {
+        calls += 1;
+        return true;
+      },
+    });
+    try {
+      const event = keyEvent('ArrowUp', { altKey: true });
+      midText.ctrl.handleComposerKeyDown(event);
+      expect(calls).toBe(2);
+      expect(event.defaultPrevented).toBe(false);
+    } finally {
+      midText.dispose();
+    }
+  });
+
+  it('saves or cancels a queued edit on Enter, Mod+Enter, and Escape', () => {
+    const h = harness('edited|', { sending: true, isEditingQueued: true });
+    try {
+      const enter = keyEvent('Enter');
+      h.ctrl.handleComposerKeyDown(enter);
+      expect(enter.defaultPrevented).toBe(true);
+      expect(h.counts.savedEdits).toEqual([false]);
+      expect(h.counts.sent).toBe(0);
+
+      const modEnter = keyEvent('Enter', { ctrlKey: true });
+      h.ctrl.handleComposerKeyDown(modEnter);
+      expect(modEnter.defaultPrevented).toBe(true);
+      expect(h.counts.savedEdits).toEqual([false, true]);
+      expect(h.counts.sent).toBe(0);
+
+      const escape = keyEvent('Escape');
+      h.ctrl.handleComposerKeyDown(escape);
+      expect(escape.defaultPrevented).toBe(true);
+      expect(h.counts.cancelledEdits).toBe(1);
+      expect(h.counts.cancelled).toBe(0);
+      expect(h.counts.rewind).toBe(0);
+    } finally {
+      h.dispose();
+    }
+
+    const idleEsc = harness('', { isEditingQueued: true });
+    try {
+      idleEsc.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      idleEsc.ctrl.handleComposerKeyDown(keyEvent('Escape'));
+      expect(idleEsc.counts.cancelledEdits).toBe(2);
+      expect(idleEsc.counts.rewind).toBe(0);
+    } finally {
+      idleEsc.dispose();
     }
   });
 });
