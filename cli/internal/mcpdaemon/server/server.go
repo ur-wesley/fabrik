@@ -165,6 +165,7 @@ func newDaemonInfo(ln net.Listener, token string) mcpdaemon.DaemonInfo {
 		ChatTools:      true,
 		ChatTurnPolicy: true,
 		ChatActions:    true,
+		ChatTurnRebind: true,
 		StartedAt:      time.Now().UTC().Format(time.RFC3339Nano),
 	}
 }
@@ -242,7 +243,7 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(mcpdaemon.HealthPath, s.handleHealth)
 	mux.HandleFunc(mcpdaemon.SessionsPath, s.handleSessionRegister)
-	mux.HandleFunc(mcpdaemon.SessionsPath+"/", s.handleSessionDelete)
+	mux.HandleFunc(mcpdaemon.SessionsPath+"/", s.handleSessionRoute)
 	mux.HandleFunc(mcpdaemon.ShutdownPath, s.handleShutdown)
 
 	streamable := mcp.NewStreamableHTTPHandler(s.serverForRequest, nil)

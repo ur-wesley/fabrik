@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 
@@ -18,16 +19,24 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/mcpsession"
 )
 
-// fakeDaemon stands in for the shared MCP daemon's control surface: /health and
-// /internal/sessions. It pins a real discovery file so the Canvas runtime code
-// takes its HTTP path without pulling the daemon's tool registry (and this
-// package's own importers) into this test binary.
+// fakeDaemon stands in for the shared MCP daemon's control surface: /health,
+// /internal/sessions and the per-turn rebind. It pins a real discovery file so
+// the Canvas runtime code takes its HTTP path without pulling the daemon's tool
+// registry (and this package's own importers) into this test binary.
 type fakeDaemon struct {
-	server   *httptest.Server
-	infoPath string
-	sessions []mcpsession.SessionConfig
-	info     mcpdaemon.DaemonInfo
-	mu       sync.Mutex
+	server      *httptest.Server
+	infoPath    string
+	sessions    []mcpsession.SessionConfig
+	turns       []fakeTurnUpdate
+	info        mcpdaemon.DaemonInfo
+	mu          sync.Mutex
+	rejectTurns bool
+}
+
+// fakeTurnUpdate is one POST /internal/sessions/{token}/turn the runtime sent.
+type fakeTurnUpdate struct {
+	SessionToken string
+	Config       mcpsession.SessionConfig
 }
 
 // startFakeDaemon publishes a discovery record for a fresh fake daemon and
@@ -59,6 +68,28 @@ func startFakeDaemon(t *testing.T) *fakeDaemon {
 			MCPURL:       d.info.BaseURL + mcpdaemon.MCPPath + "?" + mcpdaemon.SessionQueryParam + "=" + token,
 			SSEURL:       d.info.BaseURL + mcpdaemon.SSEPath + "?" + mcpdaemon.SessionQueryParam + "=" + token,
 		})
+	})
+	mux.HandleFunc(mcpdaemon.SessionsPath+"/", func(w http.ResponseWriter, r *http.Request) {
+		if !d.authorized(r) {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		rest := strings.TrimPrefix(r.URL.Path, mcpdaemon.SessionsPath+"/")
+		token, action, _ := strings.Cut(rest, "/")
+		if action != mcpdaemon.TurnPathSegment || r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		var cfg mcpsession.SessionConfig
+		if err := json.NewDecoder(io.LimitReader(r.Body, mcpdaemon.MaxInternalBody)).Decode(&cfg); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if !d.recordTurn(token, cfg) {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		writeFakeJSON(t, w, map[string]any{"ok": true})
 	})
 	d.server = httptest.NewServer(mux)
 	t.Cleanup(d.server.Close)
@@ -105,6 +136,50 @@ func (d *fakeDaemon) sessionCount() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.sessions)
+}
+
+// recordTurn stores one rebind request, reporting false for an unknown token so
+// the fake answers like the real daemon.
+func (d *fakeDaemon) recordTurn(token string, cfg mcpsession.SessionConfig) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.rejectTurns {
+		return false
+	}
+	known := false
+	for i := range d.sessions {
+		if "sess-"+strconv.Itoa(i+1) == token {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return false
+	}
+	d.turns = append(d.turns, fakeTurnUpdate{SessionToken: token, Config: cfg})
+	return true
+}
+
+// rejectTurnRebinds makes the fake refuse every rebind, modelling a daemon that
+// lost the session between registration and the turn.
+func (d *fakeDaemon) rejectTurnRebinds() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.rejectTurns = true
+}
+
+// turnUpdates returns the rebind calls the runtime made, oldest first.
+func (d *fakeDaemon) turnUpdates() []fakeTurnUpdate {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]fakeTurnUpdate(nil), d.turns...)
+}
+
+// enableTurnRebind publishes the ChatTurnRebind capability on the daemon record.
+func (d *fakeDaemon) enableTurnRebind(t *testing.T) {
+	t.Helper()
+	d.info.ChatTurnRebind = true
+	require.NoError(t, mcpdaemon.WriteInfo(d.infoPath, d.info))
 }
 
 func (d *fakeDaemon) lastSession() (mcpsession.SessionConfig, bool) {

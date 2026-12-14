@@ -110,6 +110,95 @@ func (s *Server) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
+// handleSessionRoute dispatches the scoped-session sub-paths:
+// DELETE /internal/sessions/{token} drops a session and
+// POST /internal/sessions/{token}/turn re-binds it to a new host turn.
+func (s *Server) handleSessionRoute(w http.ResponseWriter, r *http.Request) {
+	rest := strings.TrimPrefix(r.URL.Path, mcpdaemon.SessionsPath+"/")
+	token, action, _ := strings.Cut(rest, "/")
+	switch action {
+	case "":
+		s.handleSessionDelete(w, r)
+	case mcpdaemon.TurnPathSegment:
+		s.handleSessionTurn(w, r, token)
+	default:
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "unknown session action"})
+	}
+}
+
+// handleSessionTurn atomically re-binds one live scoped session to the host
+// turn that is about to run. A warm provider server keeps its MCP URL and
+// token across turns, so the daemon session itself must be moved forward: the
+// posted config replaces the turn-scoped half (turn id, tool surface, access
+// mode, parent agent, subagent policy) while the registration identity (cwd,
+// repo, host session, board, host token, canvas/memory dirs) never changes.
+func (s *Server) handleSessionTurn(w http.ResponseWriter, r *http.Request, token string) {
+	if r.Method != http.MethodPost {
+		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
+		return
+	}
+	if !s.authorized(r) {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, mcpdaemon.MaxInternalBody))
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad body"})
+		return
+	}
+	var cfg mcpsession.SessionConfig
+	if len(bytes.TrimSpace(body)) > 0 {
+		if uerr := json.Unmarshal(body, &cfg); uerr != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad session config"})
+			return
+		}
+	}
+	if !s.rebindSessionTurn(token, cfg) {
+		writeJSON(w, http.StatusNotFound, map[string]any{"ok": false, "error": "unknown session"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// mergeTurnConfig applies the turn-scoped half of patch onto a registered
+// session and keeps every identity field from current. A turn patch can narrow
+// or move the turn, never re-home the session onto another repo, host session
+// or board.
+func mergeTurnConfig(current, patch mcpsession.SessionConfig) mcpsession.SessionConfig {
+	current.TurnID = patch.TurnID
+	current.RawTools = patch.RawTools
+	current.Tools = patch.Tools
+	current.Trim2Mode = patch.Trim2Mode
+	current.AccessMode = patch.AccessMode
+	current.ParentProvider = patch.ParentProvider
+	current.ParentAgent = patch.ParentAgent
+	current.AllowedSubagents = patch.AllowedSubagents
+	current.HasAllowedSubagents = patch.HasAllowedSubagents
+	current.SubagentModels = patch.SubagentModels
+	current.FastModel = patch.FastModel
+	current.SubagentDepth = patch.SubagentDepth
+	current.HasSubagentDepth = patch.HasSubagentDepth
+	return current
+}
+
+// rebindSessionTurn moves one registered session to the posted turn under the
+// server lock, so a concurrent MCP request sees either the old turn or the new
+// one, never a half-applied pair.
+func (s *Server) rebindSessionTurn(token string, patch mcpsession.SessionConfig) bool {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.sessions[token]
+	if !ok {
+		return false
+	}
+	s.sessions[token] = mergeTurnConfig(current, patch)
+	return true
+}
+
 // handleShutdown answers first, then tears the daemon down asynchronously so
 // the caller is not racing the socket it is waiting on.
 func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {

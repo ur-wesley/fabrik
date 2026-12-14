@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ur-wesley/fabrik/cli/internal/mcpdaemon"
+	"github.com/ur-wesley/fabrik/cli/internal/mcpsession"
 	"github.com/ur-wesley/fabrik/cli/internal/version"
 )
 
@@ -231,6 +232,7 @@ func TestUnauthorizedRequestsAreRejected(t *testing.T) {
 		{http.MethodGet, mcpdaemon.SSEPath},
 		{http.MethodPost, mcpdaemon.SessionsPath},
 		{http.MethodDelete, mcpdaemon.SessionsPath + "/deadbeef"},
+		{http.MethodPost, mcpdaemon.SessionTurnPath("deadbeef")},
 		{http.MethodPost, mcpdaemon.ShutdownPath},
 	}
 	for _, tc := range cases {
@@ -262,6 +264,60 @@ func TestUnauthorizedRequestsAreRejected(t *testing.T) {
 	assert.Contains(t, body, `"ok":true`)
 	assert.Contains(t, body, `"schema_version"`)
 	assert.Contains(t, body, `"sessions"`)
+}
+
+// TestSessionTurnRebindMovesOnlyTurnState proves a rebind moves one live
+// session to the next host turn while its registration identity — repo, board,
+// host session and host token — stays pinned.
+func TestSessionTurnRebindMovesOnlyTurnState(t *testing.T) {
+	isolateEnv(t)
+	srv, _ := startTestDaemon(t, Options{})
+	info := srv.Info()
+	require.True(t, info.ChatTurnRebind, "the current daemon advertises the rebind capability")
+
+	reg, err := mcpdaemon.RegisterSession(t.Context(), info, mcpsession.SessionConfig{
+		Cwd: "/repo", RepoPath: "/repo", SessionID: "sess-1", TurnID: "turn-1",
+		RawTools: "all", AccessMode: "full", HostToken: "host-token", BoardID: "board-1",
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, mcpdaemon.UpdateSessionTurn(t.Context(), info, reg.SessionToken, mcpsession.SessionConfig{
+		// The identity fields deliberately differ: a turn patch must never
+		// re-home the session onto another repo, host session or board.
+		Cwd: "/elsewhere", RepoPath: "/elsewhere", SessionID: "sess-2", BoardID: "board-2",
+		HostToken: "other-token", TurnID: "turn-2", RawTools: "chat", AccessMode: "read-only",
+		ParentAgent: "build", ParentProvider: "opencode",
+	}))
+	cfg, ok := srv.session(reg.SessionToken)
+	require.True(t, ok)
+	assert.Equal(t, "turn-2", cfg.TurnID)
+	assert.Equal(t, "chat", cfg.RawTools)
+	assert.Equal(t, "read-only", cfg.AccessMode)
+	assert.Equal(t, "build", cfg.ParentAgent)
+	assert.Equal(t, "opencode", cfg.ParentProvider)
+
+	assert.Equal(t, "/repo", cfg.Cwd)
+	assert.Equal(t, "/repo", cfg.RepoPath)
+	assert.Equal(t, "sess-1", cfg.SessionID)
+	assert.Equal(t, "board-1", cfg.BoardID)
+	assert.Equal(t, "host-token", cfg.HostToken)
+
+	// An unknown session is a 404 and the endpoint accepts POST only.
+	_, status, err := mcpdaemon.DoJSON(t.Context(), info, http.MethodPost,
+		mcpdaemon.SessionTurnPath("deadbeef"), []byte(`{"turn_id":"turn-3"}`))
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusNotFound, status)
+	_, status, err = mcpdaemon.DoJSON(t.Context(), info, http.MethodGet,
+		mcpdaemon.SessionTurnPath(reg.SessionToken), nil)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusMethodNotAllowed, status)
+
+	// A record without the capability refuses the rebind before any request.
+	legacy := info
+	legacy.ChatTurnRebind = false
+	require.ErrorContains(t,
+		mcpdaemon.UpdateSessionTurn(t.Context(), legacy, reg.SessionToken, mcpsession.SessionConfig{TurnID: "turn-3"}),
+		"rebind")
 }
 
 func TestInternalShutdownStopsDaemon(t *testing.T) {

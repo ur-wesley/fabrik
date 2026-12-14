@@ -182,6 +182,37 @@ func (a *OpenCodeAdapter) Warmup(ctx context.Context, boardID, repoPath string) 
 	return err
 }
 
+// WarmupSession primes the warm path for one existing chat session: it
+// materializes the turn-independent runtime and starts/reuses the managed
+// opencode server for the session's repo, so the next Send hits a warm server
+// even when the shared daemon rebinds the MCP session per turn. Call it while
+// the session is idle — an active turn already owns its daemon binding.
+func (a *OpenCodeAdapter) WarmupSession(ctx context.Context, handle SessionHandle) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	useServe := a.useServe
+	bin := a.opts.binaryName("opencode")
+	a.mu.Unlock()
+	if !useServe {
+		return nil
+	}
+	if _, err := a.runner.LookPath(bin); err != nil {
+		return err
+	}
+	cfgDir, env, _, err := a.runtimeFor(ctx, handle)
+	if err != nil {
+		return err
+	}
+	workDir := cfgDir
+	if rp := strings.TrimSpace(handle.RepoPath); rp != "" {
+		workDir = rp
+	}
+	_, err = a.serverFor(ctx, cfgDir, workDir, env)
+	return err
+}
+
 func (a *OpenCodeAdapter) interactiveTarget(handle SessionHandle) (*openCodeServerClient, string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -381,8 +412,60 @@ func (a *OpenCodeAdapter) Compact(ctx context.Context, handle SessionHandle) err
 	return srv.summarizeSession(ctx, psid)
 }
 
-func (a *OpenCodeAdapter) runtimeFor(ctx context.Context, h SessionHandle) (dir string, env []string, err error) {
+func (a *OpenCodeAdapter) runtimeFor(
+	ctx context.Context, h SessionHandle,
+) (dir string, env []string, warmShared bool, err error) {
 	profile := runtimeProfileFromHandle(h)
+	if warmDir, warmEnv, ok := a.rebindRuntimeFor(ctx, h, profile); ok {
+		return warmDir, warmEnv, true, nil
+	}
+	dir, env, err = a.materializeRuntime(ctx, h, profile)
+	return dir, env, false, err
+}
+
+// rebindRuntimeFor keeps one materialized runtime and one MCP daemon session
+// per chat thread: it materializes the turn-independent base profile, then
+// moves the live daemon session to this turn before dispatch. It reports
+// ok=false without error whenever the rebind cannot be guaranteed — isolated
+// tests, a missing or older daemon, an unknown session — so the caller keeps
+// the strictly turn-pinned runtime.
+func (a *OpenCodeAdapter) rebindRuntimeFor(
+	ctx context.Context, h SessionHandle, profile RuntimeProfile,
+) (dir string, env []string, ok bool) {
+	if !profileTurnRebindEligible(profile) {
+		return "", nil, false
+	}
+	info, live := daemonTurnRebindInfo(h.RepoPath)
+	if !live || !canvasDaemonServesTurn(info, profile.turnPolicy()) {
+		return "", nil, false
+	}
+	// The runtime must not carry the turn: the daemon session does. Clear the
+	// policy before building the base profile so every turn of the thread
+	// materializes the same config and hits the same warm server.
+	base := h
+	base.TurnPolicy = TurnPolicyRegular
+	stable := runtimeProfileFromHandle(base)
+	stable.DaemonTurnRebind = true
+	session, registered := canvasDaemonSession(strings.TrimSpace(h.RepoPath), stable, info)
+	if !registered {
+		return "", nil, false
+	}
+	if !rebindDaemonSessionTurn(ctx, h.RepoPath, profile, session, info) {
+		return "", nil, false
+	}
+	dir, env, err := a.materializeRuntime(ctx, h, stable)
+	if err != nil {
+		return "", nil, false
+	}
+	return dir, env, true
+}
+
+// materializeRuntime writes (or reuses) the provider runtime of profile for
+// this handle. The per-session slot keeps the turn-independent profile from
+// being re-materialized on every turn.
+func (a *OpenCodeAdapter) materializeRuntime(
+	ctx context.Context, h SessionHandle, profile RuntimeProfile,
+) (dir string, env []string, err error) {
 	key := profileKey(profile)
 	a.mu.Lock()
 	slot, ok := a.runtime[h.ID]
@@ -394,7 +477,7 @@ func (a *OpenCodeAdapter) runtimeFor(ctx context.Context, h SessionHandle) (dir 
 	if err != nil {
 		return "", nil, err
 	}
-	env = runtimeEnvFor(ProviderOpenCode, dir, h.RepoPath, runtimeProfileFromHandle(h))
+	env = runtimeEnvFor(ProviderOpenCode, dir, h.RepoPath, profile)
 	a.mu.Lock()
 	a.runtime[h.ID] = runtimeSlot{dir: dir, env: env, workspace: key}
 	a.mu.Unlock()

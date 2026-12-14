@@ -37,6 +37,9 @@ const (
 	HealthPath = "/health"
 	// SessionsPath mints and drops scoped sessions.
 	SessionsPath = "/internal/sessions"
+	// TurnPathSegment is the sub-path that re-binds one live scoped session to
+	// the host turn that is about to run.
+	TurnPathSegment = "turn"
 	// ShutdownPath stops the daemon.
 	ShutdownPath = "/internal/shutdown"
 	// MCPPath serves Streamable HTTP.
@@ -87,6 +90,19 @@ type DaemonInfo struct {
 	// tools, so they cannot prove an older live daemon can police an agent
 	// turn on their own.
 	ChatActions bool `json:"chat_actions,omitempty"`
+	// ChatTurnRebind marks a daemon that can atomically re-bind a live scoped
+	// session to a new host turn (POST /internal/sessions/{token}/turn). A
+	// runtime that sees it may keep one stable MCP session per chat thread
+	// and one warm provider server across turns; a daemon without it forces
+	// the strict per-turn registration the older builds require.
+	ChatTurnRebind bool `json:"chat_turn_rebind,omitempty"`
+}
+
+// SessionTurnPath is the control endpoint that atomically re-binds one live
+// scoped session to the host turn that is about to run. It lives under
+// SessionsPath so the same bearer gate and token namespace apply.
+func SessionTurnPath(sessionToken string) string {
+	return SessionsPath + "/" + sessionToken + "/" + TurnPathSegment
 }
 
 // EnsureOptions configures EnsureRunning.

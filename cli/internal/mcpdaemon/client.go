@@ -277,6 +277,47 @@ func DeleteSession(ctx context.Context, info DaemonInfo, sessionToken string) {
 	}
 }
 
+// UpdateSessionTurn atomically re-binds one live scoped session to the host
+// turn that is about to run. The session keeps its URL and token, so a provider
+// server that was started for an earlier turn stays valid; only the turn-scoped
+// config (turn id, tool surface, access mode, parent agent, subagent policy)
+// moves. It refuses a daemon that does not advertise ChatTurnRebind, so an
+// older daemon can never be fed a turn it would ignore.
+func UpdateSessionTurn(
+	ctx context.Context, info DaemonInfo, sessionToken string, cfg mcpsession.SessionConfig,
+) error {
+	if !info.ChatTurnRebind {
+		return errors.New("fabrik mcp: running daemon cannot rebind a chat turn")
+	}
+	token := strings.TrimSpace(sessionToken)
+	if token == "" {
+		return errors.New("fabrik mcp: session token is required to rebind a turn")
+	}
+	if !info.ChatTools && len(cfg.Tools) == 0 && strings.EqualFold(strings.TrimSpace(cfg.RawTools), "chat") {
+		// The same capability gate RegisterSession applies: a daemon without
+		// the chat surface must not be moved onto it by a turn rebind.
+		return errors.New("fabrik mcp: running daemon lacks chat tools")
+	}
+	if cfg.SessionID != "" && cfg.TurnID != "" && !info.ChatTurnPolicy {
+		// The same per-turn policy gate RegisterSession applies: a daemon that
+		// cannot police the posted turn must not silently serve it.
+		return errors.New("fabrik mcp: running daemon lacks per-turn chat permissions")
+	}
+	body, err := json.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	raw, status, err := DoJSON(ctx, info, http.MethodPost, SessionTurnPath(token), body)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("fabrik mcp: turn rebind failed (HTTP %d): %s",
+			status, strings.TrimSpace(string(raw)))
+	}
+	return nil
+}
+
 // DoJSON calls one internal daemon endpoint with the bearer token.
 func DoJSON(ctx context.Context, info DaemonInfo, method, path string, body []byte) ([]byte, int, error) {
 	ctx = orContext(ctx)

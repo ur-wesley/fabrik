@@ -92,6 +92,12 @@ type RuntimeProfile struct {
 	// provider configs (OpenCode task permission) for sessions whose pool
 	// routes every delegation through Fabrik MCP subagent_run.
 	NativeSubagentsBlocked bool
+	// DaemonTurnRebind marks a profile that keeps one materialized runtime and
+	// one MCP daemon session for the whole thread: the shared daemon is moved
+	// to each turn through UpdateSessionTurn before dispatch, so the profile
+	// key and the warm OpenCode server stay constant across turns. It is only
+	// set after the daemon proved the capability and accepted the rebind.
+	DaemonTurnRebind bool
 }
 
 func runtimeProfileFromHandle(h SessionHandle) RuntimeProfile {
@@ -217,8 +223,13 @@ func profileKey(p RuntimeProfile) string {
 	// Provider servers freeze their environment and MCP registration at launch.
 	// Pin every interactive profile to the host turn, including consecutive
 	// implementation turns. Native history is carried by ProviderSessionID.
+	//
+	// A daemon-backed profile that rebinds the live MCP session per turn keeps
+	// one materialized runtime and one provider server instead: the daemon
+	// session follows the turn, so neither cfgDir nor the provider server may
+	// carry it.
 	turnKey := ""
-	if p.restricted() || p.interactive() {
+	if (p.restricted() || p.interactive()) && !p.DaemonTurnRebind {
 		turnKey = p.TurnID
 	}
 	payload := strings.Join([]string{

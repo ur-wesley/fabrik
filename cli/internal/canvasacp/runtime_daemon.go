@@ -3,7 +3,9 @@ package canvasacp
 import (
 	"context"
 	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -25,10 +27,12 @@ const canvasDaemonTimeout = 2 * time.Second
 
 // canvasMCPSession is one registered scoped daemon session: the Streamable
 // HTTP endpoint an agent host talks to plus the daemon bearer token it must
-// present on every request.
+// present on every request. SessionToken identifies the scoped session itself,
+// so a turn can rebind it instead of registering a new one.
 type canvasMCPSession struct {
-	MCPURL string
-	Token  string
+	MCPURL       string
+	Token        string
+	SessionToken string
 }
 
 // resolveCanvasMCPSession is the package-level seam for MCP daemon
@@ -38,14 +42,163 @@ type canvasMCPSession struct {
 //nolint:gochecknoglobals // test seam for canvas MCP daemon registration
 var resolveCanvasMCPSession = registerCanvasMCPSession
 
+// daemonSessionCacheKey identifies one scoped daemon session a rebind profile
+// reuses for the whole thread: the daemon instance, the repository, the host
+// session and the turn-independent profile.
+type daemonSessionCacheKey struct {
+	daemon  string
+	repo    string
+	scope   string
+	profile string
+}
+
+// canvasDaemonSessions caches the stable daemon session of a rebind profile, so
+// every materialization of the same thread writes the same MCP URL and token
+// and every turn moves that one session forward.
+//
+//nolint:gochecknoglobals // process-local cache of live scoped daemon sessions
+var canvasDaemonSessions sync.Map // daemonSessionCacheKey -> canvasMCPSession
+
 // registerCanvasMCPSession returns the daemon session for profile, reporting
 // false whenever the daemon is unavailable so callers keep the stdio fallback.
 func registerCanvasMCPSession(repoPath string, profile RuntimeProfile) (canvasMCPSession, bool) {
-	mcpURL, token, ok := tryRegisterDaemonSession(repoPath, profile)
+	info, ok := liveCanvasDaemon(repoPath)
 	if !ok {
 		return canvasMCPSession{}, false
 	}
-	return canvasMCPSession{MCPURL: mcpURL, Token: token}, true
+	if !canvasDaemonServesTurn(info, profile.turnPolicy()) {
+		return canvasMCPSession{}, false
+	}
+	return canvasDaemonSession(repoPath, profile, info)
+}
+
+// liveCanvasDaemon returns a healthy shared daemon, spawning one only when the
+// session opted in through FABRIK_MCP_AUTO_DAEMON.
+//
+//nolint:contextcheck // discovery entry points are ctx-less; the daemon bounds its own probe/startup window.
+func liveCanvasDaemon(repoPath string) (mcpdaemon.DaemonInfo, bool) {
+	if canvasMCPSessionIsolated() {
+		return mcpdaemon.DaemonInfo{}, false
+	}
+	info, running := mcpdaemon.ReadInfo("")
+	if running {
+		if strings.TrimSpace(info.Token) == "" {
+			return mcpdaemon.DaemonInfo{}, false
+		}
+		return info, true
+	}
+	if os.Getenv(FabrikMCPAutoDaemonEnv) != "1" {
+		return mcpdaemon.DaemonInfo{}, false
+	}
+	ensured, err := ensureCanvasMCPDaemon(repoPath)
+	if err != nil || strings.TrimSpace(ensured.Token) == "" {
+		return mcpdaemon.DaemonInfo{}, false
+	}
+	return ensured, true
+}
+
+// canvasDaemonServesTurn reports whether info can police a turn with policy.
+// An agent-policy turn needs the deferred discovery surface, its per-turn
+// policy to gate each requested action, and the action tools themselves
+// (git_inspect, git_commit, local_build, implement) — an older daemon that
+// kept the chat flags but never served those tools cannot prove it can.
+func canvasDaemonServesTurn(info mcpdaemon.DaemonInfo, policy string) bool {
+	if policy != TurnPolicyAgent {
+		return true
+	}
+	return info.ChatTools && info.ChatTurnPolicy && info.ChatActions
+}
+
+// canvasDaemonSession registers profile on info, or returns the cached session
+// when the profile keeps one stable registration for the whole thread. Only a
+// DaemonTurnRebind profile is cached: a turn-pinned profile must keep minting a
+// fresh registration per turn exactly as before.
+//
+//nolint:contextcheck // registration is ctx-less on purpose: it bounds its own daemon budget.
+func canvasDaemonSession(
+	repoPath string, profile RuntimeProfile, info mcpdaemon.DaemonInfo,
+) (canvasMCPSession, bool) {
+	key, cacheable := canvasSessionCacheKey(repoPath, profile, info)
+	if cacheable {
+		if cached, ok := canvasDaemonSessions.Load(key); ok {
+			if session, ok := cached.(canvasMCPSession); ok {
+				return session, true
+			}
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), canvasDaemonTimeout)
+	defer cancel()
+	reg, err := mcpdaemon.RegisterSession(ctx, info, sessionConfigForCanvas(repoPath, profile))
+	if err != nil || strings.TrimSpace(reg.MCPURL) == "" {
+		return canvasMCPSession{}, false
+	}
+	session := canvasMCPSession{
+		MCPURL:       reg.MCPURL,
+		Token:        info.Token,
+		SessionToken: reg.SessionToken,
+	}
+	if cacheable {
+		canvasDaemonSessions.Store(key, session)
+	}
+	return session, true
+}
+
+// canvasSessionCacheKey builds the cache key for a stable daemon session and
+// reports whether this profile may cache at all.
+func canvasSessionCacheKey(
+	repoPath string, profile RuntimeProfile, info mcpdaemon.DaemonInfo,
+) (daemonSessionCacheKey, bool) {
+	if !profile.DaemonTurnRebind {
+		return daemonSessionCacheKey{}, false
+	}
+	return daemonSessionCacheKey{
+		daemon:  info.BaseURL + "\x00" + info.Token,
+		repo:    filepath.Clean(strings.TrimSpace(repoPath)),
+		scope:   strings.TrimSpace(profile.SessionID),
+		profile: profileKey(profile),
+	}, true
+}
+
+// rebindDaemonSessionTurn makes the stable daemon session of a rebind profile
+// current for the turn the profile carries. It reports false whenever the
+// rebind cannot be guaranteed, so the caller falls back to the strictly
+// turn-pinned runtime instead of serving a turn on a stale MCP binding.
+func rebindDaemonSessionTurn(
+	ctx context.Context, repoPath string, turnProfile RuntimeProfile,
+	session canvasMCPSession, info mcpdaemon.DaemonInfo,
+) bool {
+	if strings.TrimSpace(session.SessionToken) == "" {
+		return false
+	}
+	if !canvasDaemonServesTurn(info, turnProfile.turnPolicy()) {
+		return false
+	}
+	if err := mcpdaemon.UpdateSessionTurn(
+		ctx, info, session.SessionToken, sessionConfigForCanvas(repoPath, turnProfile),
+	); err != nil {
+		return false
+	}
+	return true
+}
+
+// daemonTurnRebindInfo reports a live shared daemon that advertises the
+// per-turn rebind capability. An isolated or older daemon fails closed here.
+func daemonTurnRebindInfo(repoPath string) (mcpdaemon.DaemonInfo, bool) {
+	info, ok := liveCanvasDaemon(repoPath)
+	if !ok || !info.ChatTurnRebind {
+		return mcpdaemon.DaemonInfo{}, false
+	}
+	return info, true
+}
+
+// profileTurnRebindEligible reports whether a profile may keep one MCP session
+// and one provider server across turns. Only a host-bound chat turn has a live
+// daemon session to move; anything else keeps the per-turn registration.
+func profileTurnRebindEligible(profile RuntimeProfile) bool {
+	if strings.TrimSpace(profile.SessionID) == "" {
+		return false
+	}
+	return profile.restricted() || profile.interactive()
 }
 
 // tryRegisterDaemonSession pins profile as a scoped session on the shared
@@ -53,40 +206,11 @@ func registerCanvasMCPSession(repoPath string, profile RuntimeProfile) (canvasMC
 // daemon, a refused registration — returns ok=false so the caller falls back to
 // the stdio server that always works.
 func tryRegisterDaemonSession(repoPath string, profile RuntimeProfile) (mcpURL, bearerToken string, ok bool) {
-	if canvasMCPSessionIsolated() {
+	session, ok := registerCanvasMCPSession(repoPath, profile)
+	if !ok {
 		return "", "", false
 	}
-	info, running := mcpdaemon.ReadInfo("")
-	if !running {
-		if os.Getenv(FabrikMCPAutoDaemonEnv) != "1" {
-			return "", "", false
-		}
-		ensured, err := ensureCanvasMCPDaemon(repoPath)
-		if err != nil {
-			return "", "", false
-		}
-		info = ensured
-	}
-	if strings.TrimSpace(info.Token) == "" {
-		return "", "", false
-	}
-	if profile.turnPolicy() == TurnPolicyAgent && (!info.ChatTools || !info.ChatTurnPolicy || !info.ChatActions) {
-		// An agent-policy turn needs the daemon's deferred discovery surface,
-		// its per-turn policy to gate each requested action, and the action
-		// tools themselves (git_inspect, git_commit, local_build,
-		// implement). The older chat flags stayed true across a release that
-		// had none of those tools, so ChatActions is the only flag that
-		// proves this daemon can serve the turn. Without it keep the bundled
-		// stdio server that matches this build.
-		return "", "", false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), canvasDaemonTimeout)
-	defer cancel()
-	reg, err := mcpdaemon.RegisterSession(ctx, info, sessionConfigForCanvas(repoPath, profile))
-	if err != nil || strings.TrimSpace(reg.MCPURL) == "" {
-		return "", "", false
-	}
-	return reg.MCPURL, info.Token, true
+	return session.MCPURL, session.Token, true
 }
 
 // ensureCanvasMCPDaemon spawns the shared daemon for the fabrik CLI resolved for

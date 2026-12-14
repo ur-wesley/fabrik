@@ -179,7 +179,7 @@ func (a *OpenCodeAdapter) sendInternal(
 		return nil, err
 	}
 	effectiveHandle := mergeSessionHandleOverrides(stored, handle)
-	cfgDir, env, err := a.runtimeFor(sendCtx, effectiveHandle)
+	cfgDir, env, warmShared, err := a.runtimeFor(sendCtx, effectiveHandle)
 	if err != nil {
 		a.clearActive(handle.ID, turn)
 		return nil, err
@@ -209,13 +209,13 @@ func (a *OpenCodeAdapter) sendInternal(
 	serverKey := openCodeServerKey(workDir, cfgDir)
 	useServe := a.useServe || a.servers[serverKey] != nil || a.servers[workDir] != nil
 	a.sessionWork[handle.ID] = serverKey
-	restricted := effectiveHandle.turnRestricted()
+	releaseTurnServer := releaseIsolatedTurnServer(effectiveHandle, warmShared)
 	a.mu.Unlock()
 
 	go func() {
 		defer close(outCh)
 		defer a.clearActive(handle.ID, turn)
-		if restricted {
+		if releaseTurnServer {
 			// A restricted turn owns an isolated runtime and provider session for
 			// this turn only: drop the slot and stop its server so a question turn
 			// never occupies the server cache a warm regular session needs.
@@ -241,6 +241,15 @@ func (a *OpenCodeAdapter) sendInternal(
 		emitTerminalError(ctx, sendCtx, outCh, runErr, sendTimeoutForWithOptions(effectiveHandle.Agent, optsCopy))
 	}()
 	return outCh, nil
+}
+
+// releaseIsolatedTurnServer reports whether a finished turn must drop its
+// runtime slot and stop its server. A restricted turn owns an isolated server
+// only when its runtime was pinned to the turn; a turn the daemon rebound
+// shares the thread's warm server, and releasing it would kill the server the
+// next turn reuses.
+func releaseIsolatedTurnServer(h SessionHandle, warmShared bool) bool {
+	return h.turnRestricted() && !warmShared
 }
 
 // releaseRestrictedRuntime drops the runtime slot of a finished restricted turn
