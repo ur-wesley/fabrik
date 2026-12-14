@@ -94,15 +94,18 @@ type omittedLogTally struct {
 // tallyLine folds one non-blank log line into the counters.
 func (t *omittedLogTally) tallyLine(ln string) {
 	t.nonBlank++
-	cleaned := annZeroErrRe.ReplaceAllString(ln, "")
-	isErr := criticalErrPinRe.MatchString(cleaned) || annErrWordRe.MatchString(cleaned)
-	isWarn := !isErr && annWarnWordRe.MatchString(cleaned)
+	cleaned := ln
+	if strings.IndexByte(ln, '0') >= 0 {
+		cleaned = annZeroErrRe.ReplaceAllString(ln, "")
+	}
+	isErr := isCriticalErrLine(cleaned) || (hasCriticalRoot(cleaned) && annErrWordRe.MatchString(cleaned))
+	low := strings.ToLower(ln)
+	isWarn := !isErr && strings.Contains(low, "warn") && annWarnWordRe.MatchString(cleaned)
 	if isErr {
 		t.errCnt++
 	} else if isWarn {
 		t.warnCnt++
 	}
-	low := strings.ToLower(ln)
 	if strings.Contains(low, " info ") || strings.Contains(low, "[info]") ||
 		strings.Contains(low, "level=info") || strings.Contains(low, `"level":"info"`) ||
 		strings.Contains(low, " normal ") {
@@ -116,12 +119,19 @@ func (t *omittedLogTally) tallyLine(ln string) {
 	if strings.Contains(low, "status=200") || strings.Contains(low, `"status":200`) {
 		t.status200Cnt++
 	}
-	// Extract deterministic constant logfmt/JSON fields.
+	t.tallyFields(ln)
+}
+
+// tallyFields folds the deterministic constant logfmt/JSON fields of one line
+// into the running kvSeen/kvConst/kvVary tables.
+func (t *omittedLogTally) tallyFields(ln string) {
 	found := map[string]string{}
-	for _, m := range annLogfmtKVRe.FindAllStringSubmatch(ln, -1) {
-		found[m[1]] = strings.ToLower(m[2])
+	if strings.IndexByte(ln, '=') >= 0 {
+		for _, m := range annLogfmtKVRe.FindAllStringSubmatch(ln, -1) {
+			found[m[1]] = strings.ToLower(m[2])
+		}
 	}
-	if len(found) == 0 && strings.HasPrefix(ln, "{") {
+	if len(found) == 0 && strings.HasPrefix(ln, "{") && strings.IndexByte(ln, '"') >= 0 {
 		for _, m := range annJSONKVRe.FindAllStringSubmatch(ln, -1) {
 			found[m[1]] = strings.ToLower(m[2])
 		}
@@ -262,12 +272,17 @@ func summarizeOmittedStructured(run []string) string {
 		if tb == "" {
 			continue
 		}
-		if m := annYAMLNameRe.FindStringSubmatch(tb); len(m) == 2 {
-			if !seen[m[1]] {
-				seen[m[1]] = true
-				items = append(items, m[1])
-			}
+		if strings.IndexByte(tb, ':') < 0 {
 			continue
+		}
+		if strings.Contains(tb, "name:") {
+			if m := annYAMLNameRe.FindStringSubmatch(tb); len(m) == 2 {
+				if !seen[m[1]] {
+					seen[m[1]] = true
+					items = append(items, m[1])
+				}
+				continue
+			}
 		}
 		if ind <= 2 {
 			if m := annYAMLKeyRe.FindStringSubmatch(tb); len(m) == 3 && !seen[m[1]] {

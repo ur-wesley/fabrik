@@ -2,8 +2,10 @@ package trim2
 
 import (
 	"math"
+	"runtime"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // Stage2FeatureNames are the 40 sequence-, block-, template-, budget-, and
@@ -53,6 +55,7 @@ func stage2AuxData(
 	tmplKeys = make([]string, n)
 	secID = make([]int, n)
 	curSec := -1
+	var tc tmplCache
 	for i, line := range lines {
 		t := strings.TrimSpace(line)
 		blank[i] = t == ""
@@ -60,7 +63,7 @@ func stage2AuxData(
 		body, _ := stripLineNumberInfo(line)
 		tb := strings.TrimSpace(body)
 		if !blank[i] {
-			tmplKeys[i] = template(tb)
+			tmplKeys[i] = tc.template(tb)
 		}
 		if sectionRow(baseRows, i, tb) {
 			curSec = i
@@ -137,6 +140,23 @@ func computeHop2(
 // BuildStage2RowsWithAux augments baseRows with 40 contextual Stage-2 features
 // reusing Stage-1's tokenized terms, templates, sections, and block headers.
 func BuildStage2RowsWithAux(lines []string, baseRows [][]float32, raw1 []float64, aux *Stage2Aux) [][]float32 {
+	rows, _ := buildStage2Rows(lines, baseRows, raw1, aux, false)
+	return rows
+}
+
+// buildStage2RowsPooled is BuildStage2RowsWithAux with a pooled row arena, for
+// callers that score the matrix and drop it.
+func buildStage2RowsPooled(
+	lines []string, baseRows [][]float32, raw1 []float64, aux *Stage2Aux,
+) ([][]float32, func()) {
+	return buildStage2Rows(lines, baseRows, raw1, aux, true)
+}
+
+// buildStage2Rows builds the Stage-2 feature matrix. When pooled is true the
+// returned release must be called after the matrix is no longer read.
+func buildStage2Rows(
+	lines []string, baseRows [][]float32, raw1 []float64, aux *Stage2Aux, pooled bool,
+) (out [][]float32, release func()) {
 	n := len(lines)
 	blank, headers, secID, tmplKeys := stage2AuxData(lines, baseRows, aux)
 	st := stage2Probabilities(lines, raw1, blank)
@@ -170,15 +190,56 @@ func BuildStage2RowsWithAux(lines []string, baseRows [][]float32, raw1 []float64
 		tmplMax: ag.tmplMax, distHot: ag.distHot,
 		hop2Sum: hop2Sum, hop2Hits: hop2Hits, hop2Norm: hop2Norm, prefP: prefP,
 	}
-	out := make([][]float32, n)
-	flat := make([]float32, n*nStage2Features)
-	for i := range n {
-		r := flat[i*nStage2Features : (i+1)*nStage2Features]
-		copy(r[:nFeatures], baseRows[i])
-		fillStage2Row(r[nFeatures:], i, rctx)
-		out[i] = r
+	var flat []float32
+	var handle *[]float32
+	out = make([][]float32, n)
+	if pooled {
+		handle, flat = acquireRowFlat(n * nStage2Features)
+	} else {
+		flat = make([]float32, n*nStage2Features)
 	}
-	return out
+	fillStage2Rows(out, flat, baseRows, rctx, n)
+	if pooled {
+		release = func() { releaseRowFlat(handle) }
+	}
+	return out, release
+}
+
+// stage2MinRowsPerWorker is the smallest row range worth a worker of its own.
+const stage2MinRowsPerWorker = 128
+
+// fillStage2Rows writes the Stage-2 matrix. Every row reads only the shared,
+// frozen row context and writes only its own row, so long contexts split over
+// workers without changing a single feature value.
+func fillStage2Rows(out [][]float32, flat []float32, baseRows [][]float32, rctx *stage2RowCtx, n int) {
+	fillRange := func(lo, hi int) {
+		for i := lo; i < hi; i++ {
+			r := flat[i*nStage2Features : (i+1)*nStage2Features]
+			copy(r[:nFeatures], baseRows[i])
+			fillStage2Row(r[nFeatures:], i, rctx)
+			out[i] = r
+		}
+	}
+	workers := min(runtime.GOMAXPROCS(0), n/stage2MinRowsPerWorker)
+	if workers <= 1 {
+		fillRange(0, n)
+		return
+	}
+	var wg sync.WaitGroup
+	chunk := (n + workers - 1) / workers
+	for w := range workers {
+		lo := w * chunk
+		if lo >= n {
+			break
+		}
+		hi := min(lo+chunk, n)
+		wg.Add(1)
+		go func(lo, hi int) {
+			defer wg.Done()
+			fillRange(lo, hi)
+		}(lo, hi)
+	}
+	wg.Wait()
 }
 
 // stage2Stats carries Stage-1 probability statistics.

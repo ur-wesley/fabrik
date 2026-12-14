@@ -104,6 +104,119 @@ var conceptClusters = []conceptCluster{
 var echoDecoyRe = regexp.MustCompile(`(?i)(?:[?&](?:q|query|search|term|prompt)=` +
 	`|\b(?:query|search|prompt)\s*=\s*["'][^"']{12,})`)
 
+// mayEchoQuery reports whether line can match echoDecoyRe: both alternatives
+// require an '=' after a query-ish key.
+func mayEchoQuery(line string) bool {
+	return strings.IndexByte(line, '=') >= 0
+}
+
+// echoURLKeys and echoQuotedKeys are the query-ish keys of echoDecoyRe's two
+// alternatives, ASCII-lowercased.
+//
+//nolint:gochecknoglobals // read-only key table, intentionally package-level.
+var (
+	echoURLKeys    = []string{"q", "query", "search", "term", "prompt"}
+	echoQuotedKeys = []string{"query", "search", "prompt"}
+)
+
+// matchesEchoDecoy reports whether line matches echoDecoyRe. ASCII lines take a
+// hand-rolled scanner that reproduces the expression exactly; lines with
+// non-ASCII bytes fall back to the compiled expression, because Unicode simple
+// folding can make a non-ASCII rune (such as 'ſ') match an ASCII key letter.
+func matchesEchoDecoy(line string) bool {
+	if !isASCII(line) {
+		return echoDecoyRe.MatchString(line)
+	}
+	return isEchoDecoyASCII(line)
+}
+
+// isEchoDecoyASCII is matchesEchoDecoy reduced to ASCII input: either a URL-style
+// "?q=" / "&query=" key, or a word-boundary "query = '<12+ chars>'" field.
+func isEchoDecoyASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '?', '&':
+			if echoURLKeyAt(s, i+1) {
+				return true
+			}
+		case '=':
+			if echoQuotedValueAt(s, i) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// echoURLKeyAt reports whether a query-ish key followed by '=' starts at i.
+func echoURLKeyAt(s string, i int) bool {
+	for _, k := range echoURLKeys {
+		if hasPrefixFoldASCII(s, i, k) && i+len(k) < len(s) && s[i+len(k)] == '=' {
+			return true
+		}
+	}
+	return false
+}
+
+// echoQuotedValueAt reports whether the '=' at eq closes a word-boundary
+// query/search/prompt key and opens a quoted value of 12 or more runes.
+func echoQuotedValueAt(s string, eq int) bool {
+	end := eq
+	for end > 0 && isRegexSpaceByte(s[end-1]) {
+		end--
+	}
+	for _, k := range echoQuotedKeys {
+		start := end - len(k)
+		if start < 0 || !hasPrefixFoldASCII(s, start, k) {
+			continue
+		}
+		if start > 0 && isAlphaNumOrUnder(s[start-1]) {
+			return false // \b needs a non-word byte (or the start) before the key
+		}
+		v := eq + 1
+		for v < len(s) && isRegexSpaceByte(s[v]) {
+			v++
+		}
+		if v >= len(s) || (s[v] != '"' && s[v] != '\'') {
+			return false
+		}
+		runes := 0
+		for _, r := range s[v+1:] {
+			if r == '"' || r == '\'' {
+				break
+			}
+			runes++
+			if runes >= 12 {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// hasPrefixFoldASCII reports whether s[i:] starts with the ASCII-lowercase key.
+func hasPrefixFoldASCII(s string, i int, key string) bool {
+	if len(s)-i < len(key) {
+		return false
+	}
+	for k := 0; k < len(key); k++ {
+		if lowerASCII(s[i+k]) != key[k] {
+			return false
+		}
+	}
+	return true
+}
+
+// isRegexSpaceByte matches Go regexp's \s class for ASCII bytes.
+func isRegexSpaceByte(c byte) bool {
+	switch c {
+	case ' ', '\t', '\n', '\f', '\r':
+		return true
+	}
+	return false
+}
+
 // applySemanticAndDecoyAdjustments refines Stage-2 line probabilities in pure
 // Go (<0.5 ms) with three targeted signals:
 //  1. Static code-concept affinity bridging zero-overlap vocabulary gaps.
@@ -145,33 +258,24 @@ func applySemanticAndDecoyAdjustments(lines []string, scores []float64, blank []
 	tmplCnt := make(map[string]int, n)
 	tmplOf := make([]string, n)
 	if shape == ShapeLog || shape == ShapeProse {
+		var tc tmplCache
 		for i, ln := range lines {
 			if blank[i] {
 				continue
 			}
 			body, _ := stripLineNumberInfo(strings.TrimSuffix(ln, "\r"))
-			tk := template(strings.TrimSpace(body))
+			tk := tc.template(strings.TrimSpace(body))
 			tmplOf[i] = tk
 			tmplCnt[tk]++
 		}
 	}
 
 	// 2. Apply concept boosts (on code/diff/log) and echo-decoy dampening (on logs).
+	var lows []string
+	var isEchoDecoy []bool
 	echoDecoyCount := 0
-	isEchoDecoy := make([]bool, n)
 	if shape == ShapeLog {
-		for i, ln := range lines {
-			if blank[i] {
-				continue
-			}
-			low := strings.ToLower(ln)
-			if echoDecoyRe.MatchString(ln) && tmplCnt[tmplOf[i]] >= 3 && !criticalErrPinRe.MatchString(ln) &&
-				!strings.Contains(low, " warn") && !strings.Contains(low, "level=warn") &&
-				!strings.Contains(low, "[warn]") {
-				isEchoDecoy[i] = true
-				echoDecoyCount++
-			}
-		}
+		lows, isEchoDecoy, echoDecoyCount = dampenEchoDecoys(lines, blank, tmplOf, tmplCnt)
 	}
 
 	for i, ln := range lines {
@@ -179,6 +283,9 @@ func applySemanticAndDecoyAdjustments(lines []string, scores []float64, blank []
 			continue
 		}
 		low := strings.ToLower(strings.TrimSuffix(ln, "\r"))
+		if lows != nil {
+			low = lows[i]
+		}
 
 		// Dampen repetitive keyword-stuffed echo lines so they never crowd out real errors/warnings.
 		if echoDecoyCount >= 3 && isEchoDecoy[i] {
@@ -194,6 +301,32 @@ func applySemanticAndDecoyAdjustments(lines []string, scores []float64, blank []
 	}
 
 	return out
+}
+
+// dampenEchoDecoys flags repetitive log lines that echo the query inside URL or
+// quoted fields, alongside the lowercased line table those lines need. A decoy
+// only counts when its template repeats at least three times and the line is not
+// a genuine error or warning.
+func dampenEchoDecoys(
+	lines []string, blank []bool, tmplOf []string, tmplCnt map[string]int,
+) (lows []string, isEchoDecoy []bool, count int) {
+	lows = make([]string, len(lines))
+	isEchoDecoy = make([]bool, len(lines))
+	for i, ln := range lines {
+		if blank[i] {
+			continue
+		}
+		low := strings.ToLower(strings.TrimSuffix(ln, "\r"))
+		lows[i] = low
+		if mayEchoQuery(ln) && matchesEchoDecoy(ln) && tmplCnt[tmplOf[i]] >= 3 &&
+			!isCriticalErrLine(ln) &&
+			!strings.Contains(low, " warn") && !strings.Contains(low, "level=warn") &&
+			!strings.Contains(low, "[warn]") {
+			isEchoDecoy[i] = true
+			count++
+		}
+	}
+	return lows, isEchoDecoy, count
 }
 
 // boostRareWarn lifts rare WARN/anomaly lines inside repetitive logs so they

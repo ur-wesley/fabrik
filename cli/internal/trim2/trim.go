@@ -17,8 +17,10 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 )
 
 const (
@@ -194,7 +196,7 @@ func guardCompressSize(context, query, name string, policy Policy, nLines int) (
 		return unchanged(context, name, policy, "context over 200,000 lines"), true
 	case nLines <= max(3, policy.TopK):
 		return unchanged(context, name, policy, "cut below the minimum"), true
-	case strings.Contains(context, "…") && markerLine.MatchString(context):
+	case strings.Contains(context, "…") && hasMarkerLine(context):
 		return unchanged(context, name, policy, "context has a line that reads as an elision marker"), true
 	}
 	return Result{}, false
@@ -244,8 +246,9 @@ func scoreAndCut(context, query string, opts Options, name string, policy Policy
 			return unchanged(context, name, policy, err.Error())
 		}
 	}
-	scores = refineScoresForSelection(lines, scores, query, shape)
-	out, kept := policy.applyWithOptions(lines, scores, opts.AnnotateOmitted)
+	aux := buildSelectionAux(lines)
+	scores = refineScoresWith(lines, scores, query, shape, aux)
+	out, kept := policy.applyPrepared(lines, scores, opts.AnnotateOmitted, shape, aux)
 	if float64(normByteLen(out)) > float64(normByteLen(context))*(1-policy.MinCut) {
 		return unchanged(context, name, policy, "cut below the minimum")
 	}
@@ -261,14 +264,55 @@ func refineScoresForSelection(lines []string, scores []float64, query, shape str
 	if n == 0 || len(scores) != n {
 		return scores
 	}
-	blank := make([]bool, n)
-	indent := make([]int, n)
-	for i, ln := range lines {
-		noCR := strings.TrimSuffix(ln, "\r")
-		body, _ := stripLineNumberInfo(noCR)
-		blank[i] = strings.TrimSpace(body) == ""
-		indent[i] = indentOf(noCR)
+	aux := buildSelectionAux(lines)
+	return refineScoresWith(lines, scores, query, shape, aux)
+}
+
+// selectionAux is the per-line blank/indent/section state both score
+// refinement and policy application need. Building it once in ScoreAndCut
+// replaces the three full line scans Compress used to run after scoring.
+type selectionAux struct {
+	// blank is this line blank after trimming the whole line (what the policy
+	// selector and section scan use).
+	blank []bool
+	// refBlank is blank after trimming the line-number body (what the score
+	// refinement uses). It differs only for a gutter whose body is empty.
+	refBlank []bool
+	indent   []int
+	section  []int
+}
+
+// buildSelectionAux scans the lines once and records every per-line field the
+// refinement and the policy application read.
+func buildSelectionAux(lines []string) *selectionAux {
+	n := len(lines)
+	aux := &selectionAux{
+		blank:    make([]bool, n),
+		refBlank: make([]bool, n),
+		indent:   make([]int, n),
+		section:  make([]int, n),
 	}
+	open := -1
+	for i, line := range lines {
+		lineNoCR := strings.TrimSuffix(line, "\r")
+		aux.blank[i] = strings.TrimSpace(lineNoCR) == ""
+		aux.indent[i] = indentOf(lineNoCR)
+		aux.section[i] = open
+		body, _ := stripLineNumberInfo(lineNoCR)
+		tb := strings.TrimSpace(body)
+		aux.refBlank[i] = tb == ""
+		if hasAnyPrefix(tb, sectionPrefixes) || len(tb) < 120 && strings.HasPrefix(tb, "[") && strings.HasSuffix(tb, "]") {
+			open = i
+		}
+	}
+	return aux
+}
+
+// refineScoresWith applies the semantic, decoy, and unit-pooling adjustments
+// using aux's precomputed blank/indent state.
+func refineScoresWith(lines []string, scores []float64, query, shape string, aux *selectionAux) []float64 {
+	blank := aux.refBlank
+	indent := aux.indent
 	refined := applySemanticAndDecoyAdjustments(lines, scores, blank, query, shape)
 	switch shape {
 	case ShapeCode:
@@ -300,33 +344,57 @@ func Score(context, query string) ([]string, []float64, error) {
 }
 
 // ScoreWith scores context with an explicit Forest (supports both single-stage
-// KEEP v1 and two-stage contextual stacked KEEP v2 models).
+// KEEP v1 and two-stage contextual stacked KEEP v2 models). On contexts of 256
+// lines or more each independent scoring pass is split across workers; every
+// index is written by exactly one worker, so results stay bit-identical.
 func ScoreWith(m *Forest, context, query string) ([]string, []float64) {
+	lines, rows, aux, release := lineFeaturesWithAux(context, query, true)
+	scores := make([]float64, len(lines))
 	if m.stage2 == nil {
-		lines, rows := LineFeatures(context, query)
-		scores := make([]float64, len(lines))
-		for i, line := range lines {
-			if strings.TrimSpace(line) != "" {
-				scores[i] = m.probability(rows[i])
-			}
+		scoreRows(scores, rows, aux.Blank, m, true)
+		if release != nil {
+			release()
 		}
 		return lines, scores
 	}
-	lines, rows, aux := LineFeaturesWithAux(context, query)
-	scores := make([]float64, len(lines))
 	raw1 := make([]float64, len(lines))
-	for i, line := range lines {
-		if strings.TrimSpace(line) != "" {
-			raw1[i] = m.raw(rows[i])
-		}
+	scoreRows(raw1, rows, aux.Blank, m, false)
+	rows2, release2 := buildStage2RowsPooled(lines, rows, raw1, aux)
+	// Stage-1 rows are dead once the Stage-2 matrix is built.
+	if release != nil {
+		release()
 	}
-	rows2 := BuildStage2RowsWithAux(lines, rows, raw1, aux)
-	for i, line := range lines {
-		if strings.TrimSpace(line) != "" {
-			scores[i] = m.stage2.probability(rows2[i])
-		}
+	scoreRows(scores, rows2, aux.Blank, m.stage2, true)
+	if release2 != nil {
+		release2()
 	}
 	return lines, scores
+}
+
+// scoreRows writes the forest's score for every non-blank row i into out[i].
+// Ranges are disjoint per worker, so the writes are race-free and every score
+// stays bit-identical to the one it would get scored alone. The forest is
+// specialised once against the whole row set, then shared by every worker.
+func scoreRows(out []float64, rows [][]float32, blank []bool, m *forest, sigmoid bool) {
+	n := len(out)
+	cf := m.prepare(rows, blank)
+	workers := min(runtime.GOMAXPROCS(0), n/16)
+	if workers <= 1 {
+		m.evalRows(cf, rows, blank, out, sigmoid)
+		return
+	}
+	var wg sync.WaitGroup
+	chunk := (n + workers - 1) / workers
+	chunk = (chunk + evalTile - 1) / evalTile * evalTile
+	for lo := 0; lo < n; lo += chunk {
+		hi := min(lo+chunk, n)
+		wg.Add(1)
+		go func(lo, hi int) {
+			defer wg.Done()
+			m.evalRows(cf, rows[lo:hi], blank[lo:hi], out[lo:hi], sigmoid)
+		}(lo, hi)
+	}
+	wg.Wait()
 }
 
 // sampleShapeIndices picks up to 90 non-blank line indices spread across head,
@@ -409,6 +477,7 @@ func ClassifyShape(lines []string) string {
 func tallyShapeLines(lines []string, idxs []int) (*shapeTally, map[string]struct{}) {
 	st := newShapeTally()
 	tmpls := map[string]struct{}{}
+	var tc tmplCache
 	for _, idx := range idxs {
 		line := strings.TrimSuffix(lines[idx], "\r")
 		t := strings.TrimSpace(line)
@@ -417,7 +486,7 @@ func tallyShapeLines(lines []string, idxs []int) (*shapeTally, map[string]struct
 		}
 		st.sampled++
 		st.totalLen += len(t)
-		tmpls[template(st.tallyLine(line, t))] = struct{}{}
+		tmpls[tc.template(st.tallyLine(line, t))] = struct{}{}
 	}
 	return st, tmpls
 }
@@ -712,10 +781,10 @@ func (st *shapeTally) tallyCodeAndTables(body, tb, bo string) {
 		}
 	}
 	st.tallyCode(body, tb, bo, isMDHead)
-	if containsAny(bo, errorWords) {
+	if errorWordIdx.contains(bo) {
 		st.errHits++
 	}
-	if isNoiseLogLine(tb, bo, bo) || logfmtLevelRe.MatchString(tb) {
+	if isNoiseLogLine(tb, bo, bo) || mayLogfmtLevel(tb) && logfmtLevelRe.MatchString(tb) {
 		st.noiseHits++
 	}
 	if c := isDelimitedTableRow(tb, ','); c >= 3 {
@@ -780,6 +849,63 @@ var criticalErrPinRe = regexp.MustCompile(
 		`|---\s+fail:|^\s*fail\t|^\s*failed\s+\S|(?-i:^\s*FAIL\s+\S)` +
 		`)`,
 )
+
+// isCriticalErrLine reports whether line is an explicit error/traceback/panic/
+// failure line that must never be elided. hasCriticalRoot rejects ordinary
+// lines with one cheap pass, so the regex only runs on plausible matches.
+func isCriticalErrLine(line string) bool {
+	if !hasCriticalRoot(line) {
+		return false
+	}
+	return criticalErrPinRe.MatchString(line)
+}
+
+// criticalRootNeedles groups the substrings that every criticalErrPinRe branch
+// requires by their lowercased first byte, so hasCriticalRoot pays one table
+// lookup per candidate byte instead of a nine-way switch.
+//
+//nolint:gochecknoglobals // read-only needle table, intentionally package-level.
+var criticalRootNeedles = [128][]string{
+	'-': {"---"},
+	'c': {"crit"},
+	'e': {"error", "exception", "econnrefused", "etimedout"},
+	'f': {"fatal", "fail"},
+	'l': {"level"},
+	'o': {"oomkilled"},
+	'p': {"panic"},
+	's': {"status", "sigsegv", "segfault"},
+	't': {"traceback"},
+}
+
+// hasCriticalRoot reports whether line contains one of the substrings that
+// every criticalErrPinRe branch requires, ignoring ASCII case.
+func hasCriticalRoot(line string) bool {
+	for i := 0; i < len(line); i++ {
+		b := line[i]
+		if b >= 128 {
+			continue
+		}
+		for _, needle := range criticalRootNeedles[lowerASCII(b)] {
+			if hasPrefixFold(line[i:], needle) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasPrefixFold reports whether s starts with lit, ignoring ASCII case.
+func hasPrefixFold(s, lit string) bool {
+	if len(s) < len(lit) {
+		return false
+	}
+	for i := 0; i < len(lit); i++ {
+		if lowerASCII(s[i]) != lit[i] {
+			return false
+		}
+	}
+	return true
+}
 
 // IsWholeContentQuery reports whether query explicitly asks to inspect, count,
 // enumerate, or review the entire payload (so even structural body-elision
@@ -874,12 +1000,24 @@ func (p Policy) applyWithOptions(lines []string, scores []float64, annotate bool
 	if len(lines) == 0 {
 		return "", 0
 	}
+	return p.applyPrepared(lines, scores, annotate, ClassifyShape(lines), buildSelectionAux(lines))
+}
+
+// applyPrepared is applyWithOptions with the shape and the per-line
+// blank/indent/section state that Compress already computed.
+func (p Policy) applyPrepared(
+	lines []string, scores []float64, annotate bool, shape string, aux *selectionAux,
+) (string, int) {
+	if len(lines) == 0 {
+		return "", 0
+	}
 	if len(lines) != len(scores) {
 		return strings.Join(lines, "\n"), len(lines)
 	}
 	final := len(lines) > 1 && lines[len(lines)-1] == ""
 	if final {
-		lines, scores = lines[:len(lines)-1], scores[:len(scores)-1]
+		n := len(lines) - 1
+		lines, scores = lines[:n], scores[:n]
 	}
 	cleanScores := make([]float64, len(scores))
 	for i, s := range scores {
@@ -891,23 +1029,10 @@ func (p Policy) applyWithOptions(lines []string, scores []float64, annotate bool
 			cleanScores[i] = s
 		}
 	}
-	blank := make([]bool, len(lines))
-	indent := make([]int, len(lines))
-	section := make([]int, len(lines))
-	open := -1
-	for i, line := range lines {
-		lineNoCR := strings.TrimSuffix(line, "\r")
-		trimmed := strings.TrimSpace(lineNoCR)
-		blank[i] = trimmed == ""
-		indent[i] = indentOf(lineNoCR)
-		section[i] = open
-		body, _ := stripLineNumberInfo(lineNoCR)
-		tb := strings.TrimSpace(body)
-		if hasAnyPrefix(tb, sectionPrefixes) || len(tb) < 120 && strings.HasPrefix(tb, "[") && strings.HasSuffix(tb, "]") {
-			open = i
-		}
-	}
-	shape := ClassifyShape(lines)
+	n := len(lines)
+	blank := aux.blank[:n]
+	indent := aux.indent[:n]
+	section := aux.section[:n]
 	out, kept := renderWithOptions(
 		lines, selectLines(lines, cleanScores, blank, indent, section, shape, p), final, shape, annotate)
 	if final {
@@ -927,7 +1052,90 @@ func lineCount(context string) int {
 	return strings.Count(strings.TrimSuffix(context, "\n"), "\n") + 1
 }
 
-var markerLine = regexp.MustCompile(`(?m)^[ \t]*… \d+ lines?(?: \([^\n]{1,140}\))? …[ \t\r]*$`)
+// mayLogfmtLevel reports whether s can match logfmtLevelRe: every branch needs
+// a "level" word or a bracketed level tag.
+func mayLogfmtLevel(s string) bool {
+	if strings.IndexByte(s, '[') >= 0 {
+		return true
+	}
+	for i := 0; i < len(s); i++ {
+		if lowerASCII(s[i]) == 'l' && hasPrefixFold(s[i:], "level") {
+			return true
+		}
+	}
+	return false
+}
+
+// hasMarkerLine reports whether any line of s reads as an elision marker. The
+// hand parser is byte-for-byte equivalent to the marker grammar
+// (`^[ \t]*… \d+ lines?(?: \([^\n]{1,140}\))? …[ \t\r]*$` per line) and never
+// allocates or backtracks.
+func hasMarkerLine(s string) bool {
+	for start := 0; start <= len(s); {
+		end := strings.IndexByte(s[start:], '\n')
+		if end < 0 {
+			end = len(s)
+		} else {
+			end += start
+		}
+		if isMarkerLine(s[start:end]) {
+			return true
+		}
+		if end == len(s) {
+			return false
+		}
+		start = end + 1
+	}
+	return false
+}
+
+// isMarkerLine matches one "… N lines (note) …" line without its newline.
+func isMarkerLine(line string) bool {
+	i := 0
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
+		i++
+	}
+	if !strings.HasPrefix(line[i:], "… ") {
+		return false
+	}
+	i += len("… ")
+	digits := i
+	for i < len(line) && line[i] >= '0' && line[i] <= '9' {
+		i++
+	}
+	if i == digits || !strings.HasPrefix(line[i:], " line") {
+		return false
+	}
+	i += len(" line")
+	if i < len(line) && line[i] == 's' {
+		i++
+	}
+	if isMarkerTail(line[i:]) {
+		return true
+	}
+	if i >= len(line) || line[i] != ' ' || i+1 >= len(line) || line[i+1] != '(' {
+		return false
+	}
+	for close := i + 4; close <= i+143 && close <= len(line); close++ {
+		if line[close-1] == ')' && isMarkerTail(line[close:]) {
+			return true
+		}
+	}
+	return false
+}
+
+// isMarkerTail reports whether s is " …" followed only by spaces, tabs or CRs.
+func isMarkerTail(s string) bool {
+	if !strings.HasPrefix(s, " …") {
+		return false
+	}
+	for i := len(" …"); i < len(s); i++ {
+		if s[i] != ' ' && s[i] != '\t' && s[i] != '\r' {
+			return false
+		}
+	}
+	return true
+}
 
 func fastLineTokens(line string) float64 {
 	n := len(strings.TrimSpace(line))
@@ -1220,7 +1428,7 @@ func padKeepContext(
 func pinCriticalLines(lines []string, keep, blank []bool, n int) {
 	pinned := 0
 	for i := range n {
-		if !blank[i] && criticalErrPinRe.MatchString(lines[i]) {
+		if !blank[i] && isCriticalErrLine(lines[i]) {
 			keep[i] = true
 			pinned++
 			if pinned >= 64 {

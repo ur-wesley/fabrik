@@ -120,6 +120,7 @@ type Manager struct { //nolint:govet // fieldalignment: singleton, readability w
 	baseURL  string
 	client   *http.Client
 	ccr      []CCREntry
+	cache    *blockCache
 	requests atomic.Int64
 	trimmed  atomic.Int64
 	lines    atomic.Int64
@@ -139,6 +140,7 @@ func NewManager() *Manager {
 		client: &http.Client{
 			Timeout: 0, // streaming responses may run for minutes
 		},
+		cache: newBlockCache(defaultBlockCacheEntries, defaultBlockCacheBytes),
 	}
 }
 
@@ -260,6 +262,13 @@ func (m *Manager) recordCCR(orig string, savedLines, savedChars int) string {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for i := len(m.ccr) - 1; i >= 0; i-- {
+		if m.ccr[i].ID == id {
+			// The same block was trimmed again (usually a cache hit on a
+			// resent history turn); keep one recoverable copy.
+			return id
+		}
+	}
 	if len(m.ccr) >= maxCCREntries {
 		copy(m.ccr, m.ccr[1:])
 		m.ccr[len(m.ccr)-1] = CCREntry{
@@ -402,6 +411,17 @@ func (m *Manager) rewriteJSONBody(path string, raw []byte, cfg Config) ([]byte, 
 	if !cfg.InEnabled && !cfg.OutEnabled {
 		return nil, false
 	}
+	// The output directive is a pure string append, so when it is already in
+	// the body there is nothing left to rewrite and no reason to parse.
+	needsDirective := cfg.OutEnabled && !bytes.Contains(raw, []byte(cavemanMarker))
+	if !cfg.InEnabled && !needsDirective {
+		return nil, false
+	}
+	// Every input-trimming path is keyed off a tool result block; a request
+	// without one can only need the directive (handled above).
+	if cfg.InEnabled && !needsDirective && !couldHaveToolResult(raw) {
+		return nil, false
+	}
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, false
@@ -422,6 +442,13 @@ func (m *Manager) rewriteJSONBody(path string, raw []byte, cfg Config) ([]byte, 
 		return nil, false
 	}
 	return out, true
+}
+
+// couldHaveToolResult is a conservative pre-check: it reports whether the raw
+// body contains any key the trimming paths look for. A false result means no
+// tool_result, tool message or function_call_output can be present.
+func couldHaveToolResult(raw []byte) bool {
+	return bytes.Contains(raw, []byte("tool")) || bytes.Contains(raw, []byte("function_call_output"))
 }
 
 func (m *Manager) rewriteAnthropic(doc map[string]any, cfg Config) bool {
@@ -587,11 +614,29 @@ func compressBlock(text, query string, opts trim2.Options, m *Manager) (string, 
 	if len(text) < 512 {
 		return "", false
 	}
+	key := blockKeyFor(text, query, opts.Point)
+	if v, ok := m.cache.get(key); ok {
+		if !v.changed {
+			return "", false
+		}
+		// The block still counts toward this request's savings and must stay
+		// recoverable by id, even though trim2 did not rerun.
+		m.recordCCR(text, v.removedLines, v.savedChars)
+		return v.output, true
+	}
 	res := trim2.Compress(text, query, opts)
 	if res.Unchanged || res.RemovedLines <= 0 || len(res.Output) >= len(text) {
+		m.cache.put(key, blockValue{})
 		return "", false
 	}
-	m.recordCCR(text, res.RemovedLines, len(text)-len(res.Output))
+	savedChars := len(text) - len(res.Output)
+	m.recordCCR(text, res.RemovedLines, savedChars)
+	m.cache.put(key, blockValue{
+		output:       res.Output,
+		removedLines: res.RemovedLines,
+		savedChars:   savedChars,
+		changed:      true,
+	})
 	return res.Output, true
 }
 

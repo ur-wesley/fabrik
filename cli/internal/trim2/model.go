@@ -32,10 +32,20 @@ var modelBytes []byte
 // sequence-aware contextual features across all lines, and refines every line
 // through stage2.
 type Forest struct {
-	stage2 *Forest
-	roots  []int32
-	nodes  []node
-	leaf   []float64
+	stage2     *Forest
+	roots      []int32
+	nodes      []node
+	leaf       []float64
+	maxFeature int32
+	// width is the model's feature count; cand is every feature index a split
+	// uses, the only columns specialisation has to test for constancy.
+	width int
+	cand  []int
+	// cacheMu guards the small ring of forests specialised for repeated
+	// contexts (multi-turn history resends the same payload).
+	cacheMu   sync.RWMutex
+	cache     [compactCacheWays]compactEntry
+	cacheNext int
 }
 
 type forest = Forest
@@ -199,9 +209,21 @@ func parseSingleForest(b []byte, expectedNames []string) (*forest, error) {
 			return nil, fmt.Errorf("trim model: leaf %d non-finite", i)
 		}
 	}
-	m := &forest{roots: roots, nodes: make([]node, head.Nodes), leaf: leaf}
+	m := &forest{roots: roots, nodes: make([]node, head.Nodes), leaf: leaf, width: expN}
 	if err := fillForestNodes(m, feature, left, right, threshold, expN, valid); err != nil {
 		return nil, err
+	}
+	used := make([]bool, expN)
+	for _, f := range feature {
+		if f > m.maxFeature {
+			m.maxFeature = f
+		}
+		used[f] = true
+	}
+	for f, ok := range used {
+		if ok {
+			m.cand = append(m.cand, f)
+		}
 	}
 	return m, nil
 }
@@ -249,27 +271,114 @@ func (m *forest) Raw(row []float32) float64 { return m.raw(row) }
 func (m *forest) Probability(row []float32) float64 { return m.probability(row) }
 
 // raw is the sum of the trees' leaf values for one row, trees in order.
+// The forest's widest feature index is checked once, so the tree walk needs no
+// per-node bounds test; callers always pass a full-width row.
 func (m *forest) raw(row []float32) float64 {
+	if len(row) <= int(m.maxFeature) {
+		return 0
+	}
+	_ = row[m.maxFeature] // bounds-check hint: every node feature is in range
+	nodes, leaf := m.nodes, m.leaf
 	sum := 0.0
 	for _, i := range m.roots {
 		for i >= 0 {
-			nd := &m.nodes[i]
-			if int(nd.feature) >= len(row) {
-				return 0
-			}
+			nd := &nodes[i]
 			if row[nd.feature] <= nd.threshold {
 				i = nd.left
 			} else {
 				i = nd.right
 			}
 		}
-		sum += m.leaf[^i]
+		sum += leaf[^i]
 	}
 	return sum
 }
 
 func (m *forest) probability(row []float32) float64 {
 	return 1 / (1 + exp(-m.raw(row)))
+}
+
+// evalTile is the row count evalBatch scores per tree pass. One tree is roughly
+// 120 nodes (a couple of KiB), so a tile of 32 rows keeps the nodes of the tree
+// being walked in L1 while the rows themselves stay hot, instead of reloading
+// both for every single row.
+const evalTile = 32
+
+// evalBatch writes the raw tree sum (sigmoid false) or the keep probability
+// (sigmoid true) of every non-blank row into out. It specialises the forest
+// against the context-constant feature columns of rows, then walks the
+// collapsed trees branch-free. Every row still accumulates its leaves in
+// m.roots order, exactly like raw, so out is bit-for-bit identical to scoring
+// each row on its own. rows, blank and out describe the same rows and must be
+// the same length; out must start zeroed, like the callers' fresh score slices.
+func (m *forest) evalBatch(rows [][]float32, blank []bool, out []float64, sigmoid bool) {
+	if cf := m.prepare(rows, blank); cf != nil {
+		m.evalCompact(cf, rows, blank, out, sigmoid)
+		return
+	}
+	m.evalGeneric(rows, blank, out, sigmoid)
+}
+
+// evalGeneric is the cache-tiled tree walk used when specialisation is not
+// possible (a row wider than the packed row, no trees, or no constant column).
+func (m *forest) evalGeneric(rows [][]float32, blank []bool, out []float64, sigmoid bool) {
+	n := len(out)
+	if n == 0 {
+		return
+	}
+	maxFeature := int(m.maxFeature)
+	nodes, leaf, roots := m.nodes, m.leaf, m.roots
+	var (
+		idx      [evalTile]int
+		tileRows [evalTile][]float32
+		sums     [evalTile]float64
+	)
+	for base := 0; base < n; base += evalTile {
+		end := min(base+evalTile, n)
+		tileN := 0
+		for i := base; i < end; i++ {
+			if blank[i] {
+				continue
+			}
+			// A row narrower than the forest's widest feature scores zero,
+			// exactly like raw's early return.
+			if len(rows[i]) <= maxFeature {
+				out[i] = 0
+				continue
+			}
+			idx[tileN] = i
+			tileRows[tileN] = rows[i]
+			sums[tileN] = 0
+			tileN++
+		}
+		if tileN == 0 {
+			continue
+		}
+		for _, root := range roots {
+			for k := 0; k < tileN; k++ {
+				row := tileRows[k]
+				_ = row[maxFeature] // bounds-check hint: every node feature is in range
+				i := root
+				for i >= 0 {
+					nd := &nodes[i]
+					if row[nd.feature] <= nd.threshold {
+						i = nd.left
+					} else {
+						i = nd.right
+					}
+				}
+				sums[k] += leaf[^i]
+			}
+		}
+		for k := 0; k < tileN; k++ {
+			i := idx[k]
+			if sigmoid {
+				out[i] = 1 / (1 + exp(-sums[k]))
+			} else {
+				out[i] = sums[k]
+			}
+		}
+	}
 }
 
 // exp and expmulti are math.Exp's portable code from Go's src/math/exp.go.

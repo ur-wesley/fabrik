@@ -37,11 +37,12 @@ var (
 		`([A-Za-z_][A-Za-z0-9_."$]*)`)
 	hclBlockRe = regexp.MustCompile(`^(?:resource|data)\s+"[^"]+"\s+"([^"]+)"\s*\{` +
 		`|^(?:module|variable|output|provider)\s+"([^"]+)"\s*\{`)
-	identCallRe = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]{3,})\s*\(`)
-	identWordRe = regexp.MustCompile(`\b([A-Za-z_][A-Za-z0-9_]{4,})\b`)
 )
 
 func extractDeclName(tb string) (string, bool) {
+	if !mayBeDecl(tb) {
+		return "", false
+	}
 	if m := hclBlockRe.FindStringSubmatch(tb); len(m) == 3 {
 		if m[1] != "" {
 			return m[1], true
@@ -60,7 +61,44 @@ func extractDeclName(tb string) (string, bool) {
 	return "", false
 }
 
+// mayBeDecl reports whether tb can begin any declaration form extractDeclName
+// recognizes, so the regex chain never runs on ordinary lines.
+func mayBeDecl(tb string) bool {
+	if tb == "" {
+		return false
+	}
+	switch tb[0] {
+	case '.', '#', ':', '@':
+		return true
+	}
+	switch firstWordLower(tb) {
+	case "func", "async", "def", "class", "export", "default", "function", "interface",
+		"type", "const", "let", "var", "pub", "fn", "struct", "enum", "trait", "impl",
+		"resource", "data", "module", "variable", "output", "provider", "create", "alter":
+		return true
+	}
+	return false
+}
+
+// firstWordLower lowercases the leading ASCII word of s without allocating.
+func firstWordLower(s string) string {
+	end := 0
+	for end < len(s) && isWordByte(s[end]) {
+		end++
+	}
+	for i := 0; i < end; i++ {
+		if isUpperByte(s[i]) {
+			return strings.ToLower(s[:end])
+		}
+	}
+	return s[:end]
+}
+
 func isSQLDeclHeader(tb string) bool {
+	word := firstWordLower(tb)
+	if word != "create" && word != "alter" {
+		return false
+	}
 	return sqlDeclNameRe.MatchString(tb)
 }
 
@@ -212,8 +250,7 @@ func buildWithinFileCallGraph(lines []string, units []codeUnit) [][]int {
 		tb := strings.TrimSpace(strings.TrimSuffix(lines[u.start], "\r"))
 		body, _ := stripLineNumberInfo(tb)
 		bt := strings.TrimSpace(body)
-		isFuncDecl[ui] = goFuncNameRe.MatchString(bt) || pyDefNameRe.MatchString(bt) ||
-			jsFnNameRe.MatchString(bt) || rustFnNameRe.MatchString(bt)
+		isFuncDecl[ui] = isFuncDeclLine(bt)
 	}
 	adj := make([][]int, len(units))
 	for ui, u := range units {
@@ -221,26 +258,75 @@ func buildWithinFileCallGraph(lines []string, units []codeUnit) [][]int {
 		for i := u.start; i <= u.end; i++ {
 			lineNoCR := strings.TrimSuffix(lines[i], "\r")
 			body, _ := stripLineNumberInfo(lineNoCR)
-			for _, m := range identCallRe.FindAllStringSubmatch(body, -1) {
-				for _, target := range nameToIdx[m[1]] {
-					if !seen[target] {
-						seen[target] = true
-						adj[ui] = append(adj[ui], target)
-					}
+			for pos := 0; ; {
+				name, end, isCall, ok := nextIdent(body, pos)
+				if !ok {
+					break
 				}
-			}
-			// Also link non-function declarations (type/var/const) referenced by identifier.
-			for _, m := range identWordRe.FindAllStringSubmatch(body, -1) {
-				for _, target := range nameToIdx[m[1]] {
-					if !isFuncDecl[target] && !seen[target] {
-						seen[target] = true
-						adj[ui] = append(adj[ui], target)
+				pos = end
+				if !isCall && len(name) < 5 {
+					continue
+				}
+				for _, target := range nameToIdx[name] {
+					if seen[target] || !isCall && isFuncDecl[target] {
+						continue
 					}
+					seen[target] = true
+					adj[ui] = append(adj[ui], target)
 				}
 			}
 		}
 	}
 	return adj
+}
+
+// nextIdent finds the next identifier at a word boundary in s[pos:]. It reports
+// the identifier, the index just past it, and whether a call parenthesis
+// follows after optional regex whitespace. Matching is identical to the former
+// identCallRe / identWordRe pair, without running a regex.
+func nextIdent(s string, pos int) (name string, end int, isCall, ok bool) {
+	for i := pos; i < len(s); i++ {
+		c := s[i]
+		if !isIdentStartByte(c) {
+			continue
+		}
+		if i > 0 && isWordByte(s[i-1]) {
+			continue
+		}
+		j := i + 1
+		for j < len(s) && isWordByte(s[j]) {
+			j++
+		}
+		k := j
+		for k < len(s) && isRegexSpace(s[k]) {
+			k++
+		}
+		return s[i:j], j, k < len(s) && s[k] == '(', true
+	}
+	return "", len(s), false, false
+}
+
+func isIdentStartByte(c byte) bool {
+	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+}
+
+func isWordByte(c byte) bool {
+	return isIdentStartByte(c) || c >= '0' && c <= '9'
+}
+
+// isRegexSpace matches the regexp \s class for ASCII bytes.
+func isRegexSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'
+}
+
+// isFuncDeclLine reports whether tb declares a callable unit. The prefix guard
+// keeps the four declaration regexes off non-declaration lines.
+func isFuncDeclLine(tb string) bool {
+	if !mayBeDecl(tb) {
+		return false
+	}
+	return goFuncNameRe.MatchString(tb) || pyDefNameRe.MatchString(tb) ||
+		jsFnNameRe.MatchString(tb) || rustFnNameRe.MatchString(tb)
 }
 
 // normalizeUnitTemplate maps a code unit or diff hunk into a canonical
@@ -909,6 +995,7 @@ func segmentProseSections(lines []string, blank []bool, n int) []proseSec {
 func (st *prosePoolState) foldRepetitiveLines() {
 	lineTmpl := make([]string, st.n)
 	lineTmplFreq := make(map[string]int, st.n)
+	var tc tmplCache
 	for i := 0; i < st.n; i++ {
 		if st.blank[i] {
 			continue
@@ -918,7 +1005,7 @@ func (st *prosePoolState) foldRepetitiveLines() {
 		if len(tb) < 70 || strings.HasPrefix(tb, "#") || strings.HasPrefix(tb, "- ") || strings.HasPrefix(tb, "* ") {
 			continue
 		}
-		tk := template(tb)
+		tk := tc.template(tb)
 		lineTmpl[i] = tk
 		lineTmplFreq[tk]++
 	}
