@@ -179,6 +179,12 @@ export type CanvasWorkflowStepRun = canvasstore$0.WorkflowStepRun;
 export type ChatArtifact = canvasstore$0.ChatArtifact;
 
 /**
+ * ChatHTMLRender is one inline page a chat turn published. Identical JSON shape
+ * to the store struct so Wails bindings stay stable.
+ */
+export type ChatHTMLRender = canvasstore$0.ChatHTMLRender;
+
+/**
  * ChatMCPStatus describes one discovered MCP server and its effective session state.
  */
 export interface ChatMCPStatus {
@@ -246,6 +252,20 @@ export interface ChatSkillStatus {
  * CompressionStatus re-exports live compression proxy status for Wails/CLI.
  */
 export type CompressionStatus = trimproxy$0.Status;
+
+/**
+ * CreateWorkspaceProjectResult reports the new project folder and its canvas
+ * project/board ids.
+ */
+export interface CreateWorkspaceProjectResult {
+    "path": string;
+    "title": string;
+    "project_id": string;
+    "board_id": string;
+    "git_initialized": boolean;
+    "fabrik_initialized": boolean;
+    "warnings"?: string[] | null;
+}
 
 /**
  * DecideClassification is the D01 verdict (exported for Wails bindings).
@@ -484,6 +504,21 @@ export interface ModelUsageStat {
     "tokens_out": number;
     "cost_usd"?: number;
     "sessions"?: number;
+}
+
+/**
+ * MoveChatSessionResult reports the moved (or deferred) chat session and its
+ * destination project metadata.
+ */
+export interface MoveChatSessionResult {
+    "ok": boolean;
+    "session": canvasstore$0.ACPSession;
+    "project_id": string;
+    "project_title": string;
+    "board_id": string;
+    "repo_path": string;
+    "deferred"?: boolean;
+    "queued"?: boolean;
 }
 
 /**
@@ -927,6 +962,14 @@ export interface StartDelegatedTaskInput {
     "provider"?: string;
     "model"?: string;
     "isolation"?: string;
+}
+
+/**
+ * SteerOutcome reports how a smart steer handled the message.
+ */
+export interface SteerOutcome {
+    "mode": string;
+    "start_now": boolean;
 }
 
 /**

@@ -14,6 +14,7 @@ export type {
     CanvasConfig,
     CanvasConfigPublic,
     ChatArtifact,
+    ChatHTMLRender,
     ChatMessage,
     ChatQueueItem,
     CompressionConfig,

@@ -102,6 +102,11 @@ export function isLocalEnv(): boolean {
   return activeEnv === LOCAL_ENV;
 }
 
+/** True when the active environment is a remote machine rather than this machine. */
+export function isRemoteActive(): boolean {
+  return !isLocalEnv();
+}
+
 // Persists the GUI state still queued in memory before the window reloads. Imported lazily: the
 // module graph of gui-persistence reaches back into this file through services.gen.
 async function flushGuiStateBeforeSwitch(): Promise<void> {

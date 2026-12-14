@@ -2,12 +2,17 @@ import type { CanvasPatchEvent } from './bindings';
 
 // Wails service-event names for chat streaming (spec v3 FINAL D-OPEN-2).
 export const CANVAS_EVENT_CHAT_PATCH = 'canvas-chat-patch';
+export const CANVAS_EVENT_CHAT_COMPACTED = 'canvas-chat-compacted';
 export const CANVAS_EVENT_CHAT_DONE = 'canvas-chat-done';
 export const CANVAS_EVENT_CHAT_ERROR = 'canvas-chat-error';
 export const CANVAS_EVENT_CHAT_BOARD_CHANGED = 'canvas-board-changed';
 // Emitted whenever any window (or a paired remote device) creates a chat session.
 export const CANVAS_EVENT_CHAT_SESSION_CREATED = 'canvas-chat-session-created';
 export const CANVAS_EVENT_CHAT_HISTORY_CHANGED = 'canvas-chat-history-changed';
+// A new project folder was created from the GUI, a chat, or a paired device.
+export const CANVAS_EVENT_WORKSPACE_PROJECT_ADDED = 'workspace-project-added';
+// A chat session moved to another board/project.
+export const CANVAS_EVENT_CHAT_SESSION_MOVED = 'canvas-chat-session-moved';
 export const CANVAS_EVENT_CHAT_QUEUE = 'canvas-chat-queue';
 export const CANVAS_EVENT_CHAT_ARTIFACTS_CHANGED = 'canvas-chat-artifacts-changed';
 
@@ -44,6 +49,8 @@ export const CANVAS_PATCH_KIND_ERROR = 'error';
 export const CANVAS_PATCH_KIND_TODOS = 'todos';
 export const CANVAS_PATCH_KIND_FOCUS = 'focus';
 export const CANVAS_PATCH_KIND_COMPACTION = 'compaction';
+/** One inline page a turn published; the backend builds it from stored renders, never from tool text. */
+export const CANVAS_PATCH_KIND_HTML_RENDER = 'html_render';
 /** Live-only session metadata (provider session id). Never rendered as a timeline row. */
 export const CANVAS_PATCH_KIND_SESSION = 'session';
 

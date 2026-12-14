@@ -17,5 +17,7 @@ var remoteDeniedMethods = map[string]bool{
 	"WorkspaceService.BrowseDirectories":        true,
 	"WorkspaceService.DiscoverOpenCodeProjects": true,
 	"WorkspaceService.CloneRepo":                true,
+	"WorkspaceService.CreateProject":            true,
+	"WorkspaceService.DefaultProjectsDir":       true,
 	"SchedulerService.RecoverOrphans":           true,
 }

@@ -167,6 +167,11 @@ export type CanvasChatArtifact = canvasapi$0.ChatArtifact;
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
+export type CanvasChatHTMLRender = canvasapi$0.ChatHTMLRender;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
 export type CanvasChatMessage = canvasapi$0.ChatMessage;
 
 /**
@@ -178,6 +183,7 @@ export interface CanvasChatQueueEvent {
     "items": CanvasChatQueueItem[] | null;
     "paused": boolean;
     "started_id"?: string;
+    "can_steer": boolean;
 }
 
 /**
@@ -443,6 +449,11 @@ export type Comment = issues$0.Comment;
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
+export type CreateWorkspaceProjectResult = canvasapi$0.CreateWorkspaceProjectResult;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
 export type CypherResult = codegraph$0.CypherResult;
 
 /**
@@ -607,7 +618,26 @@ export type MemTimeline = memory$0.MemTimeline;
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
+export type MoveChatSessionResult = canvasapi$0.MoveChatSessionResult;
+
+/**
+ * Type aliases keep generated gui/models.ts stable for frontend imports.
+ */
 export type Observation = memory$0.Observation;
+
+/**
+ * OpenChatPayload is the desktop:open-chat event body and the PendingOpenChats() result row.
+ */
+export interface OpenChatPayload {
+    "repo_path": string;
+    "board_id": string;
+    "session_id"?: string;
+    "draft_prompt"?: string;
+    "draft_provider"?: string;
+    "draft_model"?: string;
+    "draft_agent"?: string;
+    "focus": boolean;
+}
 
 /**
  * Type aliases keep generated gui/models.ts stable for frontend imports.

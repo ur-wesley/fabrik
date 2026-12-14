@@ -25,6 +25,7 @@ import { GATE_ORDER, type GateVerdict } from '../../features/chats/build-flow/fl
 import { canvasChatQueueApi } from './canvas-chat-queue';
 import { canvasChatTurnsApi } from './canvas-chat-turns';
 import { canvasChatArtifactsApi } from './canvas-chat-artifacts';
+import { canvasChatHTMLRendersApi } from './canvas-chat-html-renders';
 import { CANVAS_CHAT_MOCK_HANDLERS } from './mock/mock-canvas-chat';
 import { callResult, requireNonNull, voidMock } from './runtime';
 
@@ -99,6 +100,7 @@ export const canvasChatApi = {
   ...canvasChatQueueApi,
   ...canvasChatTurnsApi,
   ...canvasChatArtifactsApi,
+  ...canvasChatHTMLRendersApi,
   canvasACPDiscovery(): ResultAsync<readonly CanvasACPDiscovery[], Error> {
     return callResult<readonly CanvasACPDiscovery[]>(
       async () => (await ChatService.ACPDiscovery()) ?? [],
@@ -484,6 +486,36 @@ export const canvasChatApi = {
       async () => requireNonNull(await ChatService.Compact(sessionID), 'CanvasChatCompact'),
       'CanvasChatCompact',
       () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatCompact([sessionID]),
+    );
+  },
+
+  canvasChatCompactWithInstructions(
+    sessionID: string,
+    instructions: string,
+  ): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(
+          await ChatService.CompactWithInstructions(sessionID, instructions),
+          'CanvasChatCompactWithInstructions',
+        ),
+      'CanvasChatCompactWithInstructions',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatCompactWithInstructions([sessionID, instructions]),
+    );
+  },
+
+  canvasChatDismissCompactionPrompt(
+    sessionID: string,
+    dismissed: boolean,
+  ): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () =>
+        requireNonNull(
+          await ChatService.DismissCompactionPrompt(sessionID, dismissed),
+          'CanvasChatDismissCompactionPrompt',
+        ),
+      'CanvasChatDismissCompactionPrompt',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasChatDismissCompactionPrompt([sessionID, dismissed]),
     );
   },
 

@@ -36,6 +36,17 @@ export interface ACPConfig {
      * QuotaAlertsDisabled turns off quota warning/critical/auth notifications. Alerts are on by default.
      */
     "quota_alerts_disabled"?: boolean;
+
+    /**
+     * IdleCompaction controls when a long-lived chat session compacts its
+     * context: off, on_return, or before_cache_expires. Defaults to on_return.
+     */
+    "idle_compaction"?: string;
+
+    /**
+     * BackgroundCompaction runs compaction without blocking the turn. On by default.
+     */
+    "background_compaction": boolean;
 }
 
 /**
@@ -60,6 +71,18 @@ export interface ACPProviderConfig {
      * is below this percent left. 0 disables the guard; valid values are 1..50.
      */
     "quota_guard_min_percent"?: number;
+
+    /**
+     * IdleCompaction overrides the global idle compaction policy. "" or
+     * "default" inherits the global setting.
+     */
+    "idle_compaction"?: string;
+
+    /**
+     * AutoCompactWindow is the provider context-window budget (tokens) for auto
+     * compaction. 0 uses the provider/model default.
+     */
+    "auto_compact_window"?: number;
 }
 
 /**
@@ -101,9 +124,14 @@ export interface ACPSession {
     "tokens_in": number;
     "message_count": number;
     "auto_continue_count": number;
+    "prompt_cache_expires_at"?: string;
+    "last_compacted_at"?: string;
+    "prompt_cache_ttl_ms"?: number;
+    "auto_compact_threshold"?: number;
     "queue_paused": boolean;
     "replay_pending": boolean;
     "auto_continue": boolean;
+    "compaction_dismissed"?: boolean;
 }
 
 /**
@@ -260,6 +288,21 @@ export interface ChatArtifact {
     "abs_path": string;
     "revision": number;
     "request_feedback": boolean;
+}
+
+/**
+ * ChatHTMLRender is one inline HTML page a chat turn published with
+ * chat_render_html. HTML is stored verbatim; Height is already clamped by the
+ * publisher so the render survives a restart without re-measuring.
+ */
+export interface ChatHTMLRender {
+    "id": string;
+    "session_id": string;
+    "turn_id": string;
+    "title": string;
+    "html": string;
+    "created_at": string;
+    "height": number;
 }
 
 /**

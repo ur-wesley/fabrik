@@ -65,12 +65,20 @@ export function Compact(sessionID: string): $CancellablePromise<$models.CanvasAC
     return $Call.ByID(3308527564, sessionID);
 }
 
+export function CompactWithInstructions(sessionID: string, instructions: string): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(4169828445, sessionID, instructions);
+}
+
 /**
  * CreateWorktree creates an isolated git worktree for a chat thread on branch
  * fabrik/chat-<slug>-<session>.
  */
 export function CreateWorktree(boardID: string, sessionID: string, branchSlug: string): $CancellablePromise<canvasapi$0.ThreadWorktreeInfo | null> {
     return $Call.ByID(2682292370, boardID, sessionID, branchSlug);
+}
+
+export function DismissCompactionPrompt(sessionID: string, dismissed: boolean): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(359338898, sessionID, dismissed);
 }
 
 /**
@@ -161,6 +169,13 @@ export function ListArtifacts(sessionID: string): $CancellablePromise<$models.Ca
 }
 
 /**
+ * ListBoardDelegates returns every delegated task belonging to a board.
+ */
+export function ListBoardDelegates(boardID: string): $CancellablePromise<canvasapi$0.DelegatedTask[] | null> {
+    return $Call.ByID(3224742903, boardID);
+}
+
+/**
  * ListDelegates returns every delegated task spawned from a parent session.
  */
 export function ListDelegates(boardID: string, parentSessionID: string): $CancellablePromise<canvasapi$0.DelegatedTask[] | null> {
@@ -192,6 +207,13 @@ export function ListSessions(boardID: string): $CancellablePromise<$models.Canva
 
 export function LogoutProvider(provider: string, target: string): $CancellablePromise<$models.CanvasProviderAuthActionResult | null> {
     return $Call.ByID(3084004748, provider, target);
+}
+
+/**
+ * MoveSessionToProject moves a chat session into the project board linked to repoPath.
+ */
+export function MoveSessionToProject(sessionID: string, repoPath: string, switchTo: boolean): $CancellablePromise<$models.MoveChatSessionResult> {
+    return $Call.ByID(989000144, sessionID, repoPath, switchTo);
 }
 
 /**
@@ -227,6 +249,15 @@ export function ReadDelegateTranscript(boardID: string, taskID: string, limit: n
 }
 
 /**
+ * ReadHTMLRender reads one inline HTML page published by chat_render_html.
+ * The lookup is scoped to the session, so a render id from another thread
+ * returns not found instead of its page.
+ */
+export function ReadHTMLRender(sessionID: string, renderID: string): $CancellablePromise<$models.CanvasChatHTMLRender | null> {
+    return $Call.ByID(1322468254, sessionID, renderID);
+}
+
+/**
  * RecheckSessionMCP evicts cached MCP probes for serverName (all when empty) and re-probes session tools.
  */
 export function RecheckSessionMCP(sessionID: string, repoPath: string, serverName: string): $CancellablePromise<canvasapi$0.ChatSessionToolsState | null> {
@@ -259,6 +290,13 @@ export function RemoveWorktree(boardID: string, sessionID: string, force: boolea
 
 export function Rename(sessionID: string, title: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(4221854105, sessionID, title);
+}
+
+/**
+ * ReorderQueued moves a queued message before another queued message (or to the end when beforeQueueID is empty).
+ */
+export function ReorderQueued(sessionID: string, queueID: string, beforeQueueID: string): $CancellablePromise<void> {
+    return $Call.ByID(1355797051, sessionID, queueID, beforeQueueID);
 }
 
 /**
@@ -469,6 +507,13 @@ export function StartWithToolsOptions(boardID: string, provider: string, model: 
  */
 export function Steer(sessionID: string, queueID: string): $CancellablePromise<void> {
     return $Call.ByID(2814745672, sessionID, queueID);
+}
+
+/**
+ * SteerDirect steers a message directly, injecting it into a live turn when possible or queueing it otherwise.
+ */
+export function SteerDirect(sessionID: string, message: string, attachmentsJSON: string): $CancellablePromise<canvasapi$0.SteerOutcome | null> {
+    return $Call.ByID(2424889241, sessionID, message, attachmentsJSON);
 }
 
 /**

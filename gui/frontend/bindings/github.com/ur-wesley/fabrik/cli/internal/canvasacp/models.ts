@@ -26,6 +26,17 @@ export interface ArtifactEvent {
 }
 
 /**
+ * HTMLRenderRef names one stored inline page a turn published with
+ * chat_render_html. It carries metadata only: the GUI reads the page body by id,
+ * scoped to its session.
+ */
+export interface HTMLRenderRef {
+    "id": string;
+    "title": string;
+    "height": number;
+}
+
+/**
  * ModelInfo describes one model offered by a provider. Label is the
  * human-readable name shown in the model picker.
  */
@@ -58,6 +69,7 @@ export interface PatchEvent {
     "artifact"?: ArtifactEvent | null;
     "edit"?: ToolEditEvent | null;
     "exec"?: ToolExecEvent | null;
+    "html_render"?: HTMLRenderRef | null;
     "kind"?: string;
     "task_id"?: string;
     "agent"?: string;
@@ -80,6 +92,11 @@ export interface PatchEvent {
     "reasoning_tokens"?: number;
     "cache_read_tokens"?: number;
     "cache_write_tokens"?: number;
+    "prompt_cache_ttl_ms"?: number;
+    "prompt_cache_expires_at"?: string;
+    "auto_compact_threshold"?: number;
+    "pre_compact_tokens"?: number;
+    "post_compact_tokens"?: number;
     "cost_usd"?: number;
     "duration_ms"?: number;
     "confirm"?: boolean;

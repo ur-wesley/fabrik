@@ -102,6 +102,11 @@ func (s *ChatService) ListDelegates(boardID, parentSessionID string) ([]canvasap
 	return sliceResult(canvasapi.ListDelegatedTasks(boardID, parentSessionID))
 }
 
+// ListBoardDelegates returns every delegated task belonging to a board.
+func (s *ChatService) ListBoardDelegates(boardID string) ([]canvasapi.DelegatedTask, error) {
+	return sliceResult(canvasapi.ListBoardDelegatedTasks(boardID))
+}
+
 // GetDelegate fetches one delegated task.
 func (s *ChatService) GetDelegate(boardID, taskID string) (*canvasapi.DelegatedTask, error) {
 	task, err := canvasapi.GetDelegatedTask(boardID, taskID)

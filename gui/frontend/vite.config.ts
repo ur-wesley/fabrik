@@ -131,16 +131,91 @@ function normalizeModuleId(id: string): string {
 }
 
 /**
- * Shiki runtime core only: never individual grammars (`langs`) nor the theme
- * registry (`themes/`), so the 1.6 MB languages manifest stays out of the
- * startup `shiki-core` chunk.
+ * Shiki runtime core: the `shiki`/`@shikijs` packages that both the markdown
+ * pipeline and `@pierre/diffs` highlight with, plus the `oniguruma-to-es`/`regex`
+ * family used by the JavaScript regex engine. Claiming the engine here keeps the
+ * chunk self-contained, so no first-party chunk has to be pulled in and imported
+ * back.
+ *
+ * Individual grammars (`langs`) and the theme registry (`themes`) are excluded on
+ * purpose: they are dynamic imports, so each grammar and theme stays its own lazy
+ * chunk and the `shiki/langs` registry never ends up in this chunk. `@shikijs/rehype`
+ * is excluded too — it is a markdown-pipeline-only plugin, and claiming it would
+ * drag `unified` and the remark/rehype family in here. `hast-util-to-html` is left
+ * to automatic chunking because the markdown pipeline (`rehype-stringify`) imports
+ * it statically; claiming it here would drag this chunk into the startup path.
  */
 function isShikiCore(id: string): boolean {
   const normalized = normalizeModuleId(id);
+  if (normalized.includes('/node_modules/@shikijs/rehype/')) {
+    return false;
+  }
   const isShiki =
     normalized.includes('/node_modules/shiki/dist/') ||
     normalized.includes('/node_modules/@shikijs/');
-  return isShiki && !normalized.includes('/langs') && !normalized.includes('/themes/');
+  if (isShiki) {
+    return !normalized.includes('/langs') && !normalized.includes('/themes');
+  }
+  return (
+    normalized.includes('/node_modules/oniguruma-to-es/') ||
+    normalized.includes('/node_modules/oniguruma-parser/') ||
+    normalized.includes('/node_modules/regex/') ||
+    normalized.includes('/node_modules/regex-recursion/') ||
+    normalized.includes('/node_modules/regex-utilities/')
+  );
+}
+
+/**
+ * `@pierre/*` plus the leaf dependencies that call into it. `lru_map` is
+ * CommonJS and `diff` is ESM, and `@pierre/diffs` runs `var Cl = __toESM(m(), 1)`
+ * at module scope, so they must be evaluated from the same chunk. Letting
+ * automatic chunking decide put them in a first-party chunk that `@pierre/diffs`
+ * also imports, which produced a circular chunk pair and the runtime
+ * `TypeError: m is not a function` when the File Viewer opened.
+ *
+ * `hast-util-to-html` is deliberately *not* claimed here: `@shikijs/core` imports
+ * it as well, so owning it would create a `shiki-core <-> pierre-diffs` cycle.
+ * Automatic chunking decides where it goes, and this chunk imports it from there.
+ */
+function isPierreDiffVendor(id: string): boolean {
+  const normalized = normalizeModuleId(id);
+  if (normalized.includes('/node_modules/@pierre/diffs/')) {
+    return true;
+  }
+  if (normalized.includes('/node_modules/@pierre/highlights/dist/')) {
+    // Per-theme and per-language modules are dynamic imports; inlining them would
+    // add ~80 highlight themes and grammar tables to this chunk.
+    return !normalized.includes('/themes/') && !normalized.includes('/languages/');
+  }
+  return (
+    normalized.includes('/node_modules/lru_map/') ||
+    normalized.includes('/node_modules/diff/') ||
+    normalized.includes('/node_modules/@pierre/theming/') ||
+    normalized.includes('/node_modules/@pierre/patches/') ||
+    normalized.includes('/node_modules/@pierre/theme/')
+  );
+}
+
+/**
+ * UI primitive runtime shared by every dialog/menu/popover: Kobalte, cmdk,
+ * Corvu and the Solid primitives/positioning packages they depend on
+ * (`@solid-primitives/*`, `@floating-ui/*`, `@internationalized/*`,
+ * `solid-presence`, `solid-prevent-scroll`). Those dependencies are claimed here
+ * so they cannot end up inside a lazily loaded first-party chunk that the
+ * primitives also import.
+ */
+function isUiPrimitives(id: string): boolean {
+  const normalized = normalizeModuleId(id);
+  return (
+    normalized.includes('/node_modules/@kobalte/') ||
+    normalized.includes('/node_modules/cmdk-solid/') ||
+    normalized.includes('/node_modules/@corvu/') ||
+    normalized.includes('/node_modules/@floating-ui/') ||
+    normalized.includes('/node_modules/@internationalized/') ||
+    normalized.includes('/node_modules/@solid-primitives/') ||
+    normalized.includes('/node_modules/solid-presence/') ||
+    normalized.includes('/node_modules/solid-prevent-scroll/')
+  );
 }
 
 export default defineConfig({
@@ -165,31 +240,52 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         codeSplitting: {
-          // Each group claims only the modules it matches. Recursive dependency
-          // capture would pull `shiki/langs` grammars into `shiki-core`.
+          // `includeDependenciesRecursively: false` means each group claims only
+          // the modules its `test` matches, so every vendor chunk has to list its
+          // own leaf dependencies. That is intentional: recursive capture drags
+          // shared runtime (`solid-js`) and dynamic-import plumbing
+          // (`\0vite/preload-helper`) into whichever vendor chunk is visited
+          // first, which puts that chunk on the startup path.
           includeDependenciesRecursively: false,
+          // Groups are resolved by `priority` (highest first) and a module claimed
+          // by one group is unavailable to the rest, so leaf libraries come first:
+          //   shiki-core (imported by pierre-diffs, markdown and the diff worker)
+          //   > pierre-diffs (imports shiki-core)
+          //   > graphology (imports `events`, sigma and graphology-utils import it)
+          //   > sigma > the rest.
           groups: [
-            { name: 'pierre-diffs', test: /node_modules[\\/]@pierre[\\/]diffs[\\/]/ },
-            { name: 'shiki-core', test: isShikiCore },
-            { name: 'katex', test: /node_modules[\\/]katex[\\/]/ },
-            { name: 'pdfjs', test: /node_modules[\\/](?:unpdf|pdfjs-dist)[\\/]/ },
-            { name: 'sigma', test: /node_modules[\\/]sigma[\\/]/ },
-            { name: 'graphology', test: /node_modules[\\/]graphology/ },
-            // Table and form must claim their own chunks before the catch-all
-            // group, otherwise the startup `tanstack-core` chunk swallows them.
+            { name: 'shiki-core', test: isShikiCore, priority: 100 },
+            { name: 'pierre-diffs', test: isPierreDiffVendor, priority: 90 },
+            {
+              name: 'qrcode',
+              test: /node_modules[\\/](?:qrcode|dijkstrajs|pngjs)[\\/]/,
+              priority: 70,
+            },
+            {
+              name: 'graphology',
+              test: /node_modules[\\/](?:graphology[^\\/]*|events)[\\/]/,
+              priority: 60,
+            },
+            { name: 'sigma', test: /node_modules[\\/]sigma[\\/]/, priority: 50 },
+            { name: 'ui-primitives', test: isUiPrimitives, priority: 40 },
+            // Table and form claim their own chunks before the catch-all
+            // `tanstack-core` group, otherwise the startup `tanstack-core` chunk
+            // swallows them.
             {
               name: 'tanstack-table',
               test: /node_modules[\\/]@tanstack[\\/](?:solid-table|table-core)[\\/]/,
+              priority: 35,
             },
             {
               name: 'tanstack-form',
               test: /node_modules[\\/]@tanstack[\\/](?:solid-form|form-core)[\\/]/,
+              priority: 34,
             },
-            { name: 'tanstack-core', test: /node_modules[\\/]@tanstack[\\/]/ },
-            { name: 'ui-primitives', test: /node_modules[\\/](?:@kobalte|cmdk-solid)(?:[\\/]|$)/ },
-            { name: 'ghostty', test: /node_modules[\\/]ghostty-web[\\/]/ },
-            { name: 'qrcode', test: /node_modules[\\/]qrcode[\\/]/ },
-            { name: 'pele', test: /node_modules[\\/]pele[\\/]/ },
+            { name: 'tanstack-core', test: /node_modules[\\/]@tanstack[\\/]/, priority: 33 },
+            { name: 'katex', test: /node_modules[\\/](?:katex|commander)[\\/]/, priority: 20 },
+            { name: 'pdfjs', test: /node_modules[\\/](?:unpdf|pdfjs-dist)[\\/]/, priority: 20 },
+            { name: 'ghostty', test: /node_modules[\\/]ghostty-web[\\/]/, priority: 20 },
+            { name: 'pele', test: /node_modules[\\/]pele[\\/]/, priority: 20 },
           ],
         },
       },

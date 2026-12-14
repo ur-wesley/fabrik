@@ -7,6 +7,7 @@ export {
 
 export type {
     ArtifactEvent,
+    HTMLRenderRef,
     ModelInfo,
     PatchEvent,
     PermissionRequest,

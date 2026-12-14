@@ -69,6 +69,7 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"ChatService.CheckProviderVersions": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.FlowEvaluateGate":      {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResThought, Field: "root_id"}}},
 	"ChatService.GetSession":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.MoveSessionToProject":  {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath}}},
 	// repoPath may be empty: the session's own project is then the resource, and it is checked.
 	"ChatService.GetSessionTools":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.RecheckSessionMCP": {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
@@ -88,6 +89,7 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"ChatService.ShipMergeWorktree":        {Cap: remoteserver.CapGitWrite, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.StartDelegate":            {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResChatSession, Field: "parent_session_id"}}},
 	"ChatService.ListDelegates":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ListBoardDelegates":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.GetDelegate":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.CancelDelegate":           {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.ReadDelegateTranscript":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
@@ -237,8 +239,9 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"SchedulerService.UpdateOutcome":      {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResOutcome}}},
 	"SchedulerService.UpdateQueueJob":     {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
 
-	// ServerInfoService: CloneRepo's parentDir is confined by the server to the shared roots.
+	// ServerInfoService: CloneRepo/CreateProject parentDir is confined by the server to the shared roots.
 	"ServerInfoService.CloneRepo":          {Cap: remoteserver.CapAddProjects, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
+	"ServerInfoService.CreateProject":      {Cap: remoteserver.CapAddProjects, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
 	"ServerInfoService.Info":               {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.ListListeningPorts": {Cap: remoteserver.CapPortForward, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.SuggestDirectories": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
@@ -331,6 +334,9 @@ var remoteAccessIDExemptions = map[string]map[string]string{
 	"ChatService.ReadArtifactBinary": {
 		"artifactID": "artifact of the session; the session resource is checked",
 	},
+	"ChatService.ReadHTMLRender": {
+		"renderID": "render of the session; the session resource is checked",
+	},
 	"ChatService.ReplyPermission": {
 		"requestID": "permission request of the session; the session resource is checked",
 	},
@@ -378,6 +384,10 @@ var remoteAccessIDExemptions = map[string]map[string]string{
 	},
 	"ChatService.Steer": {
 		"queueID": "queued message of the session; the session resource is checked",
+	},
+	"ChatService.ReorderQueued": {
+		"queueID":       "queued message of the session; the session resource is checked",
+		"beforeQueueID": "queued message of the session to insert before; empty moves to the end; the session resource is checked",
 	},
 	"ChatService.WriteProviderAuthSession": {
 		"sessionID": "provider-auth session id; the method is global with no project resource",

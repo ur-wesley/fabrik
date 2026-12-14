@@ -538,12 +538,37 @@ func (s *ChatService) ReadArtifactBinary(sessionID, artifactID string) (*RepoBin
 	return desktop.ReadAllowedArtifactBinaryFile(art.AbsPath, art.Path)
 }
 
+// ReadHTMLRender reads one inline HTML page published by chat_render_html.
+// The lookup is scoped to the session, so a render id from another thread
+// returns not found instead of its page.
+func (s *ChatService) ReadHTMLRender(sessionID, renderID string) (*CanvasChatHTMLRender, error) {
+	return derefResult(canvasapi.ReadChatHTMLRender(sessionID, renderID))
+}
+
 func (s *ChatService) Close(sessionID string) (*CanvasACPSession, error) {
 	return derefResult(canvasapi.CloseChat(sessionID))
 }
 
+// MoveSessionToProject moves a chat session into the project board linked to repoPath.
+func (s *ChatService) MoveSessionToProject(sessionID, repoPath string, switchTo bool) (MoveChatSessionResult, error) {
+	return canvasapi.MoveChatSessionToRepo(
+		s.bgCtx(), sessionID, repoPath, canvasapi.MoveChatSessionOptions{SwitchTo: switchTo},
+	)
+}
+
 func (s *ChatService) Compact(sessionID string) (*CanvasACPSession, error) {
 	return derefResult(canvasapi.CompactChat(sessionID))
+}
+
+func (s *ChatService) CompactWithInstructions(sessionID, instructions string) (*CanvasACPSession, error) {
+	return derefResult(canvasapi.CompactChatWithOptions(sessionID, canvasapi.CompactChatOptions{
+		Instructions:        instructions,
+		AllowReplayFallback: true,
+	}))
+}
+
+func (s *ChatService) DismissCompactionPrompt(sessionID string, dismissed bool) (*CanvasACPSession, error) {
+	return derefResult(canvasapi.DismissChatCompactionPrompt(sessionID, dismissed))
 }
 
 func (s *ChatService) ListSessions(boardID string) ([]CanvasACPSession, error) {

@@ -92,14 +92,17 @@ type kind struct {
 var overrides = map[string]map[int]kind{}
 
 // excluded methods are left out of the path table. WorkspaceService.SuggestDirectories,
-// WorkspaceService.BrowseDirectories, WorkspaceService.DiscoverOpenCodeProjects, and
-// WorkspaceService.CloneRepo are denied to remote clients (remoteDeniedMethods); remotes use the
-// ServerInfoService equivalents, which confine themselves to the shared roots.
+// WorkspaceService.BrowseDirectories, WorkspaceService.DiscoverOpenCodeProjects,
+// WorkspaceService.CloneRepo, WorkspaceService.CreateProject, and
+// WorkspaceService.DefaultProjectsDir are denied to remote clients (remoteDeniedMethods);
+// remotes use the ServerInfoService equivalents, which confine themselves to the shared roots.
 var excluded = map[string]bool{
 	"WorkspaceService.SuggestDirectories":       true,
 	"WorkspaceService.BrowseDirectories":        true,
 	"WorkspaceService.DiscoverOpenCodeProjects": true,
 	"WorkspaceService.CloneRepo":                true,
+	"WorkspaceService.CreateProject":            true,
+	"WorkspaceService.DefaultProjectsDir":       true,
 }
 
 const (

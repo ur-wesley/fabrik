@@ -390,8 +390,19 @@ func TestControlPlaneEventsScopeToBoard(t *testing.T) {
 		// emitters always send a consistent board/session pair, and the
 		// board remains the authorization anchor.
 		{name: CanvasEventChatContinuation, data: `{"board_id":"` + bA.ID + `","session_id":"` + sessB.ID + `"}`, wantRepo: repoA},
+		// A newly created project's event carries repo_path, project_id, and
+		// board_id for the same repo, so it attributes cleanly with no R17 conflict.
+		{name: CanvasEventWorkspaceProjectAdded, data: `{"repo_path":"` + jsonEscape(repoA) + `","project_id":"` + pA.ID + `","board_id":"` + bA.ID + `","title":"Scope A","open_tab":true,"switch_to":false}`, wantRepo: repoA},
+		// A moved chat's event carries the target repo plus the session now on its board.
+		{name: CanvasEventChatSessionMoved, data: `{"board_id":"` + bB.ID + `","session_id":"` + sessB.ID + `","project_id":"` + pB.ID + `","project_title":"Scope B","repo_path":"` + jsonEscape(repoB) + `","switch_to":true}`, wantRepo: repoB},
 		// Unknown boards fail closed.
 		{name: CanvasEventBoardChanged, data: `{"board_id":"missing"}`, wantErr: true},
+		// New project/session-move events with missing or unknown repo attributes fail closed.
+		{name: CanvasEventWorkspaceProjectAdded, data: `{"repo_path":"","project_id":"missing","board_id":"missing"}`, wantErr: true},
+		{name: CanvasEventWorkspaceProjectAdded, data: `{"repo_path":"relative/repo","project_id":"` + pA.ID + `"}`, wantErr: true},
+		{name: CanvasEventChatSessionMoved, data: `{"board_id":"missing","session_id":"missing-session","project_id":"missing"}`, wantErr: true},
+		{name: CanvasEventChatSessionMoved, data: `{"repo_path":"","project_id":"missing"}`, wantErr: true},
+		{name: CanvasEventChatSessionMoved, data: `{"project_id":"missing"}`, wantErr: true},
 	}
 	for _, tc := range cases {
 		gotRepo, gotGlobal, err := scope(tc.name, json.RawMessage(tc.data))

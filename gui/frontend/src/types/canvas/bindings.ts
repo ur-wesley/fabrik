@@ -48,6 +48,7 @@ export type {
   CanvasBoard,
   CanvasBranch,
   CanvasChatArtifact,
+  CanvasChatHTMLRender,
   CanvasChatMessage,
   CanvasChatSend,
   CanvasDecision,
@@ -101,6 +102,7 @@ export type { ProviderCapabilities as CanvasProviderCapabilities } from '../../.
 
 export type {
   ArtifactEvent as CanvasArtifactEvent,
+  HTMLRenderRef as CanvasHTMLRenderRef,
   PermissionRequest as CanvasPermissionRequest,
   QuestionField as CanvasQuestionField,
   QuestionOption as CanvasQuestionOption,

@@ -173,7 +173,15 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.CloseProviderAuthSession,
   ),
   Compact: routed('ChatService.Compact', () => Bindings.ChatService.Compact),
+  CompactWithInstructions: routed(
+    'ChatService.CompactWithInstructions',
+    () => Bindings.ChatService.CompactWithInstructions,
+  ),
   CreateWorktree: routed('ChatService.CreateWorktree', () => Bindings.ChatService.CreateWorktree),
+  DismissCompactionPrompt: routed(
+    'ChatService.DismissCompactionPrompt',
+    () => Bindings.ChatService.DismissCompactionPrompt,
+  ),
   EditQueued: routed('ChatService.EditQueued', () => Bindings.ChatService.EditQueued),
   Enqueue: routed('ChatService.Enqueue', () => Bindings.ChatService.Enqueue),
   FlowEvaluateGate: routed(
@@ -204,6 +212,10 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.ListActiveSessions,
   ),
   ListArtifacts: routed('ChatService.ListArtifacts', () => Bindings.ChatService.ListArtifacts),
+  ListBoardDelegates: routed(
+    'ChatService.ListBoardDelegates',
+    () => Bindings.ChatService.ListBoardDelegates,
+  ),
   ListDelegates: routed('ChatService.ListDelegates', () => Bindings.ChatService.ListDelegates),
   ListForwardedPrompts: routed(
     'ChatService.ListForwardedPrompts',
@@ -213,6 +225,10 @@ export const ChatService: typeof Bindings.ChatService = {
   ListQueue: routed('ChatService.ListQueue', () => Bindings.ChatService.ListQueue),
   ListSessions: routed('ChatService.ListSessions', () => Bindings.ChatService.ListSessions),
   LogoutProvider: routed('ChatService.LogoutProvider', () => Bindings.ChatService.LogoutProvider),
+  MoveSessionToProject: routed(
+    'ChatService.MoveSessionToProject',
+    () => Bindings.ChatService.MoveSessionToProject,
+  ),
   QuotaHistory: routed('ChatService.QuotaHistory', () => Bindings.ChatService.QuotaHistory),
   ReadArtifact: routed('ChatService.ReadArtifact', () => Bindings.ChatService.ReadArtifact),
   ReadArtifactBinary: routed(
@@ -223,6 +239,7 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.ReadDelegateTranscript',
     () => Bindings.ChatService.ReadDelegateTranscript,
   ),
+  ReadHTMLRender: routed('ChatService.ReadHTMLRender', () => Bindings.ChatService.ReadHTMLRender),
   RecheckSessionMCP: routed(
     'ChatService.RecheckSessionMCP',
     () => Bindings.ChatService.RecheckSessionMCP,
@@ -235,6 +252,7 @@ export const ChatService: typeof Bindings.ChatService = {
   RemoveQueued: routed('ChatService.RemoveQueued', () => Bindings.ChatService.RemoveQueued),
   RemoveWorktree: routed('ChatService.RemoveWorktree', () => Bindings.ChatService.RemoveWorktree),
   Rename: routed('ChatService.Rename', () => Bindings.ChatService.Rename),
+  ReorderQueued: routed('ChatService.ReorderQueued', () => Bindings.ChatService.ReorderQueued),
   ReplyForwardedPermission: routed(
     'ChatService.ReplyForwardedPermission',
     () => Bindings.ChatService.ReplyForwardedPermission,
@@ -314,6 +332,7 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.StartWithToolsOptions,
   ),
   Steer: routed('ChatService.Steer', () => Bindings.ChatService.Steer),
+  SteerDirect: routed('ChatService.SteerDirect', () => Bindings.ChatService.SteerDirect),
   TurnChanges: routed('ChatService.TurnChanges', () => Bindings.ChatService.TurnChanges),
   UndoTurn: routed('ChatService.UndoTurn', () => Bindings.ChatService.UndoTurn),
   UpdateAllProviders: routed(
@@ -850,6 +869,14 @@ export const WorkspaceService: typeof Bindings.WorkspaceService = {
     () => Bindings.WorkspaceService.ClearCustomCLIPath,
   ),
   CloneRepo: routed('WorkspaceService.CloneRepo', () => Bindings.WorkspaceService.CloneRepo),
+  CreateProject: routed(
+    'WorkspaceService.CreateProject',
+    () => Bindings.WorkspaceService.CreateProject,
+  ),
+  DefaultProjectsDir: routed(
+    'WorkspaceService.DefaultProjectsDir',
+    () => Bindings.WorkspaceService.DefaultProjectsDir,
+  ),
   DiscoverOpenCodeProjects: routed(
     'WorkspaceService.DiscoverOpenCodeProjects',
     () => Bindings.WorkspaceService.DiscoverOpenCodeProjects,

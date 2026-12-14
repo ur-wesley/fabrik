@@ -85,7 +85,9 @@
 //   ChatService.Close | chat | resource | chat_session#0
 //   ChatService.CloseProviderAuthSession | machine_setup | global | -
 //   ChatService.Compact | chat | resource | chat_session#0
+//   ChatService.CompactWithInstructions | chat | resource | chat_session#0
 //   ChatService.CreateWorktree | edit | resource | board#0, chat_session#1
+//   ChatService.DismissCompactionPrompt | chat | resource | chat_session#0
 //   ChatService.EditQueued | chat | resource | chat_session#0
 //   ChatService.Enqueue | chat | resource | chat_session#0
 //   ChatService.FlowEvaluateGate | chat | resource | board#0.board_id, thought#0.root_id
@@ -101,22 +103,26 @@
 //   ChatService.Interrupt | chat | resource | chat_session#0
 //   ChatService.ListActiveSessions | view | filtered | -
 //   ChatService.ListArtifacts | view | resource | chat_session#0
+//   ChatService.ListBoardDelegates | view | resource | board#0
 //   ChatService.ListDelegates | view | resource | board#0, chat_session#1
 //   ChatService.ListForwardedPrompts | view | resource | board#0, chat_session#1
 //   ChatService.ListModels | view | global | -
 //   ChatService.ListQueue | view | resource | chat_session#0
 //   ChatService.ListSessions | view | resource | board#0
 //   ChatService.LogoutProvider | machine_setup | global | -
+//   ChatService.MoveSessionToProject | chat | resource | chat_session#0, path#1
 //   ChatService.QuotaHistory | view | global | -
 //   ChatService.ReadArtifact | view | resource | chat_session#0
 //   ChatService.ReadArtifactBinary | view | resource | chat_session#0
 //   ChatService.ReadDelegateTranscript | view | resource | board#0
+//   ChatService.ReadHTMLRender | view | resource | chat_session#0
 //   ChatService.RecheckSessionMCP | chat | resource | chat_session#0, path#1?
 //   ChatService.RecommendQuestion | chat | resource | chat_session#0
 //   ChatService.RejectQuestion | chat | resource | chat_session#0
 //   ChatService.RemoveQueued | chat | resource | chat_session#0
 //   ChatService.RemoveWorktree | edit | resource | board#0, chat_session#1
 //   ChatService.Rename | chat | resource | chat_session#0
+//   ChatService.ReorderQueued | chat | resource | chat_session#0
 //   ChatService.ReplyForwardedPermission | chat | resource | board#0, chat_session#1
 //   ChatService.ReplyForwardedQuestion | chat | resource | board#0, chat_session#1
 //   ChatService.ReplyPermission | chat | resource | chat_session#0
@@ -151,6 +157,7 @@
 //   ChatService.StartWithOptions | chat | resource | board#0
 //   ChatService.StartWithToolsOptions | chat | resource | board#0
 //   ChatService.Steer | chat | resource | chat_session#0
+//   ChatService.SteerDirect | chat | resource | chat_session#0
 //   ChatService.TurnChanges | view | resource | chat_session#0
 //   ChatService.UndoTurn | edit | resource | chat_session#0
 //   ChatService.UpdateAllProviders | machine_setup | global | -
@@ -294,6 +301,7 @@
 //   SchedulerService.UpdateQueueJob | run | resource | queue_job#0
 //   ServerInfoService.BrowseDirectories | view | global | -
 //   ServerInfoService.CloneRepo | add_projects | resource | path#1
+//   ServerInfoService.CreateProject | add_projects | resource | path#1
 //   ServerInfoService.Info | view | global | -
 //   ServerInfoService.ListListeningPorts | port_forward | global | -
 //   ServerInfoService.SuggestDirectories | view | global | -
@@ -506,7 +514,9 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.Close":                     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.CloseProviderAuthSession":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Compact":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.CompactWithInstructions":   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.CreateWorktree":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
+	"ChatService.DismissCompactionPrompt":   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.EditQueued":                {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Enqueue":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.FlowEvaluateGate":          {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResThought, Field: "root_id"}}},
@@ -522,22 +532,26 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.Interrupt":                 {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListActiveSessions":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
 	"ChatService.ListArtifacts":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ListBoardDelegates":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.ListDelegates":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListForwardedPrompts":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListModels":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ListQueue":                 {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListSessions":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.LogoutProvider":            {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.MoveSessionToProject":      {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath}}},
 	"ChatService.QuotaHistory":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ReadArtifact":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReadArtifactBinary":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReadDelegateTranscript":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
+	"ChatService.ReadHTMLRender":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RecheckSessionMCP":         {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.RecommendQuestion":         {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RejectQuestion":            {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RemoveQueued":              {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RemoveWorktree":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Rename":                    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.ReorderQueued":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReplyForwardedPermission":  {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReplyForwardedQuestion":    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReplyPermission":           {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
@@ -572,6 +586,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.StartWithOptions":          {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.StartWithToolsOptions":     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.Steer":                     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.SteerDirect":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.TurnChanges":               {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.UndoTurn":                  {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.UpdateAllProviders":        {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
@@ -715,6 +730,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"SchedulerService.UpdateQueueJob":       {Cap: remoteserver.CapRun, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResQueueJob}}},
 	"ServerInfoService.BrowseDirectories":   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.CloneRepo":           {Cap: remoteserver.CapAddProjects, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
+	"ServerInfoService.CreateProject":       {Cap: remoteserver.CapAddProjects, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 1, Kind: remoteserver.ResPath}}},
 	"ServerInfoService.Info":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.ListListeningPorts":  {Cap: remoteserver.CapPortForward, Scope: remoteserver.ScopeGlobal},
 	"ServerInfoService.SuggestDirectories":  {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},

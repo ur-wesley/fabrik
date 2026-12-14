@@ -11,6 +11,7 @@ var remotePathArgs = remoteserver.PathArgs{
 	"CanvasService.LinkThoughtIssue":        {{Index: 2}},
 	"CanvasService.ListProjectFiles":        {{Index: 1}},
 	"ChatService.GetSessionTools":           {{Index: 1}},
+	"ChatService.MoveSessionToProject":      {{Index: 1}},
 	"ChatService.RecheckSessionMCP":         {{Index: 1}},
 	"ChatService.SetSessionTools":           {{Index: 1}},
 	"ChatService.UsageAndErrorAnalytics":    {{Index: 0}},

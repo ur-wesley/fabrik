@@ -139,6 +139,14 @@ export function OpenOSNotificationSettings(): $CancellablePromise<void> {
     return $Call.ByID(2632091857);
 }
 
+/**
+ * PendingOpenChats returns CLI open-chat requests queued before the frontend registered its listener, in arrival order.
+ * The first call marks the frontend ready; later requests arrive live as desktop:open-chat events instead.
+ */
+export function PendingOpenChats(): $CancellablePromise<$models.OpenChatPayload[] | null> {
+    return $Call.ByID(919242779);
+}
+
 export function PreviewRepoFile(repoPath: string, fileRef: string, focusLine: number): $CancellablePromise<$models.FilePreview | null> {
     return $Call.ByID(1329271137, repoPath, fileRef, focusLine);
 }

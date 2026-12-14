@@ -10,7 +10,7 @@ import {
   runMockProviderAction,
 } from './mock-canvas-chat-tools';
 import { GATE_ORDER, type GateVerdict } from '../../../features/chats/build-flow/flow-gates';
-import type { CanvasStartDelegatedTaskInput } from '../../../types/canvas';
+import type { CanvasDelegatedTask, CanvasStartDelegatedTaskInput } from '../../../types/canvas';
 
 function mockProviderDefaults() {
   const emptyStrings: string[] = [];
@@ -24,6 +24,8 @@ function mockProviderDefaults() {
     enabled_models: [...emptyStrings],
     extra_args: [...emptyStrings],
     env: {},
+    idle_compaction: 'default',
+    auto_compact_window: 0,
   };
 }
 
@@ -34,6 +36,8 @@ const MOCK_CONFIG = () => ({
     failover_chain: [],
     auto_failover: true,
     max_auto_continue: 3,
+    idle_compaction: 'on_return',
+    background_compaction: true,
     providers: {
       opencode: {
         enabled: true,
@@ -185,6 +189,7 @@ function mockSessionFields(overrides: {
   readonly thread_kind?: string;
   readonly parent_session_id?: string;
   readonly build_status?: string;
+  readonly compaction_dismissed?: boolean;
 }) {
   const now = new Date().toISOString();
   return {
@@ -222,9 +227,44 @@ function mockSessionFields(overrides: {
     base_branch: overrides.base_branch ?? '',
     auto_continue: overrides.auto_continue ?? true,
     auto_continue_count: overrides.auto_continue_count ?? 0,
+    last_compacted_at: '',
     thread_kind: overrides.thread_kind ?? 'chat',
     parent_session_id: overrides.parent_session_id ?? '',
     build_status: overrides.build_status ?? '',
+    prompt_cache_expires_at: '',
+    prompt_cache_ttl_ms: 0,
+    auto_compact_threshold: 0,
+    compaction_dismissed: overrides.compaction_dismissed ?? false,
+  };
+}
+
+let mockDelegateSeq = 0;
+const MOCK_DELEGATES = new Map<string, CanvasDelegatedTask>();
+
+function mockDelegatedTask(
+  input: Partial<CanvasStartDelegatedTaskInput>,
+  id?: string,
+): CanvasDelegatedTask {
+  mockDelegateSeq += 1;
+  const now = new Date().toISOString();
+  return {
+    id: id ?? `cdt-mock-${mockDelegateSeq}`,
+    parent_session_id: input.parent_session_id ?? 'cas-mock',
+    parent_turn_id: input.parent_turn_id ?? '',
+    child_session_id: `cas-mock-child-${mockDelegateSeq}`,
+    board_id: input.board_id ?? 'cb-mock',
+    agent: input.agent ?? 'general',
+    provider: input.provider ?? 'opencode',
+    model: input.model ?? 'mock-default',
+    isolation: input.isolation ?? 'shared',
+    worktree_path: '',
+    worktree_branch: '',
+    status: 'running',
+    summary: input.task ?? '',
+    error_text: '',
+    delivered_generation: 0,
+    created_at: now,
+    updated_at: now,
   };
 }
 
@@ -262,6 +302,13 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
     mockSessionFields({
       id: strArg(args, 0, 'cas-mock'),
       archived_at: boolArg(args, 1) ? new Date().toISOString() : '',
+    }),
+  CanvasChatCompactWithInstructions: (args: readonly unknown[]) =>
+    mockSessionFields({ id: strArg(args, 0, 'cas-mock') }),
+  CanvasChatDismissCompactionPrompt: (args: readonly unknown[]) =>
+    mockSessionFields({
+      id: strArg(args, 0, 'cas-mock'),
+      compaction_dismissed: boolArg(args, 1),
     }),
   CanvasChatRename: (args: readonly unknown[]) =>
     mockSessionFields({
@@ -565,28 +612,23 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
   }),
   CanvasStartDelegate: (args: readonly unknown[]) => {
     const input = (args[0] ?? {}) as Partial<CanvasStartDelegatedTaskInput>;
-    const now = new Date().toISOString();
-    return {
-      id: 'cdt-mock-1',
-      parent_session_id: input.parent_session_id ?? 'cas-mock',
-      parent_turn_id: input.parent_turn_id ?? '',
-      child_session_id: 'cas-mock-child',
-      board_id: input.board_id ?? 'cb-mock',
-      agent: input.agent ?? 'general',
-      provider: input.provider ?? 'opencode',
-      model: input.model ?? 'mock-default',
-      isolation: input.isolation ?? 'shared',
-      worktree_path: '',
-      worktree_branch: '',
-      status: 'running',
-      summary: input.task ?? '',
-      error_text: '',
-      delivered_generation: 0,
-      created_at: now,
-      updated_at: now,
-    };
+    const task = mockDelegatedTask(input);
+    MOCK_DELEGATES.set(task.id, task);
+    return { ...task };
   },
-  CanvasListDelegates: (_args: readonly unknown[]) => [],
+  CanvasListDelegates: (args: readonly unknown[]) => {
+    const boardID = strArg(args, 0, 'cb-mock');
+    const parentSessionID = strArg(args, 1, 'cas-mock');
+    return [...MOCK_DELEGATES.values()]
+      .filter((task) => task.board_id === boardID && task.parent_session_id === parentSessionID)
+      .map((task) => ({ ...task }));
+  },
+  CanvasListBoardDelegates: (args: readonly unknown[]) => {
+    const boardID = strArg(args, 0, 'cb-mock');
+    return [...MOCK_DELEGATES.values()]
+      .filter((task) => task.board_id === boardID)
+      .map((task) => ({ ...task }));
+  },
   CanvasGetDelegate: (args: readonly unknown[]) => {
     const now = new Date().toISOString();
     return {
@@ -653,6 +695,15 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
     buildMockRepoFileContent(rawStrArg(args, 1, 'artifact.md')),
   CanvasChatReadArtifactBinary: (args: readonly unknown[]) =>
     buildMockRepoBinaryContent(rawStrArg(args, 1, 'artifact.png')),
+  ChatReadHtmlRender: (args: readonly unknown[]) => ({
+    id: rawStrArg(args, 1, 'hr_000000000000'),
+    session_id: rawStrArg(args, 0, 'cas-mock'),
+    turn_id: '',
+    title: 'Mock render',
+    html: '<p>mock render</p>',
+    created_at: '2026-01-01T00:00:00Z',
+    height: 220,
+  }),
   CanvasChatSend: mockChatSend,
   CanvasChatSendStream: mockChatSend,
   CanvasChatActiveTurn: () => ({
@@ -664,6 +715,19 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
   }),
   CanvasChatHistory: () => [],
   CanvasListACPSessions: () => [],
+  MoveSessionToProject: (args: readonly unknown[]) => {
+    const sessionID = rawStrArg(args, 0, 'cas-mock');
+    const repoPath = rawStrArg(args, 1);
+    const targetBoardID = 'cb-mock';
+    return {
+      ok: true,
+      session: { ...mockSessionFields({ id: sessionID }), board_id: targetBoardID },
+      project_id: 'cp-mock',
+      project_title: repoPath,
+      board_id: targetBoardID,
+      repo_path: repoPath,
+    };
+  },
   CanvasFlowEvaluateGate: (args: readonly unknown[]): GateVerdict => ({
     gate: GATE_ORDER.find((g) => g === args[0]) ?? 'shape',
     checks: [],

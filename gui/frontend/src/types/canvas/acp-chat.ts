@@ -99,6 +99,10 @@ export function dispatchCanvasACPConfigChanged(
   }
 }
 
+export type IdleCompactionMode = 'off' | 'on_return' | 'before_cache_expires';
+
+export type ProviderIdleCompactionOverride = '' | 'default' | IdleCompactionMode;
+
 export type ThinkingLevel =
   | 'auto'
   | 'off'

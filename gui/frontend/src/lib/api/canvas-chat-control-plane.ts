@@ -202,6 +202,14 @@ export const canvasChatControlPlaneApi = {
     );
   },
 
+  canvasChatListBoardDelegates(boardID: string): ResultAsync<readonly DelegatedTask[], Error> {
+    return callResult<readonly DelegatedTask[]>(
+      async () => (await ChatService.ListBoardDelegates(boardID)) ?? [],
+      'CanvasListBoardDelegates',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasListBoardDelegates([boardID]),
+    );
+  },
+
   getChatDelegate(boardID: string, taskID: string): ResultAsync<DelegatedTask, Error> {
     return callResult<DelegatedTask>(
       async () =>

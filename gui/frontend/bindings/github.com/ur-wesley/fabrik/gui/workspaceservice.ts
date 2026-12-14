@@ -48,6 +48,21 @@ export function CloneRepo(url: string, parentDir: string, name: string): $Cancel
 }
 
 /**
+ * CreateProject creates a new local project folder and registers its canvas project/board.
+ * Remote callers use ServerInfoService.CreateProject, which confines parentDir to the shared roots.
+ */
+export function CreateProject(name: string, parentDir: string, title: string, gitInit: boolean, fabrikInit: boolean): $CancellablePromise<$models.CreateWorkspaceProjectResult> {
+    return $Call.ByID(2353367649, name, parentDir, title, gitInit, fabrikInit);
+}
+
+/**
+ * DefaultProjectsDir returns the default parent folder for a new project.
+ */
+export function DefaultProjectsDir(): $CancellablePromise<string> {
+    return $Call.ByID(1572879510);
+}
+
+/**
  * DiscoverOpenCodeProjects lists the projects OpenCode knows about on this machine.
  */
 export function DiscoverOpenCodeProjects(): $CancellablePromise<$models.OpenCodeProject[] | null> {

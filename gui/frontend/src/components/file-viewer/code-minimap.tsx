@@ -8,9 +8,9 @@ import {
   splitProps,
   type JSX,
 } from 'solid-js';
+import { isDarkTheme } from '../../lib/theme';
 import { cn } from '../../lib/utils';
 import { GlassSurface } from '../ui/glass-surface';
-import { createResolvedDark } from '../diff-inspector/diff-worker-pool';
 
 export interface CodeMinimapProps {
   readonly contents: string;
@@ -65,7 +65,6 @@ export function CodeMinimap(props: CodeMinimapProps): JSX.Element {
 
   let trackRef: HTMLDivElement | undefined;
   let canvasRef: HTMLCanvasElement | undefined;
-  const prefersDark = createResolvedDark();
   const [trackHeight, setTrackHeight] = createSignal(240);
   const [trackWidth, setTrackWidth] = createSignal(84);
   const [dragging, setDragging] = createSignal(false);
@@ -157,7 +156,7 @@ export function CodeMinimap(props: CodeMinimapProps): JSX.Element {
       return;
     }
 
-    const dark = prefersDark();
+    const dark = isDarkTheme();
     const mapH = contentMapHeight();
     const drawableW = Math.max(16, width - MINIMAP_LEFT_PAD - MINIMAP_RIGHT_PAD);
     const maxCols = 96;

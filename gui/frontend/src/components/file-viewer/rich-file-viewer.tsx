@@ -97,11 +97,7 @@ export function RichFileViewer(props: RichFileViewerProps): JSX.Element {
                     : 'min-h-0 flex-1 overflow-y-auto px-6 py-4 select-text'
                 }
               >
-                <RichMarkdown
-                  source={local.contents}
-                  repoPath={local.repoPath}
-                  allowWidgetActions={false}
-                />
+                <RichMarkdown source={local.contents} repoPath={local.repoPath} />
               </div>
             </Match>
 
