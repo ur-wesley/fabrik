@@ -22,6 +22,8 @@ type Tool struct {
 	Binary       string            `json:"binary"`
 	ChecksumFile string            `json:"checksumFile,omitempty"`
 	Assets       map[string]string `json:"assets"`
+	// SHA256 maps each assets key to the pinned archive digest (hex).
+	SHA256 map[string]string `json:"sha256,omitempty"`
 	// Engram-only: go install fallback module.
 	GoModule string `json:"goModule,omitempty"`
 }

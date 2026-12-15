@@ -1,0 +1,60 @@
+version: "2"
+
+# Modeled on cli/.golangci.yml. The GUI codebase predates this lint gate, so
+# the rule set is tuned to keep the existing baseline green while still
+# catching new correctness issues. Tighten by fixing the excluded files.
+linters:
+  default: none
+  enable:
+    - asciicheck
+    - bidichk
+    - copyloopvar
+    - dupl
+    - errcheck
+    - errorlint
+    - govet
+    - ineffassign
+    - misspell
+    - nakedret
+    - rowserrcheck
+    - staticcheck
+    - unused
+    - whitespace
+  settings:
+    errcheck:
+      check-type-assertions: false
+      check-blank: false
+    govet:
+      disable:
+        - fieldalignment
+        - inline
+        - shadow
+    staticcheck:
+      # Correctness checks only; the GUI baseline still trips style checks.
+      checks:
+        - SA*
+        - -SA1012
+        - -SA1019
+  exclusions:
+    generated: lax
+    rules:
+      - path: _test\.go
+        linters:
+          - dupl
+          - errcheck
+          - errorlint
+          - unused
+      # Known pre-existing findings outside the current lint scope.
+      - path: (^|/)(assets_fs\.go|cli_chat_host\.go|main\.go|remote_access_overrides\.go|internal/remoteserver/tunnel\.go|internal/remoteserver/dispatch\.go|internal/workspace/opencode_projects\.go)$
+        linters:
+          - errcheck
+          - errorlint
+          - ineffassign
+          - rowserrcheck
+          - unused
+      - path: (^|/)internal/(appupdate|desktop|remoteclient|workspace|issues)/
+        linters:
+          - errcheck
+          - errorlint
+          - ineffassign
+          - unused

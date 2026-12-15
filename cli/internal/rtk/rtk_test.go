@@ -115,7 +115,20 @@ func TestPrependPathEnvCaseInsensitive(t *testing.T) {
 	}
 }
 
-func TestInstallOrUpdateChecksumVerifiedAndFailClosed(t *testing.T) {
+func TestRTKReleasePinsHaveSHA256ForEveryAsset(t *testing.T) {
+	d, err := deps.Load()
+	require.NoError(t, err)
+	require.Len(t, d.RTK.SHA256, len(d.RTK.Assets), "every rtk asset needs a pinned sha256")
+	for key := range d.RTK.Assets {
+		raw, ok := d.RTK.SHA256[key]
+		require.True(t, ok, "missing pinned sha256 for %s", key)
+		decoded, derr := hex.DecodeString(raw)
+		require.NoError(t, derr, "invalid hex sha256 for %s", key)
+		assert.Len(t, decoded, sha256.Size, "sha256 for %s must be 32 bytes", key)
+	}
+}
+
+func TestInstallOrUpdateUsesPinnedSHA256AndIgnoresUpstreamChecksums(t *testing.T) {
 	d, err := deps.Load()
 	require.NoError(t, err)
 	var key string
@@ -138,19 +151,15 @@ func TestInstallOrUpdateChecksumVerifiedAndFailClosed(t *testing.T) {
 	sum := sha256.Sum256(payload)
 	hexSum := hex.EncodeToString(sum[:])
 
-	var badChecksum bool
+	var upstreamChecksumRequested bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.HasSuffix(r.URL.Path, "/checksums.txt"):
-			if badChecksum {
-				if _, writeErr := fmt.Fprintf(w, "%s  %s\n", strings.Repeat("0", 64), asset); writeErr != nil {
-					t.Errorf("write bad checksum: %v", writeErr)
-					return
-				}
-				return
-			}
-			if _, writeErr := fmt.Fprintf(w, "%s  %s\n", hexSum, asset); writeErr != nil {
-				t.Errorf("write checksum: %v", writeErr)
+			upstreamChecksumRequested = true
+			// A malicious upstream checksum file must be ignored: verification is
+			// against the repo-pinned digest only.
+			if _, writeErr := fmt.Fprintf(w, "%s  %s\n", strings.Repeat("0", 64), asset); writeErr != nil {
+				t.Errorf("write upstream checksum: %v", writeErr)
 			}
 		case strings.HasSuffix(r.URL.Path, "/"+asset):
 			if _, writeErr := w.Write(payload); writeErr != nil {
@@ -163,32 +172,46 @@ func TestInstallOrUpdateChecksumVerifiedAndFailClosed(t *testing.T) {
 	defer srv.Close()
 
 	managed := filepath.Join(t.TempDir(), "bin", binName)
+	baseOpts := func(pins map[string]string, target string) InstallOptions {
+		return InstallOptions{
+			DownloadBase: srv.URL,
+			HTTPClient:   srv.Client(),
+			PlatformKey:  func() (string, error) { return key, nil },
+			ManagedPath:  target,
+			PinnedSHA256: pins,
+		}
+	}
 
-	badChecksum = true
-	_, err = InstallOrUpdate(context.Background(), InstallOptions{
-		DownloadBase: srv.URL,
-		HTTPClient:   srv.Client(),
-		PlatformKey:  func() (string, error) { return key, nil },
-		ManagedPath:  managed,
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "checksum mismatch")
-	_, statErr := os.Stat(managed)
-	assert.True(t, os.IsNotExist(statErr))
-
-	badChecksum = false
-	st, err := InstallOrUpdate(context.Background(), InstallOptions{
-		DownloadBase: srv.URL,
-		HTTPClient:   srv.Client(),
-		PlatformKey:  func() (string, error) { return key, nil },
-		ManagedPath:  managed,
-	})
+	// Matching pinned hash succeeds even though upstream checksums.txt is bogus.
+	st, err := InstallOrUpdate(context.Background(), baseOpts(map[string]string{key: hexSum}, managed))
 	require.NoError(t, err)
 	assert.True(t, st.Installed)
 	assert.Equal(t, managed, st.ResolvedPath)
+	assert.False(t, upstreamChecksumRequested, "install must not fetch upstream checksums.txt")
 	raw, err := os.ReadFile(managed)
 	require.NoError(t, err)
 	assert.Equal(t, []byte("fake-rtk-binary"), raw)
+
+	// A mismatched pinned hash fails closed and installs nothing.
+	badTarget := filepath.Join(t.TempDir(), "bin", binName)
+	_, err = InstallOrUpdate(context.Background(), baseOpts(map[string]string{key: strings.Repeat("0", 64)}, badTarget))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "checksum mismatch")
+	_, statErr := os.Stat(badTarget)
+	assert.True(t, os.IsNotExist(statErr))
+
+	// A missing pin fails closed before downloading.
+	missingTarget := filepath.Join(t.TempDir(), "bin", binName)
+	_, err = InstallOrUpdate(context.Background(), baseOpts(map[string]string{}, missingTarget))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "no pinned sha256")
+	_, statErr = os.Stat(missingTarget)
+	assert.True(t, os.IsNotExist(statErr))
+
+	// An invalid pin fails closed.
+	_, err = InstallOrUpdate(context.Background(), baseOpts(map[string]string{key: "not-a-sha256"}, missingTarget))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "invalid pinned sha256")
 }
 
 func TestRewriteCommandAndGainWithFakeScript(t *testing.T) {

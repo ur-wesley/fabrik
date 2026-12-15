@@ -53,13 +53,68 @@ fabrik setup [--apps cursor,pi,antigravity,gemini,opencode,deepseek] [--repo PAT
 fabrik init [PATH] [--apps ...]          # per-repo .fabrik stores + selective app wiring
 fabrik check [--json]                   # check .fabrik/issues.db, .fabrik/graph.db, ~/.fabrik/memory.db
 fabrik reset [PATH]                     # remove Fabrik wiring from a repo
+fabrik version                          # print CLI version
 fabrik self-update [--check]            # checksum-verified self-update from GitHub releases
+fabrik update-deps [--dry-run] [--yes|--non-interactive] [--deps PATH]
+                                        # refresh pinned tool versions in cli/internal/deps/deps.json
 fabrik show <key> [name]                # print embedded hub content (workflow, readme, context, config, skills-index, styleguide, prompt <plan|build>, skill <name>, agent <name>)
 fabrik list <skills|agents|all>         # list keys available to `fabrik show`
 fabrik migrate [--prune] [--dry-run]    # import legacy Beads/Graphify/Engram data into Fabrik-native stores
 ```
 
-`.fabrik/` on disk holds `config.yaml`, `docs/`, `specs/`, `flows/`, `issues.db`, and `graph.db`. All skills, agents, and prompts are embedded in the CLI and printed on demand via `fabrik show` — no shell scripts or external runtime dependencies required.
+`.fabrik/` on disk holds `config.yaml` (or `config.toml`), `docs/`, `specs/`, `flows/`, `issues.db`, and `graph.db`. All skills, agents, and prompts are embedded in the CLI and printed on demand via `fabrik show` — no shell scripts or external runtime dependencies required.
+
+### Project config & home API
+
+```bash
+fabrik config show                      # print resolved .fabrik/config.toml (--json for JSON)
+fabrik config get <key>                 # print one dotted key (e.g. sync.issues)
+fabrik config set <key> <value>         # atomically update .fabrik/config.toml
+fabrik config path                      # print canonical .fabrik/config.toml path
+fabrik config migrate                   # write .fabrik/config.toml from resolved YAML/TOML
+fabrik home api [namespace]             # describe home API operations
+fabrik home exec <file|->               # run a JS script against the home API (JSON result)
+fabrik home changes [list|apply|discard|undo] [id]  # review/act on staged change sets
+```
+
+### Team, agents, squads, skills & quick actions
+
+```bash
+fabrik team <agent|squad|skill> ...     # grouped teammate commands
+fabrik agent <list|show|create|update|duplicate|archive|restore> [--json]
+fabrik squad <list|show|create|update|archive|member|briefs|activity> [--json]  # member <add|rm>
+fabrik skill <list|show|import|refresh> [--json]
+fabrik agents <list|add|remove|check> [--json]  # named ACP/exec provider instances
+fabrik quick-action <list|create|update|run> [--json]
+fabrik quick-action <archive|restore> <id>     # alias: fabrik quickaction
+```
+
+`fabrik agents add <id> --cmd <binary> [--driver acp|exec|opencode|cursor|antigravity|claude] [--model ...]` stores agent provider instances in the global Canvas config (`ACP.Instances`); `check <id>` verifies the binary on PATH. `fabrik quick-action run <id> --repo <path> --issue <id>` runs a saved prompt as a scheduler job.
+
+### Desktop GUI & GUI chat
+
+```bash
+fabrik gui status [--json]              # desktop GUI installation and running status
+fabrik gui open                         # open or focus the Fabrik Desktop GUI
+fabrik gui start [--background] [--timeout 15s]  # start the GUI
+fabrik chat [prompt] [--session ID|--continue] [--detach|--wait|--follow] [--provider ...] [--model ...]
+fabrik chat <list|status|open|attach|logs|reply|cancel|models>
+```
+
+A bare `fabrik "<prompt>"` (or `fabrik -d "<prompt>"`) opens or continues a GUI chat when the desktop app is installed. `fabrik chat` routes the prompt to that same host IPC API with stream/draft/session flags (`--stdin`, `--draft`, `--steer`, `--worktree`, `--access`, `--json`, …).
+
+### Code wiki
+
+```bash
+fabrik wiki build [--fresh|--replan] [--out DIR]      # generate/incrementally update pages, llms.txt, wiki.db, site
+fabrik wiki status                       # report freshness (exits 2 when missing or stale)
+fabrik wiki list                         # list generated pages and discovered capabilities
+fabrik wiki show <slug|llms|llms-full>   # print a page or llms.txt
+fabrik wiki search <query> [--limit N]   # fuzzy full-text search
+fabrik wiki ask <question> [--provider ...] [--model ...]  # grounded Q&A over wiki + graph
+fabrik wiki site [--site-out DIR]        # export the standalone GitBook-style static site
+fabrik wiki serve [--port 4321] [--open] # serve the interactive wiki over HTTP
+```
 
 ### Issues, sync & version control (`.fabrik/issues.db`)
 
@@ -88,7 +143,8 @@ fabrik mem list                         # paged observation list
 fabrik mem save                         # save an observation
 fabrik mem get <id>                     # fetch observation by id
 fabrik mem export                       # export observations JSONL snapshot
-fabrik mem session <start|summary|end|update|delete|timeline|save-prompt|suggest-topic-key|stats|current-project>
+fabrik mem session <start|summary|end>  # session lifecycle
+fabrik mem <update|delete|timeline|save-prompt|suggest-topic-key|stats|current-project>
 ```
 
 ### Repo code graph (`.fabrik/graph.db`)

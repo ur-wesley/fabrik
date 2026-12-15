@@ -167,27 +167,26 @@ RUN curl -fsSL https://bun.sh/install | bash -s "bun-v1.4.5" \
 RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/bin sh \
 	&& uv --version
 
-# rtk, pinned and checksum-verified from cli/internal/deps/deps.json, the
-# repository's source of truth for the version and release assets.
+# rtk, pinned and SHA-256-verified against cli/internal/deps/deps.json, the
+# repository's source of truth for the version, asset, and digest. Upstream
+# checksums.txt is not trusted.
 COPY cli/internal/deps/deps.json /tmp/deps.json
 RUN set -eux; \
-	case "${TARGETARCH}" in \
+	case "${TARGETARCH:-amd64}" in \
 		amd64) key="linux_amd64" ;; \
 		arm64) key="linux_arm64" ;; \
 		*) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
 	esac; \
 	tag="$(jq -r '.rtk.tag' /tmp/deps.json)"; \
 	repo="$(jq -r '.rtk.repo' /tmp/deps.json)"; \
-	checksums="$(jq -r '.rtk.checksumFile // "checksums.txt"' /tmp/deps.json)"; \
 	asset="$(jq -r --arg key "${key}" '.rtk.assets[$key]' /tmp/deps.json)"; \
+	expected="$(jq -r --arg key "${key}" '.rtk.sha256[$key]' /tmp/deps.json | tr 'A-F' 'a-f')"; \
+	printf '%s' "${expected}" | grep -Eq '^[0-9a-f]{64}$' || { echo "missing or invalid pinned sha256 for rtk ${key}" >&2; exit 1; }; \
 	base="https://github.com/${repo}/releases/download/${tag}"; \
 	tmp="$(mktemp -d)"; \
 	curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"; \
-	curl -fsSL -o "${tmp}/checksums.txt" "${base}/${checksums}"; \
-	expected="$(awk -v a="${asset}" '{n=$2; sub(/^\*/, "", n); if (n == a) { print $1; exit }}' "${tmp}/checksums.txt")"; \
-	[ -n "${expected}" ] || { echo "no checksum entry for ${asset}" >&2; exit 1; }; \
 	actual="$(sha256sum "${tmp}/${asset}" | awk '{print $1}')"; \
-	[ "${actual}" = "${expected}" ] || { echo "checksum mismatch for ${asset}" >&2; exit 1; }; \
+	[ "${actual}" = "${expected}" ] || { echo "sha256 mismatch for ${asset}: got ${actual} want ${expected}" >&2; exit 1; }; \
 	tar -xzf "${tmp}/${asset}" -C "${tmp}"; \
 	install -m 0755 "$(find "${tmp}" -type f -name rtk -print -quit)" /usr/local/bin/rtk; \
 	rm -rf "${tmp}" /tmp/deps.json; \

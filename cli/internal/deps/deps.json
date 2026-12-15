@@ -49,6 +49,13 @@
       "linux_arm64": "rtk-aarch64-unknown-linux-musl.tar.gz",
       "darwin_amd64": "rtk-x86_64-apple-darwin.tar.gz",
       "darwin_arm64": "rtk-aarch64-apple-darwin.tar.gz"
+    },
+    "sha256": {
+      "windows_amd64": "350863b6a2ad31f6a359b4ce63a644e3fe859be6fd070dd0ea971b2bd4c0b971",
+      "linux_amd64": "cdef84131115926a1a9c42aa4ec24cdadfac430d757f90424d3c07876aa83163",
+      "linux_arm64": "82c3f2e3e60dc11f7e2c55656ca262fd52108ebe521f5cd3cae90c6a17691dc9",
+      "darwin_amd64": "c60a043078b119053d9ddad781778007f1483e78e567900a3218dc5a48b6ee2f",
+      "darwin_arm64": "f815ede4d19294150fb4d5cd6be337a2007ac621b8d3f669f5c9dce7996ef134"
     }
   },
   "agents": ["cursor", "pi", "antigravity", "gemini", "opencode", "deepseek"],

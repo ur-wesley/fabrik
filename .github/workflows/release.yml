@@ -6,10 +6,25 @@
 # version from package.json is used).
 #
 # Job graph:
-#   version -> build-cli (4 Go targets) --\
-#           |-> build-gui (3 desktop OS) --+-> release (draft -> published) -> publish-npm
-#           |-> build-server (5 headless targets) --/
-#           \-> build-sandbox-image (ghcr.io, linux/amd64 + linux/arm64) --/
+#   version -> build-cli (4 Go targets) --------------------------------\
+#           -> build-gui (3 desktop OS) --------------------------------+
+#           -> build-server (5 headless targets) -----------------------+-> release -> publish-npm
+#           -> test (reusable ci.yml) -> build-sandbox-image (GHCR) -----+
+#
+# `release` needs [version, test, build-cli, build-gui, build-server, build-sandbox-image];
+# `publish-npm` needs [version, test, release]. build-sandbox-image also needs test and
+# runs in the protected `release` environment so a failed test or branch dispatch cannot
+# push :version/:latest to GHCR.
+#
+# The `test` job calls the full ci.yml suite (CLI/GUI Go tests, frontend checks,
+# race tests, release script tests) at the exact tag commit. `release` and
+# `publish-npm` depend on it, so nothing can be signed or published if tests fail.
+#
+# Signing and publishing run in the protected `release` GitHub environment. Configure
+# that environment (Settings -> Environments -> release) with deployment branches
+# and tags limited to tag pattern `v*`, and store FABRIK_UPDATE_SIGNING_KEY and
+# NPM_TOKEN as environment secrets. workflow_dispatch runs on a branch cannot then
+# reach the secrets. See docs/RELEASING-UPDATES.md.
 #
 # The GitHub release is created as a DRAFT and only published after every CLI and GUI
 # artifact is attached AND the matching sandbox image is in ghcr.io, so a first-time
@@ -92,6 +107,12 @@ jobs:
             echo "tag ${target} != ${expected} (package.json)"; exit 1
           }
           echo "tag=${target}" >> "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+    with:
+      ref: ${{ needs.version.outputs.tag }}
 
   build-cli:
     needs: version
@@ -316,8 +337,9 @@ jobs:
           path: dist/fabrik-server-*
 
   build-sandbox-image:
-    needs: version
+    needs: [version, test]
     runs-on: ubuntu-latest
+    environment: release # tag-only deployment rule (v*) guards GHCR publishing
     permissions:
       contents: read
       packages: write # push the sandbox image to GHCR
@@ -353,8 +375,9 @@ jobs:
           cache-to: type=gha,mode=max,scope=sandbox
 
   release:
-    needs: [version, build-cli, build-gui, build-server, build-sandbox-image]
+    needs: [version, test, build-cli, build-gui, build-server, build-sandbox-image]
     runs-on: ubuntu-latest
+    environment: release # tag-only deployment rule (v*) guards the signing secret
     permissions:
       contents: write # create/update the release and upload assets
       attestations: write # store build provenance attestations
@@ -377,6 +400,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: fabrik-*
           merge-multiple: true
 
       - name: create checksums.txt
@@ -413,8 +437,9 @@ jobs:
         run: gh release edit "$TAG" --draft=false
 
   publish-npm:
-    needs: [version, release]
+    needs: [version, test, release]
     runs-on: ubuntu-latest
+    environment: release # tag-only deployment rule (v*) guards the publish token
     permissions:
       contents: read
       id-token: write # npm provenance + trusted publishing (OIDC)
@@ -435,11 +460,12 @@ jobs:
 
       # Node 22 bundles npm 10, but npm trusted publishing (OIDC) needs npm >= 11.5.1.
       - name: upgrade npm for trusted publishing
-        run: npm install -g npm@latest && npm --version
+        run: npm install -g npm@11.5.1 && npm --version
 
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: fabrik-*
           merge-multiple: true
 
       - name: stage npm binaries

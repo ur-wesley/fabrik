@@ -19,15 +19,18 @@ import (
 
 // InstallOptions configures checksum-verified rtk installation into ~/.fabrik/bin.
 type InstallOptions struct {
-	DownloadBase string
+	// PinnedSHA256 overrides the embedded deps.json digests (tests only).
+	PinnedSHA256 map[string]string
 	HTTPClient   *http.Client
 	PlatformKey  func() (string, error)
+	DownloadBase string
 	ManagedPath  string
 	CustomPath   string
 }
 
 // InstallOrUpdate downloads the pinned rtk release asset, verifies its SHA-256
-// against checksums.txt (fail-closed), and swaps it into ~/.fabrik/bin/rtk[.exe].
+// against the repo-pinned digest in deps.json (fail-closed), and swaps it into
+// ~/.fabrik/bin/rtk[.exe]. Upstream checksums.txt is never trusted.
 func InstallOrUpdate(ctx context.Context, opts InstallOptions) (Status, error) {
 	d, err := deps.Load()
 	if err != nil {
@@ -37,14 +40,13 @@ func InstallOrUpdate(ctx context.Context, opts InstallOptions) (Status, error) {
 	if err != nil {
 		return Status{}, err
 	}
-
-	base, checksumFile, client, restore := installClient(opts, d)
-	defer restore()
-
-	wantHash, err := fetchWantHash(ctx, client, base, checksumFile, asset)
+	wantHash, err := pinnedSHA256(d, opts, key)
 	if err != nil {
 		return Status{}, err
 	}
+
+	base, restore := installClient(opts, d)
+	defer restore()
 
 	archiveWithExt, err := stageVerifiedArchive(ctx, base, asset, wantHash)
 	if err != nil {
@@ -97,14 +99,10 @@ func resolveInstallTarget(opts InstallOptions, d deps.Deps) (string, string, str
 	return key, asset, target, nil
 }
 
-func installClient(opts InstallOptions, d deps.Deps) (string, string, *http.Client, func()) {
+func installClient(opts InstallOptions, d deps.Deps) (string, func()) {
 	base := strings.TrimRight(opts.DownloadBase, "/")
 	if base == "" {
 		base = fmt.Sprintf("https://github.com/%s/releases/download/%s", d.RTK.Repo, d.RTK.Tag)
-	}
-	checksumFile := d.RTK.ChecksumFile
-	if checksumFile == "" {
-		checksumFile = "checksums.txt"
 	}
 	client := opts.HTTPClient
 	if client == nil {
@@ -112,21 +110,23 @@ func installClient(opts InstallOptions, d deps.Deps) (string, string, *http.Clie
 	}
 	prevClient := download.Client
 	download.Client = client
-	return base, checksumFile, client, func() { download.Client = prevClient }
+	return base, func() { download.Client = prevClient }
 }
 
-func fetchWantHash(
-	ctx context.Context,
-	client *http.Client,
-	base, checksumFile, asset string,
-) (string, error) {
-	checksumsText, err := fetchText(ctx, client, base+"/"+checksumFile)
-	if err != nil {
-		return "", fmt.Errorf("fetch rtk checksums: %w", err)
+// pinnedSHA256 returns the repo-pinned digest for key, failing closed when the
+// pin is missing or malformed.
+func pinnedSHA256(d deps.Deps, opts InstallOptions, key string) (string, error) {
+	pins := d.RTK.SHA256
+	if opts.PinnedSHA256 != nil {
+		pins = opts.PinnedSHA256
 	}
-	wantHash, ok := parseChecksumForAsset(checksumsText, asset)
-	if !ok {
-		return "", fmt.Errorf("checksum missing for %s in %s", asset, checksumFile)
+	wantHash := strings.ToLower(strings.TrimSpace(pins[key]))
+	if wantHash == "" {
+		return "", fmt.Errorf("no pinned sha256 for rtk %s (%s); refusing to install", d.RTK.Version, key)
+	}
+	decoded, err := hex.DecodeString(wantHash)
+	if err != nil || len(decoded) != sha256.Size {
+		return "", fmt.Errorf("invalid pinned sha256 for rtk %s (%s): %q", d.RTK.Version, key, pins[key])
 	}
 	return wantHash, nil
 }
@@ -149,50 +149,16 @@ func stageVerifiedArchive(ctx context.Context, base, asset, wantHash string) (st
 
 	gotHash, err := fileSHA256(archiveWithExt)
 	if err != nil {
+		//nolint:errcheck,gosec // best-effort cleanup; hash error carries the failure.
+		os.Remove(archiveWithExt)
 		return "", err
 	}
 	if !strings.EqualFold(gotHash, wantHash) {
+		//nolint:errcheck,gosec // best-effort cleanup; checksum mismatch carries the failure.
+		os.Remove(archiveWithExt)
 		return "", fmt.Errorf("rtk checksum mismatch for %s: got %s want %s", asset, gotHash, wantHash)
 	}
 	return archiveWithExt, nil
-}
-
-func fetchText(ctx context.Context, client *http.Client, url string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		//nolint:errcheck,gosec // best-effort response cleanup; read result carries any failure.
-		resp.Body.Close()
-	}()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GET %s: status %s", url, resp.Status)
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return "", err
-	}
-	return string(data), nil
-}
-
-func parseChecksumForAsset(body, asset string) (string, bool) {
-	for _, line := range strings.Split(body, "\n") {
-		fields := strings.Fields(strings.TrimSpace(line))
-		if len(fields) < 2 {
-			continue
-		}
-		name := strings.TrimPrefix(fields[1], "*")
-		name = filepath.Base(name)
-		if name == asset && len(fields[0]) == 64 {
-			return strings.ToLower(fields[0]), true
-		}
-	}
-	return "", false
 }
 
 func fileSHA256(path string) (string, error) {
