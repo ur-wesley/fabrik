@@ -58,14 +58,14 @@ func openStagedGraphDB(ctx context.Context, repoRoot, stagePath string) (*DB, er
 // sealAndCloseStagedGraphDB folds the staging WAL into the main file and
 // closes the handle cleanly. Critical on Windows: the file must have no open
 // handles before it can be renamed over the live graph.db.
-func sealAndCloseStagedGraphDB(db *DB) error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+func sealAndCloseStagedGraphDB(ctx context.Context, db *DB) error {
+	sealCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := checkpointStagingWAL(ctx, db.sql); err != nil {
+	if err := checkpointStagingWAL(sealCtx, db.sql); err != nil {
 		closeSQLDB(db.sql)
 		return err
 	}
-	if _, err := db.sql.ExecContext(ctx, `PRAGMA journal_mode=DELETE`); err != nil {
+	if _, err := db.sql.ExecContext(sealCtx, `PRAGMA journal_mode=DELETE`); err != nil {
 		closeSQLDB(db.sql)
 		return err
 	}
@@ -204,7 +204,7 @@ func (d *DB) buildFullAtomic(
 	if hookErr := d.runBuildHook("before-seal"); hookErr != nil {
 		return BuildResult{}, hookErr
 	}
-	if sealErr := sealAndCloseStagedGraphDB(stage); sealErr != nil {
+	if sealErr := sealAndCloseStagedGraphDB(ctx, stage); sealErr != nil {
 		return BuildResult{}, sealErr
 	}
 	closed = true
@@ -239,8 +239,8 @@ func freshBuildWithHook(
 		return BuildResult{}, err
 	}
 	dbPath := store.GraphDBPath(root)
-	if err := os.MkdirAll(filepath.Dir(dbPath), fileutil.DirPerm); err != nil {
-		return BuildResult{}, err
+	if mkdirErr := os.MkdirAll(filepath.Dir(dbPath), fileutil.DirPerm); mkdirErr != nil {
+		return BuildResult{}, mkdirErr
 	}
 	files, err := walkSourceFiles(root)
 	if err != nil {
@@ -277,7 +277,7 @@ func freshBuildWithHook(
 			return BuildResult{}, hookErr
 		}
 	}
-	if sealErr := sealAndCloseStagedGraphDB(stage); sealErr != nil {
+	if sealErr := sealAndCloseStagedGraphDB(ctx, stage); sealErr != nil {
 		return BuildResult{}, sealErr
 	}
 	closed = true

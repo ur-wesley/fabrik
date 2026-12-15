@@ -15,8 +15,8 @@ var ErrNoReady = errors.New("no ready issues")
 // ErrValidation marks caller-field validation failures so CLI callers can map
 // them to usage errors and StoreErr does not prepend the store prefix.
 type ErrValidation struct {
-	Msg string
 	Err error
+	Msg string
 }
 
 func (e *ErrValidation) Error() string { return e.Msg }

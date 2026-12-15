@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 )
 
 const fileLockPollInterval = 25 * time.Millisecond
@@ -23,7 +25,7 @@ const fileLockPollInterval = 25 * time.Millisecond
 // to avoid inode-replacement races between waiters.
 func AcquireFileLock(ctx context.Context, lockPath string) (func(), error) {
 	clean := filepath.Clean(lockPath)
-	if err := os.MkdirAll(filepath.Dir(clean), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(clean), fileutil.DirPerm); err != nil {
 		return nil, err
 	}
 	token, err := newLockToken()
@@ -74,7 +76,7 @@ func AcquireFileLock(ctx context.Context, lockPath string) (func(), error) {
 // paying for a metadata rewrite on every check.
 func ProbeFileLock(lockPath string) (release func(), ok bool, err error) {
 	clean := filepath.Clean(lockPath)
-	if mkdirErr := os.MkdirAll(filepath.Dir(clean), 0o750); mkdirErr != nil {
+	if mkdirErr := os.MkdirAll(filepath.Dir(clean), fileutil.DirPerm); mkdirErr != nil {
 		return nil, false, mkdirErr
 	}
 	f, openErr := os.OpenFile(clean, os.O_CREATE|os.O_RDWR, 0o600)

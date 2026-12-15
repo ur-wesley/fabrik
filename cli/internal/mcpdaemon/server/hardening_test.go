@@ -30,10 +30,10 @@ func TestScopedSessionTokenCannotAccessInternalEndpoints(t *testing.T) {
 	require.NoError(t, err)
 
 	// A scoped session token authenticates the MCP endpoint...
-	req := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, mcpdaemon.MCPPath+"?"+
 		mcpdaemon.SessionQueryParam+"="+reg.SessionToken, nil)
 	assert.True(t, srv.requestAuthorized(req))
-	bearerReq := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath, nil)
+	bearerReq := httptest.NewRequestWithContext(t.Context(), http.MethodPost, mcpdaemon.MCPPath, nil)
 	bearerReq.Header.Set("Authorization", "Bearer "+reg.SessionToken)
 	assert.True(t, srv.requestAuthorized(bearerReq))
 
@@ -46,7 +46,7 @@ func TestScopedSessionTokenCannotAccessInternalEndpoints(t *testing.T) {
 		{http.MethodPost, mcpdaemon.ShutdownPath},
 	}
 	for _, tc := range cases {
-		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))
+		r := httptest.NewRequestWithContext(t.Context(), tc.method, tc.path, strings.NewReader("{}"))
 		r.Header.Set("Authorization", "Bearer "+reg.SessionToken)
 		r.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()
@@ -80,7 +80,7 @@ func TestScopedSessionIgnoresRequestOverrides(t *testing.T) {
 	q.Set("cwd", other)
 	q.Set("tools", "all")
 	q.Set("trim2", "max")
-	r := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
 	r.Header.Set(mcpdaemon.CwdHeader, other)
 	r.Header.Set(mcpdaemon.ToolsHeader, "all")
 	r.Header.Set(mcpdaemon.Trim2Header, "max")
@@ -99,7 +99,7 @@ func TestScopedSessionIgnoresRequestOverrides(t *testing.T) {
 	emptyToken := "empty-scoped-token"
 	srv.saveSession(emptyToken, mcpsession.SessionConfig{})
 	q.Set(mcpdaemon.SessionQueryParam, emptyToken)
-	r2 := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
+	r2 := httptest.NewRequestWithContext(t.Context(), http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
 	auth2, ok := srv.authenticateRequest(r2)
 	require.True(t, ok)
 	r2 = r2.WithContext(withRequestAuth(r2.Context(), auth2))
@@ -109,7 +109,7 @@ func TestScopedSessionIgnoresRequestOverrides(t *testing.T) {
 	assert.Empty(t, got2.Tools)
 
 	// Missing auth context fails closed: no unscoped cwd/tools override.
-	bare := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
+	bare := httptest.NewRequestWithContext(t.Context(), http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
 	assert.Equal(t, mcpsession.SessionConfig{}, srv.configForRequest(bare))
 }
 
@@ -130,7 +130,7 @@ func TestDeletedScopedSessionCannotFallThroughToUnscopedOverrides(t *testing.T) 
 	q.Set(mcpdaemon.SessionQueryParam, token)
 	q.Set("cwd", other)
 	q.Set("tools", "all")
-	req := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
 
 	var got mcpsession.SessionConfig
 	var scoped bool
@@ -166,7 +166,7 @@ func TestUnscopedRequestCwdValidationAndNormalization(t *testing.T) {
 	q := url.Values{}
 	q.Set("token", info.Token)
 	q.Set("cwd", raw)
-	r := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
 	auth, ok := srv.authenticateRequest(r)
 	require.True(t, ok)
 	assert.False(t, auth.scoped)
@@ -191,7 +191,7 @@ func TestUnscopedRequestCwdValidationAndNormalization(t *testing.T) {
 		q := url.Values{}
 		q.Set("token", info.Token)
 		q.Set("cwd", cwd)
-		req := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(),
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(),
 			strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
 		rec := httptest.NewRecorder()

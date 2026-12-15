@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 func TestApplySQLiteWaitsForMigrationLock(t *testing.T) {
@@ -63,6 +65,91 @@ func TestApplySQLiteRespectsCanceledLockWait(t *testing.T) {
 	}
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected deadline exceeded, got %v", err)
+	}
+}
+
+func TestApplySQLiteUpToDateSkipsLockMetadataWrite(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "memory.db")
+	changed, err := ApplySQLite(context.Background(), "memory", dbPath)
+	if err != nil {
+		t.Fatalf("initial ApplySQLite: %v", err)
+	}
+	if !changed {
+		t.Fatal("expected initial ApplySQLite to create the database")
+	}
+
+	lockPath := store.LockFilePath(dbPath)
+	before, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("read lock metadata: %v", err)
+	}
+
+	changed, err = ApplySQLite(context.Background(), "memory", dbPath)
+	if err != nil {
+		t.Fatalf("up-to-date ApplySQLite: %v", err)
+	}
+	if changed {
+		t.Fatal("expected up-to-date ApplySQLite to report no changes")
+	}
+	after, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("read lock metadata after: %v", err)
+	}
+	if string(before) != string(after) {
+		t.Fatalf("up-to-date ApplySQLite rewrote lock metadata:\nbefore=%q\nafter=%q", before, after)
+	}
+}
+
+func TestApplySQLiteUpToDateWaitsForMigrationLock(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "memory.db")
+	if _, err := ApplySQLite(context.Background(), "memory", dbPath); err != nil {
+		t.Fatalf("initial ApplySQLite: %v", err)
+	}
+	beforeInfo, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("stat db: %v", err)
+	}
+
+	unlock, err := acquireDBMigrationLock(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	lockPath := store.LockFilePath(dbPath)
+	beforeLock, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("read lock metadata: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 80*time.Millisecond)
+	defer cancel()
+	changed, applyErr := ApplySQLite(ctx, "memory", dbPath)
+	if applyErr == nil {
+		t.Fatal("expected ApplySQLite to wait for the held migration lock, not take the up-to-date fast path")
+	}
+	if !errors.Is(applyErr, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline exceeded, got %v", applyErr)
+	}
+	if changed {
+		t.Fatal("expected no schema change while waiting on the held lock")
+	}
+
+	afterInfo, err := os.Stat(dbPath)
+	if err != nil {
+		t.Fatalf("stat db after: %v", err)
+	}
+	if !afterInfo.ModTime().Equal(beforeInfo.ModTime()) || afterInfo.Size() != beforeInfo.Size() {
+		t.Fatalf("db file changed while migration lock was held: before=%v/%d after=%v/%d",
+			beforeInfo.ModTime(), beforeInfo.Size(), afterInfo.ModTime(), afterInfo.Size())
+	}
+	afterLock, err := os.ReadFile(lockPath)
+	if err != nil {
+		t.Fatalf("read lock metadata after: %v", err)
+	}
+	if string(beforeLock) != string(afterLock) {
+		t.Fatalf("held lock metadata was rewritten:\nbefore=%q\nafter=%q", beforeLock, afterLock)
 	}
 }
 

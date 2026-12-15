@@ -25,7 +25,9 @@ func TestExecHelperProcess(t *testing.T) {
 			break
 		}
 	}
-	_, _ = fmt.Fprintln(os.Stdout, strings.Join(args, "|"))
+	if _, err := fmt.Fprintln(os.Stdout, strings.Join(args, "|")); err != nil {
+		os.Exit(1)
+	}
 	os.Exit(0)
 }
 

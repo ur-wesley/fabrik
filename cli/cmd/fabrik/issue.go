@@ -605,6 +605,28 @@ func newIssueCloseCmd() *cobra.Command {
 	return cmd
 }
 
+func runIssueDepRemove(
+	cmd *cobra.Command, st *issuestore.Store, blocked, blocker, effectiveKind string, asJSON bool,
+) error {
+	res, rerr := st.RemoveDep(cmd.Context(), blocked, blocker, effectiveKind)
+	if rerr != nil {
+		return issueStoreErr(blocked, rerr)
+	}
+	if pubErr := publishIssueWrite(cmd.Context(), st, res.Issue.ID); pubErr != nil {
+		return pubErr
+	}
+	if asJSON {
+		return json.NewEncoder(cmd.OutOrStdout()).Encode(res.Issue)
+	}
+	if effectiveKind == "relates" {
+		writeOut(cmd, "%s no longer relates to %s\n", blocker, blocked)
+	} else {
+		writeOut(cmd, "%s no longer blocks %s\n", blocker, blocked)
+	}
+	issuestore.PrintIssueLine(cmd.OutOrStdout(), res.Issue)
+	return nil
+}
+
 func newIssueDepCmd() *cobra.Command {
 	var asJSON bool
 	var kind string
@@ -636,23 +658,7 @@ func newIssueDepCmd() *cobra.Command {
 				effectiveKind = "blocks"
 			}
 			if remove {
-				res, rerr := st.RemoveDep(cmd.Context(), blocked, blocker, effectiveKind)
-				if rerr != nil {
-					return issueStoreErr(blocked, rerr)
-				}
-				if err := publishIssueWrite(cmd.Context(), st, res.Issue.ID); err != nil {
-					return err
-				}
-				if asJSON {
-					return json.NewEncoder(cmd.OutOrStdout()).Encode(res.Issue)
-				}
-				if effectiveKind == "relates" {
-					writeOut(cmd, "%s no longer relates to %s\n", blocker, blocked)
-				} else {
-					writeOut(cmd, "%s no longer blocks %s\n", blocker, blocked)
-				}
-				issuestore.PrintIssueLine(cmd.OutOrStdout(), res.Issue)
-				return nil
+				return runIssueDepRemove(cmd, st, blocked, blocker, effectiveKind, asJSON)
 			}
 			res, err := st.Dep(cmd.Context(), blocked, blocker, effectiveKind)
 			if err != nil {
@@ -665,8 +671,8 @@ func newIssueDepCmd() *cobra.Command {
 				return issueStoreErr(blocked, err)
 			}
 			if !res.AlreadyExists {
-				if err := publishIssueWrite(cmd.Context(), st, res.Issue.ID); err != nil {
-					return err
+				if pubErr := publishIssueWrite(cmd.Context(), st, res.Issue.ID); pubErr != nil {
+					return pubErr
 				}
 			}
 			if asJSON {

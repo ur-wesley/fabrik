@@ -230,7 +230,9 @@ func resolveUpdateKind(cur Issue, in UpdateInput) (string, error) {
 	return k, nil
 }
 
-func (s *Store) resolveUpdateParent(ctx context.Context, q dbtx, id string, cur Issue, in UpdateInput) (sql.NullString, error) {
+func (s *Store) resolveUpdateParent(
+	ctx context.Context, q dbtx, id string, cur Issue, in UpdateInput,
+) (sql.NullString, error) {
 	if in.ClearParent {
 		return sql.NullString{}, nil
 	}

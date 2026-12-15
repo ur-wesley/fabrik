@@ -56,110 +56,145 @@ func newArgvCmd(ctx context.Context, argv []string, rtkBin string) *exec.Cmd {
 // other backslashes, and ordinary Windows path backslashes (C:\repo) stay
 // literal. It never invokes a shell.
 func splitCommandLine(cmdLine string) ([]string, error) {
-	runes := []rune(cmdLine)
-	var args []string
-	var cur strings.Builder
-	inToken := false
-	var quote rune
-	add := func() {
-		args = append(args, cur.String())
-		cur.Reset()
-		inToken = false
-	}
-	for i := 0; i < len(runes); i++ {
-		r := runes[i]
-		if quote == '\'' {
-			if r == '\'' {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-				inToken = true
-			}
+	p := &commandLineParser{runes: []rune(cmdLine)}
+	for i := 0; i < len(p.runes); i++ {
+		if p.quote != 0 {
+			i = p.consumeQuoted(i)
 			continue
 		}
-		if quote == '"' {
-			switch r {
-			case '\\':
-				if i+1 < len(runes) {
-					next := runes[i+1]
-					if next == '"' || next == '\\' || next == '$' || next == '`' {
-						cur.WriteRune(next)
-						i++
-						inToken = true
-						continue
-					}
-				}
-				cur.WriteRune(r)
-				inToken = true
-			case '"':
-				quote = 0
-			default:
-				cur.WriteRune(r)
-				inToken = true
-			}
-			continue
-		}
-		switch {
-		case r == '{' && i+1 < len(runes) && runes[i+1] == '{':
-			// Keep spaced workflow placeholders like {{ inputs.target }} inside
-			// one token so expandDirectToken can resolve them after splitting.
-			end := -1
-			for j := i + 2; j+1 < len(runes); j++ {
-				if runes[j] == '}' && runes[j+1] == '}' {
-					end = j
-					break
-				}
-			}
-			if end >= 0 {
-				cur.WriteString(string(runes[i : end+2]))
-				i = end + 1
-				inToken = true
-				continue
-			}
-			cur.WriteRune(r)
-			inToken = true
-		case r == '\\':
-			// Preserve a leading Windows UNC prefix (\\server\share).
-			if !inToken && i+1 < len(runes) && runes[i+1] == '\\' {
-				cur.WriteString(`\\`)
-				i++
-				inToken = true
-				continue
-			}
-			if i+1 < len(runes) {
-				next := runes[i+1]
-				if next == ' ' || next == '\t' || next == '\n' || next == '\r' ||
-					next == '\'' || next == '"' || next == '\\' {
-					cur.WriteRune(next)
-					i++
-					inToken = true
-					continue
-				}
-			}
-			cur.WriteRune(r)
-			inToken = true
-		case r == '\'':
-			quote = '\''
-			inToken = true
-		case r == '"':
-			quote = '"'
-			inToken = true
-		case r == ' ' || r == '\t' || r == '\n' || r == '\r':
-			if inToken {
-				add()
-			}
-		default:
-			cur.WriteRune(r)
-			inToken = true
-		}
+		i = p.consumeUnquoted(i)
 	}
-	if quote != 0 {
+	if p.quote != 0 {
 		return nil, fmt.Errorf("fabrik: unterminated quote in command")
 	}
-	if inToken {
-		add()
+	if p.inToken {
+		p.add()
 	}
-	return args, nil
+	return p.args, nil
+}
+
+type commandLineParser struct {
+	runes   []rune
+	args    []string
+	cur     strings.Builder
+	inToken bool
+	quote   rune
+}
+
+func (p *commandLineParser) add() {
+	p.args = append(p.args, p.cur.String())
+	p.cur.Reset()
+	p.inToken = false
+}
+
+func (p *commandLineParser) consumeQuoted(i int) int {
+	r := p.runes[i]
+	if p.quote == '\'' {
+		if r == '\'' {
+			p.quote = 0
+		} else {
+			p.cur.WriteRune(r)
+			p.inToken = true
+		}
+		return i
+	}
+	switch r {
+	case '\\':
+		if p.consumeDoubleQuoteEscape(i) {
+			return i + 1
+		}
+		p.cur.WriteRune(r)
+		p.inToken = true
+	case '"':
+		p.quote = 0
+	default:
+		p.cur.WriteRune(r)
+		p.inToken = true
+	}
+	return i
+}
+
+func (p *commandLineParser) consumeDoubleQuoteEscape(i int) bool {
+	if i+1 >= len(p.runes) {
+		return false
+	}
+	next := p.runes[i+1]
+	if next != '"' && next != '\\' && next != '$' && next != '`' {
+		return false
+	}
+	p.cur.WriteRune(next)
+	p.inToken = true
+	return true
+}
+
+func (p *commandLineParser) consumeUnquoted(i int) int {
+	r := p.runes[i]
+	switch {
+	case r == '{' && i+1 < len(p.runes) && p.runes[i+1] == '{':
+		// Keep spaced workflow placeholders like {{ inputs.target }} inside
+		// one token so expandDirectToken can resolve them after splitting.
+		return p.consumePlaceholder(i)
+	case r == '\\':
+		return p.consumeBackslash(i)
+	case r == '\'':
+		p.quote = '\''
+		p.inToken = true
+	case r == '"':
+		p.quote = '"'
+		p.inToken = true
+	case r == ' ' || r == '\t' || r == '\n' || r == '\r':
+		if p.inToken {
+			p.add()
+		}
+	default:
+		p.cur.WriteRune(r)
+		p.inToken = true
+	}
+	return i
+}
+
+func (p *commandLineParser) consumePlaceholder(i int) int {
+	end := -1
+	for j := i + 2; j+1 < len(p.runes); j++ {
+		if p.runes[j] == '}' && p.runes[j+1] == '}' {
+			end = j
+			break
+		}
+	}
+	if end < 0 {
+		p.cur.WriteRune('{')
+		p.inToken = true
+		return i
+	}
+	p.cur.WriteString(string(p.runes[i : end+2]))
+	p.inToken = true
+	return end + 1
+}
+
+func (p *commandLineParser) consumeBackslash(i int) int {
+	// Preserve a leading Windows UNC prefix (\\server\share).
+	if !p.inToken && i+1 < len(p.runes) && p.runes[i+1] == '\\' {
+		p.cur.WriteString(`\\`)
+		p.inToken = true
+		return i + 1
+	}
+	if i+1 < len(p.runes) && isEscapableUnquoted(p.runes[i+1]) {
+		p.cur.WriteRune(p.runes[i+1])
+		p.inToken = true
+		return i + 1
+	}
+	p.cur.WriteRune('\\')
+	p.inToken = true
+	return i
+}
+
+func isEscapableUnquoted(r rune) bool {
+	switch r {
+	case ' ', '\t', '\n', '\r', '\'', '"', '\\':
+		return true
+	default:
+		return false
+	}
 }
 
 // shellMetaRunes covers pipes, chains, redirections, backgrounding, backticks and newlines.
@@ -305,54 +340,65 @@ func interpolateShellTemplate(template string, vars map[string]string, flavor sh
 // advanceQuoteState tracks shell quoting across a literal template segment.
 func advanceQuoteState(segment string, quote *rune, flavor shellFlavor) {
 	for i := 0; i < len(segment); i++ {
-		c := segment[i]
 		if flavor == shellUnix {
-			if *quote == '\'' {
-				if c == '\'' {
-					*quote = 0
-				}
-				continue
-			}
-			if c == '\\' && (*quote == '"' || *quote == 0) {
-				if i+1 < len(segment) {
-					i++
-				}
-				continue
-			}
-			if *quote == '"' {
-				if c == '"' {
-					*quote = 0
-				}
-				continue
-			}
-			if c == '\'' {
-				*quote = '\''
-				continue
-			}
-			if c == '"' {
-				*quote = '"'
-			}
+			i = advanceUnixQuoteState(segment, i, quote)
 			continue
 		}
-		// Windows cmd.exe: backslash is an ordinary character (even before a
-		// closing double quote such as "C:\dir\"), and caret escapes the next
-		// character only outside double quotes.
-		if *quote == '"' {
-			if c == '"' {
-				*quote = 0
-			}
-			continue
-		}
-		if c == '^' {
-			if i+1 < len(segment) {
-				i++
-			}
-			continue
-		}
-		if c == '"' {
-			*quote = '"'
-		}
+		i = advanceWindowsQuoteState(segment, i, quote)
 	}
+}
+
+func advanceUnixQuoteState(segment string, i int, quote *rune) int {
+	c := segment[i]
+	if *quote == '\'' {
+		if c == '\'' {
+			*quote = 0
+		}
+		return i
+	}
+	if c == '\\' && (*quote == '"' || *quote == 0) {
+		if i+1 < len(segment) {
+			return i + 1
+		}
+		return i
+	}
+	if *quote == '"' {
+		if c == '"' {
+			*quote = 0
+		}
+		return i
+	}
+	if c == '\'' {
+		*quote = '\''
+		return i
+	}
+	if c == '"' {
+		*quote = '"'
+	}
+	return i
+}
+
+func advanceWindowsQuoteState(segment string, i int, quote *rune) int {
+	c := segment[i]
+	// Windows cmd.exe: backslash is an ordinary character (even before a
+	// closing double quote such as "C:\dir\"), and caret escapes the next
+	// character only outside double quotes.
+	if *quote == '"' {
+		if c == '"' {
+			*quote = 0
+		}
+		return i
+	}
+	if c == '^' {
+		if i+1 < len(segment) {
+			return i + 1
+		}
+		return i
+	}
+	if c == '"' {
+		*quote = '"'
+	}
+	return i
 }
 
 // quoteShellValue escapes one untrusted interpolated value for the shell quote
@@ -479,6 +525,77 @@ func (b *cappedShellBuffer) String() string {
 	return b.buf.String()
 }
 
+// buildShellModeCmd builds the command for templates that need a real shell,
+// interpolating untrusted values with per-platform escaping.
+func buildShellModeCmd(
+	ctx context.Context, template string, req ShellRequest, flavor shellFlavor, rtkBin string,
+) (*exec.Cmd, error) {
+	var cmdLine string
+	if req.Trusted {
+		cmdLine = ExpandEnv(Interpolate(template, req.Vars))
+	} else {
+		interpolated, ierr := interpolateShellTemplate(template, req.Vars, flavor)
+		if ierr != nil {
+			return nil, ierr
+		}
+		cmdLine = interpolated
+	}
+	cmdLine = strings.TrimSpace(cmdLine)
+	if cmdLine == "" {
+		return nil, fmt.Errorf("fabrik: empty shell command")
+	}
+	if rtkBin != "" && req.RTK.AutoRewrite {
+		if rewritten, ok := rtk.RewriteCommand(ctx, rtkBin, cmdLine, req.RTK.UltraCompact); ok {
+			cmdLine = rewritten
+		}
+	}
+	return newShellCmd(ctx, cmdLine, rtkBin), nil
+}
+
+// buildArgvCmd tokenizes a direct template and interpolates each argv element
+// verbatim (zero shell parsing).
+func buildArgvCmd(
+	ctx context.Context, template string, req ShellRequest, flavor shellFlavor, rtkBin string,
+) (*exec.Cmd, error) {
+	tokens, terr := splitCommandLine(template)
+	if terr != nil {
+		return nil, terr
+	}
+	if len(tokens) == 0 {
+		return nil, fmt.Errorf("fabrik: empty shell command")
+	}
+	argv := make([]string, len(tokens))
+	for i, token := range tokens {
+		if req.Trusted {
+			argv[i] = ExpandEnv(Interpolate(token, req.Vars))
+		} else {
+			argv[i] = expandDirectToken(token, req.Vars)
+		}
+	}
+	if cmd := rewrittenArgvCmd(ctx, argv, flavor, rtkBin, req); cmd != nil {
+		return cmd, nil
+	}
+	return newArgvCmd(ctx, argv, rtkBin), nil
+}
+
+func rewrittenArgvCmd(
+	ctx context.Context, argv []string, flavor shellFlavor, rtkBin string, req ShellRequest,
+) *exec.Cmd {
+	if rtkBin == "" || !req.RTK.AutoRewrite || !argvSafeForRTKRewrite(argv) {
+		return nil
+	}
+	rendered := renderArgvForRewrite(argv, flavor)
+	rewritten, ok := rtk.RewriteCommand(ctx, rtkBin, rendered, req.RTK.UltraCompact)
+	if !ok || hasShellMeta(rewritten) {
+		return nil
+	}
+	rtokens, rerr := splitCommandLine(rewritten)
+	if rerr != nil || len(rtokens) == 0 {
+		return nil
+	}
+	return newArgvCmd(ctx, rtokens, rtkBin)
+}
+
 // RunShell runs a non-interactive command in dir.
 //
 // The shell decision is made on the raw command TEMPLATE before untrusted
@@ -503,56 +620,17 @@ func RunShell(ctx context.Context, req ShellRequest) (ShellResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var cmd *exec.Cmd
+	var (
+		cmd *exec.Cmd
+		err error
+	)
 	if shellMode {
-		var cmdLine string
-		if req.Trusted {
-			cmdLine = ExpandEnv(Interpolate(template, req.Vars))
-		} else {
-			interpolated, ierr := interpolateShellTemplate(template, req.Vars, flavor)
-			if ierr != nil {
-				return ShellResult{}, ierr
-			}
-			cmdLine = interpolated
-		}
-		cmdLine = strings.TrimSpace(cmdLine)
-		if cmdLine == "" {
-			return ShellResult{}, fmt.Errorf("fabrik: empty shell command")
-		}
-		if rtkBin != "" && req.RTK.AutoRewrite {
-			if rewritten, ok := rtk.RewriteCommand(ctx, rtkBin, cmdLine, req.RTK.UltraCompact); ok {
-				cmdLine = rewritten
-			}
-		}
-		cmd = newShellCmd(ctx, cmdLine, rtkBin)
+		cmd, err = buildShellModeCmd(ctx, template, req, flavor, rtkBin)
 	} else {
-		tokens, terr := splitCommandLine(template)
-		if terr != nil {
-			return ShellResult{}, terr
-		}
-		if len(tokens) == 0 {
-			return ShellResult{}, fmt.Errorf("fabrik: empty shell command")
-		}
-		argv := make([]string, len(tokens))
-		for i, token := range tokens {
-			if req.Trusted {
-				argv[i] = ExpandEnv(Interpolate(token, req.Vars))
-			} else {
-				argv[i] = expandDirectToken(token, req.Vars)
-			}
-		}
-		if rtkBin != "" && req.RTK.AutoRewrite && argvSafeForRTKRewrite(argv) {
-			rendered := renderArgvForRewrite(argv, flavor)
-			if rewritten, ok := rtk.RewriteCommand(ctx, rtkBin, rendered, req.RTK.UltraCompact); ok &&
-				!hasShellMeta(rewritten) {
-				if rtokens, rerr := splitCommandLine(rewritten); rerr == nil && len(rtokens) > 0 {
-					cmd = newArgvCmd(ctx, rtokens, rtkBin)
-				}
-			}
-		}
-		if cmd == nil {
-			cmd = newArgvCmd(ctx, argv, rtkBin)
-		}
+		cmd, err = buildArgvCmd(ctx, template, req, flavor, rtkBin)
+	}
+	if err != nil {
+		return ShellResult{}, err
 	}
 	if cmd == nil {
 		return ShellResult{}, fmt.Errorf("fabrik: empty shell command")

@@ -464,8 +464,8 @@ func writeJSONPerm(path string, root map[string]any, perm os.FileMode) error {
 	}
 	tmpPath := tmp.Name()
 	cleanup := func() {
-		_ = tmp.Close() //nolint:errcheck // best-effort cleanup on error path
-		_ = os.Remove(tmpPath)
+		_ = tmp.Close()        //nolint:errcheck // best-effort cleanup on error path
+		_ = os.Remove(tmpPath) //nolint:errcheck // best-effort temp cleanup on error path
 	}
 	if err := tmp.Chmod(perm); err != nil {
 		cleanup()
@@ -480,11 +480,11 @@ func writeJSONPerm(path string, root map[string]any, perm os.FileMode) error {
 		return err
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
+		_ = os.Remove(tmpPath) //nolint:errcheck // best-effort temp cleanup on close error
 		return err
 	}
 	if err := os.Rename(tmpPath, cleanPath); err != nil {
-		_ = os.Remove(tmpPath)
+		_ = os.Remove(tmpPath) //nolint:errcheck // best-effort temp cleanup on rename error
 		return err
 	}
 	return nil

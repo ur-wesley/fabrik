@@ -173,12 +173,12 @@ func (s *Server) handleSessionRegister(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := validateBoundCwd(cfg.Cwd); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+	if cwdErr := validateBoundCwd(cfg.Cwd); cwdErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": cwdErr.Error()})
 		return
 	}
-	if err := validateBoundCwd(cfg.RepoPath); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+	if repoErr := validateBoundCwd(cfg.RepoPath); repoErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": repoErr.Error()})
 		return
 	}
 	token, err := mcpdaemon.RandomToken()

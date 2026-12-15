@@ -227,8 +227,8 @@ func autoReadPipedStdin(in io.Reader) ([]byte, error) {
 		return nil, nil
 	}
 	type readResult struct {
-		data []byte
 		err  error
+		data []byte
 	}
 	ch := make(chan readResult, 1)
 	go func() {

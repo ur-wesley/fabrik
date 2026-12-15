@@ -102,6 +102,7 @@ func validateRequestCwd(raw string) (string, error) {
 		return "", fmt.Errorf("fabrik: cwd %q must be an absolute path", path)
 	}
 	clean := filepath.Clean(path)
+	//nolint:gosec // G703: validateBoundCwd rejects traversal; unscoped cwd is caller-supplied.
 	info, err := os.Stat(clean)
 	if err != nil {
 		return "", fmt.Errorf("fabrik: cwd %q: %w", path, err)

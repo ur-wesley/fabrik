@@ -91,8 +91,8 @@ func (d *DB) BuildWithOptions(ctx context.Context, opts BuildOptions) (BuildResu
 	// Incremental/removed-only path: now safe to delete removed rows from the
 	// live store, then recompute the closure against the post-purge graph.
 	if len(removed) > 0 {
-		if _, err := d.purgeRemovedFiles(ctx, existing, onDisk); err != nil {
-			return BuildResult{}, err
+		if _, purgeErr := d.purgeRemovedFiles(ctx, existing, onDisk); purgeErr != nil {
+			return BuildResult{}, purgeErr
 		}
 		closure, err = d.dependentsClosure(ctx, dirty)
 		if err != nil {

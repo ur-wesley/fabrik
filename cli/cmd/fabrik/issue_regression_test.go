@@ -163,8 +163,7 @@ func TestIssueDepRmAndRelatesOutcome(t *testing.T) {
 	require.NoError(t, err)
 	var detail map[string]any
 	require.NoError(t, json.Unmarshal([]byte(shown), &detail))
-	blockers, _ := detail["blockers"].([]any)
-	assert.Empty(t, blockers)
+	assert.Empty(t, detail["blockers"], "removed blocker must not be listed")
 }
 
 func TestIssueCreateAssigneeFlagsAndEditAssigneeType(t *testing.T) {
@@ -178,7 +177,9 @@ func TestIssueCreateAssigneeFlagsAndEditAssigneeType(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &iss))
 	assert.Equal(t, "bot", iss["assignee"])
 	assert.Equal(t, "agent", iss["assignee_type"])
-	id := iss["id"].(string)
+	id, ok := iss["id"].(string)
+	require.True(t, ok, "id should be a string")
+	require.NotEmpty(t, id)
 
 	out, err = run(t, "issue", "edit", id, "--assignee-type", "squad", "--json")
 	require.NoError(t, err)
@@ -197,7 +198,8 @@ func TestIssueCreateAssigneeFlagsAndEditAssigneeType(t *testing.T) {
 	var active map[string]any
 	require.NoError(t, json.Unmarshal([]byte(out), &active))
 	assert.Equal(t, "active", active["status"])
-	started, _ := active["started_at"].(string)
+	started, ok := active["started_at"].(string)
+	require.True(t, ok, "started_at should be a string")
 	assert.NotEmpty(t, started)
 }
 

@@ -236,9 +236,13 @@ func TestHostDispatchCanvasNotify(t *testing.T) {
 	assert.Equal(t, boardID, notified)
 }
 
+type hostScopedSessions struct {
+	boardID, primaryID, siblingID, childID, crossChildID string
+}
+
 // setupHostScopedSessions creates one board with a primary session, a sibling
 // session, a same-board child of primary, and a child on another board.
-func setupHostScopedSessions(t *testing.T) (boardID, primaryID, siblingID, childID, crossBoardChildID string) {
+func setupHostScopedSessions(t *testing.T) hostScopedSessions {
 	t.Helper()
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
 	ResetForTest()
@@ -267,11 +271,18 @@ func setupHostScopedSessions(t *testing.T) (boardID, primaryID, siblingID, child
 			AccessMode: "full", ThreadKind: "build", ParentSessionID: primary.ID,
 		})
 	require.NoError(t, err)
-	return board.ID, primary.ID, sibling.ID, child.ID, crossChild.ID
+	return hostScopedSessions{
+		boardID:      board.ID,
+		primaryID:    primary.ID,
+		siblingID:    sibling.ID,
+		childID:      child.ID,
+		crossChildID: crossChild.ID,
+	}
 }
 
 func TestHostDispatchNotifyChangesRejectsUntrustedBoardFallback(t *testing.T) {
-	boardID, primaryID, _, _, _ := setupHostScopedSessions(t)
+	sessions := setupHostScopedSessions(t)
+	boardID, primaryID := sessions.boardID, sessions.primaryID
 	var notified string
 	srv, c := startHostDispatchServer(t, &notified)
 
@@ -305,7 +316,9 @@ func TestHostDispatchNotifyChangesRejectsUntrustedBoardFallback(t *testing.T) {
 }
 
 func TestHostDispatchWorktreeAndShipScopeSessionTargets(t *testing.T) {
-	boardID, primaryID, siblingID, childID, crossChildID := setupHostScopedSessions(t)
+	sessions := setupHostScopedSessions(t)
+	boardID, primaryID := sessions.boardID, sessions.primaryID
+	siblingID, childID, crossChildID := sessions.siblingID, sessions.childID, sessions.crossChildID
 	srv, c := startHostDispatchServer(t, nil)
 	token := srv.MintSession(primaryID, boardID)
 

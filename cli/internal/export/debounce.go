@@ -63,6 +63,7 @@ func PublishAfterSave(ctx context.Context, st *issuestore.Store, issueID string,
 	if p.timer != nil {
 		p.timer.Stop()
 	}
+	//nolint:contextcheck // timer callback runs without a request context; it owns its background context.
 	p.timer = time.AfterFunc(exportDebounce, func() {
 		runPendingExport(root, p, gen)
 	})

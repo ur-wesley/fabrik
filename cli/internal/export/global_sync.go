@@ -293,27 +293,27 @@ func resolveGlobalMergeState(
 	}
 	defer func() { _ = os.RemoveAll(theirsTmp) }() //nolint:errcheck // best-effort temp cleanup
 	specs := []string{"memory", "canvas", "flows"}
-	if err := extractRefFiles(ctx, cfg.Dir, "HEAD", specs, oursTmp); err != nil {
-		return err
+	if extractErr := extractRefFiles(ctx, cfg.Dir, "HEAD", specs, oursTmp); extractErr != nil {
+		return extractErr
 	}
-	if err := extractRefFiles(ctx, cfg.Dir, ref, specs, theirsTmp); err != nil {
-		return err
+	if extractErr := extractRefFiles(ctx, cfg.Dir, ref, specs, theirsTmp); extractErr != nil {
+		return extractErr
 	}
 	oursCfg := cfg
 	oursCfg.Dir = oursTmp
 	var impRes GlobalSyncResult
-	if err := importGlobalData(ctx, oursCfg, &impRes); err != nil {
-		return err
+	if importErr := importGlobalData(ctx, oursCfg, &impRes); importErr != nil {
+		return importErr
 	}
 	theirsCfg := cfg
 	theirsCfg.Dir = theirsTmp
-	if err := importGlobalData(ctx, theirsCfg, &impRes); err != nil {
-		return err
+	if importErr := importGlobalData(ctx, theirsCfg, &impRes); importErr != nil {
+		return importErr
 	}
 	include := includeSet(cfg.Include)
 	var expRes GlobalSyncResult
-	if err := exportGlobalData(ctx, cfg, &expRes); err != nil {
-		return err
+	if exportErr := exportGlobalData(ctx, cfg, &expRes); exportErr != nil {
+		return exportErr
 	}
 	exportedPath := func(p string) bool {
 		switch p {
@@ -324,38 +324,11 @@ func resolveGlobalMergeState(
 		}
 		return false
 	}
-	for p := range exportedPathSet(include) {
-		if _, statErr := os.Stat(filepath.Join(cfg.Dir, filepath.FromSlash(p))); statErr == nil {
-			if _, addErr := runGit(ctx, cfg.Dir, "add", "--", p); addErr != nil {
-				return addErr
-			}
-		}
+	if finalizeErr := finalizeGlobalMergeState(ctx, cfg, theirsTmp, include, conflicts, exportedPath); finalizeErr != nil {
+		return finalizeErr
 	}
-	for _, p := range conflicts {
-		if !exportedPath(p) {
-			src := filepath.Join(theirsTmp, filepath.FromSlash(p))
-			dst := filepath.Join(cfg.Dir, filepath.FromSlash(p))
-			if _, statErr := os.Stat(src); statErr == nil {
-				if copyErr := copyFile(src, dst); copyErr != nil {
-					return copyErr
-				}
-			} else if rmErr := os.Remove(filepath.Clean(dst)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-				return rmErr
-			}
-		}
-		if _, addErr := runGit(ctx, cfg.Dir, "add", "-A", "--", p); addErr != nil {
-			return addErr
-		}
-	}
-	if include["flows"] {
-		if _, statErr := os.Stat(filepath.Join(cfg.Dir, "flows")); statErr == nil {
-			if _, addErr := runGit(ctx, cfg.Dir, "add", "-A", "--", "flows"); addErr != nil {
-				return addErr
-			}
-		}
-	}
-	if _, err := commitMergeState(ctx, cfg.Dir, "sync: merge global fabrik snapshots"); err != nil {
-		return err
+	if _, commitErr := commitMergeState(ctx, cfg.Dir, "sync: merge global fabrik snapshots"); commitErr != nil {
+		return commitErr
 	}
 	remaining, err := listConflictedPaths(ctx, cfg.Dir)
 	if err != nil {
@@ -365,6 +338,54 @@ func resolveGlobalMergeState(
 		return fmt.Errorf("fabrik: unresolved conflicts remain: %s", strings.Join(remaining, ", "))
 	}
 	return nil
+}
+
+func finalizeGlobalMergeState(
+	ctx context.Context, cfg store.GlobalSyncConfig, theirsTmp string,
+	include map[string]bool, conflicts []string, exportedPath func(string) bool,
+) error {
+	for p := range exportedPathSet(include) {
+		if addErr := gitAddIfExists(ctx, cfg.Dir, p); addErr != nil {
+			return addErr
+		}
+	}
+	for _, p := range conflicts {
+		if applyErr := applyGlobalConflictFile(ctx, cfg.Dir, theirsTmp, p, exportedPath(p)); applyErr != nil {
+			return applyErr
+		}
+	}
+	if include["flows"] {
+		if _, statErr := os.Stat(filepath.Join(cfg.Dir, "flows")); statErr == nil {
+			if _, addErr := runGit(ctx, cfg.Dir, "add", "-A", "--", "flows"); addErr != nil {
+				return addErr
+			}
+		}
+	}
+	return nil
+}
+
+func gitAddIfExists(ctx context.Context, dir, path string) error {
+	if _, statErr := os.Stat(filepath.Join(dir, filepath.FromSlash(path))); statErr == nil {
+		_, addErr := runGit(ctx, dir, "add", "--", path)
+		return addErr
+	}
+	return nil
+}
+
+func applyGlobalConflictFile(ctx context.Context, dir, theirsTmp, p string, exported bool) error {
+	if !exported {
+		src := filepath.Join(theirsTmp, filepath.FromSlash(p))
+		dst := filepath.Join(dir, filepath.FromSlash(p))
+		if _, statErr := os.Stat(src); statErr == nil {
+			if copyErr := copyFile(src, dst); copyErr != nil {
+				return copyErr
+			}
+		} else if rmErr := os.Remove(filepath.Clean(dst)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			return rmErr
+		}
+	}
+	_, addErr := runGit(ctx, dir, "add", "-A", "--", p)
+	return addErr
 }
 
 func exportedPathSet(include map[string]bool) map[string]bool {

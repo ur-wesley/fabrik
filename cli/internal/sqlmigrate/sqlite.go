@@ -140,25 +140,27 @@ func openSQLite(ctx context.Context, dbPath string) (*sql.DB, error) {
 	return db, nil
 }
 
-// sqliteUpToDate reports whether dbPath already exists at maxBin and no other
-// process holds the migration lock. Callers use it to keep read-only opens off
-// the metadata-writing lock path: each migration commits its schema_migrations
-// bump in the same transaction as its DDL, so have == maxBin means no partial
-// schema is visible, and the probe confirms no backup/restore swap is running.
+// sqliteUpToDate reports whether dbPath already exists at maxBin while no
+// other process holds the migration lock. Callers use it to keep read-only
+// opens off the metadata-writing lock path: each migration commits its
+// schema_migrations bump in the same transaction as its DDL, so have == maxBin
+// means no partial schema is visible, and holding the probe lock across the
+// stat/version check confirms no migration or backup/restore swap can start
+// while we inspect the file.
 func sqliteUpToDate(ctx context.Context, dbPath string, maxBin int) bool {
-	if _, statErr := os.Stat(dbPath); statErr != nil {
-		return false
-	}
-	have, ok := peekSQLiteVersion(ctx, dbPath)
-	if !ok || have != maxBin {
+	if maxBin <= 0 {
 		return false
 	}
 	release, free, probeErr := store.ProbeFileLock(store.LockFilePath(dbPath))
 	if probeErr != nil || !free {
 		return false
 	}
-	release()
-	return true
+	defer release()
+	if _, statErr := os.Stat(dbPath); statErr != nil {
+		return false
+	}
+	have, ok := peekSQLiteVersion(ctx, dbPath)
+	return ok && have == maxBin
 }
 
 // peekSQLiteVersion reads the applied schema version without taking the
@@ -351,14 +353,12 @@ func backupSQLiteFiles(dbPath, backupPath string) error {
 // sidecars) into place, then removes the old files. A failure undoes the moves
 // so the live database and backup are never lost. Call only with no open
 // handle on dbPath and while holding the cross-process migration lock.
-func restoreSQLiteFiles(dbPath, backupPath string) error {
-	if _, statErr := os.Stat(backupPath); statErr != nil {
-		return fmt.Errorf("backup missing: %w", statErr)
-	}
-	type backupSidecar struct {
-		suf     string
-		present bool
-	}
+type backupSidecar struct {
+	suf     string
+	present bool
+}
+
+func backupSidecars(backupPath string) ([]backupSidecar, error) {
 	backupSides := make([]backupSidecar, 0, len(sqliteSidecars))
 	for _, suf := range sqliteSidecars {
 		_, statErr := os.Stat(backupPath + suf)
@@ -368,8 +368,19 @@ func restoreSQLiteFiles(dbPath, backupPath string) error {
 		case errors.Is(statErr, os.ErrNotExist):
 			backupSides = append(backupSides, backupSidecar{suf: suf})
 		default:
-			return statErr
+			return nil, statErr
 		}
+	}
+	return backupSides, nil
+}
+
+func restoreSQLiteFiles(dbPath, backupPath string) error {
+	if _, statErr := os.Stat(backupPath); statErr != nil {
+		return fmt.Errorf("backup missing: %w", statErr)
+	}
+	backupSides, sidesErr := backupSidecars(backupPath)
+	if sidesErr != nil {
+		return sidesErr
 	}
 
 	type movedFile struct{ from, to string }

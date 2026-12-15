@@ -821,19 +821,19 @@ func resolveRepoMergeState(
 	}
 	defer func() { _ = os.RemoveAll(theirsTmp) }() //nolint:errcheck // best-effort temp cleanup
 	specs := []string{".fabrik/export", ".fabrik/flows"}
-	if err := extractRefFiles(ctx, root, "HEAD", specs, oursTmp); err != nil {
-		return err
+	if extractErr := extractRefFiles(ctx, root, "HEAD", specs, oursTmp); extractErr != nil {
+		return extractErr
 	}
-	if err := extractRefFiles(ctx, root, ref, specs, theirsTmp); err != nil {
-		return err
+	if extractErr := extractRefFiles(ctx, root, ref, specs, theirsTmp); extractErr != nil {
+		return extractErr
 	}
 	// Import committed HEAD (OURS) first so snapshot records that were never
 	// auto-imported into local SQLite are merged before THEIRS overrides via LWW.
-	if _, err := importRepo(ctx, oursTmp, root, cfg, true); err != nil {
-		return err
+	if _, importErr := importRepo(ctx, oursTmp, root, cfg, true); importErr != nil {
+		return importErr
 	}
-	if _, err := importRepo(ctx, theirsTmp, root, cfg, true); err != nil {
-		return err
+	if _, importErr := importRepo(ctx, theirsTmp, root, cfg, true); importErr != nil {
+		return importErr
 	}
 	exp, err := ExportRepoEnabled(ctx, root)
 	if err != nil {
@@ -867,8 +867,8 @@ func resolveRepoMergeState(
 			return addErr
 		}
 	}
-	if _, err := commitMergeState(ctx, root, "sync: merge fabrik snapshots"); err != nil {
-		return err
+	if _, commitErr := commitMergeState(ctx, root, "sync: merge fabrik snapshots"); commitErr != nil {
+		return commitErr
 	}
 	remaining, err := listConflictedPaths(ctx, root)
 	if err != nil {

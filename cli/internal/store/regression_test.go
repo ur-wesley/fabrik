@@ -60,6 +60,53 @@ func TestAcquireFileLockSerializesAndNeverDeletesLiveLock(t *testing.T) {
 	release2()
 }
 
+func TestProbeFileLockLeavesMetadataUntouchedAndReleases(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "probe.lock")
+	ctx := context.Background()
+
+	release, err := AcquireFileLock(ctx, lockPath)
+	require.NoError(t, err)
+	release()
+	before, err := os.ReadFile(lockPath)
+	require.NoError(t, err)
+
+	probeRelease, ok, err := ProbeFileLock(lockPath)
+	require.NoError(t, err)
+	require.True(t, ok, "unlocked probe must acquire")
+	require.NotNil(t, probeRelease)
+	during, err := os.ReadFile(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(during), "probe must not rewrite lock metadata")
+
+	probeRelease()
+	again, ok, err := ProbeFileLock(lockPath)
+	require.NoError(t, err)
+	require.True(t, ok, "released probe must be reacquirable")
+	again()
+}
+
+func TestProbeFileLockReturnsBusyWithoutWaitingOrMutating(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "probe-held.lock")
+	ctx := context.Background()
+
+	release, err := AcquireFileLock(ctx, lockPath)
+	require.NoError(t, err)
+	defer release()
+	before, err := os.ReadFile(lockPath)
+	require.NoError(t, err)
+
+	start := time.Now()
+	probeRelease, ok, err := ProbeFileLock(lockPath)
+	elapsed := time.Since(start)
+	require.NoError(t, err)
+	assert.False(t, ok, "probe must report busy while AcquireFileLock is held")
+	assert.Nil(t, probeRelease)
+	assert.Less(t, elapsed, 100*time.Millisecond, "probe must not block on a held lock")
+	after, err := os.ReadFile(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, string(before), string(after), "busy probe must not mutate lock metadata")
+}
+
 func TestAcquireFileLockReclaimsDeadPIDLockFile(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "dead.lock")
 	require.NoError(t, os.WriteFile(lockPath,

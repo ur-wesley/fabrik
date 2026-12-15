@@ -26,9 +26,10 @@ func lockForDBPath(dbPath string) *sync.Mutex {
 }
 
 // acquireDBMigrationLock takes the cross-process lock that serializes schema
-// migration, backup and restore for dbPath. The lock file sits beside the
-// database so two processes (or two instances of the CLI) cannot migrate or
-// swap the same live database concurrently.
+// migration, backup and restore for dbPath. The lock file lives under the
+// user's cache directory (store.LockFilePath(dbPath)) so two processes (or two
+// instances of the CLI) cannot migrate or swap the same live database
+// concurrently without dirtying the repository.
 func acquireDBMigrationLock(ctx context.Context, dbPath string) (func(), error) {
 	return store.AcquireFileLock(ctx, store.LockFilePath(dbPath))
 }

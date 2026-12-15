@@ -51,13 +51,13 @@ func (d *DB) persistStruct(
 	defer rollbackTx(tx)
 	if scope == nil {
 		const delStruct = `DELETE FROM edges WHERE kind IN ('inherits','implements','member')`
-		if _, err := tx.ExecContext(ctx, delStruct); err != nil {
-			return err
+		if _, delErr := tx.ExecContext(ctx, delStruct); delErr != nil {
+			return delErr
 		}
 	} else {
 		for _, kind := range []string{"inherits", "implements", "member"} {
-			if err := deleteScopedEdgesExec(ctx, tx, scope, kind); err != nil {
-				return err
+			if delErr := deleteScopedEdgesExec(ctx, tx, scope, kind); delErr != nil {
+				return delErr
 			}
 		}
 	}
@@ -112,11 +112,11 @@ func (d *DB) persistRoutes(ctx context.Context, extracts map[string]fileExtract,
 	}
 	defer rollbackTx(tx)
 	if scope == nil {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM routes`); err != nil {
-			return err
+		if _, delErr := tx.ExecContext(ctx, `DELETE FROM routes`); delErr != nil {
+			return delErr
 		}
-	} else if err := deleteScopedRoutesExec(ctx, tx, scope); err != nil {
-		return err
+	} else if delErr := deleteScopedRoutesExec(ctx, tx, scope); delErr != nil {
+		return delErr
 	}
 	stmt, err := tx.PrepareContext(ctx, `
 		INSERT OR IGNORE INTO routes (path_pattern, method, handler_id, framework)

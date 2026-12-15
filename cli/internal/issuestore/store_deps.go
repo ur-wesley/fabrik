@@ -165,24 +165,8 @@ func (s *Store) RemoveDep(ctx context.Context, blocked, blocker, kind string) (D
 		}
 		ts := nowRFC3339()
 		if kind == "blocks" {
-			var status string
-			serr := tx.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocked).Scan(&status)
-			if serr != nil && !errors.Is(serr, sql.ErrNoRows) {
-				return serr
-			}
-			if serr == nil && status == "blocked" {
-				ok, berr := s.allBlockersDone(ctx, tx, blocked)
-				if berr != nil {
-					return berr
-				}
-				if ok {
-					if _, uerr := tx.ExecContext(ctx, `
-						UPDATE issues SET status = 'open', started_at = NULL, updated_at = ?
-						WHERE id = ?
-					`, ts, blocked); uerr != nil {
-						return uerr
-					}
-				}
+			if reopenErr := s.reopenBlockedIssueAfterRemoval(ctx, tx, blocked, ts); reopenErr != nil {
+				return reopenErr
 			}
 		}
 		inew, ierr := s.getWith(ctx, tx, blocked)
@@ -196,6 +180,34 @@ func (s *Store) RemoveDep(ctx context.Context, blocked, blocker, kind string) (D
 		return DepResult{}, txErr
 	}
 	return res, nil
+}
+
+// reopenBlockedIssueAfterRemoval reopens a blocked issue once its last
+// blocking dependency has been removed.
+func (s *Store) reopenBlockedIssueAfterRemoval(ctx context.Context, tx *sql.Tx, blocked, ts string) error {
+	var status string
+	serr := tx.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocked).Scan(&status)
+	if serr != nil {
+		if errors.Is(serr, sql.ErrNoRows) {
+			return nil //nolint:nilerr // missing issue row is not an error for dependency removal
+		}
+		return serr
+	}
+	if status != "blocked" {
+		return nil
+	}
+	ok, berr := s.allBlockersDone(ctx, tx, blocked)
+	if berr != nil {
+		return berr
+	}
+	if !ok {
+		return nil
+	}
+	_, uerr := tx.ExecContext(ctx, `
+		UPDATE issues SET status = 'open', started_at = NULL, updated_at = ?
+		WHERE id = ?
+	`, ts, blocked)
+	return uerr
 }
 
 // statusByID reads a single issue status; kind and table are fixed.

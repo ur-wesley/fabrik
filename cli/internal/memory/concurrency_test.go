@@ -19,8 +19,8 @@ func TestSessionStartConcurrentSameActorReturnsExisting(t *testing.T) {
 
 	const workers = 8
 	type result struct {
-		res SessionStartResult
 		err error
+		res SessionStartResult
 	}
 	out := make(chan result, workers)
 	var wg sync.WaitGroup

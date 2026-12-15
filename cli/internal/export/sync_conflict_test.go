@@ -61,7 +61,7 @@ func storeTitles(t *testing.T, ctx context.Context, repo string) []string {
 	t.Helper()
 	st, err := issuestore.Open(ctx, repo)
 	require.NoError(t, err)
-	defer st.Close()
+	defer func() { assert.NoError(t, st.Close()) }()
 	list, err := st.List(ctx, "")
 	require.NoError(t, err)
 	out := make([]string, 0, len(list))
@@ -138,7 +138,7 @@ func TestSyncBranchPushMergesRemoteSnapshotBeforeExport(t *testing.T) {
 	_ = pullA
 	stA, err := issuestore.Open(ctx, repoA)
 	require.NoError(t, err)
-	defer stA.Close()
+	defer func() { assert.NoError(t, stA.Close()) }()
 	_, err = stA.Get(ctx, issueA)
 	require.NoError(t, err)
 	_, err = stA.Get(ctx, issueB)
@@ -150,7 +150,8 @@ func TestSyncRepoPullPreservesUnimportedHeadSnapshotRecords(t *testing.T) {
 
 	// Add a committed HEAD snapshot record that B's local SQLite has never
 	// imported; semantic resolution must import HEAD before re-exporting.
-	headLine := `{"id":"f-aaaaaaaaaaaaaaaa","title":"head only issue","body":"head","status":"open","priority":2,"kind":"task","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
+	headLine := `{"id":"f-aaaaaaaaaaaaaaaa","title":"head only issue","body":"head","status":"open",` +
+		`"priority":2,"kind":"task","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
 	snap := filepath.Join(repoB, ".fabrik", "export", "issues.jsonl")
 	f, err := os.OpenFile(snap, os.O_APPEND|os.O_WRONLY, 0o644)
 	require.NoError(t, err)

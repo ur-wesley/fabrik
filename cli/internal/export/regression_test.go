@@ -18,10 +18,10 @@ import (
 )
 
 type fakeIssuesStore struct {
-	issues      []issuestore.Issue
 	commentsErr error
-	comments    []issuestore.Comment
 	repoPath    string
+	issues      []issuestore.Issue
+	comments    []issuestore.Comment
 }
 
 func (f *fakeIssuesStore) List(context.Context, string) ([]issuestore.Issue, error) {
@@ -135,10 +135,10 @@ func TestPublishAfterSaveKeepsBothRepos(t *testing.T) {
 
 	stA, err := issuestore.Open(ctx, repoA)
 	require.NoError(t, err)
-	defer stA.Close()
+	defer func() { assert.NoError(t, stA.Close()) }()
 	stB, err := issuestore.Open(ctx, repoB)
 	require.NoError(t, err)
-	defer stB.Close()
+	defer func() { assert.NoError(t, stB.Close()) }()
 
 	require.NoError(t, PublishAfterSave(ctx, stA, "f-1", "write"))
 	require.NoError(t, PublishAfterSave(ctx, stB, "f-2", "write"))
