@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,38 +54,52 @@ func DefaultGlobalDir() (string, error) {
 		cfgDir = filepath.Join(home, ".config")
 	}
 	target := filepath.Join(cfgDir, AppDirName)
-	ensureMigratedFromLegacyHomeDir(target)
+	if migErr := ensureMigratedFromLegacyHomeDir(target); migErr != nil {
+		// Migration is non-fatal for callers; the marker is not written so the
+		// next access retries rather than abandoning the copy permanently.
+		log.Printf("fabrik: legacy home migration: %v", migErr)
+	}
 	return target, nil
 }
 
-func ensureMigratedFromLegacyHomeDir(targetDir string) {
+func ensureMigratedFromLegacyHomeDir(targetDir string) error {
 	cleanTarget := filepath.Clean(targetDir)
 	legacyMigrateMu.Lock()
 	defer legacyMigrateMu.Unlock()
 	if legacyMigratedDirs[cleanTarget] {
-		return
+		return nil
 	}
-	legacyMigratedDirs[cleanTarget] = true
 
 	markerPath := filepath.Join(cleanTarget, legacyMigrationMarker)
 	if _, err := os.Stat(markerPath); err == nil {
-		return
+		legacyMigratedDirs[cleanTarget] = true
+		return nil
 	}
 
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
-		return
+		return nil
 	}
 	legacyDir := filepath.Clean(filepath.Join(home, ".fabrik"))
 	if legacyDir == cleanTarget {
-		return
+		return nil
 	}
 	info, err := os.Stat(legacyDir)
 	if err != nil || !info.IsDir() {
-		return
+		return nil
 	}
 	if mkdirErr := os.MkdirAll(cleanTarget, fileutil.DirPerm); mkdirErr != nil {
-		return
+		return mkdirErr
+	}
+
+	var copyErr error
+	recordErr := func(err error) {
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			return
+		}
+		if copyErr == nil {
+			copyErr = err
+		}
 	}
 
 	legacyFiles := []string{
@@ -95,32 +111,42 @@ func ensureMigratedFromLegacyHomeDir(targetDir string) {
 	for _, name := range legacyFiles {
 		src := filepath.Join(legacyDir, name)
 		dst := filepath.Join(cleanTarget, name)
-		if copyErr := copyFileIfAbsent(src, dst); copyErr != nil {
-			continue
-		}
+		recordErr(copyFileIfAbsent(src, dst))
 	}
 
 	legacyDirs := []string{"bin", "plugins", "flows", "home", "canvas-runtime", "cache"}
 	for _, name := range legacyDirs {
 		src := filepath.Join(legacyDir, name)
 		dst := filepath.Join(cleanTarget, name)
-		if dirErr := copyDirIfAbsent(src, dst); dirErr != nil {
-			continue
-		}
+		recordErr(copyDirIfAbsent(src, dst))
+	}
+
+	if copyErr != nil {
+		// Do not poison the in-process success cache and do not stamp the
+		// marker: a later call (or process) must retry the incomplete copy.
+		return fmt.Errorf("copy legacy files from %s: %w", legacyDir, copyErr)
 	}
 
 	markerBody := "migrated_from=" + legacyDir + "\nmigrated_at=" + time.Now().UTC().Format(time.RFC3339) + "\n"
 	if writeErr := os.WriteFile(markerPath, []byte(markerBody), fileutil.ConfigPerm); writeErr != nil {
-		return
+		return writeErr
 	}
+	legacyMigratedDirs[cleanTarget] = true
+	return nil
 }
 
-func copyFileIfAbsent(src, dst string) error {
+func copyFileIfAbsent(src, dst string) (retErr error) {
 	srcInfo, statErr := os.Stat(src)
-	if statErr != nil || srcInfo.IsDir() {
+	if statErr != nil {
 		return statErr
 	}
-	if _, statErr := os.Stat(dst); statErr == nil {
+	if srcInfo.IsDir() {
+		return fmt.Errorf("legacy source %s is a directory", src)
+	}
+	if dstInfo, statErr := os.Stat(dst); statErr == nil {
+		if dstInfo.IsDir() {
+			return fmt.Errorf("destination %s is a directory", dst)
+		}
 		return nil
 	} else if !errors.Is(statErr, os.ErrNotExist) {
 		return statErr
@@ -135,50 +161,59 @@ func copyFileIfAbsent(src, dst string) error {
 		return err
 	}
 	defer func() {
-		if cerr := in.Close(); cerr != nil {
-			return
+		if cerr := in.Close(); cerr != nil && retErr == nil {
+			retErr = cerr
 		}
 	}()
 
-	tmp := dst + ".migrating"
-	cleanTmp := filepath.Clean(tmp)
-	//nolint:gosec // G304: migration staging file in our own dir
-	out, err := os.OpenFile(cleanTmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, srcInfo.Mode().Perm())
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*.migrating")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		if cerr := out.Close(); cerr != nil {
-			return cerr
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName) //nolint:errcheck // best-effort temp cleanup
 		}
-		if rmErr := os.Remove(tmp); rmErr != nil {
-			return rmErr
-		}
+	}()
+	if chmodErr := tmp.Chmod(srcInfo.Mode().Perm()); chmodErr != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve chmod error
+		return chmodErr
+	}
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve copy error
 		return err
 	}
-	if err := out.Close(); err != nil {
-		if rmErr := os.Remove(tmp); rmErr != nil {
-			return rmErr
-		}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve sync error
 		return err
 	}
-	return os.Rename(tmp, dst)
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func copyDirIfAbsent(srcRoot, dstRoot string) error {
 	info, err := os.Stat(srcRoot)
-	if err != nil || !info.IsDir() {
+	if err != nil {
 		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("legacy source %s is not a directory", srcRoot)
 	}
 	return filepath.WalkDir(srcRoot, func(path string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
-			//nolint:nilerr // skip unreadable entries, continue walk
-			return nil
+			return walkErr
 		}
 		rel, relErr := filepath.Rel(srcRoot, path)
 		if relErr != nil {
-			//nolint:nilerr // skip unrelatable entries, continue walk
-			return nil
+			return relErr
 		}
 		dst := filepath.Join(dstRoot, rel)
 		if d.IsDir() {

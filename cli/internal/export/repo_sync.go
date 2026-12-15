@@ -370,14 +370,15 @@ type pendingRepoPublish struct {
 	repo   string
 	memory bool
 	canvas bool
+	timer  *time.Timer
+	gen    uint64
 }
 
 //nolint:gochecknoglobals // debounce state shared across saves by design.
 var (
 	repoPublishMu      sync.Mutex
 	repoPublishRunMu   sync.Mutex
-	repoPublishPending *pendingRepoPublish
-	repoPublishTimer   *time.Timer
+	repoPublishPending = map[string]*pendingRepoPublish{}
 )
 
 // PublishMemoryAfterSave debounces a repo observations export after a memory
@@ -412,27 +413,34 @@ func scheduleRepoPublish(repoRoot string, wantMemory, wantCanvas bool) error {
 
 	repoPublishMu.Lock()
 	defer repoPublishMu.Unlock()
-	pending := repoPublishPending
-	if pending == nil || pending.repo != root {
+	pending := repoPublishPending[root]
+	if pending == nil {
 		pending = &pendingRepoPublish{repo: root}
+		repoPublishPending[root] = pending
 	}
 	pending.memory = pending.memory || wantMemory
 	pending.canvas = pending.canvas || wantCanvas
-	repoPublishPending = pending
-	if repoPublishTimer != nil {
-		repoPublishTimer.Stop()
+	pending.gen++
+	gen := pending.gen
+	if pending.timer != nil {
+		pending.timer.Stop()
 	}
-	repoPublishTimer = time.AfterFunc(exportDebounce, runRepoPublish)
+	pending.timer = time.AfterFunc(exportDebounce, func() {
+		runRepoPublish(root, pending, gen)
+	})
 	return nil
 }
 
-func runRepoPublish() {
+func runRepoPublish(root string, expected *pendingRepoPublish, expectedGen uint64) {
 	repoPublishRunMu.Lock()
 	defer repoPublishRunMu.Unlock()
 	repoPublishMu.Lock()
-	p := repoPublishPending
-	repoPublishPending = nil
-	repoPublishTimer = nil
+	p := repoPublishPending[root]
+	if p != expected || p.gen != expectedGen {
+		repoPublishMu.Unlock()
+		return
+	}
+	delete(repoPublishPending, root)
 	repoPublishMu.Unlock()
 	if p == nil || p.repo == "" {
 		return
@@ -458,11 +466,12 @@ func runRepoPublish() {
 // in-flight callback so test temp dirs can be removed safely.
 func CancelRepoPendingForTest() {
 	repoPublishMu.Lock()
-	repoPublishPending = nil
-	if repoPublishTimer != nil {
-		repoPublishTimer.Stop()
-		repoPublishTimer = nil
+	for _, p := range repoPublishPending {
+		if p.timer != nil {
+			p.timer.Stop()
+		}
 	}
+	repoPublishPending = map[string]*pendingRepoPublish{}
 	repoPublishMu.Unlock()
 	repoPublishRunMu.Lock()
 	repoPublishRunMu.Unlock() //nolint:staticcheck // barrier: wait for in-flight timer callback to exit

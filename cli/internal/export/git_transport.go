@@ -149,8 +149,12 @@ func pullCurrentBranch(
 	}
 	out, perr := runGit(ctx, root, "pull", "--no-rebase", remote, branch)
 	if perr != nil {
-		if !isMissingRemoteRef(perr) {
-			return res, fmt.Errorf("fabrik: sync pull: %w", perr)
+		if isMissingRemoteRef(perr) {
+			// Remote branch does not exist yet; nothing to merge.
+		} else if rerr := resolveRepoPullConflict(ctx, root, cfg, remote, branch, perr); rerr != nil {
+			return res, fmt.Errorf("fabrik: sync pull: %w", rerr)
+		} else {
+			res.Pulled = true
 		}
 	} else if !isUpToDateOutput(out) {
 		res.Pulled = true
@@ -185,6 +189,14 @@ func pushCurrentBranch(
 	}
 	res.Committed = committed
 	pushed, perr := pushHead(ctx, root, remote, branch)
+	for attempt := 0; perr != nil && isNonFastForwardPush(perr) && attempt < 3; attempt++ {
+		merged, merr := mergeRemoteRepoForPush(ctx, root, cfg, remote, branch)
+		if merr != nil {
+			return res, fmt.Errorf("fabrik: sync push: %w", merr)
+		}
+		res.Committed = res.Committed || merged
+		pushed, perr = pushHead(ctx, root, remote, branch)
+	}
 	if perr != nil {
 		return res, fmt.Errorf("fabrik: sync push: %w", perr)
 	}
@@ -197,6 +209,11 @@ func pullSyncBranch(
 ) (RepoSyncResult, error) {
 	branch := cfg.Sync.Branch
 	res := RepoSyncResult{Remote: remote, Branch: branch, Mode: "sync_branch"}
+	unlock, lockErr := lockSyncWorktree(ctx, root)
+	if lockErr != nil {
+		return res, fmt.Errorf("fabrik: sync pull: %w", lockErr)
+	}
+	defer unlock()
 	wt, err := ensureSyncWorktree(ctx, root, remote, branch, true)
 	if err != nil {
 		return res, fmt.Errorf("fabrik: sync pull: %w", err)
@@ -215,29 +232,54 @@ func pushSyncBranch(
 ) (RepoSyncResult, error) {
 	branch := cfg.Sync.Branch
 	res := RepoSyncResult{Remote: remote, Branch: branch, Mode: "sync_branch"}
+	unlock, lockErr := lockSyncWorktree(ctx, root)
+	if lockErr != nil {
+		return res, fmt.Errorf("fabrik: sync push: %w", lockErr)
+	}
+	defer unlock()
 	wt, err := ensureSyncWorktree(ctx, root, remote, branch, true)
 	if err != nil {
 		return res, fmt.Errorf("fabrik: sync push: %w", err)
 	}
-	if err := copyRepoFlows(root, wt); err != nil {
-		return res, fmt.Errorf("fabrik: sync push: %w", err)
+	var pushed bool
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			// Remote advanced while we were pushing: refresh the managed
+			// worktree to the new remote tip before re-importing.
+			if _, rerr := ensureSyncWorktree(ctx, root, remote, branch, true); rerr != nil {
+				return res, fmt.Errorf("fabrik: sync push: %w", rerr)
+			}
+		}
+		// Merge the remote snapshot now checked out in the ephemeral worktree
+		// into the local store before exporting, so a push on top of a newer
+		// remote never drops records another machine already pushed.
+		if _, ierr := importRepo(ctx, wt, root, cfg, attempt > 0); ierr != nil {
+			return res, fmt.Errorf("fabrik: sync push: %w", ierr)
+		}
+		if err := copyRepoFlows(root, wt); err != nil {
+			return res, fmt.Errorf("fabrik: sync push: %w", err)
+		}
+		exp, eerr := ExportRepoEnabledTo(ctx, root, wt)
+		if eerr != nil {
+			return res, fmt.Errorf("fabrik: sync push: %w", eerr)
+		}
+		res.Export = exp
+		committed, cerr := commitRepoSnapshots(ctx, wt, "sync: export fabrik snapshots")
+		if cerr != nil {
+			return res, fmt.Errorf("fabrik: sync push: %w", cerr)
+		}
+		res.Committed = res.Committed || committed
+		var perr error
+		pushed, perr = pushHead(ctx, wt, remote, branch)
+		if perr == nil {
+			res.Pushed = pushed || res.Committed
+			return res, nil
+		}
+		if !isNonFastForwardPush(perr) || attempt == 2 {
+			return res, fmt.Errorf("fabrik: sync push: %w", perr)
+		}
 	}
-	exp, eerr := ExportRepoEnabledTo(ctx, root, wt)
-	if eerr != nil {
-		return res, fmt.Errorf("fabrik: sync push: %w", eerr)
-	}
-	res.Export = exp
-	committed, cerr := commitRepoSnapshots(ctx, wt, "sync: export fabrik snapshots")
-	if cerr != nil {
-		return res, fmt.Errorf("fabrik: sync push: %w", cerr)
-	}
-	res.Committed = committed
-	pushed, perr := pushHead(ctx, wt, remote, branch)
-	if perr != nil {
-		return res, fmt.Errorf("fabrik: sync push: %w", perr)
-	}
-	res.Pushed = pushed || committed
-	return res, nil
+	return res, fmt.Errorf("fabrik: sync push: remote kept advancing")
 }
 
 // importRepoForConfig reloads config from configRoot and imports snapshots
@@ -446,18 +488,37 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer closeQuiet(in)
-	if mkErr := os.MkdirAll(filepath.Dir(dst), 0o750); mkErr != nil {
+	cleanDst := filepath.Clean(dst)
+	if mkErr := os.MkdirAll(filepath.Dir(cleanDst), 0o750); mkErr != nil {
 		return mkErr
 	}
-	out, err := os.OpenFile(filepath.Clean(dst), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	tmp, err := os.CreateTemp(filepath.Dir(cleanDst), "."+filepath.Base(cleanDst)+".*.tmp")
 	if err != nil {
 		return err
 	}
-	if _, cerr := io.Copy(out, in); cerr != nil {
-		closeQuiet(out)
+	tmpName := tmp.Name()
+	removeTmp := true
+	defer func() {
+		if removeTmp {
+			_ = os.Remove(tmpName) //nolint:errcheck // best-effort temp cleanup
+		}
+	}()
+	if _, cerr := io.Copy(tmp, in); cerr != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve copy error
 		return cerr
 	}
-	return out.Close()
+	if serr := tmp.Sync(); serr != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve sync error
+		return serr
+	}
+	if cerr := tmp.Close(); cerr != nil {
+		return cerr
+	}
+	if rerr := os.Rename(tmpName, cleanDst); rerr != nil {
+		return rerr
+	}
+	removeTmp = false
+	return nil
 }
 
 // --- git plumbing ----------------------------------------------------------
@@ -584,6 +645,291 @@ func enabledStores(cfg store.ProjectConfig) []string {
 	}
 	out = append(out, "flows")
 	return out
+}
+
+// lockSyncWorktree serializes operations on the managed orphan sync worktree
+// across processes so concurrent syncs cannot reset --hard over each other's
+// in-progress exports/commits.
+func lockSyncWorktree(ctx context.Context, repoRoot string) (func(), error) {
+	wt, err := syncWorktreePath(repoRoot)
+	if err != nil {
+		return nil, err
+	}
+	return store.AcquireFileLock(ctx, wt+".lock")
+}
+
+func runGitBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	full := append([]string{"-C", dir}, args...)
+	//nolint:gosec // G204: binary is the fixed string "git"; args are built in-package.
+	cmd := exec.CommandContext(ctx, "git", full...)
+	iexec.HideWindow(cmd)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		diag := strings.TrimSpace(stderr.String())
+		if diag == "" {
+			diag = strings.TrimSpace(stdout.String())
+		}
+		if diag == "" {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%s: %w", diag, err)
+	}
+	return stdout.Bytes(), nil
+}
+
+// fetchRemoteRef fetches remote/branch and returns the fetched commit SHA.
+func fetchRemoteRef(ctx context.Context, repoRoot, remote, branch string) (string, bool) {
+	if _, err := runGit(ctx, repoRoot, "fetch", remote, branch); err != nil {
+		return "", false
+	}
+	out, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "FETCH_HEAD")
+	if err != nil {
+		return "", false
+	}
+	sha := strings.TrimSpace(out)
+	return sha, sha != ""
+}
+
+func listConflictedPaths(ctx context.Context, repoRoot string) ([]string, error) {
+	out, err := runGit(ctx, repoRoot, "diff", "--name-only", "--diff-filter=U")
+	if err != nil {
+		return nil, err
+	}
+	var paths []string
+	for _, line := range strings.Split(out, "\n") {
+		if p := strings.TrimSpace(line); p != "" {
+			paths = append(paths, filepath.ToSlash(p))
+		}
+	}
+	return paths, nil
+}
+
+func abortMergeQuiet(ctx context.Context, repoRoot string) {
+	_, _ = runGit(ctx, repoRoot, "merge", "--abort") //nolint:errcheck // best-effort cleanup
+}
+
+func hasMergeHead(ctx context.Context, repoRoot string) bool {
+	_, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "-q", "MERGE_HEAD")
+	return err == nil
+}
+
+func resolveMergeHead(ctx context.Context, repoRoot string) (string, bool) {
+	out, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "MERGE_HEAD")
+	if err != nil {
+		return "", false
+	}
+	sha := strings.TrimSpace(out)
+	return sha, sha != ""
+}
+
+func commitMergeState(ctx context.Context, repoRoot, message string) (bool, error) {
+	if hasMergeHead(ctx, repoRoot) {
+		if _, err := runGit(ctx, repoRoot,
+			"-c", "user.name=fabrik", "-c", "user.email=fabrik@local",
+			"commit", "--no-edit"); err != nil {
+			if isNothingToCommit(err) {
+				return false, nil
+			}
+			return false, err
+		}
+		return true, nil
+	}
+	return commitRepoSnapshots(ctx, repoRoot, message)
+}
+
+// extractRefFiles writes every file under specs from git ref into dstRoot,
+// preserving relative paths. Used to import a remote snapshot without
+// touching the conflicted working tree.
+func extractRefFiles(ctx context.Context, repoRoot, ref string, specs []string, dstRoot string) error {
+	args := append([]string{"ls-tree", "-r", "--name-only", ref, "--"}, specs...)
+	out, err := runGit(ctx, repoRoot, args...)
+	if err != nil {
+		return err
+	}
+	for _, line := range strings.Split(out, "\n") {
+		rel := strings.TrimSpace(line)
+		if rel == "" {
+			continue
+		}
+		slashed := filepath.ToSlash(rel)
+		if strings.HasPrefix(slashed, "/") || strings.Contains(slashed, "../") {
+			return fmt.Errorf("fabrik: refusing unsafe git path %q", rel)
+		}
+		body, gerr := runGitBytes(ctx, repoRoot, "show", ref+":"+slashed)
+		if gerr != nil {
+			return gerr
+		}
+		dst := filepath.Join(dstRoot, filepath.FromSlash(slashed))
+		if mkErr := os.MkdirAll(filepath.Dir(dst), 0o750); mkErr != nil {
+			return mkErr
+		}
+		if werr := os.WriteFile(filepath.Clean(dst), body, 0o600); werr != nil {
+			return werr
+		}
+	}
+	return nil
+}
+
+func isRepoJSONLSnapshot(path string) bool {
+	p := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(path)), "./")
+	return strings.HasPrefix(p, ".fabrik/export/") && strings.HasSuffix(strings.ToLower(p), ".jsonl")
+}
+
+// resolveRepoPullConflict turns a conflicted `git pull --no-rebase` whose
+// conflicts are limited to .fabrik/export/*.jsonl into a semantic LWW merge:
+// import the remote snapshots, re-export the merged store, then commit the
+// merge. Non-snapshot conflicts abort the merge and return the pull error.
+func resolveRepoPullConflict(
+	ctx context.Context, root string, cfg store.ProjectConfig, remote, branch string, pullErr error,
+) error {
+	conflicts, lerr := listConflictedPaths(ctx, root)
+	if lerr != nil || len(conflicts) == 0 {
+		abortMergeQuiet(ctx, root)
+		return pullErr
+	}
+	for _, p := range conflicts {
+		if !isRepoJSONLSnapshot(p) {
+			abortMergeQuiet(ctx, root)
+			return pullErr
+		}
+	}
+	ref, ok := resolveMergeHead(ctx, root)
+	if !ok {
+		abortMergeQuiet(ctx, root)
+		return pullErr
+	}
+	if rerr := resolveRepoMergeState(ctx, root, cfg, ref, conflicts); rerr != nil {
+		abortMergeQuiet(ctx, root)
+		return rerr
+	}
+	return nil
+}
+
+func resolveRepoMergeState(
+	ctx context.Context, root string, cfg store.ProjectConfig, ref string, conflicts []string,
+) error {
+	oursTmp, err := os.MkdirTemp("", "fabrik-sync-ours-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(oursTmp) }() //nolint:errcheck // best-effort temp cleanup
+	theirsTmp, err := os.MkdirTemp("", "fabrik-sync-theirs-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(theirsTmp) }() //nolint:errcheck // best-effort temp cleanup
+	specs := []string{".fabrik/export", ".fabrik/flows"}
+	if err := extractRefFiles(ctx, root, "HEAD", specs, oursTmp); err != nil {
+		return err
+	}
+	if err := extractRefFiles(ctx, root, ref, specs, theirsTmp); err != nil {
+		return err
+	}
+	// Import committed HEAD (OURS) first so snapshot records that were never
+	// auto-imported into local SQLite are merged before THEIRS overrides via LWW.
+	if _, err := importRepo(ctx, oursTmp, root, cfg, true); err != nil {
+		return err
+	}
+	if _, err := importRepo(ctx, theirsTmp, root, cfg, true); err != nil {
+		return err
+	}
+	exp, err := ExportRepoEnabled(ctx, root)
+	if err != nil {
+		return err
+	}
+	wrote := map[string]bool{}
+	for _, p := range exp.Wrote {
+		wrote[filepath.ToSlash(filepath.Clean(p))] = true
+	}
+	for p := range wrote {
+		if _, addErr := runGit(ctx, root, "add", "--", p); addErr != nil {
+			return addErr
+		}
+	}
+	for _, p := range conflicts {
+		if wrote[p] {
+			continue
+		}
+		src := filepath.Join(theirsTmp, filepath.FromSlash(p))
+		dst := filepath.Join(root, filepath.FromSlash(p))
+		if _, statErr := os.Stat(src); statErr == nil {
+			if copyErr := copyFile(src, dst); copyErr != nil {
+				return copyErr
+			}
+		} else {
+			if rmErr := os.Remove(filepath.Clean(dst)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+				return rmErr
+			}
+		}
+		if _, addErr := runGit(ctx, root, "add", "-A", "--", p); addErr != nil {
+			return addErr
+		}
+	}
+	if _, err := commitMergeState(ctx, root, "sync: merge fabrik snapshots"); err != nil {
+		return err
+	}
+	remaining, err := listConflictedPaths(ctx, root)
+	if err != nil {
+		return err
+	}
+	if len(remaining) > 0 {
+		return fmt.Errorf("fabrik: unresolved conflicts remain: %s", strings.Join(remaining, ", "))
+	}
+	return nil
+}
+
+// mergeRemoteRepoForPush integrates a remote tip that rejected our push:
+// merge history, resolve JSONL conflicts semantically, import remote data and
+// re-export a deterministic merged snapshot.
+func mergeRemoteRepoForPush(
+	ctx context.Context, root string, cfg store.ProjectConfig, remote, branch string,
+) (bool, error) {
+	ref, ok := fetchRemoteRef(ctx, root, remote, branch)
+	if !ok {
+		return false, fmt.Errorf("fabrik: fetch remote %s/%s failed", remote, branch)
+	}
+	_, mergeErr := runGit(ctx, root,
+		"-c", "user.name=fabrik", "-c", "user.email=fabrik@local",
+		"merge", "--no-edit", ref)
+	if mergeErr != nil {
+		conflicts, lerr := listConflictedPaths(ctx, root)
+		if lerr != nil || len(conflicts) == 0 {
+			abortMergeQuiet(ctx, root)
+			return false, mergeErr
+		}
+		for _, p := range conflicts {
+			if !isRepoJSONLSnapshot(p) {
+				abortMergeQuiet(ctx, root)
+				return false, mergeErr
+			}
+		}
+		if err := resolveRepoMergeState(ctx, root, cfg, ref, conflicts); err != nil {
+			abortMergeQuiet(ctx, root)
+			return false, err
+		}
+		return true, nil
+	}
+	if _, err := importRepoForConfig(ctx, root, root, cfg); err != nil {
+		return false, err
+	}
+	if _, err := ExportRepoEnabled(ctx, root); err != nil {
+		return false, err
+	}
+	committed, err := commitRepoSnapshots(ctx, root, "sync: merge fabrik snapshots")
+	return committed, err
+}
+
+func isNonFastForwardPush(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "non-fast-forward") ||
+		strings.Contains(lower, "fetch first") ||
+		strings.Contains(lower, "rejected") ||
+		strings.Contains(lower, "remote contains work")
 }
 
 func isUpToDateOutput(msg string) bool {

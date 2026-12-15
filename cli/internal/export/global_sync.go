@@ -102,21 +102,36 @@ func GlobalSyncPush(ctx context.Context) (GlobalSyncResult, error) {
 		return GlobalSyncResult{}, err
 	}
 	res := GlobalSyncResult{}
-	if err := exportGlobalData(ctx, cfg, &res); err != nil {
-		return res, err
+	for attempt := 0; attempt < 3; attempt++ {
+		var expRes GlobalSyncResult
+		if err := exportGlobalData(ctx, cfg, &expRes); err != nil {
+			return res, err
+		}
+		res.Exported = expRes.Exported
+		res.Observations = expRes.Observations
+		res.Canvas = expRes.Canvas
+		res.Flows = expRes.Flows
+		paths := existingGlobalPaths(cfg.Dir)
+		committed, cerr := commitPaths(ctx, cfg.Dir, paths, "sync: export global fabrik data")
+		if cerr != nil {
+			return res, cerr
+		}
+		res.Committed = res.Committed || committed
+		pushed, perr := pushHead(ctx, cfg.Dir, "origin", cfg.Branch)
+		if perr == nil {
+			res.Pushed = pushed || res.Committed
+			return res, nil
+		}
+		if !isNonFastForwardPush(perr) || attempt == 2 {
+			return res, perr
+		}
+		merged, merr := mergeGlobalRemoteForPush(ctx, cfg)
+		if merr != nil {
+			return res, merr
+		}
+		res.Committed = res.Committed || merged
 	}
-	paths := existingGlobalPaths(cfg.Dir)
-	committed, cerr := commitPaths(ctx, cfg.Dir, paths, "sync: export global fabrik data")
-	if cerr != nil {
-		return res, cerr
-	}
-	res.Committed = committed
-	pushed, perr := pushHead(ctx, cfg.Dir, "origin", cfg.Branch)
-	if perr != nil {
-		return res, perr
-	}
-	res.Pushed = pushed || committed
-	return res, nil
+	return res, fmt.Errorf("fabrik: global sync push: remote kept advancing")
 }
 
 // GlobalSync pulls then pushes the personal sync repo.
@@ -188,24 +203,29 @@ func ensureGlobalRepo(ctx context.Context, cfg store.GlobalSyncConfig) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
 		return setGlobalRemote(ctx, dir, cfg.Remote)
 	}
-	if strings.TrimSpace(cfg.Remote) != "" {
+	if remote := strings.TrimSpace(cfg.Remote); remote != "" {
 		if err := os.MkdirAll(filepath.Dir(dir), 0o750); err != nil {
 			return err
 		}
-		if _, cerr := runGit(ctx, filepath.Dir(dir), "clone", cfg.Remote, dir); cerr == nil {
-			return nil
+		if _, cerr := runGit(ctx, filepath.Dir(dir), "clone", remote, dir); cerr != nil {
+			return fmt.Errorf("fabrik: clone global sync repo %s: %w", remote, cerr)
 		}
+		return nil
+	}
+	// Explicit local-only mode (no remote configured): never initialize an
+	// unrelated non-empty directory as a sync repo.
+	if entries, readErr := os.ReadDir(dir); readErr == nil {
+		if len(entries) > 0 {
+			return fmt.Errorf("fabrik: global sync dir %s is not empty and is not a git repo", dir)
+		}
+	} else if !errors.Is(readErr, fs.ErrNotExist) {
+		return readErr
 	}
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
 	}
 	if _, ierr := runGit(ctx, dir, "init"); ierr != nil {
 		return ierr
-	}
-	if strings.TrimSpace(cfg.Remote) != "" {
-		if _, aerr := runGit(ctx, dir, "remote", "add", "origin", cfg.Remote); aerr != nil {
-			return aerr
-		}
 	}
 	return nil
 }
@@ -219,9 +239,182 @@ func globalPull(ctx context.Context, cfg store.GlobalSyncConfig) (bool, error) {
 		if isMissingRemoteRef(err) {
 			return false, nil
 		}
-		return false, err
+		if rerr := resolveGlobalPullConflict(ctx, cfg, err); rerr != nil {
+			return false, rerr
+		}
+		return true, nil
 	}
 	return !isUpToDateOutput(out), nil
+}
+
+func isGlobalJSONLSnapshot(path string) bool {
+	p := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(path)), "./")
+	if !strings.HasSuffix(strings.ToLower(p), ".jsonl") {
+		return false
+	}
+	return strings.HasPrefix(p, "memory/") || strings.HasPrefix(p, "canvas/")
+}
+
+func resolveGlobalPullConflict(ctx context.Context, cfg store.GlobalSyncConfig, pullErr error) error {
+	conflicts, lerr := listConflictedPaths(ctx, cfg.Dir)
+	if lerr != nil || len(conflicts) == 0 {
+		abortMergeQuiet(ctx, cfg.Dir)
+		return pullErr
+	}
+	for _, p := range conflicts {
+		if !isGlobalJSONLSnapshot(p) {
+			abortMergeQuiet(ctx, cfg.Dir)
+			return pullErr
+		}
+	}
+	ref, ok := resolveMergeHead(ctx, cfg.Dir)
+	if !ok {
+		abortMergeQuiet(ctx, cfg.Dir)
+		return pullErr
+	}
+	if err := resolveGlobalMergeState(ctx, cfg, ref, conflicts); err != nil {
+		abortMergeQuiet(ctx, cfg.Dir)
+		return err
+	}
+	return nil
+}
+
+func resolveGlobalMergeState(
+	ctx context.Context, cfg store.GlobalSyncConfig, ref string, conflicts []string,
+) error {
+	oursTmp, err := os.MkdirTemp("", "fabrik-global-ours-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(oursTmp) }() //nolint:errcheck // best-effort temp cleanup
+	theirsTmp, err := os.MkdirTemp("", "fabrik-global-theirs-*")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(theirsTmp) }() //nolint:errcheck // best-effort temp cleanup
+	specs := []string{"memory", "canvas", "flows"}
+	if err := extractRefFiles(ctx, cfg.Dir, "HEAD", specs, oursTmp); err != nil {
+		return err
+	}
+	if err := extractRefFiles(ctx, cfg.Dir, ref, specs, theirsTmp); err != nil {
+		return err
+	}
+	oursCfg := cfg
+	oursCfg.Dir = oursTmp
+	var impRes GlobalSyncResult
+	if err := importGlobalData(ctx, oursCfg, &impRes); err != nil {
+		return err
+	}
+	theirsCfg := cfg
+	theirsCfg.Dir = theirsTmp
+	if err := importGlobalData(ctx, theirsCfg, &impRes); err != nil {
+		return err
+	}
+	include := includeSet(cfg.Include)
+	var expRes GlobalSyncResult
+	if err := exportGlobalData(ctx, cfg, &expRes); err != nil {
+		return err
+	}
+	exportedPath := func(p string) bool {
+		switch p {
+		case "memory/observations.jsonl":
+			return include["memory"]
+		case "canvas/canvas.jsonl":
+			return include["canvas"]
+		}
+		return false
+	}
+	for p := range exportedPathSet(include) {
+		if _, statErr := os.Stat(filepath.Join(cfg.Dir, filepath.FromSlash(p))); statErr == nil {
+			if _, addErr := runGit(ctx, cfg.Dir, "add", "--", p); addErr != nil {
+				return addErr
+			}
+		}
+	}
+	for _, p := range conflicts {
+		if !exportedPath(p) {
+			src := filepath.Join(theirsTmp, filepath.FromSlash(p))
+			dst := filepath.Join(cfg.Dir, filepath.FromSlash(p))
+			if _, statErr := os.Stat(src); statErr == nil {
+				if copyErr := copyFile(src, dst); copyErr != nil {
+					return copyErr
+				}
+			} else if rmErr := os.Remove(filepath.Clean(dst)); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+				return rmErr
+			}
+		}
+		if _, addErr := runGit(ctx, cfg.Dir, "add", "-A", "--", p); addErr != nil {
+			return addErr
+		}
+	}
+	if include["flows"] {
+		if _, statErr := os.Stat(filepath.Join(cfg.Dir, "flows")); statErr == nil {
+			if _, addErr := runGit(ctx, cfg.Dir, "add", "-A", "--", "flows"); addErr != nil {
+				return addErr
+			}
+		}
+	}
+	if _, err := commitMergeState(ctx, cfg.Dir, "sync: merge global fabrik snapshots"); err != nil {
+		return err
+	}
+	remaining, err := listConflictedPaths(ctx, cfg.Dir)
+	if err != nil {
+		return err
+	}
+	if len(remaining) > 0 {
+		return fmt.Errorf("fabrik: unresolved conflicts remain: %s", strings.Join(remaining, ", "))
+	}
+	return nil
+}
+
+func exportedPathSet(include map[string]bool) map[string]bool {
+	out := map[string]bool{}
+	if include["memory"] {
+		out["memory/observations.jsonl"] = true
+	}
+	if include["canvas"] {
+		out["canvas/canvas.jsonl"] = true
+	}
+	return out
+}
+
+func mergeGlobalRemoteForPush(ctx context.Context, cfg store.GlobalSyncConfig) (bool, error) {
+	ref, ok := fetchRemoteRef(ctx, cfg.Dir, "origin", cfg.Branch)
+	if !ok {
+		return false, fmt.Errorf("fabrik: fetch global remote failed")
+	}
+	_, mergeErr := runGit(ctx, cfg.Dir,
+		"-c", "user.name=fabrik", "-c", "user.email=fabrik@local",
+		"merge", "--no-edit", ref)
+	if mergeErr != nil {
+		conflicts, lerr := listConflictedPaths(ctx, cfg.Dir)
+		if lerr != nil || len(conflicts) == 0 {
+			abortMergeQuiet(ctx, cfg.Dir)
+			return false, mergeErr
+		}
+		for _, p := range conflicts {
+			if !isGlobalJSONLSnapshot(p) {
+				abortMergeQuiet(ctx, cfg.Dir)
+				return false, mergeErr
+			}
+		}
+		if err := resolveGlobalMergeState(ctx, cfg, ref, conflicts); err != nil {
+			abortMergeQuiet(ctx, cfg.Dir)
+			return false, err
+		}
+		return true, nil
+	}
+	var impRes GlobalSyncResult
+	if err := importGlobalData(ctx, cfg, &impRes); err != nil {
+		return false, err
+	}
+	var expRes GlobalSyncResult
+	if err := exportGlobalData(ctx, cfg, &expRes); err != nil {
+		return false, err
+	}
+	committed, err := commitPaths(ctx, cfg.Dir, existingGlobalPaths(cfg.Dir),
+		"sync: merge global fabrik snapshots")
+	return committed, err
 }
 
 func importGlobalData(ctx context.Context, cfg store.GlobalSyncConfig, res *GlobalSyncResult) error {

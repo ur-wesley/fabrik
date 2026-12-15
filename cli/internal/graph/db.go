@@ -55,6 +55,9 @@ type DB struct {
 	// shared marks a handle owned by the process-wide pool: Close leaves it
 	// open so the next Open for the same path reuses warm connections.
 	shared bool
+	dbPath string
+	// buildHook is an unexported test seam called at build phase boundaries.
+	buildHook func(string) error
 }
 
 var (
@@ -62,6 +65,9 @@ var (
 	poolShared bool
 	poolDBs    = map[string]*sql.DB{} //nolint:gochecknoglobals // guarded by poolMu.
 	poolMu     sync.Mutex             //nolint:gochecknoglobals // guards poolShared/poolDBs.
+	// poolSwapMu serializes acquireDB handle opens with atomic file swaps so
+	// an Open cannot pool a handle to the pre-swap inode while a swap runs.
+	poolSwapMu sync.RWMutex //nolint:gochecknoglobals // process-wide pool/swap coordination.
 	// ddlReady caches, per db path, the file identity observed right after the
 	// in-v3 DDL + hot-path indexes were applied. A matching stat means a
 	// repeated Open can skip 8+ idempotent ALTER/CREATE statements.
@@ -112,6 +118,8 @@ func invalidatePath(dbPath string) {
 // acquireDB opens (or reuses, under the shared pool) the graph database handle
 // and applies connection pragmas.
 func acquireDB(ctx context.Context, dbPath string) (*sql.DB, bool, error) {
+	poolSwapMu.RLock()
+	defer poolSwapMu.RUnlock()
 	poolMu.Lock()
 	if poolShared {
 		if db := poolDBs[dbPath]; db != nil {
@@ -182,7 +190,7 @@ func Open(ctx context.Context, repoRoot string) (*DB, error) {
 		closeIfOwned(sqlDB, shared)
 		return nil, err
 	}
-	return &DB{Repo: root, sql: sqlDB, shared: shared}, nil
+	return &DB{Repo: root, sql: sqlDB, shared: shared, dbPath: dbPath}, nil
 }
 
 // closeIfOwned closes a non-pooled handle after a failed Open.
@@ -222,32 +230,12 @@ func ddlStat(dbPath string) (ddlFingerprint, bool) {
 	return ddlFingerprint{size: st.Size(), modNano: st.ModTime().UnixNano()}, true
 }
 
-// FreshBuild deletes graph.db* sidecars and rebuilds the v3 store from
-// zero. It never tries to open an old database first, so it also repairs
-// v1/v2 stores that Open would refuse.
+// FreshBuild builds a v3 store from zero in a staging file and swaps it over
+// graph.db atomically. It never tries to open an old database first, so it
+// also repairs v1/v2 stores that Open would refuse, and a failed build leaves
+// the previous graph.db intact.
 func FreshBuild(ctx context.Context, repoRoot string) (BuildResult, error) {
-	//nolint:contextcheck // RequireRepo has no ctx API.
-	root, err := store.RequireRepo(repoRoot)
-	if err != nil {
-		return BuildResult{}, err
-	}
-	dbPath := store.GraphDBPath(root)
-	// Close any pooled handle and drop the DDL cache before the files vanish.
-	invalidatePath(dbPath)
-	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal", dbPath + ".bak"} {
-		removeFileQuietly(p)
-	}
-	db, err := Open(ctx, root)
-	if err != nil {
-		return BuildResult{}, err
-	}
-	defer closeGraphDB(db)
-	res, err := db.Build(ctx)
-	if err != nil {
-		return BuildResult{}, err
-	}
-	res.Fresh = true
-	return res, nil
+	return freshBuildWithHook(ctx, repoRoot, nil)
 }
 
 func createV3(ctx context.Context, dbPath string) error {

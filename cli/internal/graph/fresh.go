@@ -73,10 +73,7 @@ func (d *DB) BuildWithOptions(ctx context.Context, opts BuildOptions) (BuildResu
 	dirty = append(dirty, extraDirty...)
 	sort.Strings(dirty)
 
-	removed, err := d.purgeRemovedFiles(ctx, existing, onDisk)
-	if err != nil {
-		return BuildResult{}, err
-	}
+	removed := listRemovedFiles(existing, onDisk)
 
 	// No-op: nothing changed and nothing removed.
 	if len(dirty) == 0 && len(removed) == 0 {
@@ -89,7 +86,18 @@ func (d *DB) BuildWithOptions(ctx context.Context, opts BuildOptions) (BuildResu
 	}
 	if len(files) > 0 && float64(len(closure))/float64(len(files)) > fullRebuildRatio {
 		res.Full = true
-		return d.buildFull(ctx, files, existing, jobs, res)
+		return d.buildFullAtomic(ctx, files, jobs, res)
+	}
+	// Incremental/removed-only path: now safe to delete removed rows from the
+	// live store, then recompute the closure against the post-purge graph.
+	if len(removed) > 0 {
+		if _, err := d.purgeRemovedFiles(ctx, existing, onDisk); err != nil {
+			return BuildResult{}, err
+		}
+		closure, err = d.dependentsClosure(ctx, dirty)
+		if err != nil {
+			return BuildResult{}, err
+		}
 	}
 	return d.buildIncremental(ctx, files, closure, dirty, hashes, jobs, res)
 }
@@ -156,9 +164,7 @@ func (d *DB) resolveMaybeHashedFiles(
 	return hashes, dirty, nil
 }
 
-func (d *DB) purgeRemovedFiles(
-	ctx context.Context, existing map[string]fileState, onDisk map[string]bool,
-) ([]string, error) {
+func listRemovedFiles(existing map[string]fileState, onDisk map[string]bool) []string {
 	var removed []string
 	for path := range existing {
 		if !onDisk[path] {
@@ -166,6 +172,13 @@ func (d *DB) purgeRemovedFiles(
 		}
 	}
 	sort.Strings(removed)
+	return removed
+}
+
+func (d *DB) purgeRemovedFiles(
+	ctx context.Context, existing map[string]fileState, onDisk map[string]bool,
+) ([]string, error) {
+	removed := listRemovedFiles(existing, onDisk)
 	for _, rel := range removed {
 		if err := d.deleteFile(ctx, rel); err != nil {
 			return nil, err
@@ -191,6 +204,9 @@ func (d *DB) buildFull(
 	// parsed file in chunked transactions. Per-file purge plus per-file
 	// commit was the dominant cost on the 72k-node path.
 	if err := d.resetGraphTables(ctx); err != nil {
+		return BuildResult{}, err
+	}
+	if err := d.runBuildHook("after-reset"); err != nil {
 		return BuildResult{}, err
 	}
 	onDisk := map[string]bool{}
@@ -219,12 +235,15 @@ func (d *DB) buildFull(
 	if err := d.persistFilePlans(ctx, plans, impMap, false); err != nil {
 		return BuildResult{}, err
 	}
+	if err := d.runBuildHook("after-persist"); err != nil {
+		return BuildResult{}, err
+	}
 	if _, err := d.purgeRemovedFiles(ctx, existing, onDisk); err != nil {
 		return BuildResult{}, err
 	}
 
 	idx := buildPersistIndex(extracts)
-	return d.persistGraphPassAndFinish(ctx, files, extracts, idx, impMap, nil, res)
+	return d.persistGraphPassAndFinish(ctx, files, extracts, idx, impMap, nil, res, nil)
 }
 
 // buildIncremental re-parses only the closure, persists dirty files, and
@@ -243,7 +262,11 @@ func (d *DB) buildIncremental(
 	}
 	sort.Strings(warns)
 	res.Warns = append(res.Warns, warns...)
-	if err := d.persistDirtyFiles(ctx, dirty, hashes, extracts, impMap, reExports, &res); err != nil {
+	pendingRows, err := d.persistDirtyFiles(ctx, dirty, hashes, extracts, impMap, reExports, &res)
+	if err != nil {
+		return BuildResult{}, err
+	}
+	if err := d.runBuildHook("after-dirty-persist"); err != nil {
 		return BuildResult{}, err
 	}
 
@@ -257,18 +280,18 @@ func (d *DB) buildIncremental(
 		ensureLangStat(res.Langs, langForPath(rel)).Files++
 	}
 	scope := d.scopeIDs(ctx, resolved)
-	return d.persistGraphPassAndFinish(ctx, resolved, extracts, idx, impMap, scope, res)
+	return d.persistGraphPassAndFinish(ctx, resolved, extracts, idx, impMap, scope, res, pendingRows)
 }
 
 func (d *DB) persistDirtyFiles(
 	ctx context.Context, dirty []string, hashes map[string]string, extracts map[string]fileExtract,
 	impMap importMap, reExports []reExportBind, res *BuildResult,
-) error {
+) ([]fileRowInput, error) {
 	plans := make([]filePersistPlan, 0, len(dirty))
 	var noHash []fileRowInput
 	for _, rel := range dirty {
 		if err := ctx.Err(); err != nil {
-			return err
+			return nil, err
 		}
 		lang := langForPath(rel)
 		hash, ok := hashes[rel]
@@ -301,10 +324,21 @@ func (d *DB) persistDirtyFiles(
 	}
 	for _, in := range noHash {
 		if err := d.upsertFileRow(ctx, in); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return d.persistFilePlans(ctx, plans, impMap, true)
+	// Do not stamp files rows clean yet: if a later graph pass fails, the old
+	// rows must still report these files stale so the next Build retries.
+	if err := d.persistFilePlansMode(ctx, plans, impMap, true, false); err != nil {
+		return nil, err
+	}
+	pending := make([]fileRowInput, 0, len(plans))
+	for _, p := range plans {
+		pending = append(pending, fileRowInput{
+			rel: p.rel, lang: p.lang, hash: p.hash, pkg: p.pkg, mtime: p.mtime, size: p.size, dirty: p.dirty,
+		})
+	}
+	return pending, nil
 }
 
 // statFileTimes returns the file's store mtime (unix seconds) and size,
@@ -320,6 +354,7 @@ func statFileTimes(repo, rel string) (mtime, size int64) {
 func (d *DB) persistGraphPassAndFinish(
 	ctx context.Context, files []string, extracts map[string]fileExtract,
 	idx *resolveIndex, impMap importMap, scope map[string]bool, res BuildResult,
+	finalFileRows []fileRowInput,
 ) (BuildResult, error) {
 	unresolved, ambiguous, err := d.persistCalls(ctx, files, extracts, idx, impMap, res.Langs, scope)
 	if err != nil {
@@ -334,6 +369,9 @@ func (d *DB) persistGraphPassAndFinish(
 		return BuildResult{}, err
 	}
 	if err := d.rebuildIndex(ctx); err != nil {
+		return BuildResult{}, err
+	}
+	if err := d.upsertFileRows(ctx, finalFileRows); err != nil {
 		return BuildResult{}, err
 	}
 	return d.finishBuild(ctx, res)

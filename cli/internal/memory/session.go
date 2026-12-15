@@ -37,6 +37,12 @@ type SessionSummaryOptions struct {
 }
 
 func SessionStart(ctx context.Context, actor string) (SessionStartResult, error) {
+	return sessionStartWithID(ctx, actor, store.NewHashID)
+}
+
+func sessionStartWithID(
+	ctx context.Context, actor string, newID func(string) (string, error),
+) (SessionStartResult, error) {
 	actor = NormalizeActor(actor)
 	db, err := ensureDB(ctx)
 	if err != nil {
@@ -44,30 +50,58 @@ func SessionStart(ctx context.Context, actor string) (SessionStartResult, error)
 	}
 	defer releaseDB(db)
 
-	s, err := scanSessionRow(ctx, db, `
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return SessionStartResult{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			rollbackQuiet(tx)
+		}
+	}()
+
+	const openSessionQuery = `
 		SELECT id, actor, started_at, ended_at, goal, discoveries, accomplished, next_steps, files
-		FROM sessions WHERE ended_at IS NULL AND actor = ? LIMIT 1`, actor)
+		FROM sessions WHERE ended_at IS NULL AND actor = ? ORDER BY started_at DESC LIMIT 1`
+	existing, err := scanSessionRowQuery(ctx, tx, openSessionQuery, actor)
 	if err == nil {
-		return SessionStartResult{Session: *s, Created: false}, nil
+		return SessionStartResult{Session: *existing, Created: false}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return SessionStartResult{}, err
 	}
 
-	id, err := store.NewHashID("s-")
-	if err != nil {
-		return SessionStartResult{}, err
+	for attempt := 0; attempt < maxIDAttempts; attempt++ {
+		id, idErr := newID("s-")
+		if idErr != nil {
+			return SessionStartResult{}, idErr
+		}
+		started := time.Now().UTC().Format(time.RFC3339)
+		_, execErr := tx.ExecContext(ctx, `INSERT INTO sessions (id, actor, started_at) VALUES (?, ?, ?)`, id, actor, started)
+		if execErr != nil {
+			if isOpenSessionActorConflict(execErr) {
+				// Another process opened the actor's session first: return it.
+				if sess, scanErr := scanSessionRowQuery(ctx, tx, openSessionQuery, actor); scanErr == nil {
+					return SessionStartResult{Session: *sess, Created: false}, nil
+				}
+			}
+			if isUniqueConstraintError(execErr) && attempt < maxIDAttempts-1 {
+				continue
+			}
+			return SessionStartResult{}, execErr
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			return SessionStartResult{}, commitErr
+		}
+		committed = true
+		listen.SignalMemory() //nolint:contextcheck // no ctx API.
+		return SessionStartResult{
+			Session: Session{ID: id, Actor: actor, StartedAt: started},
+			Created: true,
+		}, nil
 	}
-	started := time.Now().UTC().Format(time.RFC3339)
-	_, err = db.ExecContext(ctx, `INSERT INTO sessions (id, actor, started_at) VALUES (?, ?, ?)`, id, actor, started)
-	if err != nil {
-		return SessionStartResult{}, err
-	}
-	listen.SignalMemory() //nolint:contextcheck // no ctx API.
-	return SessionStartResult{
-		Session: Session{ID: id, Actor: actor, StartedAt: started},
-		Created: true,
-	}, nil
+	return SessionStartResult{}, errors.New("fabrik: could not allocate a unique session id")
 }
 
 func SessionSummary(ctx context.Context, opt SessionSummaryOptions) (Session, error) {
@@ -86,7 +120,7 @@ func SessionSummary(ctx context.Context, opt SessionSummaryOptions) (Session, er
 
 	s, err := scanSessionRow(ctx, db, `
 		SELECT id, actor, started_at, ended_at, goal, discoveries, accomplished, next_steps, files
-		FROM sessions WHERE ended_at IS NULL AND actor = ? LIMIT 1`, actor)
+		FROM sessions WHERE ended_at IS NULL AND actor = ? ORDER BY started_at DESC LIMIT 1`, actor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNoOpenSession
 	}
@@ -153,33 +187,39 @@ func insertHandoffObservation(ctx context.Context, tx *sql.Tx, s *Session, proje
 		title = strings.TrimSpace(s.Goal)
 	}
 	body := formatHandoffBody(*s)
-	obsID, err := store.NewHashID("o-")
-	if err != nil {
-		return err
-	}
 	created := time.Now().UTC().Format(time.RFC3339)
 
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO observations (id, session_id, project, kind, title, body, created_at)
-		VALUES (?, ?, ?, 'handoff', ?, ?, ?)`,
-		obsID, s.ID, project, title, body, created,
-	); err != nil {
-		return err
+	for attempt := 0; attempt < maxIDAttempts; attempt++ {
+		obsID, err := store.NewHashID("o-")
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO observations (id, session_id, project, kind, title, body, created_at)
+			VALUES (?, ?, ?, 'handoff', ?, ?, ?)`,
+			obsID, s.ID, project, title, body, created,
+		); err != nil {
+			if isUniqueConstraintError(err) && attempt < maxIDAttempts-1 {
+				continue
+			}
+			return err
+		}
+		var rowid int64
+		if err := tx.QueryRowContext(
+			ctx, `SELECT rowid FROM observations WHERE id = ?`, obsID,
+		).Scan(&rowid); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(
+			ctx,
+			`INSERT INTO observations_fts (rowid, title, body) VALUES (?, ?, ?)`,
+			rowid, title, body,
+		); err != nil {
+			return err
+		}
+		return nil
 	}
-	var rowid int64
-	if err := tx.QueryRowContext(
-		ctx, `SELECT rowid FROM observations WHERE id = ?`, obsID,
-	).Scan(&rowid); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(
-		ctx,
-		`INSERT INTO observations_fts (rowid, title, body) VALUES (?, ?, ?)`,
-		rowid, title, body,
-	); err != nil {
-		return err
-	}
-	return nil
+	return errors.New("fabrik: could not allocate a unique observation id")
 }
 
 func SessionEnd(ctx context.Context, actor string) (Session, error) {
@@ -192,7 +232,7 @@ func SessionEnd(ctx context.Context, actor string) (Session, error) {
 
 	s, err := scanSessionRow(ctx, db, `
 		SELECT id, actor, started_at, ended_at, goal, discoveries, accomplished, next_steps, files
-		FROM sessions WHERE ended_at IS NULL AND actor = ? LIMIT 1`, actor)
+		FROM sessions WHERE ended_at IS NULL AND actor = ? ORDER BY started_at DESC LIMIT 1`, actor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrNoOpenSession
 	}

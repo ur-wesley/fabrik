@@ -22,6 +22,14 @@ type UpdateOptions struct {
 }
 
 func Update(ctx context.Context, opt UpdateOptions) (Observation, error) {
+	return updateWithHook(ctx, opt, nil)
+}
+
+// updateWithHook is Update with an optional test seam invoked after the
+// observation row is read inside the transaction and before it is updated.
+func updateWithHook(
+	ctx context.Context, opt UpdateOptions, afterRead func(context.Context, *sql.Tx, string) error,
+) (Observation, error) {
 	id := strings.TrimSpace(opt.ID)
 	if id == "" {
 		return Observation{}, errors.New("fabrik: observation id is required")
@@ -32,27 +40,48 @@ func Update(ctx context.Context, opt UpdateOptions) (Observation, error) {
 	}
 	defer releaseDB(db)
 
-	cur, err := Get(ctx, id)
-	if err != nil {
-		return Observation{}, err
-	}
-	title, body, kind, err := resolveUpdateContent(opt, cur)
-	if err != nil {
-		return Observation{}, err
-	}
-
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return Observation{}, err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			rollbackQuiet(tx)
+		}
+	}()
+
+	// Read the current row inside the same immediate transaction as the
+	// update: a stale read taken outside the tx could merge onto a row that
+	// was tombstoned or edited concurrently.
+	cur, err := scanObservationRow(tx.QueryRowContext(ctx, `
+		SELECT id, session_id, project, kind, title, body, topic_key, symbol_id, created_at, updated_at
+		FROM observations WHERE id = ? AND deleted_at IS NULL`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Observation{}, ErrNotFound
+	}
+	if err != nil {
+		return Observation{}, err
+	}
+
+	title, body, kind, err := resolveUpdateContent(opt, cur)
+	if err != nil {
+		return Observation{}, err
+	}
 	topic, sym := resolveUpdateRefs(opt, cur)
+
+	if afterRead != nil {
+		if hookErr := afterRead(ctx, tx, id); hookErr != nil {
+			return Observation{}, hookErr
+		}
+	}
 	if persistErr := persistObservationUpdate(ctx, tx, id, title, body, kind, topic, sym); persistErr != nil {
-		rollbackQuiet(tx)
 		return Observation{}, persistErr
 	}
 	if commitErr := tx.Commit(); commitErr != nil {
 		return Observation{}, commitErr
 	}
+	committed = true
 	listen.SignalMemory() //nolint:contextcheck // no ctx API.
 	return Get(ctx, id)
 }
@@ -120,13 +149,23 @@ func persistObservationUpdate(
 	if err := removeFTS(ctx, tx, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
+	res, err := tx.ExecContext(ctx, `
 		UPDATE observations
 		SET title = ?, body = ?, kind = ?, topic_key = ?, symbol_id = ?, updated_at = ?
 		WHERE id = ? AND deleted_at IS NULL`,
 		title, body, kind, topic, sym, time.Now().UTC().Format(time.RFC3339), id,
-	); err != nil {
+	)
+	if err != nil {
 		return err
+	}
+	affected, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if affected == 0 {
+		// The row was tombstoned (or vanished) after the in-tx read. Rolled
+		// back by the caller; never insert an FTS entry for a missing row.
+		return ErrNotFound
 	}
 	return insertFTS(ctx, tx, id, title, body)
 }

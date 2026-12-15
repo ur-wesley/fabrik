@@ -262,6 +262,32 @@ func (d *DB) upsertFileRow(ctx context.Context, in fileRowInput) error {
 	return err
 }
 
+func (d *DB) upsertFileRows(ctx context.Context, rows []fileRowInput) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	tx, err := d.sql.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollbackTx(tx)
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO files (path, lang, mtime, size, hash, dirty, pkg) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(path) DO UPDATE SET lang=excluded.lang, mtime=excluded.mtime,
+			size=excluded.size, hash=excluded.hash, dirty=excluded.dirty, pkg=excluded.pkg`)
+	if err != nil {
+		return err
+	}
+	defer closeStmt(stmt)
+	for _, in := range rows {
+		if _, err := stmt.ExecContext(ctx,
+			in.rel, in.lang, in.mtime, in.size, in.hash, in.dirty, in.pkg); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (d *DB) deleteFile(ctx context.Context, rel string) error {
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
