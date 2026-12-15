@@ -152,6 +152,68 @@ func TestChangesWatcherPollFallback(t *testing.T) {
 	}
 }
 
+// TestChangesWatcherConcurrentStartStop: concurrent Start and Stop calls must
+// never double-close doneCh or leave Stop waiting forever; every interleaving
+// ends with the watcher stopped and both calls returning.
+func TestChangesWatcherConcurrentStartStop(t *testing.T) {
+	useTempCanvasDir(t)
+	for i := 0; i < 100; i++ {
+		w := newChangesWatcher(nil)
+		w.pollEvery = time.Hour
+		w.debounce = time.Millisecond
+		var wg sync.WaitGroup
+		start := make(chan struct{})
+		wg.Add(3)
+		go func() {
+			defer wg.Done()
+			<-start
+			w.Start(nil)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			w.Start(nil)
+		}()
+		go func() {
+			defer wg.Done()
+			<-start
+			w.Stop()
+			w.Stop()
+		}()
+		close(start)
+		wg.Wait()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			w.Start(nil) // after Stop: no-op
+			w.Stop()     // idempotent
+		}()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("iteration %d: Start/Stop after concurrent shutdown hung", i)
+		}
+	}
+}
+
+// TestChangesWatcherStopBeforeStart: Stop before Start is final; a later
+// Start is a no-op and Stop still returns promptly.
+func TestChangesWatcherStopBeforeStart(t *testing.T) {
+	w := newChangesWatcher(nil)
+	w.Stop()
+	w.Start(nil)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.Stop()
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop hung after Stop-before-Start")
+	}
+}
+
 // TestChangesWatcherCleanShutdown: Stop returns promptly with no goroutine
 // left behind emitting after shutdown.
 func TestChangesWatcherCleanShutdown(t *testing.T) {

@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { okAsync } from '@ur-wesley/ts-prelude/result';
 import { api } from './api';
+import { fetchDropItemsByBoard, invalidateDropQueries } from './queries';
 import {
   fabrikKeys,
   fetchCanvasDecision,
@@ -126,6 +127,41 @@ describe('queries cache & queryFn separation', () => {
     } finally {
       spy.mockRestore();
       queryClient.removeQueries({ queryKey: fabrikKeys.issueDetail(repo, SAMPLE_DETAIL.id) });
+    }
+  });
+
+  test('fetchDropItemsByBoard caches, refetches fresh, and invalidateDropQueries clears it', async () => {
+    const boardId = 'cb-test-drops-board';
+    const spy = spyOn(api, 'canvasListDropItemsByBoard').mockImplementation(() =>
+      okAsync([
+        {
+          id: 'd-1',
+          project_id: 'proj-1',
+          board_id: boardId,
+          body: 'drop',
+          kind: 'note',
+          source: 'user',
+          tags_json: '[]',
+          status: 'unsorted',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        },
+      ]),
+    );
+    try {
+      await fetchDropItemsByBoard(boardId);
+      await fetchDropItemsByBoard(boardId);
+      expect(spy).toHaveBeenCalledTimes(1);
+
+      await fetchDropItemsByBoard(boardId, { fresh: true });
+      expect(spy).toHaveBeenCalledTimes(2);
+
+      invalidateDropQueries('proj-1');
+      await fetchDropItemsByBoard(boardId);
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+      queryClient.removeQueries({ queryKey: fabrikKeys.canvas.dropsByBoard(boardId) });
     }
   });
 

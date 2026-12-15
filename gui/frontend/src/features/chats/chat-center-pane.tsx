@@ -683,7 +683,7 @@ export function ChatCenterPane(props: ChatCenterPaneLocalProps): JSX.Element {
                 void actions.handleProviderChange(value);
               }}
               providerOptions={state.providerOptions()}
-              providerLocked={state.sending()}
+              providerLocked={state.sending() || actions.busy()}
               model={state.model()}
               onModelChange={(value) => {
                 state.setModel(value);

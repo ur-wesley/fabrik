@@ -175,15 +175,21 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
     setDraft('');
   };
 
-  const handleDelete = (item: DropItem): void => {
-    local.onDelete?.(item.id);
+  const handleDelete = async (item: DropItem): Promise<void> => {
+    let deleted = true;
+    try {
+      deleted = (await local.onDelete?.(item.id)) !== false;
+    } catch {
+      deleted = false;
+    }
+    if (!deleted) {
+      toast.error('Failed to delete drop');
+      return;
+    }
     toast('Drop deleted', {
       description: item.body.length > 80 ? `${item.body.slice(0, 80)}…` : item.body,
       duration: 6000,
-      action: {
-        label: 'Undo',
-        onClick: () => local.onRestore?.(item),
-      },
+      action: { label: 'Undo', onClick: () => local.onRestore?.(item) },
     });
   };
 
@@ -407,7 +413,7 @@ export function DropScratchpadDrawer(props: DropScratchpadDrawerProps): JSX.Elem
                       onSelect={(selected) => local.onSelectDrop?.(selected)}
                       onPromote={(promoted) => local.onPromoteToRoot?.(promoted)}
                       onCopy={handleCopy}
-                      onDelete={handleDelete}
+                      onDelete={(drop) => void handleDelete(drop)}
                       onDragStart={handleCardDragStart}
                     />
                   )}

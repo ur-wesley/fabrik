@@ -136,7 +136,11 @@ func (s *IssueService) Close(repo, id, reason, by string, force bool) error {
 }
 
 func (s *IssueService) AddDependency(repo, blocked, blocker, kind string) error {
-	return s.client.AddDependency(repo, blocked, blocker, kind)
+	err := s.client.AddDependency(repo, blocked, blocker, kind)
+	if err == nil {
+		s.emitIssue(repo, "issue-updated", map[string]any{"issue_id": blocked, "blocker_id": blocker})
+	}
+	return err
 }
 
 func (s *IssueService) AddComment(repo, id, body string) error {

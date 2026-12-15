@@ -341,4 +341,113 @@ describe('app-updates-store', () => {
       sDisc.mockRestore();
     }
   });
+
+  it('automatic checkAll skips the app check when autoCheck is disabled but still checks CLI and providers', async () => {
+    const store = useAppUpdatesStore();
+    store.setAutoCheckEnabled(false);
+    const sApp = spyOn(api, 'checkAppUpdate').mockImplementation(() => okResult(makeAppStatus()));
+    const sCli = spyOn(api, 'checkCLI').mockImplementation(() => okResult(makeCliStatus()));
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() =>
+      okResult(createDefaultCanvasConfig()),
+    );
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult([]));
+    try {
+      await store.checkAll(false);
+
+      expect(sApp).not.toHaveBeenCalled();
+      expect(sCli).toHaveBeenCalledTimes(1);
+      expect(sVer).toHaveBeenCalledTimes(1);
+
+      await store.checkAll(true);
+      expect(sApp).toHaveBeenCalledTimes(1);
+      expect(sCli).toHaveBeenCalledTimes(2);
+      expect(sVer).toHaveBeenCalledTimes(2);
+    } finally {
+      store.setAutoCheckEnabled(true);
+      sApp.mockRestore();
+      sCli.mockRestore();
+      sVer.mockRestore();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+    }
+  });
+
+  it('resetForTest stops the scheduler and re-enables automatic checks', () => {
+    const store = useAppUpdatesStore();
+    store.setAutoCheckEnabled(false);
+    expect(store.autoCheckEnabled()).toBe(false);
+
+    resetAppUpdatesStoreForTest();
+    expect(store.autoCheckEnabled()).toBe(true);
+  });
+
+  it('startAutoCheck runs one coordinated cycle and stops both timers', async () => {
+    const originalSetTimeout = globalThis.setTimeout;
+    const originalClearTimeout = globalThis.clearTimeout;
+    const originalSetInterval = globalThis.setInterval;
+    const originalClearInterval = globalThis.clearInterval;
+    let timeoutFn: (() => void) | undefined;
+    let intervalFn: (() => void) | undefined;
+    let clearedTimeouts = 0;
+    let clearedIntervals = 0;
+    Reflect.set(globalThis, 'setTimeout', (fn: () => void) => {
+      timeoutFn = fn;
+      return 1;
+    });
+    Reflect.set(globalThis, 'clearTimeout', () => {
+      clearedTimeouts += 1;
+    });
+    Reflect.set(globalThis, 'setInterval', (fn: () => void) => {
+      intervalFn = fn;
+      return 2;
+    });
+    Reflect.set(globalThis, 'clearInterval', () => {
+      clearedIntervals += 1;
+    });
+    const sState = spyOn(api, 'getAppUpdateState').mockImplementation(() =>
+      okResult({ phase: 'idle', percent: 0, bytes_done: 0, bytes_total: 0 }),
+    );
+    const sApp = spyOn(api, 'checkAppUpdate').mockImplementation(() => okResult(makeAppStatus()));
+    const sCli = spyOn(api, 'checkCLI').mockImplementation(() => okResult(makeCliStatus()));
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() =>
+      okResult(createDefaultCanvasConfig()),
+    );
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult([]));
+    try {
+      const store = useAppUpdatesStore();
+      store.setAutoCheckEnabled(true);
+      const stop = store.startAutoCheck();
+      expect(timeoutFn).toBeDefined();
+
+      timeoutFn?.();
+      await new Promise((resolve) => originalSetTimeout(resolve, 0));
+      expect(sApp).toHaveBeenCalledTimes(1);
+      expect(sCli).toHaveBeenCalledTimes(1);
+      expect(sVer).toHaveBeenCalledTimes(1);
+
+      expect(intervalFn).toBeDefined();
+      intervalFn?.();
+      await new Promise((resolve) => originalSetTimeout(resolve, 0));
+      expect(sApp).toHaveBeenCalledTimes(2);
+      expect(sCli).toHaveBeenCalledTimes(2);
+      expect(sVer).toHaveBeenCalledTimes(2);
+
+      stop();
+      expect(clearedTimeouts).toBe(1);
+      expect(clearedIntervals).toBe(1);
+    } finally {
+      Reflect.set(globalThis, 'setTimeout', originalSetTimeout);
+      Reflect.set(globalThis, 'clearTimeout', originalClearTimeout);
+      Reflect.set(globalThis, 'setInterval', originalSetInterval);
+      Reflect.set(globalThis, 'clearInterval', originalClearInterval);
+      sState.mockRestore();
+      sApp.mockRestore();
+      sCli.mockRestore();
+      sVer.mockRestore();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+    }
+  });
 });

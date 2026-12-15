@@ -54,8 +54,6 @@ const LazyCreateIssuePanel = lazy(() =>
   import('./issues/create-issue-modal').then((m) => ({ default: m.CreateIssuePanel })),
 );
 
-const UPDATE_POLL_MS = 6 * 60 * 60 * 1000;
-
 export function FabrikShell(): JSX.Element {
   const [state, actions] = useAppContext();
   const notificationStore = useNotificationPrefs();
@@ -64,7 +62,7 @@ export function FabrikShell(): JSX.Element {
   const appUpdatesStore = useAppUpdatesStore();
 
   onMount(() => {
-    // App-update checks run on the store's own schedule (10 s after start, then every 6 h).
+    // App-update checks run on the store's own single schedule (10 s after start, then every 6 h).
     onCleanup(appUpdatesStore.startAutoCheck());
     const createIssueController = new AbortController();
     window.addEventListener('fabrik:create-issue', () => setCreateIssueOpen(true), {
@@ -73,11 +71,6 @@ export function FabrikShell(): JSX.Element {
     onCleanup(() => createIssueController.abort());
     if (isWailsRuntime()) {
       void cliStatusStore.loadAppVersion();
-      void appUpdatesStore.checkAll(false);
-      const timer = window.setInterval(() => {
-        void appUpdatesStore.checkAll(false);
-      }, UPDATE_POLL_MS);
-      onCleanup(() => window.clearInterval(timer));
     }
   });
   const [createIssueOpen, setCreateIssueOpen] = createSignal(false);

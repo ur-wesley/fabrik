@@ -23,7 +23,7 @@ export interface DropScratchpadDrawerProps {
   readonly onOpenChange?: (open: boolean) => void;
   readonly onCreate?: (body: string, scopedProjectId: string) => void;
   readonly onUpdate?: (item: DropItem, body: string, kind: string, scopedProjectId: string) => void;
-  readonly onDelete?: (id: string) => void;
+  readonly onDelete?: (id: string) => boolean | void | Promise<boolean | void>;
   readonly onRestore?: (item: DropItem) => void;
   readonly onAutoSort?: () => void;
   readonly onDropItems?: (

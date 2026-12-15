@@ -409,9 +409,25 @@ function createAppUpdatesStore(): AppUpdatesStoreInternal {
   };
 
   const runAutoCheck = (): void => {
-    if (autoCheckEnabled()) {
-      void checkAppUpdate(false);
+    // One coordinated pass: app check respects autoCheckEnabled(), while CLI and
+    // provider versions always refresh on the schedule.
+    void checkAll(false);
+  };
+
+  const checkAll = async (force = false): Promise<UpdatesSummary> => {
+    const cliStore = useCliStatusStore();
+    const providerVersionsStore = useProviderVersionsStore();
+    const settingsConfigStore = useSettingsConfigStore();
+    settingsConfigStore.ensureLoaded();
+    const checks: Promise<unknown>[] = [
+      cliStore.check(),
+      providerVersionsStore.checkVersions(force),
+    ];
+    if (force || autoCheckEnabled()) {
+      checks.unshift(checkAppUpdate(force));
     }
+    await Promise.allSettled(checks);
+    return buildSummary();
   };
 
   const startAutoCheck = (): (() => void) => {
@@ -420,24 +436,14 @@ function createAppUpdatesStore(): AppUpdatesStoreInternal {
       void refreshAppUpdateState();
       autoCheckTimeout = setTimeout(() => {
         autoCheckTimeout = undefined;
+        if (!autoCheckRunning) {
+          return;
+        }
         runAutoCheck();
         autoCheckInterval = setInterval(runAutoCheck, APP_UPDATE_CHECK_INTERVAL_MS);
       }, APP_UPDATE_FIRST_CHECK_DELAY_MS);
     }
     return stopAutoCheck;
-  };
-
-  const checkAll = async (force = false): Promise<UpdatesSummary> => {
-    const cliStore = useCliStatusStore();
-    const providerVersionsStore = useProviderVersionsStore();
-    const settingsConfigStore = useSettingsConfigStore();
-    settingsConfigStore.ensureLoaded();
-    await Promise.allSettled([
-      checkAppUpdate(force),
-      cliStore.check(),
-      providerVersionsStore.checkVersions(force),
-    ]);
-    return buildSummary();
   };
 
   return {
@@ -467,11 +473,14 @@ function createAppUpdatesStore(): AppUpdatesStoreInternal {
     refreshRestorePrevious,
     restorePrevious,
     resetForTest: () => {
+      stopAutoCheck();
       checkMachine.send({ type: 'RESET' });
       setStatusOverride(null);
       setProgress(IDLE_PROGRESS);
       setDismissedVersionSignal(null);
       removeStorage(APP_UPDATE_DISMISSED_VERSION_KEY);
+      setAutoCheckSignal(true);
+      removeStorage(APP_UPDATE_AUTO_CHECK_KEY);
       setInstallDialogOpen(false);
       setCanRestorePrevious(false);
     },

@@ -46,8 +46,6 @@ function sequentialProgress(jobs: readonly { readonly status: string }[]): {
   return { total, completed };
 }
 
-let paletteModelsSeq = 0;
-
 export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const {
     state,
@@ -69,27 +67,66 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const [paletteModels, setPaletteModels] = createSignal<readonly CanvasModel[]>([]);
   const [footerNowMs, setFooterNowMs] = createSignal(Date.now());
   let lastPaletteModelsProvider = '';
+  let paletteModelsSeq = 0;
+  let lastPaletteBoardId = '';
+  let lastPaletteProjectId = '';
+  let paletteWasOpen = false;
+  let paletteSessionsSeq = 0;
+  let paletteBoardsSeq = 0;
 
   createEffect(() => {
-    if (!state.commandPaletteOpen) {
+    const rawBoardId = activeBoardId();
+    const rawProjectId = activeProjectId();
+    const boardId = (rawBoardId ?? '').trim();
+    const projectId = (rawProjectId ?? '').trim();
+    const prov = activeProvider();
+    const paletteOpen = state.commandPaletteOpen;
+    const opening = paletteOpen && !paletteWasOpen;
+    paletteWasOpen = paletteOpen;
+    const boardChanged = boardId !== lastPaletteBoardId;
+    if (boardChanged) {
+      lastPaletteBoardId = boardId;
+      paletteSessionsSeq += 1;
+      setPaletteSessions([]);
+    }
+    const projectChanged = projectId !== lastPaletteProjectId;
+    if (projectChanged) {
+      lastPaletteProjectId = projectId;
+      paletteBoardsSeq += 1;
+      setPaletteBoards([]);
+    }
+    if (!paletteOpen) {
       return;
     }
-    const pid = activeProjectId();
-    const bid = activeBoardId();
-    const prov = activeProvider();
-    if (bid !== null && bid !== '') {
-      void api.canvasListACPSessions(bid).then((res) => {
-        if (res.isOk()) {
-          setPaletteSessions(res.value);
-        }
-      });
+    if (boardId !== '' && (boardChanged || opening)) {
+      const seq = (paletteSessionsSeq += 1);
+      void api.canvasListACPSessions(boardId).then(
+        (res) => {
+          if (
+            res.isOk() &&
+            seq === paletteSessionsSeq &&
+            (activeBoardId() ?? '').trim() === boardId
+          ) {
+            setPaletteSessions(res.value);
+          }
+        },
+        () => undefined,
+      );
     }
-    if (pid !== null && pid !== '') {
-      void api.canvasListBoards(pid).then((res) => {
-        if (res.isOk()) {
-          setPaletteBoards(res.value);
-        }
-      });
+    if (projectId !== '' && (projectChanged || opening)) {
+      const seq = (paletteBoardsSeq += 1);
+      void api.canvasListBoards(projectId).then(
+        (res) => {
+          if (
+            res.isOk() &&
+            seq === paletteBoardsSeq &&
+            (activeProjectId() ?? '').trim() === projectId
+          ) {
+            setPaletteBoards(res.value);
+          }
+        },
+        () => undefined,
+      );
     }
     if (prov !== '') {
       if (prov !== lastPaletteModelsProvider) {

@@ -82,6 +82,7 @@ function mountHarness(options: HarnessOptions = {}) {
     remove: async () => undefined,
     steer: async (queueID) => {
       steerCalls.push(queueID);
+      return true;
     },
     steerDirect: async () => true,
     reorder: async () => undefined,

@@ -123,9 +123,12 @@ export function createTasksIssueOps(deps: TasksIssueOpsDeps) {
   };
 
   const handleAddDep = async (blocked: string, blocker: string, kind = 'blocks'): Promise<void> => {
-    const res = await api.addDependency(deps.repo() ?? '', blocked, blocker, kind);
+    const current = deps.repo() ?? '';
+    const res = await api.addDependency(current, blocked, blocker, kind);
     if (res.isOk()) {
       toast.success('Dep: '.concat(blocker).concat(' → ').concat(blocked));
+      if (current !== '') invalidateIssueQueries(current);
+      await deps.fetchAll(true);
       await deps.refreshDetail(blocked);
     } else {
       toast.error('Dep failed: '.concat(res.error.message));
