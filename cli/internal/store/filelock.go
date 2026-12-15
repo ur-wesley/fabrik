@@ -67,6 +67,38 @@ func AcquireFileLock(ctx context.Context, lockPath string) (func(), error) {
 	}
 }
 
+// ProbeFileLock tries to take the exclusive cross-process lock at lockPath
+// once, without writing diagnostic metadata. ok reports whether the lock was
+// free; when ok is true the caller must call release promptly. It lets hot
+// read-only paths confirm no migration/backup swap is in flight without
+// paying for a metadata rewrite on every check.
+func ProbeFileLock(lockPath string) (release func(), ok bool, err error) {
+	clean := filepath.Clean(lockPath)
+	if mkdirErr := os.MkdirAll(filepath.Dir(clean), 0o750); mkdirErr != nil {
+		return nil, false, mkdirErr
+	}
+	f, openErr := os.OpenFile(clean, os.O_CREATE|os.O_RDWR, 0o600)
+	if openErr != nil {
+		return nil, false, openErr
+	}
+	locked, lockErr := tryLockFile(f)
+	if lockErr != nil {
+		_ = f.Close() //nolint:errcheck // preserve lock error
+		return nil, false, lockErr
+	}
+	if !locked {
+		_ = f.Close() //nolint:errcheck // best-effort close
+		return nil, false, nil
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			_ = unlockFile(f) //nolint:errcheck // best-effort unlock
+			_ = f.Close()     //nolint:errcheck // best-effort close
+		})
+	}, true, nil
+}
+
 func newLockToken() (string, error) {
 	var buf [16]byte
 	if _, err := rand.Read(buf[:]); err != nil {

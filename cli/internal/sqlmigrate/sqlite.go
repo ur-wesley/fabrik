@@ -16,6 +16,7 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 	"github.com/ur-wesley/fabrik/cli/internal/sqliteutil"
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 var backupSeq uint64 //nolint:gochecknoglobals // atomic backup counter, intentionally process-wide.
@@ -38,6 +39,10 @@ func ApplySQLite(ctx context.Context, kind, dbPath string) (bool, error) {
 		return false, listErr
 	}
 	maxBin := maxMigrationVersion(files)
+
+	if sqliteUpToDate(ctx, dbPath, maxBin) {
+		return false, nil
+	}
 
 	if mkdirErr := os.MkdirAll(filepath.Dir(dbPath), fileutil.DirPerm); mkdirErr != nil {
 		return false, mkdirErr
@@ -133,6 +138,44 @@ func openSQLite(ctx context.Context, dbPath string) (*sql.DB, error) {
 		return nil, pingErr
 	}
 	return db, nil
+}
+
+// sqliteUpToDate reports whether dbPath already exists at maxBin and no other
+// process holds the migration lock. Callers use it to keep read-only opens off
+// the metadata-writing lock path: each migration commits its schema_migrations
+// bump in the same transaction as its DDL, so have == maxBin means no partial
+// schema is visible, and the probe confirms no backup/restore swap is running.
+func sqliteUpToDate(ctx context.Context, dbPath string, maxBin int) bool {
+	if _, statErr := os.Stat(dbPath); statErr != nil {
+		return false
+	}
+	have, ok := peekSQLiteVersion(ctx, dbPath)
+	if !ok || have != maxBin {
+		return false
+	}
+	release, free, probeErr := store.ProbeFileLock(store.LockFilePath(dbPath))
+	if probeErr != nil || !free {
+		return false
+	}
+	release()
+	return true
+}
+
+// peekSQLiteVersion reads the applied schema version without taking the
+// cross-process migration lock. ok is false when the database cannot be opened
+// or queried, so callers fall through to the locked path and its error
+// handling.
+func peekSQLiteVersion(ctx context.Context, dbPath string) (int, bool) {
+	db, openErr := openSQLite(ctx, dbPath)
+	if openErr != nil {
+		return 0, false
+	}
+	defer closeQuiet(db)
+	have, versionErr := currentVersion(ctx, db)
+	if versionErr != nil {
+		return 0, false
+	}
+	return have, true
 }
 
 // pendingMigrations returns the migrations newer than the applied version.
