@@ -79,7 +79,7 @@ func TestIssueReadyClaimClose(t *testing.T) {
 	_, err = run(t, "issue", "claim", blockerID, "--by", "tester")
 	require.NoError(t, err)
 
-	_, err = run(t, "issue", "close", blockerID, "--reason", "ok")
+	_, err = run(t, "issue", "close", blockerID, "--reason", "ok", "--by", "tester")
 	require.NoError(t, err)
 
 	out, err = run(t, "issue", "show", workID, "--json")

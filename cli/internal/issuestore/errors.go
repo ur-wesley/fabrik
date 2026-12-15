@@ -3,6 +3,7 @@ package issuestore
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/sqlmigrate"
 )
@@ -10,6 +11,25 @@ import (
 var ErrNotFound = errors.New("issue not found")
 
 var ErrNoReady = errors.New("no ready issues")
+
+// ErrValidation marks caller-field validation failures so CLI callers can map
+// them to usage errors and StoreErr does not prepend the store prefix.
+type ErrValidation struct {
+	Msg string
+}
+
+func (e *ErrValidation) Error() string { return e.Msg }
+
+// Validationf builds a validation error whose message carries the fabrik prefix.
+func Validationf(format string, args ...any) error {
+	return &ErrValidation{Msg: fmt.Sprintf("fabrik: "+format, args...)}
+}
+
+// IsValidation reports whether err is a validation error.
+func IsValidation(err error) bool {
+	var v *ErrValidation
+	return errors.As(err, &v)
+}
 
 type ErrClaimLost struct {
 	ID string
@@ -60,6 +80,33 @@ func (e *ErrDepCycle) Error() string {
 	return fmt.Sprintf("fabrik: dep would cycle at %s", e.ID)
 }
 
+type ErrDepNotFound struct {
+	BlockedID string
+	BlockerID string
+	Kind      string
+}
+
+func (e *ErrDepNotFound) Error() string {
+	return fmt.Sprintf("fabrik: dependency %s -> %s (%s) not found", e.BlockedID, e.BlockerID, e.Kind)
+}
+
+type ErrParentNotFound struct {
+	ID string
+}
+
+func (e *ErrParentNotFound) Error() string {
+	return fmt.Sprintf("fabrik: parent %s not found", e.ID)
+}
+
+type ErrRequestKeyConflict struct {
+	Key string
+	ID  string
+}
+
+func (e *ErrRequestKeyConflict) Error() string {
+	return fmt.Sprintf("fabrik: request key %q conflicts with existing issue %s", e.Key, e.ID)
+}
+
 type ErrNoteTooLong struct{}
 
 func (e *ErrNoteTooLong) Error() string {
@@ -88,6 +135,11 @@ func StoreErr(err error) error {
 	}
 	var schemaNewer *sqlmigrate.ErrSchemaNewer
 	if errors.As(err, &schemaNewer) {
+		return err
+	}
+	// Domain, validation and lifecycle errors already carry the fabrik prefix;
+	// never double-wrap them as "fabrik: store: fabrik: ...".
+	if strings.HasPrefix(err.Error(), "fabrik: ") {
 		return err
 	}
 	return fmt.Errorf("fabrik: store: %w", err)

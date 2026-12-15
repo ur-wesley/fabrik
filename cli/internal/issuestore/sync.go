@@ -13,16 +13,20 @@ import (
 	"time"
 )
 
+const maxImportScanToken = 16 * 1024 * 1024
+
 // ImportResult counts one ImportRecords run. Issues carry their own
-// already-present count (losing last-write-wins comparisons); deps and notes
-// likewise; skipped counts rows outside the valid id shapes.
+// already-present count (losing last-write-wins comparisons); deps, notes and
+// comments likewise; skipped counts rows outside the valid id shapes.
 type ImportResult struct {
-	Issues        int `json:"issues"`
-	IssuesPresent int `json:"issues_present"`
-	Deps          int `json:"deps"`
-	DepsPresent   int `json:"deps_present"`
-	Notes         int `json:"notes"`
-	NotesPresent  int `json:"notes_present"`
+	Issues          int `json:"issues"`
+	IssuesPresent   int `json:"issues_present"`
+	Deps            int `json:"deps"`
+	DepsPresent     int `json:"deps_present"`
+	Notes           int `json:"notes"`
+	NotesPresent    int `json:"notes_present"`
+	Comments        int `json:"comments"`
+	CommentsPresent int `json:"comments_present"`
 }
 
 // ImportFile merges a .fabrik/export/issues.jsonl snapshot into the store.
@@ -39,7 +43,7 @@ func (s *Store) ImportFile(ctx context.Context, path string) (ImportResult, erro
 	defer closeQuiet(f)
 	var records []Record
 	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 1024*1024), 1024*1024)
+	sc.Buffer(make([]byte, 64*1024), maxImportScanToken)
 	line := 0
 	for sc.Scan() {
 		line++
@@ -62,30 +66,37 @@ func (s *Store) ImportFile(ctx context.Context, path string) (ImportResult, erro
 	return s.ImportRecords(ctx, records)
 }
 
-// ImportRecords merges decoded snapshot records with the same rules as
-// ImportFile: issues first, then the edges and rows that point at them.
+// ImportRecords merges decoded snapshot records in one transaction with the
+// same rules as ImportFile: issues first, then the edges and rows that point
+// at them.
 func (s *Store) ImportRecords(ctx context.Context, records []Record) (ImportResult, error) {
 	var res ImportResult
 	now := nowRFC3339()
-	if err := s.importIssueRecords(ctx, records, &res); err != nil {
-		return res, err
-	}
-	if err := s.importDepRecords(ctx, records, now, &res); err != nil {
-		return res, err
-	}
-	if err := s.importNoteRecords(ctx, records, now, &res); err != nil {
-		return res, err
-	}
-	if err := s.importCommentRecords(ctx, records, now, &res); err != nil {
-		return res, err
+	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
+		if err := s.importIssueRecords(ctx, tx, records, &res); err != nil {
+			return err
+		}
+		if err := s.importDepRecords(ctx, tx, records, &res); err != nil {
+			return err
+		}
+		if err := s.importNoteRecords(ctx, tx, records, now, &res); err != nil {
+			return err
+		}
+		if err := s.importCommentRecords(ctx, tx, records, now, &res); err != nil {
+			return err
+		}
+		return nil
+	})
+	if txErr != nil {
+		return ImportResult{}, txErr
 	}
 	return res, nil
 }
 
 // importIssueRecords upserts the records themselves.
-func (s *Store) importIssueRecords(ctx context.Context, records []Record, res *ImportResult) error {
+func (s *Store) importIssueRecords(ctx context.Context, q dbtx, records []Record, res *ImportResult) error {
 	for _, rec := range records {
-		applied, err := s.importIssue(ctx, rec)
+		applied, err := s.importIssue(ctx, q, rec)
 		if err != nil {
 			return err
 		}
@@ -99,9 +110,7 @@ func (s *Store) importIssueRecords(ctx context.Context, records []Record, res *I
 }
 
 // importDepRecords merges dependency edges and applies their blocking effect.
-func (s *Store) importDepRecords(
-	ctx context.Context, records []Record, now string, res *ImportResult,
-) error {
+func (s *Store) importDepRecords(ctx context.Context, q dbtx, records []Record, res *ImportResult) error {
 	for _, rec := range records {
 		for _, d := range rec.Deps {
 			blocker := strings.TrimSpace(d.BlockerID)
@@ -114,7 +123,7 @@ func (s *Store) importDepRecords(
 				continue
 			}
 			var have int
-			if err := s.DB.QueryRowContext(ctx, `
+			if err := q.QueryRowContext(ctx, `
 				SELECT COUNT(*) FROM issue_deps WHERE blocker_id = ? AND blocked_id = ? AND kind = ?`,
 				blocker, blocked, kind).Scan(&have); err != nil {
 				return err
@@ -123,14 +132,27 @@ func (s *Store) importDepRecords(
 				res.DepsPresent++
 				continue
 			}
-			if _, err := s.DB.ExecContext(ctx, `
+			if kind == "blocks" {
+				if blocked == blocker {
+					continue
+				}
+				cyc, cerr := s.depWouldCycle(ctx, q, blocked, blocker)
+				if cerr != nil {
+					return cerr
+				}
+				if cyc != "" {
+					// Never import a cyclic blocking edge from a peer snapshot.
+					continue
+				}
+			}
+			if _, err := q.ExecContext(ctx, `
 				INSERT INTO issue_deps (blocker_id, blocked_id, kind) VALUES (?, ?, ?)`,
 				blocker, blocked, kind); err != nil {
 				return fmt.Errorf("fabrik: import dep %s -> %s: %w", blocker, blocked, err)
 			}
 			res.Deps++
 			if kind == "blocks" {
-				if err := applyImportedBlock(ctx, s.DB, blocked, blocker, now); err != nil {
+				if err := applyImportedBlock(ctx, q, blocked, blocker); err != nil {
 					return err
 				}
 			}
@@ -141,7 +163,7 @@ func (s *Store) importDepRecords(
 
 // importNoteRecords merges the legacy per-issue notes.
 func (s *Store) importNoteRecords(
-	ctx context.Context, records []Record, now string, res *ImportResult,
+	ctx context.Context, q dbtx, records []Record, now string, res *ImportResult,
 ) error {
 	for _, rec := range records {
 		for _, n := range rec.Notes {
@@ -153,7 +175,7 @@ func (s *Store) importNoteRecords(
 				issueID = rec.ID
 			}
 			var have string
-			if err := s.DB.QueryRowContext(ctx,
+			if err := q.QueryRowContext(ctx,
 				`SELECT id FROM issue_notes WHERE id = ?`, n.ID).Scan(&have); err == nil {
 				res.NotesPresent++
 				continue
@@ -162,11 +184,11 @@ func (s *Store) importNoteRecords(
 			if when == "" {
 				when = now
 			}
-			seq, err := s.nextSeq(ctx)
+			seq, err := s.nextSeq(ctx, q)
 			if err != nil {
 				return err
 			}
-			if _, err := s.DB.ExecContext(ctx, `
+			if _, err := q.ExecContext(ctx, `
 				INSERT INTO issue_notes (id, issue_id, body, created_at, seq) VALUES (?, ?, ?, ?, ?)`,
 				n.ID, issueID, n.Body, when, seq); err != nil {
 				return fmt.Errorf("fabrik: import note for %s: %w", issueID, err)
@@ -179,7 +201,7 @@ func (s *Store) importNoteRecords(
 
 // importCommentRecords merges the threaded comments.
 func (s *Store) importCommentRecords(
-	ctx context.Context, records []Record, now string, res *ImportResult,
+	ctx context.Context, q dbtx, records []Record, now string, res *ImportResult,
 ) error {
 	for _, rec := range records {
 		for _, c := range rec.Comments {
@@ -191,10 +213,29 @@ func (s *Store) importCommentRecords(
 				issueID = rec.ID
 			}
 			var have string
-			if err := s.DB.QueryRowContext(ctx,
-				`SELECT id FROM issue_comments WHERE id = ?`, c.ID).Scan(&have); err == nil {
-				res.NotesPresent++
+			serr := q.QueryRowContext(ctx,
+				`SELECT id FROM issue_comments WHERE id = ?`, c.ID).Scan(&have)
+			if serr == nil {
+				res.CommentsPresent++
+				steer := strings.TrimSpace(c.SteerStatus)
+				delivery := strings.TrimSpace(c.DeliveryMode)
+				if steer != "" || delivery != "" {
+					if _, uerr := q.ExecContext(ctx, `
+						UPDATE issue_comments
+						SET steer_status = CASE WHEN ? <> '' THEN ? ELSE steer_status END,
+							delivery_mode = CASE WHEN ? <> '' THEN ? ELSE delivery_mode END
+						WHERE id = ?`,
+						steer, steer, delivery, delivery, c.ID); uerr != nil {
+						return fmt.Errorf("fabrik: merge comment %s: %w", c.ID, uerr)
+					}
+				}
 				continue
+			}
+			if !errors.Is(serr, sql.ErrNoRows) {
+				if strings.Contains(serr.Error(), "no such table") {
+					continue
+				}
+				return serr
 			}
 			when := strings.TrimSpace(c.CreatedAt)
 			if when == "" {
@@ -204,19 +245,19 @@ func (s *Store) importCommentRecords(
 			if c.IsNote {
 				isNote = 1
 			}
-			if _, err := s.DB.ExecContext(ctx, `
+			if _, err := q.ExecContext(ctx, `
 				INSERT INTO issue_comments (id, issue_id, thread_id, author_type, author_id, author_name,
 					body, is_note, source_run_id, mentions_json, delivery_mode, steer_status, created_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				c.ID, issueID, c.ThreadID, c.AuthorType, c.AuthorID, c.AuthorName,
-				c.Body, isNote, c.SourceRunID, encodeMentions(c.Mentions), c.DeliveryMode, c.SteerStatus,
-				when); err != nil {
+				c.Body, isNote, c.SourceRunID, encodeMentions(c.Mentions),
+				strings.TrimSpace(c.DeliveryMode), strings.TrimSpace(c.SteerStatus), when); err != nil {
 				if strings.Contains(err.Error(), "no such table") {
 					continue
 				}
 				return fmt.Errorf("fabrik: import comment for %s: %w", issueID, err)
 			}
-			res.Notes++
+			res.Comments++
 		}
 	}
 	return nil
@@ -224,7 +265,7 @@ func (s *Store) importCommentRecords(
 
 // importIssue upserts one record by id with last-write-wins on
 // max(updated_at). It reports true when the row was inserted or replaced.
-func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
+func (s *Store) importIssue(ctx context.Context, q dbtx, rec Record) (bool, error) {
 	e := rec.ExportIssue
 	assignee := sql.NullString{}
 	if e.Assignee != nil && strings.TrimSpace(*e.Assignee) != "" {
@@ -253,9 +294,9 @@ func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
 	}
 	var have string
 	var haveUpdated string
-	err = s.DB.QueryRowContext(ctx, `SELECT id, updated_at FROM issues WHERE id = ?`, e.ID).Scan(&have, &haveUpdated)
+	err = q.QueryRowContext(ctx, `SELECT id, updated_at FROM issues WHERE id = ?`, e.ID).Scan(&have, &haveUpdated)
 	if errors.Is(err, sql.ErrNoRows) {
-		_, err = s.DB.ExecContext(ctx, `
+		_, err = q.ExecContext(ctx, `
 			INSERT INTO issues (id, title, body, acceptance, status, priority, kind, assignee,
 				parent_id, labels, reporter, created_at, updated_at, started_at, closed_at, assignee_type, stage)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -274,7 +315,7 @@ func (s *Store) importIssue(ctx context.Context, rec Record) (bool, error) {
 	if !newerThan(e.UpdatedAt, haveUpdated) {
 		return false, nil
 	}
-	_, err = s.DB.ExecContext(ctx, `
+	_, err = q.ExecContext(ctx, `
 		UPDATE issues SET title = ?, body = ?, acceptance = ?, status = ?, priority = ?,
 			kind = ?, assignee = ?, parent_id = ?, labels = ?, reporter = ?,
 			created_at = ?, updated_at = ?, started_at = ?, closed_at = ?,
@@ -303,23 +344,24 @@ func newerThan(a, b string) bool {
 // applyImportedBlock mirrors Dep for kind=blocks: when the edge is new and
 // the blocker is not done and the blocked issue is open, the blocked issue
 // becomes blocked. Missing endpoints are skipped (the edge row is still
-// kept for the union).
-func applyImportedBlock(ctx context.Context, db *sql.DB, blocked, blocker, now string) error {
+// kept for the union). The issue's updated_at is preserved so local import
+// wall-clock never wins a later last-write-wins merge.
+func applyImportedBlock(ctx context.Context, q dbtx, blocked, blocker string) error {
 	var blockerStatus, blockedStatus string
-	if err := db.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocker).Scan(&blockerStatus); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocker).Scan(&blockerStatus); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
 	}
-	if err := db.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocked).Scan(&blockedStatus); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocked).Scan(&blockedStatus); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
 		return err
 	}
 	if blockerStatus != "done" && blockedStatus == "open" {
-		_, err := db.ExecContext(ctx, `UPDATE issues SET status = 'blocked', updated_at = ? WHERE id = ?`, now, blocked)
+		_, err := q.ExecContext(ctx, `UPDATE issues SET status = 'blocked' WHERE id = ?`, blocked)
 		return err
 	}
 	return nil

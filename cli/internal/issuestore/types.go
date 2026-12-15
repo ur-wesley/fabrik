@@ -32,6 +32,7 @@ type IssueRef struct {
 	Title    string `json:"title"`
 	Status   string `json:"status"`
 	Kind     string `json:"kind"`
+	DepKind  string `json:"dep_kind,omitempty"`
 	Priority int    `json:"priority"`
 }
 
@@ -61,14 +62,15 @@ type Comment struct {
 
 // CommentInput carries create-time comment fields.
 type CommentInput struct {
-	Body        string
-	ThreadID    string
-	AuthorType  string
-	AuthorID    string
-	AuthorName  string
-	SourceRunID string
-	Mentions    []string
-	IsNote      bool
+	Body         string
+	ThreadID     string
+	AuthorType   string
+	AuthorID     string
+	AuthorName   string
+	SourceRunID  string
+	DeliveryMode string
+	Mentions     []string
+	IsNote       bool
 }
 
 type Dep struct {

@@ -69,7 +69,7 @@ func newIssueCommentCmd() *cobra.Command {
 			defer closeQuiet(st)
 			c, err := st.AddComment(cmd.Context(), id, issuestore.CommentInput{
 				Body: body, IsNote: isNote, AuthorType: authorType,
-				AuthorID: authorID, AuthorName: authorName,
+				AuthorID: authorID, AuthorName: authorName, DeliveryMode: delivery,
 			})
 			if err != nil {
 				return issueStoreErr(id, err)
@@ -77,7 +77,6 @@ func newIssueCommentCmd() *cobra.Command {
 			if err := publishIssueWrite(cmd.Context(), st, id); err != nil {
 				return err
 			}
-			_ = delivery
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(c)
 			}

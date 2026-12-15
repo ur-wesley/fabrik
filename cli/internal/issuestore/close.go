@@ -1,6 +1,8 @@
 package issuestore
 
 import (
+	"database/sql"
+	"errors"
 	"io"
 	"log"
 )
@@ -15,5 +17,15 @@ func closeQuiet(c io.Closer) {
 	}
 	if err := c.Close(); err != nil {
 		log.Printf("issuestore: close: %v", err)
+	}
+}
+
+// rollbackQuiet rolls back tx unless it already committed or rolled back.
+func rollbackQuiet(tx *sql.Tx) {
+	if tx == nil {
+		return
+	}
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		log.Printf("issuestore: rollback: %v", err)
 	}
 }

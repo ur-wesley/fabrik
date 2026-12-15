@@ -118,12 +118,12 @@ const issueReadyWhere = `i.status = 'open' AND i.kind <> 'epic' AND NOT EXISTS (
 
 const defaultStaleActive = 6 * time.Hour
 
-func (s *Store) computeReady(ctx context.Context, id, status, kind string) (bool, error) {
+func (s *Store) computeReady(ctx context.Context, q dbtx, id, status, kind string) (bool, error) {
 	if status != "open" || kind == "epic" {
 		return false, nil
 	}
 	var n int
-	err := s.DB.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		SELECT COUNT(*) FROM issue_deps d
 		INNER JOIN issues b ON b.id = d.blocker_id
 		WHERE d.blocked_id = ? AND d.kind = 'blocks' AND b.status <> 'done'
@@ -134,8 +134,8 @@ func (s *Store) computeReady(ctx context.Context, id, status, kind string) (bool
 	return n == 0, nil
 }
 
-func (s *Store) enrichReady(ctx context.Context, i Issue) (Issue, error) {
-	r, err := s.computeReady(ctx, i.ID, i.Status, i.Kind)
+func (s *Store) enrichReady(ctx context.Context, q dbtx, i Issue) (Issue, error) {
+	r, err := s.computeReady(ctx, q, i.ID, i.Status, i.Kind)
 	if err != nil {
 		return Issue{}, err
 	}
@@ -144,9 +144,9 @@ func (s *Store) enrichReady(ctx context.Context, i Issue) (Issue, error) {
 }
 
 // nextSeq allocates the next issue_notes.seq value.
-func (s *Store) nextSeq(ctx context.Context) (int64, error) {
+func (s *Store) nextSeq(ctx context.Context, q dbtx) (int64, error) {
 	var n sql.NullInt64
-	if err := s.DB.QueryRowContext(ctx, `SELECT MAX(seq) FROM issue_notes`).Scan(&n); err != nil {
+	if err := q.QueryRowContext(ctx, `SELECT MAX(seq) FROM issue_notes`).Scan(&n); err != nil {
 		return 0, err
 	}
 	if !n.Valid {
@@ -232,21 +232,6 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 	if err := normalizeCreateInput(&in); err != nil {
 		return Issue{}, err
 	}
-	var parentPtr, reporterPtr *string
-	var parentVal, reporterVal sql.NullString
-	if in.ParentID != "" {
-		if _, err := s.Get(ctx, in.ParentID); err != nil {
-			return Issue{}, err
-		}
-		p := in.ParentID
-		parentPtr = &p
-		parentVal = sql.NullString{String: p, Valid: true}
-	}
-	if in.Reporter != "" {
-		r := in.Reporter
-		reporterPtr = &r
-		reporterVal = sql.NullString{String: r, Valid: true}
-	}
 	id, err := store.NewHashID("f-")
 	if err != nil {
 		return Issue{}, err
@@ -255,58 +240,97 @@ func (s *Store) Create(ctx context.Context, in CreateInput) (Issue, error) {
 		digest := sha256.Sum256([]byte("issue:" + in.RequestKey))
 		id = fmt.Sprintf("f-%x", digest[:10])
 	}
-	ts := nowRFC3339()
-	priority := *in.Priority
-	labelsJSON := encodeLabelsJSON(in.Labels)
-	var closedAt *string
-	var closedVal sql.NullString
-	if IsTerminalStatus(in.Status) {
-		closedAt = &ts
-		closedVal = sql.NullString{String: ts, Valid: true}
-	}
-	assigneeType := strings.TrimSpace(in.AssigneeType)
-	assigneeVal := sql.NullString{}
-	var assigneePtr *string
-	if strings.TrimSpace(in.Assignee) != "" {
-		a := strings.TrimSpace(in.Assignee)
-		assigneePtr = &a
-		assigneeVal = sql.NullString{String: a, Valid: true}
-		if assigneeType == "" {
-			assigneeType = "human"
+
+	var out Issue
+	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
+		var parentPtr, reporterPtr *string
+		var parentVal, reporterVal sql.NullString
+		if in.ParentID != "" {
+			if _, gerr := s.getWith(ctx, tx, in.ParentID); gerr != nil {
+				if errors.Is(gerr, ErrNotFound) {
+					return &ErrParentNotFound{ID: in.ParentID}
+				}
+				return gerr
+			}
+			p := in.ParentID
+			parentPtr = &p
+			parentVal = sql.NullString{String: p, Valid: true}
 		}
-	}
-	res, err := s.DB.ExecContext(ctx, `
-		INSERT INTO issues (id, title, body, acceptance, status, priority, kind,
-			parent_id, labels, reporter, created_at, updated_at, closed_at, assignee, assignee_type, stage)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
-	`, id, in.Title, in.Body, in.Acceptance, in.Status, priority, in.Kind,
-		parentVal, labelsJSON, reporterVal, ts, ts, closedVal, assigneeVal, assigneeType, in.Stage)
-	if err != nil {
-		return Issue{}, err
-	}
-	if n, e := res.RowsAffected(); e != nil {
-		return Issue{}, e
-	} else if n == 0 {
-		if in.RequestKey == "" {
-			return Issue{}, fmt.Errorf("issue ID collision: %s", id)
+		if in.Reporter != "" {
+			r := in.Reporter
+			reporterPtr = &r
+			reporterVal = sql.NullString{String: r, Valid: true}
 		}
-		return s.Get(ctx, id)
+
+		ts := nowRFC3339()
+		priority := *in.Priority
+		labelsJSON := encodeLabelsJSON(in.Labels)
+		var closedAt *string
+		var closedVal sql.NullString
+		if IsTerminalStatus(in.Status) {
+			closedAt = &ts
+			closedVal = sql.NullString{String: ts, Valid: true}
+		}
+		var startedAt *string
+		var startedVal sql.NullString
+		if in.Status == "active" {
+			startedAt = &ts
+			startedVal = sql.NullString{String: ts, Valid: true}
+		}
+		assigneeVal, assigneeType := assigneeColumns(in.Assignee, in.AssigneeType)
+		var assigneePtr *string
+		if assigneeVal.Valid {
+			a := assigneeVal.String
+			assigneePtr = &a
+		}
+
+		res, xerr := tx.ExecContext(ctx, `
+			INSERT INTO issues (id, title, body, acceptance, status, priority, kind,
+				parent_id, labels, reporter, created_at, updated_at, started_at, closed_at,
+				assignee, assignee_type, stage)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING
+		`, id, in.Title, in.Body, in.Acceptance, in.Status, priority, in.Kind,
+			parentVal, labelsJSON, reporterVal, ts, ts, startedVal, closedVal,
+			assigneeVal, assigneeType, in.Stage)
+		if xerr != nil {
+			return xerr
+		}
+		n, rerr := res.RowsAffected()
+		if rerr != nil {
+			return rerr
+		}
+		if n == 0 {
+			if in.RequestKey == "" {
+				return fmt.Errorf("issue ID collision: %s", id)
+			}
+			existing, gerr := s.getWith(ctx, tx, id)
+			if gerr != nil {
+				return gerr
+			}
+			if existing.Title != in.Title || existing.Kind != in.Kind {
+				return &ErrRequestKeyConflict{Key: in.RequestKey, ID: id}
+			}
+			out = existing
+			return nil
+		}
+		out = Issue{
+			ID: id, Title: in.Title, Body: in.Body, Acceptance: in.Acceptance,
+			Status: in.Status, Priority: priority, Kind: in.Kind,
+			ParentID: parentPtr, Labels: in.Labels, Reporter: reporterPtr,
+			Assignee: assigneePtr, AssigneeType: assigneeType, Stage: in.Stage,
+			CreatedAt: ts, UpdatedAt: ts, StartedAt: startedAt, ClosedAt: closedAt,
+			Ready: in.Status == "open" && in.Kind != "epic",
+		}
+		return nil
+	})
+	if txErr != nil {
+		return Issue{}, txErr
 	}
-	if cerr := s.Commit(ctx, fmt.Sprintf("issue create %s", id)); cerr != nil {
-		return Issue{}, cerr
-	}
-	return Issue{
-		ID: id, Title: in.Title, Body: in.Body, Acceptance: in.Acceptance,
-		Status: in.Status, Priority: priority, Kind: in.Kind,
-		ParentID: parentPtr, Labels: in.Labels, Reporter: reporterPtr,
-		Assignee: assigneePtr, AssigneeType: assigneeType, Stage: in.Stage,
-		CreatedAt: ts, UpdatedAt: ts, ClosedAt: closedAt,
-		Ready: in.Status == "open" && in.Kind != "epic",
-	}, nil
+	return out, nil
 }
 
-func (s *Store) Get(ctx context.Context, id string) (Issue, error) {
-	row := s.DB.QueryRowContext(ctx, `
+func (s *Store) getWith(ctx context.Context, q dbtx, id string) (Issue, error) {
+	row := q.QueryRowContext(ctx, `
 		SELECT id, title, body, acceptance, status, priority, kind, assignee,
 			parent_id, labels, reporter, created_at, updated_at, started_at, closed_at,
 			assignee_type, stage
@@ -319,7 +343,11 @@ func (s *Store) Get(ctx context.Context, id string) (Issue, error) {
 	if err != nil {
 		return Issue{}, err
 	}
-	return s.enrichReady(ctx, i)
+	return s.enrichReady(ctx, q, i)
+}
+
+func (s *Store) Get(ctx context.Context, id string) (Issue, error) {
+	return s.getWith(ctx, s.DB, id)
 }
 
 func (s *Store) Show(ctx context.Context, id string) (Issue, error) {
@@ -327,25 +355,25 @@ func (s *Store) Show(ctx context.Context, id string) (Issue, error) {
 	if err != nil {
 		return Issue{}, err
 	}
-	blockers, err := s.loadBlockers(ctx, id)
+	blockers, err := s.loadBlockers(ctx, s.DB, id)
 	if err != nil {
 		return Issue{}, err
 	}
-	blocking, err := s.loadBlocking(ctx, id)
+	blocking, err := s.loadBlocking(ctx, s.DB, id)
 	if err != nil {
 		return Issue{}, err
 	}
-	children, err := s.loadChildren(ctx, id)
+	children, err := s.loadChildren(ctx, s.DB, id)
 	if err != nil {
 		return Issue{}, err
 	}
-	notes, err := s.loadNotes(ctx, id)
+	notes, err := s.loadNotes(ctx, s.DB, id)
 	if err != nil {
 		return Issue{}, err
 	}
-	comments, cerr := s.ListComments(ctx, id)
-	if cerr != nil {
-		comments = nil
+	comments, err := s.listComments(ctx, s.DB, id)
+	if err != nil {
+		return Issue{}, err
 	}
 	i.Blockers = blockers
 	i.Blocking = blocking
@@ -355,8 +383,8 @@ func (s *Store) Show(ctx context.Context, id string) (Issue, error) {
 	return i, nil
 }
 
-func (s *Store) loadRefs(ctx context.Context, q string, id string) ([]IssueRef, error) {
-	rows, err := s.DB.QueryContext(ctx, q, id)
+func (s *Store) loadRefs(ctx context.Context, q dbtx, query, id string) ([]IssueRef, error) {
+	rows, err := q.QueryContext(ctx, query, id)
 	if err != nil {
 		return nil, err
 	}
@@ -364,7 +392,7 @@ func (s *Store) loadRefs(ctx context.Context, q string, id string) ([]IssueRef, 
 	var out []IssueRef
 	for rows.Next() {
 		var r IssueRef
-		if serr := rows.Scan(&r.ID, &r.Title, &r.Status, &r.Priority, &r.Kind); serr != nil {
+		if serr := rows.Scan(&r.ID, &r.Title, &r.Status, &r.Priority, &r.Kind, &r.DepKind); serr != nil {
 			return nil, serr
 		}
 		out = append(out, r)
@@ -372,9 +400,9 @@ func (s *Store) loadRefs(ctx context.Context, q string, id string) ([]IssueRef, 
 	return out, rows.Err()
 }
 
-func (s *Store) loadBlockers(ctx context.Context, id string) ([]IssueRef, error) {
-	return s.loadRefs(ctx, `
-		SELECT i.id, i.title, i.status, i.priority, i.kind
+func (s *Store) loadBlockers(ctx context.Context, q dbtx, id string) ([]IssueRef, error) {
+	return s.loadRefs(ctx, q, `
+		SELECT i.id, i.title, i.status, i.priority, i.kind, d.kind
 		FROM issue_deps d
 		INNER JOIN issues i ON i.id = d.blocker_id
 		WHERE d.blocked_id = ?
@@ -382,9 +410,9 @@ func (s *Store) loadBlockers(ctx context.Context, id string) ([]IssueRef, error)
 	`, id)
 }
 
-func (s *Store) loadBlocking(ctx context.Context, id string) ([]IssueRef, error) {
-	return s.loadRefs(ctx, `
-		SELECT i.id, i.title, i.status, i.priority, i.kind
+func (s *Store) loadBlocking(ctx context.Context, q dbtx, id string) ([]IssueRef, error) {
+	return s.loadRefs(ctx, q, `
+		SELECT i.id, i.title, i.status, i.priority, i.kind, d.kind
 		FROM issue_deps d
 		INNER JOIN issues i ON i.id = d.blocked_id
 		WHERE d.blocker_id = ?
@@ -392,17 +420,17 @@ func (s *Store) loadBlocking(ctx context.Context, id string) ([]IssueRef, error)
 	`, id)
 }
 
-func (s *Store) loadChildren(ctx context.Context, id string) ([]IssueRef, error) {
-	return s.loadRefs(ctx, `
-		SELECT id, title, status, priority, kind
+func (s *Store) loadChildren(ctx context.Context, q dbtx, id string) ([]IssueRef, error) {
+	return s.loadRefs(ctx, q, `
+		SELECT id, title, status, priority, kind, ''
 		FROM issues
 		WHERE parent_id = ?
 		ORDER BY priority ASC, id ASC
 	`, id)
 }
 
-func (s *Store) loadNotes(ctx context.Context, id string) ([]Note, error) {
-	rows, err := s.DB.QueryContext(ctx, `
+func (s *Store) loadNotes(ctx context.Context, q dbtx, id string) ([]Note, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT id, body, created_at FROM issue_notes
 		WHERE issue_id = ?
 		ORDER BY created_at ASC, seq ASC
@@ -424,7 +452,7 @@ func (s *Store) loadNotes(ctx context.Context, id string) ([]Note, error) {
 
 // IssueNotes returns the notes of one issue in display order.
 func (s *Store) IssueNotes(ctx context.Context, issueID string) ([]Note, error) {
-	return s.loadNotes(ctx, issueID)
+	return s.loadNotes(ctx, s.DB, issueID)
 }
 
 // IssueDeps returns every dependency edge with its kind.

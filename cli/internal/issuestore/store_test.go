@@ -134,7 +134,7 @@ func TestReadyClaimCloseDepNote(t *testing.T) {
 	require.Len(t, ready, 1)
 	assert.Equal(t, relates.ID, ready[0].ID)
 
-	res, err := st.CloseIssue(ctx, blocker.ID, "done")
+	res, err := st.CloseIssueBy(ctx, blocker.ID, "done", "agent", false)
 	require.NoError(t, err)
 	assert.Equal(t, "done", res.Issue.Status)
 	assert.NotEmpty(t, res.NoteID)

@@ -2,13 +2,14 @@ package issuestore
 
 import (
 	"context"
-	"fmt"
+	"database/sql"
+	"errors"
 	"strings"
 
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
-func (s *Store) depWouldCycle(ctx context.Context, blocked, blocker string) (string, error) {
+func (s *Store) depWouldCycle(ctx context.Context, q dbtx, blocked, blocker string) (string, error) {
 	seen := map[string]bool{}
 	var dfs func(string) (string, error)
 	dfs = func(id string) (string, error) {
@@ -16,7 +17,7 @@ func (s *Store) depWouldCycle(ctx context.Context, blocked, blocker string) (str
 			return "", nil
 		}
 		seen[id] = true
-		rows, err := s.DB.QueryContext(ctx, `
+		rows, err := q.QueryContext(ctx, `
 			SELECT blocker_id FROM issue_deps WHERE blocked_id = ? AND kind = 'blocks'
 		`, id)
 		if err != nil {
@@ -60,6 +61,7 @@ func (s *Store) Dep(ctx context.Context, blocked, blocker, kind string) (DepResu
 	if err := validateIssueID(blocker); err != nil {
 		return DepResult{}, err
 	}
+	kind = strings.TrimSpace(kind)
 	if kind == "" {
 		kind = "blocks"
 	}
@@ -69,72 +71,148 @@ func (s *Store) Dep(ctx context.Context, blocked, blocker, kind string) (DepResu
 	if blocked == blocker {
 		return DepResult{}, &ErrDepSelf{}
 	}
-	if _, err := s.Get(ctx, blocked); err != nil {
+
+	var res DepResult
+	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.getWith(ctx, tx, blocked); err != nil {
+			return err
+		}
+		if _, err := s.getWith(ctx, tx, blocker); err != nil {
+			return err
+		}
+		var exists int
+		err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM issue_deps WHERE blocker_id = ? AND blocked_id = ? AND kind = ?
+		`, blocker, blocked, kind).Scan(&exists)
+		if err != nil {
+			return err
+		}
+		if exists > 0 {
+			blockedIssue, gerr := s.getWith(ctx, tx, blocked)
+			if gerr != nil {
+				return gerr
+			}
+			res = DepResult{Issue: blockedIssue, AlreadyExists: true}
+			return nil
+		}
+		if kind == "blocks" {
+			cyc, cerr := s.depWouldCycle(ctx, tx, blocked, blocker)
+			if cerr != nil {
+				return cerr
+			}
+			if cyc != "" {
+				return &ErrDepCycle{ID: cyc}
+			}
+		}
+		if _, err = tx.ExecContext(ctx, `
+			INSERT INTO issue_deps (blocker_id, blocked_id, kind) VALUES (?, ?, ?)
+		`, blocker, blocked, kind); err != nil {
+			return err
+		}
+		ts := nowRFC3339()
+		if kind == "blocks" {
+			if merr := s.markBlockedOnDep(ctx, tx, blocked, blocker, ts); merr != nil {
+				return merr
+			}
+		}
+		inew, ierr := s.getWith(ctx, tx, blocked)
+		if ierr != nil {
+			return ierr
+		}
+		res = DepResult{Issue: inew, AlreadyExists: false}
+		return nil
+	})
+	if txErr != nil {
+		return DepResult{}, txErr
+	}
+	return res, nil
+}
+
+// RemoveDep deletes a dependency edge and reopens a blocked issue when no
+// incomplete blockers remain.
+func (s *Store) RemoveDep(ctx context.Context, blocked, blocker, kind string) (DepResult, error) {
+	if err := validateIssueID(blocked); err != nil {
 		return DepResult{}, err
 	}
-	if _, err := s.Get(ctx, blocker); err != nil {
+	if err := validateIssueID(blocker); err != nil {
 		return DepResult{}, err
 	}
-	var exists int
-	err := s.DB.QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM issue_deps WHERE blocker_id = ? AND blocked_id = ? AND kind = ?
-	`, blocker, blocked, kind).Scan(&exists)
-	if err != nil {
+	kind = strings.TrimSpace(kind)
+	if kind == "" {
+		kind = "blocks"
+	}
+	if err := validateDepKind(kind); err != nil {
 		return DepResult{}, err
 	}
-	if exists > 0 {
-		blockedIssue, gerr := s.Get(ctx, blocked)
-		if gerr != nil {
-			return DepResult{}, gerr
+	if blocked == blocker {
+		return DepResult{}, &ErrDepSelf{}
+	}
+
+	var res DepResult
+	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
+		del, err := tx.ExecContext(ctx, `
+			DELETE FROM issue_deps WHERE blocker_id = ? AND blocked_id = ? AND kind = ?
+		`, blocker, blocked, kind)
+		if err != nil {
+			return err
 		}
-		return DepResult{Issue: blockedIssue, AlreadyExists: true}, nil
-	}
-	if kind == "blocks" {
-		cyc, cerr := s.depWouldCycle(ctx, blocked, blocker)
-		if cerr != nil {
-			return DepResult{}, cerr
+		n, rerr := del.RowsAffected()
+		if rerr != nil {
+			return rerr
 		}
-		if cyc != "" {
-			return DepResult{}, &ErrDepCycle{ID: cyc}
+		if n == 0 {
+			return &ErrDepNotFound{BlockedID: blocked, BlockerID: blocker, Kind: kind}
 		}
-	}
-	_, err = s.DB.ExecContext(ctx, `
-		INSERT INTO issue_deps (blocker_id, blocked_id, kind) VALUES (?, ?, ?)
-	`, blocker, blocked, kind)
-	if err != nil {
-		return DepResult{}, err
-	}
-	ts := nowRFC3339()
-	if kind == "blocks" {
-		if merr := s.markBlockedOnDep(ctx, blocked, blocker, ts); merr != nil {
-			return DepResult{}, merr
+		ts := nowRFC3339()
+		if kind == "blocks" {
+			var status string
+			serr := tx.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, blocked).Scan(&status)
+			if serr != nil && !errors.Is(serr, sql.ErrNoRows) {
+				return serr
+			}
+			if serr == nil && status == "blocked" {
+				ok, berr := s.allBlockersDone(ctx, tx, blocked)
+				if berr != nil {
+					return berr
+				}
+				if ok {
+					if _, uerr := tx.ExecContext(ctx, `
+						UPDATE issues SET status = 'open', started_at = NULL, updated_at = ?
+						WHERE id = ?
+					`, ts, blocked); uerr != nil {
+						return uerr
+					}
+				}
+			}
 		}
+		inew, ierr := s.getWith(ctx, tx, blocked)
+		if ierr != nil {
+			return ierr
+		}
+		res = DepResult{Issue: inew, AlreadyExists: false}
+		return nil
+	})
+	if txErr != nil {
+		return DepResult{}, txErr
 	}
-	if cerr := s.Commit(ctx, fmt.Sprintf("issue dep %s %s", blocked, blocker)); cerr != nil {
-		return DepResult{}, cerr
-	}
-	inew, ierr := s.Get(ctx, blocked)
-	if ierr != nil {
-		return DepResult{}, ierr
-	}
-	return DepResult{Issue: inew, AlreadyExists: false}, nil
+	return res, nil
 }
 
 // statusByID reads a single issue status; kind and table are fixed.
 const statusByID = `SELECT status FROM issues WHERE id = ?`
 
-func (s *Store) markBlockedOnDep(ctx context.Context, blocked, blocker, ts string) error {
+func (s *Store) markBlockedOnDep(ctx context.Context, q dbtx, blocked, blocker, ts string) error {
 	var blockerStatus, blockedStatus string
-	if err := s.DB.QueryRowContext(ctx, statusByID, blocker).Scan(&blockerStatus); err != nil {
+	if err := q.QueryRowContext(ctx, statusByID, blocker).Scan(&blockerStatus); err != nil {
 		return err
 	}
-	if err := s.DB.QueryRowContext(ctx, statusByID, blocked).Scan(&blockedStatus); err != nil {
+	if err := q.QueryRowContext(ctx, statusByID, blocked).Scan(&blockedStatus); err != nil {
 		return err
 	}
 	if blockerStatus == "done" || blockedStatus != "open" {
 		return nil
 	}
-	_, err := s.DB.ExecContext(ctx, `
+	_, err := q.ExecContext(ctx, `
 		UPDATE issues SET status = 'blocked', updated_at = ? WHERE id = ?
 	`, ts, blocked)
 	return err
@@ -148,28 +226,33 @@ func (s *Store) Note(ctx context.Context, issueID, body string) (Note, error) {
 	if err := validateNoteBody(body); err != nil {
 		return Note{}, err
 	}
-	if _, err := s.Get(ctx, issueID); err != nil {
-		return Note{}, err
-	}
 	id, err := store.NewHashID("n-")
 	if err != nil {
 		return Note{}, err
 	}
-	ts := nowRFC3339()
-	seq, err := s.nextSeq(ctx)
-	if err != nil {
-		return Note{}, err
+	var out Note
+	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, gerr := s.getWith(ctx, tx, issueID); gerr != nil {
+			return gerr
+		}
+		ts := nowRFC3339()
+		seq, serr := s.nextSeq(ctx, tx)
+		if serr != nil {
+			return serr
+		}
+		if _, ierr := tx.ExecContext(ctx, `
+			INSERT INTO issue_notes (id, issue_id, body, created_at, seq) VALUES (?, ?, ?, ?, ?)
+		`, id, issueID, body, ts, seq); ierr != nil {
+			return ierr
+		}
+		if _, uerr := tx.ExecContext(ctx, `UPDATE issues SET updated_at = ? WHERE id = ?`, ts, issueID); uerr != nil {
+			return uerr
+		}
+		out = Note{ID: id, IssueID: issueID, Body: body, CreatedAt: ts}
+		return nil
+	})
+	if txErr != nil {
+		return Note{}, txErr
 	}
-	if _, err = s.DB.ExecContext(ctx, `
-		INSERT INTO issue_notes (id, issue_id, body, created_at, seq) VALUES (?, ?, ?, ?, ?)
-	`, id, issueID, body, ts, seq); err != nil {
-		return Note{}, err
-	}
-	if _, err = s.DB.ExecContext(ctx, `UPDATE issues SET updated_at = ? WHERE id = ?`, ts, issueID); err != nil {
-		return Note{}, err
-	}
-	if cerr := s.Commit(ctx, fmt.Sprintf("issue note %s", id)); cerr != nil {
-		return Note{}, cerr
-	}
-	return Note{ID: id, IssueID: issueID, Body: body, CreatedAt: ts}, nil
+	return out, nil
 }
