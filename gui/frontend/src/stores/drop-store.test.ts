@@ -1,5 +1,9 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
+import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
 import type { CanvasDropItem } from '../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import { api } from '../lib/api';
+import { fabrikKeys } from '../lib/queries';
+import { queryClient } from '../lib/query-client';
 import { createDropStore } from './drop-store';
 
 function makeDrop(id: string, body: string): CanvasDropItem {
@@ -34,5 +38,46 @@ describe('drop-store refresh', () => {
     await store.actions.refresh('   ');
     expect(calls).toEqual(['proj-1']);
     expect(store.state.items()).toEqual([]);
+  });
+
+  test('remove keeps the item and returns false when the backend rejects deletion', async () => {
+    const spy = spyOn(api, 'canvasDeleteDropItem').mockImplementation(() =>
+      errAsync(new Error('delete denied')),
+    );
+    try {
+      const store = createDropStore(false, {
+        loadByProject: async () => [makeDrop('d-1', 'keep me')],
+      });
+      await store.actions.refresh('proj-1');
+
+      expect(await store.actions.remove('d-1')).toBe(false);
+      expect(store.state.items().map((item) => item.id)).toEqual(['d-1']);
+      expect(store.state.error()).toContain('delete denied');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('refreshByBoard requests fresh board drops instead of reusing the cached list', async () => {
+    const boardId = 'cb-refresh-board';
+    let calls = 0;
+    const spy = spyOn(api, 'canvasListDropItemsByBoard').mockImplementation(() => {
+      calls += 1;
+      return okAsync([makeDrop(`d-${calls}`, `loaded ${calls}`)]);
+    });
+    try {
+      const store = createDropStore(false);
+      await store.actions.refreshByBoard(boardId);
+      expect(calls).toBe(1);
+      expect(store.state.items().map((item) => item.id)).toEqual(['d-1']);
+
+      // The cached entry is still fresh by staleTime; refreshByBoard must force a refetch.
+      await store.actions.refreshByBoard(boardId);
+      expect(calls).toBe(2);
+      expect(store.state.items().map((item) => item.id)).toEqual(['d-2']);
+    } finally {
+      spy.mockRestore();
+      queryClient.removeQueries({ queryKey: fabrikKeys.canvas.dropsByBoard(boardId) });
+    }
   });
 });

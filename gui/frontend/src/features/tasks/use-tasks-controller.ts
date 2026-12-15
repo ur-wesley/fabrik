@@ -66,6 +66,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
   const [detail, setDetail] = createSignal<IssueDetail | null>(null);
   const [detailOpen, setDetailOpen] = createSignal(false);
   const [createOpen, setCreateOpen] = createSignal(false);
+  const [boardLoadError, setBoardLoadError] = createSignal<string | null>(null);
 
   const repo = (): string | null => state.currentRepo;
   const repoActive = (): boolean => {
@@ -102,6 +103,8 @@ export function useTasksController(opts?: TasksControllerOptions) {
   });
 
   const loadError = createMemo((): string | null => {
+    const aux = boardLoadError();
+    if (aux !== null) return aux;
     const err = issuesQuery.error;
     if (err instanceof Error) return err.message;
     return err !== null && err !== undefined ? String(err) : null;
@@ -115,6 +118,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
     setBoardJobs([]);
     setBoardThoughts([]);
     setBoardCtx(null);
+    setBoardLoadError(null);
     setSelectedId(null);
     setDetail(null);
     setDetailOpen(false);
@@ -129,6 +133,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
       setBoardJobs([]);
       setBoardThoughts([]);
       setBoardCtx(null);
+      setBoardLoadError(null);
       return;
     }
     setLoading(issuesQuery.isLoading || readyQuery.isLoading);
@@ -151,6 +156,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
           fetchCanvasThoughts(ctx.boardId),
         ]);
         if (token !== fetchAllSeq || repo() !== current) return;
+        setBoardLoadError(null);
         setBoardJobs(jobsList);
         const ids = jobsList
           .filter((job) => job.status === 'queued' || job.status === 'running')
@@ -158,13 +164,15 @@ export function useTasksController(opts?: TasksControllerOptions) {
           .filter((id) => id !== '');
         setQueuedIds(new Set(ids));
         setBoardThoughts(thoughtsList);
-      } catch {
+      } catch (err: unknown) {
         if (token !== fetchAllSeq || repo() !== current) return;
+        setBoardLoadError(err instanceof Error ? err.message : String(err));
       }
     } else {
       setQueuedIds(new Set<string>());
       setBoardJobs([]);
       setBoardThoughts([]);
+      setBoardLoadError(null);
     }
     if (token !== fetchAllSeq) return;
     setLoading(false);
@@ -226,15 +234,35 @@ export function useTasksController(opts?: TasksControllerOptions) {
   const latestJobByIssueId = createMemo(() => pickLatestJobs(jobsByIssueId()));
   const thoughtsByIssueId = createMemo(() => groupThoughtsByIssue(boardThoughts()));
 
+  let lastRepoForTasks: string | null | undefined = undefined;
+  let lastBoardForTasks = '';
+  let lastRepoReadyForTasks = false;
+
   createEffect(() => {
     const current = state.currentRepo;
-    clearTasksForRepoSwitch();
-    if (current === null || current === '' || !state.repoInitialized) return;
+    const initialized = state.repoInitialized;
+    const boardId = (state.canvas.boardId ?? '').trim();
+    const repoChanged = current !== lastRepoForTasks;
+    if (repoChanged) {
+      lastRepoForTasks = current;
+      lastBoardForTasks = boardId;
+      clearTasksForRepoSwitch();
+    }
+    const boardChanged = boardId !== lastBoardForTasks;
+    if (boardChanged) {
+      lastBoardForTasks = boardId;
+    }
+    const ready = current !== null && current !== '' && initialized;
+    const readyChanged = ready !== lastRepoReadyForTasks;
+    lastRepoReadyForTasks = ready;
+    if (!ready) return;
     if (untrack(() => state.screen) !== 'tasks') {
       dirty = true;
       return;
     }
-    void fetchAll(false);
+    if (repoChanged || boardChanged || readyChanged) {
+      void fetchAll(false);
+    }
   });
 
   createEffect(() => {
@@ -373,6 +401,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
     issues,
     readyIds,
     loadError,
+    boardLoadError,
     latestJobByIssueId,
     thoughtsByIssueId,
     filtered,

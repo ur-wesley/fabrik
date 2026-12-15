@@ -535,6 +535,74 @@ describe('useChatPaneActions provider switch', () => {
     expect(h.state.provider()).toBe('cursor');
     expect(setProvider.mock.calls).toEqual([]);
   });
+
+  it('ignores a stale completion from an older switch so provider B never gets model A', async () => {
+    const listA = deferred<CanvasModel[]>();
+    const listB = deferred<CanvasModel[]>();
+    const modelsFor = (provider: string) => {
+      if (provider === 'claude') return listA.resultAsync;
+      if (provider === 'cursor') return listB.resultAsync;
+      return okAsync([]);
+    };
+    const list = spyOn(api, 'canvasListModels').mockImplementation(modelsFor);
+    const setProvider = spyOn(api, 'canvasChatSetProvider').mockImplementation(
+      (_id, provider, model) => okAsync(makeSession('cas-1', { provider, model })),
+    );
+    activeSpies.push(list, setProvider);
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+
+    const first = h.actions.handleProviderChange('claude');
+    await flushMicrotasks();
+    const second = h.actions.handleProviderChange('cursor');
+    await flushMicrotasks();
+
+    listB.resolve(ok([{ id: 'cursor-model', label: 'Cursor' }]));
+    await second;
+    expect(h.state.provider()).toBe('cursor');
+    expect(h.state.model()).toBe('cursor-model');
+
+    listA.resolve(ok([{ id: 'claude-model', label: 'Claude' }]));
+    await first;
+    expect(h.state.provider()).toBe('cursor');
+    expect(h.state.model()).toBe('cursor-model');
+    expect(setProvider.mock.calls).toEqual([['cas-1', 'cursor', 'cursor-model']]);
+  });
+
+  it('an older switch finishing first cannot overwrite an in-flight newer switch', async () => {
+    const listA = deferred<CanvasModel[]>();
+    const listB = deferred<CanvasModel[]>();
+    const modelsFor = (provider: string) => {
+      if (provider === 'claude') return listA.resultAsync;
+      if (provider === 'cursor') return listB.resultAsync;
+      return okAsync([]);
+    };
+    const list = spyOn(api, 'canvasListModels').mockImplementation(modelsFor);
+    const setProvider = spyOn(api, 'canvasChatSetProvider').mockImplementation(
+      (_id, provider, model) => okAsync(makeSession('cas-1', { provider, model })),
+    );
+    activeSpies.push(list, setProvider);
+    spyTurnReads();
+    const h = mountHarness('cas-1');
+    await flushMicrotasks();
+
+    const first = h.actions.handleProviderChange('claude');
+    await flushMicrotasks();
+    const second = h.actions.handleProviderChange('cursor');
+    await flushMicrotasks();
+
+    listA.resolve(ok([{ id: 'claude-model', label: 'Claude' }]));
+    await first;
+    expect(h.state.provider()).toBe('cursor');
+    expect(setProvider).not.toHaveBeenCalled();
+
+    listB.resolve(ok([{ id: 'cursor-model', label: 'Cursor' }]));
+    await second;
+    expect(h.state.provider()).toBe('cursor');
+    expect(h.state.model()).toBe('cursor-model');
+    expect(setProvider.mock.calls).toEqual([['cas-1', 'cursor', 'cursor-model']]);
+  });
 });
 
 describe('useChatPaneActions checkpoint probe', () => {

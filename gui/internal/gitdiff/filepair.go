@@ -12,19 +12,28 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
 
-func readFileLimited(abs string, maxBytes int64) ([]byte, bool, error) {
-	info, err := os.Stat(abs)
+func readFileLimited(repo, rel string, maxBytes int64) ([]byte, bool, error) {
+	absRepo := repopath.CleanAbs(repo)
+	if absRepo == "" {
+		return nil, false, errors.New("repository path is required")
+	}
+	root, err := os.OpenRoot(absRepo)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+	f, err := root.Open(filepath.FromSlash(rel))
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
 	if err != nil {
 		return nil, false, err
 	}
 	if info.Size() > maxBytes {
 		return nil, true, nil
 	}
-	f, err := os.Open(abs) //nolint:gosec // abs validated via repopath.Resolve within repo
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
 	if err != nil {
 		return nil, false, err
@@ -46,11 +55,7 @@ func (s *Service) GetFilePairContext(ctx context.Context, repoPath, filePath, sc
 	if repo == "" {
 		return nil, errors.New("repository path is required")
 	}
-	abs, err := repopath.Resolve(repo, filePath)
-	if err != nil {
-		return nil, err
-	}
-	rel, err := filepath.Rel(repo, abs)
+	_, rel, err := repopath.ResolveWithRel(repo, filePath)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +90,7 @@ func (s *Service) GetFilePairContext(ctx context.Context, repoPath, filePath, sc
 		} else if hasHead {
 			oldBytes, oldTooLarge = showLimited("HEAD:" + slashRel)
 		}
-		if data, tooLarge, rerr := readFileLimited(abs, maxFilePairBytes); rerr == nil {
+		if data, tooLarge, rerr := readFileLimited(repo, slashRel, maxFilePairBytes); rerr == nil {
 			newBytes, newTooLarge = data, tooLarge
 		}
 	case "branch":
@@ -98,7 +103,7 @@ func (s *Service) GetFilePairContext(ctx context.Context, repoPath, filePath, sc
 		if hasHead {
 			oldBytes, oldTooLarge = showLimited("HEAD:" + slashRel)
 		}
-		if data, tooLarge, rerr := readFileLimited(abs, maxFilePairBytes); rerr == nil {
+		if data, tooLarge, rerr := readFileLimited(repo, slashRel, maxFilePairBytes); rerr == nil {
 			newBytes, newTooLarge = data, tooLarge
 		}
 	}

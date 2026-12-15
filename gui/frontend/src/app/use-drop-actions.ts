@@ -118,8 +118,8 @@ export function useDropActions(opts: UseDropActionsOptions) {
       });
   };
 
-  const handleDeleteDrop = (id: string): void => {
-    void dropStore.actions.remove(id);
+  const handleDeleteDrop = async (id: string): Promise<boolean> => {
+    return dropStore.actions.remove(id);
   };
 
   const handleRestoreDrop = (item: DropItem): void => {
@@ -220,7 +220,10 @@ export function useDropActions(opts: UseDropActionsOptions) {
         toast.error(createdThought.error.message);
         return;
       }
-      handleDeleteDrop(item.id);
+      const sent = await handleDeleteDrop(item.id);
+      if (!sent) {
+        toast.error('Drop was sent to Graph but could not be deleted from the scratchpad');
+      }
       toast.success('Sent to Graph as Root-Node', {
         action: {
           label: 'Open Graph',

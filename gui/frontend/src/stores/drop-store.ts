@@ -91,7 +91,8 @@ function createStoreInner(initialOpen: boolean, deps?: DropStoreDeps): DropStore
   const [open, setOpen] = createSignal(initialOpen);
 
   const loadByProjectFn = deps?.loadByProject ?? fetchDropItems;
-  const loadByBoardFn = deps?.loadByBoard ?? fetchDropItemsByBoard;
+  const loadByBoardFn =
+    deps?.loadByBoard ?? ((boardID: string) => fetchDropItemsByBoard(boardID, { fresh: true }));
 
   const fetchMachine = createAsyncDecisionPreset<DropFetchTarget, readonly CanvasDropItem[]>({
     id: 'drop-store:fetch',
@@ -161,6 +162,7 @@ function createStoreInner(initialOpen: boolean, deps?: DropStoreDeps): DropStore
   const remove = async (id: string): Promise<boolean> => {
     const res = await api.canvasDeleteDropItem(id);
     if (res.isOk()) {
+      setMutationError(null);
       setItems((prev) => prev.filter((it) => it.id !== id));
       return true;
     }

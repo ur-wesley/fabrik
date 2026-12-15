@@ -5,6 +5,8 @@ import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
 import { AppProvider } from '../../context/app-context';
 import { Events } from '@wailsio/runtime';
 import { api } from '../../lib/api';
+import { fabrikKeys } from '../../lib/queries';
+import { queryClient } from '../../lib/query-client';
 import {
   CANVAS_EVENT_CHAT_DONE,
   CANVAS_EVENT_CHAT_ERROR,
@@ -92,6 +94,31 @@ function mountHarness(initialSessionId: string | null, extra: QueueSend = {}) {
 async function flushMicrotasks(): Promise<void> {
   await Promise.resolve();
   await new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+function liveSessionWith(sessionId: string, history: () => unknown, activeTurn: () => unknown) {
+  const handlers = new Map<string, LiveHandler>();
+  activeSpies.push(
+    spyOn(Events, 'On').mockImplementation((name: string, cb: unknown) => {
+      handlers.set(name, cb as LiveHandler);
+      return () => undefined;
+    }) as unknown as { mockRestore: () => void },
+    spyOn(api, 'canvasGetACPSession').mockImplementation(() => errAsync(new Error('not needed'))),
+    spyOn(api, 'canvasChatHistory').mockImplementation(history as never),
+    spyOn(api, 'canvasChatActiveTurn').mockImplementation(activeTurn as never),
+  );
+  const h = mountHarness(sessionId);
+  const patch = (turnId: string, index: number, reply: string): void => {
+    handlers.get(CANVAS_EVENT_CHAT_PATCH)?.({
+      data: { session_id: sessionId, turn_id: turnId, index, event: text(reply) },
+    });
+  };
+  const bodies = (): string =>
+    h.state
+      .events()
+      .map((ev) => ev.body ?? '')
+      .join('\n');
+  return { h, patch, bodies };
 }
 
 describe('useChatStream recovery and active-turn reconciliation', () => {
@@ -1006,5 +1033,89 @@ describe('useChatStream live html renders', () => {
       title: 'Issue status mix',
       height: 280,
     });
+  });
+});
+
+describe('useChatStream history load races and failed-load live patches', () => {
+  it('replays live patches received while a failing history load is in flight', async () => {
+    const pending = Promise.withResolvers<unknown>();
+    const session = 'cas-failed-history-live';
+    const live = liveSessionWith(
+      session,
+      () => pending.promise,
+      () => inactiveTurn(T0),
+    );
+    await flushMicrotasks();
+
+    live.patch(T1, 0, 'live-during-failed-history ');
+    pending.resolve(errAsync(new Error('history unavailable')));
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(live.h.state.loadError()).toContain('history unavailable');
+    expect(live.bodies()).toContain('live-during-failed-history');
+  });
+
+  it('replays live patches received while a failing active-turn probe settles', async () => {
+    const pending = Promise.withResolvers<unknown>();
+    const session = 'cas-failed-turn-live';
+    const live = liveSessionWith(
+      session,
+      () => okAsync([]),
+      () => pending.promise,
+    );
+    await flushMicrotasks();
+
+    live.patch(T1, 0, 'live-during-failed-turn ');
+    pending.resolve(errAsync(new Error('turn probe failed')));
+    await flushMicrotasks();
+    await flushMicrotasks();
+
+    expect(live.bodies()).toContain('live-during-failed-turn');
+  });
+
+  it('a stale overlapping load does not overwrite the newer load or drop its buffered live patches', async () => {
+    const first = Promise.withResolvers<unknown>();
+    const second = Promise.withResolvers<unknown>();
+    let calls = 0;
+    const session = 'cas-overlapping-history';
+    const live = liveSessionWith(
+      session,
+      () => {
+        calls += 1;
+        return calls === 1 ? first.promise : second.promise;
+      },
+      () => inactiveTurn(T0),
+    );
+    await flushMicrotasks();
+
+    queryClient.removeQueries({ queryKey: fabrikKeys.canvas.chatHistory(session, 150) });
+    const secondLoad = live.h.stream.loadHistory(session, { force: true });
+    await flushMicrotasks();
+    expect(calls).toBe(2);
+
+    live.patch(T1, 0, 'live-overlap ');
+    // The superseded first load resolves last with stale history; it must be ignored.
+    first.resolve(
+      okAsync([
+        {
+          id: 'm-old',
+          session_id: session,
+          role: 'user',
+          body: 'stale-history',
+          activity_json: '[]',
+          patch_json: '',
+          attachments_json: '[]',
+          created_at: '2026-12-02T10:00:00Z',
+        },
+      ]),
+    );
+    await flushMicrotasks();
+    expect(live.bodies()).not.toContain('stale-history');
+
+    second.resolve(okAsync([]));
+    await secondLoad;
+    await flushMicrotasks();
+    expect(live.bodies()).toContain('live-overlap');
   });
 });

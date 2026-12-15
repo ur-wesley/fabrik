@@ -20,7 +20,7 @@ export interface ChatQueueView {
   readonly enqueue: (text: string, attachments: readonly ChatAttachment[]) => Promise<boolean>;
   readonly edit: (queueID: string, text: string) => Promise<boolean>;
   readonly remove: (queueID: string) => Promise<void>;
-  readonly steer: (queueID: string) => Promise<void>;
+  readonly steer: (queueID: string) => Promise<boolean>;
   readonly steerDirect: (text: string, attachments: readonly ChatAttachment[]) => Promise<boolean>;
   readonly reorder: (queueID: string, beforeQueueID: string) => Promise<void>;
   readonly steerNext: () => Promise<boolean>;
@@ -87,14 +87,17 @@ export function useChatQueue(opts: UseChatQueueOptions): ChatQueueView {
     return id === null || id.trim() === '' ? null : id;
   };
 
+  let refreshSeq = 0;
+
   const refresh = (): void => {
     const id = selectedSessionId();
+    const seq = (refreshSeq += 1);
     if (id === null) {
       setState(EMPTY_QUEUE);
       return;
     }
     void api.canvasChatListQueue(id).then((res) => {
-      if (opts.sessionId() !== id) {
+      if (seq !== refreshSeq || opts.sessionId() !== id) {
         return;
       }
       if (!res.isOk()) {
@@ -197,15 +200,17 @@ export function useChatQueue(opts: UseChatQueueOptions): ChatQueueView {
     }));
   };
 
-  const steer = async (queueID: string): Promise<void> => {
+  const steer = async (queueID: string): Promise<boolean> => {
     const id = selectedSessionId();
     if (id === null) {
-      return;
+      return false;
     }
     const res = await api.canvasChatSteer(id, queueID);
     if (!res.isOk()) {
       toast.error(`Send now failed: ${res.error.message}`);
+      return false;
     }
+    return true;
   };
 
   const steerDirect = async (
@@ -244,8 +249,7 @@ export function useChatQueue(opts: UseChatQueueOptions): ChatQueueView {
     if (target === undefined) {
       return false;
     }
-    await steer(target.id);
-    return true;
+    return steer(target.id);
   };
 
   const latestEditable = (): CanvasChatQueueItem | null => {

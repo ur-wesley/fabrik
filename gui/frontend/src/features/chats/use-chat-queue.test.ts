@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { createSignal } from 'solid-js';
 import { createRoot } from 'solid-js';
-import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
+import { errAsync, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
 import { Events } from '@wailsio/runtime';
 import { toast } from 'solid-sonner';
 import type {
@@ -395,5 +395,98 @@ describe('useChatQueue mutations', () => {
     await flushQueueMicrotasks();
 
     expect(view.latestEditable()).toBeNull();
+  });
+
+  it('steer returns false and toasts when the backend rejects sending now', async () => {
+    const toastError = spyOn(toast, 'error').mockImplementation(() => '');
+    activeSpies.push(
+      toastError,
+      spyOn(Events, 'On').mockImplementation(() => () => undefined),
+      spyOn(api, 'canvasChatListQueue').mockImplementation(() =>
+        okAsync({
+          items: [item('q-1', 'first', 1, 'user')],
+          paused: false,
+          can_steer: true,
+        }),
+      ),
+      spyOn(api, 'canvasChatSteer').mockImplementation(() =>
+        errAsync(new Error('queue item is no longer queued')),
+      ),
+    );
+    const view = mountQueueHarness('s-1');
+    await flushQueueMicrotasks();
+
+    expect(await view.steer('q-1')).toBe(false);
+    expect(toastError).toHaveBeenCalledTimes(1);
+  });
+
+  it('steerNext propagates a steer failure as false', async () => {
+    const toastError = spyOn(toast, 'error').mockImplementation(() => '');
+    activeSpies.push(
+      toastError,
+      spyOn(Events, 'On').mockImplementation(() => () => undefined),
+      spyOn(api, 'canvasChatListQueue').mockImplementation(() =>
+        okAsync({
+          items: [item('q-1', 'first', 1, 'user')],
+          paused: false,
+          can_steer: true,
+        }),
+      ),
+      spyOn(api, 'canvasChatSteer').mockImplementation(() => errAsync(new Error('steer refused'))),
+    );
+    const view = mountQueueHarness('s-1');
+    await flushQueueMicrotasks();
+
+    expect(await view.steerNext()).toBe(false);
+    expect(toastError).toHaveBeenCalledTimes(1);
+  });
+
+  it('ignores an older refresh response when overlapping same-session refreshes settle out of order', async () => {
+    const handlers = installQueueEventHandlers();
+    let firstResolve!: (value: Result<CanvasChatQueueState, Error>) => void;
+    let secondResolve!: (value: Result<CanvasChatQueueState, Error>) => void;
+    let calls = 0;
+    const first = new ResultAsync<CanvasChatQueueState, Error>(
+      new Promise((resolve) => {
+        firstResolve = resolve;
+      }),
+    );
+    const second = new ResultAsync<CanvasChatQueueState, Error>(
+      new Promise((resolve) => {
+        secondResolve = resolve;
+      }),
+    );
+    activeSpies.push(
+      spyOn(api, 'canvasChatListQueue').mockImplementation(() => {
+        calls += 1;
+        return calls === 1 ? first : second;
+      }),
+    );
+    const view = mountQueueHarness('s-1');
+    await flushQueueMicrotasks();
+
+    handlers.get('env:resync')?.({ data: undefined });
+    await flushQueueMicrotasks();
+    expect(calls).toBe(2);
+
+    secondResolve(
+      okAsync({
+        items: [item('q-fresh', 'fresh', 1, 'user')],
+        paused: false,
+        can_steer: true,
+      }) as unknown as Result<CanvasChatQueueState, Error>,
+    );
+    await flushQueueMicrotasks();
+    expect(view.items().map((entry) => entry.id)).toEqual(['q-fresh']);
+
+    firstResolve(
+      okAsync({
+        items: [item('q-stale', 'stale', 1, 'user')],
+        paused: false,
+        can_steer: true,
+      }) as unknown as Result<CanvasChatQueueState, Error>,
+    );
+    await flushQueueMicrotasks();
+    expect(view.items().map((entry) => entry.id)).toEqual(['q-fresh']);
   });
 });

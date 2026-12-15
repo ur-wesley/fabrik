@@ -23,6 +23,18 @@ export interface ProviderSwitchActions {
   readonly handleProviderChange: (value: string) => Promise<CanvasACPSession | null>;
 }
 
+type ProviderSwitchProvider = ReturnType<ChatCenterStateStore['provider']>;
+
+interface ProviderSwitchTracker {
+  readonly seq: number;
+  readonly baseProvider: ProviderSwitchProvider;
+  readonly baseModel: string;
+}
+
+// Per-chat-pane monotonic switch sequence plus the provider/model pair to restore
+// if the latest switch fails. Kept per state so panes never invalidate each other.
+const switchTrackers = new WeakMap<object, ProviderSwitchTracker>();
+
 /**
  * Point an existing idle thread at another ACP provider. The backend replays the transcript
  * into the new provider, so the history is reloaded right after and every turn's changes memo
@@ -42,16 +54,29 @@ export async function switchChatProvider(
   if (state.sending()) {
     return null;
   }
-  const previousProvider = state.provider();
-  const previousModel = state.model();
+  const existing = switchTrackers.get(state);
+  const seq = (existing?.seq ?? 0) + 1;
+  const baseProvider = existing?.baseProvider ?? state.provider();
+  const baseModel = existing?.baseModel ?? state.model();
+  switchTrackers.set(state, { seq, baseProvider, baseModel });
+  const isCurrent = (): boolean => switchTrackers.get(state)?.seq === seq;
+  const clearIfCurrent = (): void => {
+    if (isCurrent()) {
+      switchTrackers.delete(state);
+    }
+  };
   state.setProvider(value);
   const sessionId = opts.sessionId();
   if (sessionId === null) {
+    clearIfCurrent();
     return null;
   }
   const restore = (): void => {
-    state.setProvider(previousProvider);
-    state.setModel(previousModel);
+    if (!isCurrent()) {
+      return;
+    }
+    state.setProvider(baseProvider);
+    state.setModel(baseModel);
   };
   const card = state.discovery().find((entry: CanvasACPDiscovery) => entry.provider === value);
   // A provider that was never loaded, or whose cache came back empty, is fetched fresh so newly
@@ -61,25 +86,35 @@ export async function switchChatProvider(
   const listed = await fetchCanvasModels(value, needsFresh ? { fresh: true } : undefined).catch(
     () => null,
   );
+  if (!isCurrent()) {
+    return null;
+  }
   if (listed !== null) {
     state.setModelsForProvider(value, mapCanvasModelsToChatModels(listed));
   }
   const model =
-    listed === null
-      ? null
-      : resolveModelForProvider(listed, previousModel, card?.default_model ?? '');
+    listed === null ? null : resolveModelForProvider(listed, baseModel, card?.default_model ?? '');
   if (model === null) {
     restore();
+    clearIfCurrent();
     toast.error(`No enabled models for ${value} — enable one in Settings`);
     return null;
   }
   const res = await api.canvasChatSetProvider(sessionId, value, model);
+  if (!isCurrent()) {
+    return null;
+  }
   if (!res.isOk()) {
     restore();
+    clearIfCurrent();
     toast.error(`Provider switch failed: ${res.error.message}`);
     return null;
   }
+  // Keep provider and model in one update path so a late completion can never pair
+  // provider B with model A.
+  state.setProvider(value);
   state.setModel(model);
+  clearIfCurrent();
   invalidateTurnChanges(sessionId);
   invalidateChatHistoryQueries(sessionId);
   opts.onSessionUpdated?.(res.value);

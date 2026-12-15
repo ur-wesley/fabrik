@@ -145,10 +145,13 @@ export function useMemoryController(): MemoryController {
   const searchActive = (): boolean => debouncedQuery().trim().length > 0;
 
   let dirty = false;
+  let detailSeq = 0;
+  let diagnosticsSeq = 0;
 
   createEffect(() => {
     const current = state.currentRepo ?? '';
-    if (current === '') return;
+    detailSeq += 1;
+    diagnosticsSeq += 1;
     setKindFilter(null);
     setSelectedId(null);
     setDetail(null);
@@ -156,9 +159,12 @@ export function useMemoryController(): MemoryController {
     setEditing(null);
     setDeleteConfirm(null);
     setWriteError(null);
+    setDetailLoading(false);
+    setDiagnosticsLoading(false);
     if (untrack(() => state.screen) !== 'memory') {
       dirty = true;
     }
+    if (current === '') return;
   });
 
   createEffect(() => {
@@ -167,8 +173,6 @@ export function useMemoryController(): MemoryController {
     queryDebouncer.search(state.searchQuery);
   });
 
-  let detailSeq = 0;
-
   const selectObservation = (obs: Observation): void => {
     setSelectedId(obs.id);
     setDetail(obs);
@@ -176,6 +180,7 @@ export function useMemoryController(): MemoryController {
     setWriteError(null);
     const detailRepo = repo();
     if (detailRepo === '') {
+      setDetailLoading(false);
       return;
     }
     const seq = ++detailSeq;
@@ -183,25 +188,30 @@ export function useMemoryController(): MemoryController {
     setTimeline(null);
     setTimelineGap(false);
     void (async () => {
-      const [detailValue, timelineValue] = await Promise.all([
-        fetchMemoryDetail(detailRepo, obs.id).catch(() => null),
-        fetchMemoryTimeline(detailRepo, obs.id, { window: 5 }).catch(() => null),
-      ]);
-      if (seq !== detailSeq || obs.id !== selectedId() || repo() !== detailRepo) {
-        return;
-      }
-      if (detailValue !== null) {
-        setDetail(detailValue);
-      }
-      setDetailLoading(false);
-      if (
-        timelineValue !== null &&
-        (timelineValue.before.length > 0 || timelineValue.after.length > 0)
-      ) {
-        setTimeline(timelineValue);
-        setTimelineGap(false);
-      } else {
-        setTimelineGap(true);
+      try {
+        const [detailValue, timelineValue] = await Promise.all([
+          fetchMemoryDetail(detailRepo, obs.id).catch(() => null),
+          fetchMemoryTimeline(detailRepo, obs.id, { window: 5 }).catch(() => null),
+        ]);
+        if (seq !== detailSeq || obs.id !== selectedId() || repo() !== detailRepo) {
+          return;
+        }
+        if (detailValue !== null) {
+          setDetail(detailValue);
+        }
+        if (
+          timelineValue !== null &&
+          (timelineValue.before.length > 0 || timelineValue.after.length > 0)
+        ) {
+          setTimeline(timelineValue);
+          setTimelineGap(false);
+        } else {
+          setTimelineGap(true);
+        }
+      } finally {
+        if (seq === detailSeq) {
+          setDetailLoading(false);
+        }
       }
     })();
   };
@@ -231,26 +241,33 @@ export function useMemoryController(): MemoryController {
     }
   });
 
-  let diagnosticsSeq = 0;
-
   const refreshDiagnostics = async (): Promise<void> => {
     const current = repo();
     if (current === '') {
+      setDiagnosticsLoading(false);
       return;
     }
     const seq = ++diagnosticsSeq;
     setDiagnosticsLoading(true);
-    const [checkRes, statsRes] = await Promise.all([api.memCheck(current), api.memStats(current)]);
-    if (seq !== diagnosticsSeq || repo() !== current) {
-      return;
+    try {
+      const [checkRes, statsRes] = await Promise.all([
+        api.memCheck(current),
+        api.memStats(current),
+      ]);
+      if (seq !== diagnosticsSeq || repo() !== current) {
+        return;
+      }
+      if (checkRes.isOk()) {
+        setCheck(checkRes.value);
+      }
+      if (statsRes.isOk()) {
+        setStats(statsRes.value);
+      }
+    } finally {
+      if (seq === diagnosticsSeq) {
+        setDiagnosticsLoading(false);
+      }
     }
-    if (checkRes.isOk()) {
-      setCheck(checkRes.value);
-    }
-    if (statsRes.isOk()) {
-      setStats(statsRes.value);
-    }
-    setDiagnosticsLoading(false);
   };
 
   const toggleDiagnostics = (): void => {
@@ -262,9 +279,11 @@ export function useMemoryController(): MemoryController {
   };
 
   const closeDetail = (): void => {
+    detailSeq += 1;
     setSelectedId(null);
     setDetail(null);
     setTimeline(null);
+    setDetailLoading(false);
   };
 
   const bumpList = (): void => {

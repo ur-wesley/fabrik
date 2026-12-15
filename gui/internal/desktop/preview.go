@@ -3,8 +3,10 @@ package desktop
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,13 +64,16 @@ func ExistingRepoFiles(repoPath string, fileRefs []string) []string {
 		}
 		seen[ref] = struct{}{}
 		filePart, _, _ := repopath.SplitFileRef(ref)
-		abs, err := resolver.Resolve(filePart)
+		_, rel, err := resolver.ResolveWithRel(filePart)
 		if err != nil {
 			continue
 		}
-		if _, err := os.Stat(abs); err == nil {
-			out = append(out, ref)
+		f, _, err := openRepoRootFile(repoPath, rel)
+		if err != nil {
+			continue
 		}
+		_ = f.Close()
+		out = append(out, ref)
 	}
 	return out
 }
@@ -84,7 +89,6 @@ func PreviewRepoFile(repoPath, fileRef string, focusLine int) (*FilePreview, err
 		return nil, err
 	}
 
-	info, statErr := os.Stat(abs)
 	kind, mimeType, _ := classifyRepoFile(rel, nil)
 	preview := &FilePreview{
 		Path:        rel,
@@ -93,14 +97,19 @@ func PreviewRepoFile(repoPath, fileRef string, focusLine int) (*FilePreview, err
 		MimeType:    mimeType,
 		PreviewKind: string(kind),
 	}
-	if statErr != nil {
-		if os.IsNotExist(statErr) {
+	f, info, openErr := openRepoRootFile(repoPath, rel)
+	if openErr != nil {
+		if errors.Is(openErr, fs.ErrNotExist) {
 			preview.Exists = false
 			preview.Snippet = "File not found"
 			return preview, nil
 		}
-		return nil, statErr
+		return nil, openErr
 	}
+	defer func() {
+		//nolint:errcheck // best-effort: close failure after a completed read has no caller to report to.
+		_ = f.Close()
+	}()
 	preview.Exists = true
 	preview.IsDir = info.IsDir()
 	preview.SizeBytes = info.Size()
@@ -109,7 +118,7 @@ func PreviewRepoFile(repoPath, fileRef string, focusLine int) (*FilePreview, err
 		return preview, nil
 	}
 
-	data, truncated, totalLines, err := readBoundedFile(abs, previewMaxBytes)
+	data, truncated, totalLines, err := readBoundedFile(f, previewMaxBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +127,7 @@ func PreviewRepoFile(repoPath, fileRef string, focusLine int) (*FilePreview, err
 	preview.PreviewKind = string(kind)
 	preview.MimeType = mimeType
 	if isBin {
-		previewBinarySnippet(preview, kind, info.Size(), abs)
+		previewBinarySnippet(preview, kind, info.Size(), f)
 		return preview, nil
 	}
 
@@ -127,12 +136,12 @@ func PreviewRepoFile(repoPath, fileRef string, focusLine int) (*FilePreview, err
 }
 
 // previewBinarySnippet fills Snippet/PreviewBase64 for binary content.
-func previewBinarySnippet(preview *FilePreview, kind FileKind, size int64, abs string) {
+func previewBinarySnippet(preview *FilePreview, kind FileKind, size int64, f *os.File) {
 	preview.Binary = true
 	switch kind {
 	case FileKindImage:
 		preview.Snippet = "Image file"
-		if thumb := loadThumbnail(abs, size); thumb != nil {
+		if thumb := loadThumbnail(f, size); thumb != nil {
 			preview.PreviewBase64 = base64.StdEncoding.EncodeToString(thumb)
 		}
 	case FileKindPDF:
@@ -143,12 +152,15 @@ func previewBinarySnippet(preview *FilePreview, kind FileKind, size int64, abs s
 	}
 }
 
-// loadThumbnail reads abs when it fits the thumbnail budget.
-func loadThumbnail(abs string, size int64) []byte {
+// loadThumbnail reads f from the start when it fits the thumbnail budget.
+func loadThumbnail(f *os.File, size int64) []byte {
 	if size > previewThumbMaxBytes {
 		return nil
 	}
-	thumbData, rerr := os.ReadFile(abs) //nolint:gosec // validated abs, size-checked
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil
+	}
+	thumbData, rerr := io.ReadAll(io.LimitReader(f, previewThumbMaxBytes+1))
 	if rerr != nil || int64(len(thumbData)) > previewThumbMaxBytes {
 		return nil
 	}
@@ -184,17 +196,7 @@ func previewTextSnippet(preview *FilePreview, data []byte, truncated bool, total
 	preview.Snippet = strings.TrimRight(buf.String(), "\n")
 }
 
-func readBoundedFile(abs string, maxBytes int) (head []byte, truncated bool, totalLines int, err error) {
-	f, err := os.Open(abs) //nolint:gosec // abs validated via repopath (CleanAbs/Resolve within repo)
-	if err != nil {
-		return nil, false, 0, err
-	}
-	defer func() {
-		if err := f.Close(); err != nil {
-			_ = err // Best-effort cleanup; nothing to report.
-		}
-	}()
-
+func readBoundedFile(f io.Reader, maxBytes int) (head []byte, truncated bool, totalLines int, err error) {
 	headBuf := make([]byte, maxBytes+1)
 	n, rerr := io.ReadFull(f, headBuf)
 	if rerr != nil && rerr != io.EOF && rerr != io.ErrUnexpectedEOF {

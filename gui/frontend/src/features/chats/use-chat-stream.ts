@@ -57,7 +57,10 @@ export function useChatStream(opts: UseChatStreamOptions) {
   const catalog = createChatAcpCatalog(state, opts.sessionId, opts.initialAgent);
   // Which live patches are shown: one turn at a time, ordered by index, with done or error ending a turn by id.
   const guard = createTurnGuard();
-  let loadingHistoryForSessionId: string | null = null;
+  // Active history load identity. Patches for the loading session are buffered
+  // under this token and replayed once the snapshot resolves (or fails), so a
+  // stale load's finally can never clear a newer load's buffer.
+  let loadingHistoryFor: { readonly sessionId: string; readonly epoch: number } | null = null;
   let pendingLoadLiveBuffer: BufferedLivePatch[] = [];
   // Queues a message typed while a turn runs; it owns the double-Enter guard and the composer bookkeeping.
   const queueWhileTurnRuns = createComposerQueueing(state, opts.onQueueWhileSending);
@@ -88,9 +91,36 @@ export function useChatStream(opts: UseChatStreamOptions) {
       return;
     }
     state.setLoadError(null);
-    loadingHistoryForSessionId = id;
-    pendingLoadLiveBuffer = [];
+    const previousLoad = loadingHistoryFor;
     const epoch = ++historyLoadEpoch;
+    loadingHistoryFor = { sessionId: id, epoch };
+    // Overlapping loads of the same session keep the buffer: the newer snapshot
+    // dedupes via the turn guard, while an older load must never drop patches.
+    if (previousLoad === null || previousLoad.sessionId !== id) {
+      pendingLoadLiveBuffer = [];
+    }
+    const isCurrentLoad = (): boolean =>
+      loadingHistoryFor?.sessionId === id &&
+      loadingHistoryFor.epoch === epoch &&
+      opts.sessionId() === id;
+    const takeBuffered = (): BufferedLivePatch[] => {
+      if (!isCurrentLoad()) {
+        return [];
+      }
+      const buffered = pendingLoadLiveBuffer;
+      pendingLoadLiveBuffer = [];
+      return buffered;
+    };
+    const onBoardMutated = (): void => opts.onBoardMutated()?.();
+    const replayBuffered = (turnId = ''): void => {
+      acceptBufferedPatches({
+        buffered: takeBuffered(),
+        accept: (entryTurnId, index) => guard.accept(entryTurnId, index),
+        ingestPatch: (ev) => live.ingestPatch(ev, turnId),
+        onBoardMutated,
+      });
+      live.flushPendingDeltas();
+    };
     try {
       const [messages, turnRes] = await Promise.all([
         fetchCanvasChatHistoryResult(id, 150, { fresh: true }),
@@ -103,6 +133,10 @@ export function useChatStream(opts: UseChatStreamOptions) {
         state.setLoadError(messages.message);
         state.setEvents([]);
         state.setTodos(todosFromHistory([], false));
+        // Live patches received while history was loading are still real
+        // output: replay them instead of discarding them with the failed load.
+        replayBuffered();
+        state.setTodos(todosFromHistory(state.events(), false));
         return;
       }
       const historyEvents = historyStreamEvents(messages.value);
@@ -123,6 +157,9 @@ export function useChatStream(opts: UseChatStreamOptions) {
         state.setEvents(mergeOptimisticUserEvents(historyEvents, state.events()));
       }
       if (!turnRes.isOk()) {
+        // History arrived but the active-turn probe failed: keep the buffered
+        // live patches so they are not silently lost, then settle todos.
+        replayBuffered();
         state.setTodos(todosFromHistory(state.events(), false));
         return;
       }
@@ -133,7 +170,6 @@ export function useChatStream(opts: UseChatStreamOptions) {
         lastIndex: turn.last_index,
       });
       state.setSendingForSession(id, turn.active);
-      const onBoardMutated = (): void => opts.onBoardMutated()?.();
       if (turn.active) {
         replayAndDrainActiveTurn({
           sessionId: id,
@@ -146,18 +182,25 @@ export function useChatStream(opts: UseChatStreamOptions) {
       }
       // Patches that arrived while history loaded: those already in the snapshot are dropped by the guard.
       acceptBufferedPatches({
-        buffered: pendingLoadLiveBuffer.splice(0),
+        buffered: takeBuffered(),
         accept: (turnId, index) => guard.accept(turnId, index),
         ingestPatch: (ev) => live.ingestPatch(ev, turn.turn_id ?? ''),
         onBoardMutated,
       });
       live.flushPendingDeltas();
       state.setTodos(todosFromHistory(state.events(), turn.active));
-    } finally {
-      if (loadingHistoryForSessionId === id) {
-        loadingHistoryForSessionId = null;
+    } catch (err: unknown) {
+      if (opts.sessionId() !== id || historyLoadEpoch !== epoch) {
+        return;
       }
-      pendingLoadLiveBuffer = [];
+      state.setLoadError(err instanceof Error ? err.message : String(err));
+      replayBuffered();
+      state.setTodos(todosFromHistory(state.events(), false));
+    } finally {
+      if (loadingHistoryFor?.sessionId === id && loadingHistoryFor.epoch === epoch) {
+        loadingHistoryFor = null;
+        pendingLoadLiveBuffer = [];
+      }
     }
   };
 
@@ -278,7 +321,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
     }
     state.setSendingForSession(target, true);
     historyLoadEpoch += 1;
-    loadingHistoryForSessionId = null;
+    loadingHistoryFor = null;
     pendingLoadLiveBuffer = [];
     const userEventId = `user-${Date.now()}`;
     state.setEvents((prev) => [
@@ -469,7 +512,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
     const offChat = subscribeCanvasChatSession({
       sessionId: opts.sessionId,
       onPatch: (event, envelope) => {
-        if (loadingHistoryForSessionId === envelope.session_id) {
+        if (loadingHistoryFor?.sessionId === envelope.session_id) {
           pendingLoadLiveBuffer.push({
             turnId: envelope.turn_id ?? '',
             sessionId: envelope.session_id,
@@ -697,7 +740,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
       (id) => {
         guard.reset();
         historyLoadEpoch += 1;
-        loadingHistoryForSessionId = null;
+        loadingHistoryFor = null;
         pendingLoadLiveBuffer = [];
         state.setLiveUsage(null);
         live.discardPendingDeltas();

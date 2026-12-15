@@ -2,7 +2,6 @@ package gitdiff
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -207,16 +206,12 @@ func appendUntrackedFiles(
 		if rel == "" || seen[rel] || addedCount >= maxUntracked {
 			continue
 		}
-		abs, rerr := repopath.Resolve(repo, rel)
+		_, normRel, rerr := repopath.ResolveWithRel(repo, rel)
 		if rerr != nil {
 			continue
 		}
-		info, serr := os.Stat(abs)
-		if serr != nil || info.IsDir() || info.Size() > maxFilePairBytes {
-			continue
-		}
-		data, ferr := os.ReadFile(abs) //nolint:gosec // abs validated via repo walk, size-checked
-		if ferr != nil {
+		data, tooLarge, ferr := readFileLimited(repo, filepath.ToSlash(normRel), maxFilePairBytes)
+		if ferr != nil || tooLarge {
 			continue
 		}
 		patch, adds, bin := synthesizeUntrackedPatch(rel, data)

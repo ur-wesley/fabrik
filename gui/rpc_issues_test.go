@@ -159,6 +159,45 @@ func TestIssueChatOpenOrCreateReusesOneSession(t *testing.T) {
 	}
 }
 
+// TestAddDependencyEmitsIssueUpdated: adding a dependency mutates the blocked
+// issue's lane, so the GUI must receive the same issue-updated event the other
+// issue mutations emit.
+func TestAddDependencyEmitsIssueUpdated(t *testing.T) {
+	t.Setenv("FABRIK_BIN", "")
+	repo := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".fabrik", "issues.db"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := &issueChatRecorder{}
+	svc := &IssueService{client: issues.NewClient(clirunner.New()), ctx: t.Context(), emit: events.Func(rec.emit)}
+
+	blocked, err := svc.CreateTicket(repo, issues.CreateInput{Title: "Blocked ticket", Kind: "task", Priority: 2})
+	if err != nil {
+		t.Fatalf("CreateTicket blocked: %v", err)
+	}
+	blocker, err := svc.CreateTicket(repo, issues.CreateInput{Title: "Blocker ticket", Kind: "task", Priority: 2})
+	if err != nil {
+		t.Fatalf("CreateTicket blocker: %v", err)
+	}
+
+	if err := svc.AddDependency(repo, blocked.ID, blocker.ID, "blocks"); err != nil {
+		t.Fatalf("AddDependency: %v", err)
+	}
+	updated := rec.updatedEvents()
+	if len(updated) != 1 {
+		t.Fatalf("issue-updated events = %d, want 1", len(updated))
+	}
+	if updated[0]["issue_id"] != blocked.ID {
+		t.Fatalf("issue-updated issue_id = %v, want %s", updated[0]["issue_id"], blocked.ID)
+	}
+	if updated[0]["repo_path"] != repo {
+		t.Fatalf("issue-updated repo_path = %v, want %s", updated[0]["repo_path"], repo)
+	}
+}
+
 // TestIssueChatOpenOrCreateMissingIssue keeps a bad ticket id from becoming a
 // phantom chat: the store lookup fails before any project, board or session is
 // created.

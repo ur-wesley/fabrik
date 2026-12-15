@@ -30,6 +30,16 @@ const (
 	changesWatcherNotifyBuf    = 64
 )
 
+// watcherLifecycle is the single-mutex lifecycle state of a changesWatcher.
+type watcherLifecycle int
+
+const (
+	watcherNotStarted watcherLifecycle = iota
+	watcherRunning
+	watcherStopping
+	watcherStopped
+)
+
 // changesWatcher tails canvas_changes by seq (Wave 4, E11): it starts at
 // canvasapi.LatestChangeSeq so historical rows never replay, wakes
 // instantly on Notify(boardID) from hostipc canvas.notify, falls back to a
@@ -44,12 +54,11 @@ type changesWatcher struct {
 	notifyCh chan string
 	stopCh   chan struct{}
 	doneCh   chan struct{}
-	stopOnce sync.Once
 
 	mu      sync.Mutex
 	lastSeq int64
 	armed   bool
-	started bool
+	state   watcherLifecycle
 }
 
 // newChangesWatcher builds a watcher around emit (nil emit drops events).
@@ -79,17 +88,12 @@ func (w *changesWatcher) Notify(boardID string) {
 // launches the poll/debounce loop. It is a no-op when already started or
 // after Stop.
 func (w *changesWatcher) Start(ctx context.Context) {
-	select {
-	case <-w.stopCh:
-		return
-	default:
-	}
 	w.mu.Lock()
-	if w.started {
+	if w.state != watcherNotStarted {
 		w.mu.Unlock()
 		return
 	}
-	w.started = true
+	w.state = watcherRunning
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -101,22 +105,33 @@ func (w *changesWatcher) Start(ctx context.Context) {
 }
 
 // Stop shuts the loop down and waits for it. It is safe to call more than
-// once and before Start.
+// once and before Start; doneCh is closed exactly once on every interleaving.
 func (w *changesWatcher) Stop() {
-	w.stopOnce.Do(func() {
+	w.mu.Lock()
+	switch w.state {
+	case watcherNotStarted:
+		w.state = watcherStopped
 		close(w.stopCh)
-		w.mu.Lock()
-		started := w.started
+		close(w.doneCh)
 		w.mu.Unlock()
-		if !started {
-			close(w.doneCh)
-		}
-	})
+		return
+	case watcherRunning:
+		w.state = watcherStopping
+		close(w.stopCh)
+		w.mu.Unlock()
+	case watcherStopping, watcherStopped:
+		w.mu.Unlock()
+	}
 	<-w.doneCh
 }
 
 func (w *changesWatcher) run(ctx context.Context) {
-	defer close(w.doneCh)
+	defer func() {
+		w.mu.Lock()
+		w.state = watcherStopped
+		close(w.doneCh)
+		w.mu.Unlock()
+	}()
 	ticker := time.NewTicker(w.pollEvery)
 	defer ticker.Stop()
 	var debounce *time.Timer

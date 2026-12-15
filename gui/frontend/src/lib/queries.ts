@@ -68,6 +68,7 @@ export const fabrikKeys = {
     gantt: (boardId: string, rootThoughtId: string) =>
       [...fabrikKeys.canvas.all, 'gantt', boardId, rootThoughtId] as const,
     drops: (projectId: string) => [...fabrikKeys.canvas.all, 'drops', projectId] as const,
+    dropsByBoard: (boardId: string) => [...fabrikKeys.canvas.all, 'dropsByBoard', boardId] as const,
     acpConfig: () => [...fabrikKeys.canvas.all, 'config'] as const,
     acpModelsRoot: () => [...fabrikKeys.canvas.all, 'models'] as const,
     acpModels: (provider: string) => [...fabrikKeys.canvas.all, 'models', provider] as const,
@@ -154,10 +155,16 @@ export async function fetchDropItems(projectId: string): Promise<readonly Canvas
   );
 }
 
-export async function fetchDropItemsByBoard(boardId: string): Promise<readonly CanvasDropItem[]> {
-  return cachedFetchQuery([...fabrikKeys.canvas.all, 'dropsByBoard', boardId] as const, () =>
-    unwrapResult(api.canvasListDropItemsByBoard(boardId)),
-  );
+export async function fetchDropItemsByBoard(
+  boardId: string,
+  options?: { readonly fresh?: boolean },
+): Promise<readonly CanvasDropItem[]> {
+  const key = fabrikKeys.canvas.dropsByBoard(boardId);
+  const load = () => unwrapResult(api.canvasListDropItemsByBoard(boardId));
+  if (options?.fresh === true) {
+    return queryClient.fetchQuery({ queryKey: key, queryFn: load, staleTime: 0 });
+  }
+  return cachedFetchQuery(key, load);
 }
 
 export async function fetchQueueJobs(
@@ -410,7 +417,9 @@ export function invalidateCanvasBoards(projectId?: string): void {
 
 export function invalidateDropQueries(projectId?: string): void {
   void queryClient.invalidateQueries({
-    predicate: (query) => canvasKeyMatches(query.queryKey, 'drops', projectId),
+    predicate: (query) =>
+      canvasKeyMatches(query.queryKey, 'drops', projectId) ||
+      canvasKeyMatches(query.queryKey, 'dropsByBoard'),
   });
 }
 

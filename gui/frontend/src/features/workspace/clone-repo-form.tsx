@@ -1,4 +1,4 @@
-import { createSignal, type JSX, Show } from 'solid-js';
+import { createSignal, onCleanup, onMount, type JSX, Show } from 'solid-js';
 import { Button } from '../../components/ui/button';
 import { FormField } from '../../components/ui/form-field';
 import { IconButton } from '../../components/ui/icon-button';
@@ -70,6 +70,26 @@ export function CloneRepoForm(props: CloneRepoFormProps): JSX.Element {
       setChosenParent(res.value);
     }
   };
+
+  const handleKeyDown = (event: KeyboardEvent): void => {
+    if (props.remote) {
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'o') {
+      event.preventDefault();
+      void browseParent();
+    }
+  };
+
+  onMount(() => {
+    if (props.remote) {
+      return;
+    }
+    window.addEventListener('keydown', handleKeyDown);
+    onCleanup(() => {
+      window.removeEventListener('keydown', handleKeyDown);
+    });
+  });
 
   const submit = async (event: Event): Promise<void> => {
     event.preventDefault();

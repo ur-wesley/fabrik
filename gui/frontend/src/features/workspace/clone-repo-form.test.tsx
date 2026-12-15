@@ -259,4 +259,44 @@ describe('CloneRepoForm on this machine', () => {
     expect(cloned).toEqual([]);
     expect(document.body.textContent).toContain('repository not found');
   });
+
+  it('binds Mod+O to open the parent folder picker and removes the listener on unmount', async () => {
+    const selectSpy = spyOn(api, 'selectDirectory').mockImplementation(() => okAsync('C:\\Chosen'));
+    try {
+      mountForm({
+        remote: false,
+        roots: [],
+        defaultParentDir: 'C:\\Arbeit',
+        onCloned: () => undefined,
+        onCancel: () => undefined,
+      });
+      await flush(5);
+
+      const event = new KeyboardEvent('keydown', {
+        key: 'o',
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      await flush();
+
+      expect(selectSpy).toHaveBeenCalledWith('C:\\Arbeit');
+      expect(event.defaultPrevented).toBe(true);
+      expect(input('Parent folder').value).toBe('C:\\Chosen');
+
+      selectSpy.mockClear();
+      dispose?.();
+      dispose = null;
+      host?.remove();
+      host = null;
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'o', ctrlKey: true, bubbles: true, cancelable: true }),
+      );
+      await flush(5);
+      expect(selectSpy).not.toHaveBeenCalled();
+    } finally {
+      selectSpy.mockRestore();
+    }
+  });
 });

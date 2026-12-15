@@ -1,5 +1,6 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, spyOn, test } from 'bun:test';
 import { render } from 'solid-js/web';
+import { toast } from 'solid-sonner';
 import {
   removeSharedTriageSuggestion,
   setSharedTriageSuggestions,
@@ -170,6 +171,65 @@ describe('DropCard and DropScratchpadDrawer UX', () => {
     } finally {
       dispose();
       host.remove();
+    }
+  });
+
+  test('a failed delete shows an error and never offers an Undo that duplicates the item', async () => {
+    const toastError = spyOn(toast, 'error').mockImplementation(() => '');
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let restored = 0;
+    let deleteCalls = 0;
+    const item = makeDropItem({ id: 'dp-fail', body: 'keep me' });
+    const dispose = render(
+      () => (
+        <DropScratchpadDrawer
+          items={[item]}
+          open={true}
+          onDelete={(id) => {
+            deleteCalls += 1;
+            expect(id).toBe('dp-fail');
+            return Promise.resolve(false);
+          }}
+          onRestore={() => {
+            restored += 1;
+          }}
+        />
+      ),
+      host,
+    );
+    try {
+      const menuBtn = host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Actions for drop dp-fail"]',
+      );
+      expect(menuBtn).not.toBeNull();
+      menuBtn?.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
+      menuBtn?.click();
+
+      const deadline = Date.now() + 2000;
+      let deleteItem: Element | undefined;
+      while (Date.now() < deadline && deleteItem === undefined) {
+        deleteItem = Array.from(document.body.querySelectorAll('[role="menuitem"]')).find((el) =>
+          (el.textContent ?? '').includes('Delete'),
+        );
+        if (deleteItem === undefined) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+      }
+      expect(deleteItem).toBeDefined();
+      deleteItem?.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+      await new Promise((resolve) => setTimeout(resolve, 30));
+
+      expect(deleteCalls).toBe(1);
+      expect(toastError).toHaveBeenCalledTimes(1);
+      expect(restored).toBe(0);
+    } finally {
+      for (const portal of Array.from(document.body.querySelectorAll('[role="menu"]'))) {
+        portal.remove();
+      }
+      dispose();
+      host.remove();
+      toastError.mockRestore();
     }
   });
 });
