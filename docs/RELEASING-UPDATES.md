@@ -6,25 +6,19 @@ The desktop GUI updates itself from signed release manifests. This guide covers 
 
 ## One-time setup
 
-1. Generate the key pair, save the private key outside the repo, store it as the GitHub secret, and add the public key, all in one command (needs `gh auth login`):
+1. **Protect the `release` environment (once per repo).** In GitHub: **Settings → Environments → New environment → `release`**. Under **Deployment branches and tags**, choose **Selected branches and tags**, add a **tag** rule whose pattern is exactly `v*` (no branch rules), and save. This is what keeps the signing secret away from untrusted `workflow_dispatch` runs on branches: jobs with `environment: release` can only start for refs matching the tag rule. Also add `NPM_TOKEN` (if you use a token fallback instead of npm trusted publishing) as an **environment** secret of `release`.
 
-   ```bash
-   bun run update-key -- --out ~/keys/fabrik-update.pem --write-pubkey --gh-secret
-   # same as: node scripts/gen-update-key.mjs --out ... --write-pubkey --gh-secret
-   ```
-
-   - `--out` refuses paths inside the repo and won't overwrite an existing file unless you pass `--force`.
-   - `--gh-secret` sets `FABRIK_UPDATE_SIGNING_KEY`. The key goes to `gh` on stdin, never on the command line. Use `--env release` to store it as a secret of the protected GitHub environment named `release` that the release job uses. Do not store it as a repository secret.
-   - `--write-pubkey` appends the public key to `gui/internal/appupdate/update-pubkeys.txt` and skips duplicates.
-   - With no flags, the script only prints both keys and writes nothing.
-
-2. **Protect the `release` environment (once per repo).** In GitHub: **Settings → Environments → New environment → `release`**. Under **Deployment branches and tags**, choose **Selected branches and tags**, add a **tag** rule whose pattern is exactly `v*` (no branch rules), and save. This is what keeps the signing secret away from untrusted `workflow_dispatch` runs on branches: jobs with `environment: release` can only start for refs matching the tag rule. Also add `NPM_TOKEN` (if you use a token fallback instead of npm trusted publishing) as an **environment** secret of `release`.
-
-   Then generate the key into that environment:
+2. Generate the key pair, save the private key outside the repo, store it as the `release` environment secret, and add the public key, all in one command (needs `gh auth login`):
 
    ```bash
    bun run update-key -- --out ~/keys/fabrik-update.pem --write-pubkey --gh-secret --env release
+   # same as: node scripts/gen-update-key.mjs --out ... --write-pubkey --gh-secret --env release
    ```
+
+   - `--out` refuses paths inside the repo and won't overwrite an existing file unless you pass `--force`. Run this command once; a second run fails with `EEXIST` unless you choose a new path or pass `--force`.
+   - `--gh-secret --env release` sets `FABRIK_UPDATE_SIGNING_KEY` as a secret of the protected GitHub environment named `release` that the release job uses. The key goes to `gh` on stdin, never on the command line. Do not store it as a repository secret.
+   - `--write-pubkey` appends the public key to `gui/internal/appupdate/update-pubkeys.txt` and skips duplicates.
+   - With no flags, the script only prints both keys and writes nothing.
 
 3. Commit `update-pubkeys.txt`. Never commit the private key.
 

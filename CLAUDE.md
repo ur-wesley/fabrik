@@ -36,7 +36,7 @@ Always use `--json` for programmatic CLI use. Check `fabrik issue ready` before 
 
 Machine memory lives in `~/.fabrik/memory.db` and is accessed through Fabrik CLI or MCP:
 
-- CLI: `fabrik mem context`, `fabrik mem search "<query>"`, `fabrik mem save`, `fabrik mem session <start|summary|end|...>`.
+- CLI: `fabrik mem context`, `fabrik mem search "<query>"`, `fabrik mem save`, `fabrik mem session <start|summary|end>`.
 - MCP: `mem_current_project`, `mem_context`, `mem_search`, `mem_save`, `mem_session_summary`.
 - Decisions and handoffs go to Fabrik memory; Fabrik issues own todos only.
 

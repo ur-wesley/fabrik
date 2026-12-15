@@ -149,6 +149,8 @@ func stageVerifiedArchive(ctx context.Context, base, asset, wantHash string) (st
 
 	gotHash, err := fileSHA256(archiveWithExt)
 	if err != nil {
+		//nolint:errcheck,gosec // best-effort cleanup; hash error carries the failure.
+		os.Remove(archiveWithExt)
 		return "", err
 	}
 	if !strings.EqualFold(gotHash, wantHash) {

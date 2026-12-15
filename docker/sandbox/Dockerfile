@@ -172,7 +172,7 @@ RUN curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR=/usr/local/b
 # checksums.txt is not trusted.
 COPY cli/internal/deps/deps.json /tmp/deps.json
 RUN set -eux; \
-	case "${TARGETARCH}" in \
+	case "${TARGETARCH:-amd64}" in \
 		amd64) key="linux_amd64" ;; \
 		arm64) key="linux_arm64" ;; \
 		*) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
@@ -180,8 +180,8 @@ RUN set -eux; \
 	tag="$(jq -r '.rtk.tag' /tmp/deps.json)"; \
 	repo="$(jq -r '.rtk.repo' /tmp/deps.json)"; \
 	asset="$(jq -r --arg key "${key}" '.rtk.assets[$key]' /tmp/deps.json)"; \
-	expected="$(jq -r --arg key "${key}" '.rtk.sha256[$key]' /tmp/deps.json)"; \
-	[ -n "${expected}" ] && [ "${expected}" != "null" ] || { echo "no pinned sha256 for rtk ${key}" >&2; exit 1; }; \
+	expected="$(jq -r --arg key "${key}" '.rtk.sha256[$key]' /tmp/deps.json | tr 'A-F' 'a-f')"; \
+	printf '%s' "${expected}" | grep -Eq '^[0-9a-f]{64}$' || { echo "missing or invalid pinned sha256 for rtk ${key}" >&2; exit 1; }; \
 	base="https://github.com/${repo}/releases/download/${tag}"; \
 	tmp="$(mktemp -d)"; \
 	curl -fsSL -o "${tmp}/${asset}" "${base}/${asset}"; \

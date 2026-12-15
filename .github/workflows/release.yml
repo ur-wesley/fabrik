@@ -6,10 +6,15 @@
 # version from package.json is used).
 #
 # Job graph:
-#   version -> test (reusable ci.yml) -> build-cli (4 Go targets) --\
-#           |                          -> build-gui (3 desktop OS) --+-> release -> publish-npm
-#           |                          -> build-server (5 headless targets) --/
-#           \-> build-sandbox-image (ghcr.io, linux/amd64 + linux/arm64) --/
+#   version -> build-cli (4 Go targets) --------------------------------\
+#           -> build-gui (3 desktop OS) --------------------------------+
+#           -> build-server (5 headless targets) -----------------------+-> release -> publish-npm
+#           -> test (reusable ci.yml) -> build-sandbox-image (GHCR) -----+
+#
+# `release` needs [version, test, build-cli, build-gui, build-server, build-sandbox-image];
+# `publish-npm` needs [version, test, release]. build-sandbox-image also needs test and
+# runs in the protected `release` environment so a failed test or branch dispatch cannot
+# push :version/:latest to GHCR.
 #
 # The `test` job calls the full ci.yml suite (CLI/GUI Go tests, frontend checks,
 # race tests, release script tests) at the exact tag commit. `release` and
@@ -332,8 +337,9 @@ jobs:
           path: dist/fabrik-server-*
 
   build-sandbox-image:
-    needs: version
+    needs: [version, test]
     runs-on: ubuntu-latest
+    environment: release # tag-only deployment rule (v*) guards GHCR publishing
     permissions:
       contents: read
       packages: write # push the sandbox image to GHCR
@@ -394,6 +400,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: fabrik-*
           merge-multiple: true
 
       - name: create checksums.txt
@@ -458,6 +465,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          pattern: fabrik-*
           merge-multiple: true
 
       - name: stage npm binaries

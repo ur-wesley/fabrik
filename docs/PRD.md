@@ -29,7 +29,7 @@ Agent workflows are fragmented across separate issue trackers, memory servers, c
 
 ### 2. Repo issues, sync, and version control
 
-- SQLite issue store at `.fabrik/issues.db`: `ready`, `list`, `create`, `show`, `edit`, `move`, `claim`, `unclaim`, `close`, `dep`, `note`, `assign`, `comment`, `runs`, `history`, `export`.
+- SQLite issue store at `.fabrik/issues.db`: `fabrik issue` subcommands `ready`, `list`, `create`, `show`, `edit`, `move`, `claim`, `unclaim`, `close`, `dep`, `note`, `assign`, `comment`, `runs`, `wakeup`; top-level `fabrik history <id>` and `fabrik export`.
 - Issue kinds (`bug`, `feature`, `task`, `epic`, `chore`), priorities, acceptance criteria, dependency edges (`blocks` / `relates`), and notes.
 - Git-backed sync via `.fabrik/export/issues.jsonl` (`fabrik sync`, `push`, `pull`, `status`, `import`, `export`, `hooks`, `remote`, `global`).
 - Git-backed issue-store version control (`fabrik vc status|log|diff|commit|branch|checkout|merge`).
@@ -61,7 +61,7 @@ Agent workflows are fragmented across separate issue trackers, memory servers, c
 
 - `fabrik run` (align -> plan -> build workflow) and `fabrik loop plan|build` for AFK waves.
 - Shared loopback MCP daemon (`fabrik mcp`, `serve`, `status`, `stop`, `register`) exposing `issue_*`, `mem_*`, `graph_*`, `canvas_*`, and related tools over stdio or HTTP/SSE.
-- `fabrik listen` for loopback SSE refresh, `fabrik usage` for provider usage summaries and host hooks, and `fabrik wakeup` rules for issue wakeups.
+- `fabrik listen` for loopback SSE refresh, `fabrik usage` for provider usage summaries and host hooks, and `fabrik issue wakeup` rules for issue wakeups.
 
 ### 8. Desktop GUI and GUI chat
 

@@ -85,8 +85,8 @@ fabrik agent <list|show|create|update|duplicate|archive|restore> [--json]
 fabrik squad <list|show|create|update|archive|member|briefs|activity> [--json]  # member <add|rm>
 fabrik skill <list|show|import|refresh> [--json]
 fabrik agents <list|add|remove|check> [--json]  # named ACP/exec provider instances
-fabrik quick-action <list|create|update|archive|restore|run> [--json]
-                                        # alias: fabrik quickaction
+fabrik quick-action <list|create|update|run> [--json]
+fabrik quick-action <archive|restore> <id>     # alias: fabrik quickaction
 ```
 
 `fabrik agents add <id> --cmd <binary> [--driver acp|exec|opencode|cursor|antigravity|claude] [--model ...]` stores agent provider instances in the global Canvas config (`ACP.Instances`); `check <id>` verifies the binary on PATH. `fabrik quick-action run <id> --repo <path> --issue <id>` runs a saved prompt as a scheduler job.
@@ -94,8 +94,9 @@ fabrik quick-action <list|create|update|archive|restore|run> [--json]
 ### Desktop GUI & GUI chat
 
 ```bash
-fabrik gui <status|open|start> [--json] # inspect, focus, or start the Fabrik Desktop GUI
-fabrik gui start [--background] [--timeout 15s]
+fabrik gui status [--json]              # desktop GUI installation and running status
+fabrik gui open                         # open or focus the Fabrik Desktop GUI
+fabrik gui start [--background] [--timeout 15s]  # start the GUI
 fabrik chat [prompt] [--session ID|--continue] [--detach|--wait|--follow] [--provider ...] [--model ...]
 fabrik chat <list|status|open|attach|logs|reply|cancel|models>
 ```
@@ -142,7 +143,8 @@ fabrik mem list                         # paged observation list
 fabrik mem save                         # save an observation
 fabrik mem get <id>                     # fetch observation by id
 fabrik mem export                       # export observations JSONL snapshot
-fabrik mem session <start|summary|end|update|delete|timeline|save-prompt|suggest-topic-key|stats|current-project>
+fabrik mem session <start|summary|end>  # session lifecycle
+fabrik mem <update|delete|timeline|save-prompt|suggest-topic-key|stats|current-project>
 ```
 
 ### Repo code graph (`.fabrik/graph.db`)
