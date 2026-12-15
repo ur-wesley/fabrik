@@ -18,6 +18,7 @@ type pendingExport struct {
 	issueID string
 	op      string
 	timer   *time.Timer
+	gen     uint64
 }
 
 //nolint:gochecknoglobals // debounce state shared across saves by design.
@@ -57,21 +58,23 @@ func PublishAfterSave(ctx context.Context, st *issuestore.Store, issueID string,
 	}
 	p.issueID = issueID
 	p.op = op
+	p.gen++
+	gen := p.gen
 	if p.timer != nil {
 		p.timer.Stop()
 	}
 	p.timer = time.AfterFunc(exportDebounce, func() {
-		runPendingExport(root, p)
+		runPendingExport(root, p, gen)
 	})
 	return nil
 }
 
-func runPendingExport(root string, expected *pendingExport) {
+func runPendingExport(root string, expected *pendingExport, expectedGen uint64) {
 	exportRunMu.Lock()
 	defer exportRunMu.Unlock()
 	exportMu.Lock()
 	p := exportPending[root]
-	if p != expected {
+	if p != expected || p.gen != expectedGen {
 		exportMu.Unlock()
 		return
 	}

@@ -3,28 +3,24 @@ package store
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
-const (
-	fileLockStaleAfter   = 2 * time.Minute
-	fileLockPollInterval = 25 * time.Millisecond
-)
+const fileLockPollInterval = 25 * time.Millisecond
 
-// AcquireFileLock takes an exclusive cross-process lock file at lockPath.
-// It uses an atomic O_CREATE|O_EXCL create so it works identically on Windows
-// and Unix without platform-specific syscalls. The lock file records the
-// owner PID and creation time; a lock older than fileLockStaleAfter is treated
-// as abandoned (crashed process) and reclaimed. The returned release function
-// removes the lock file only when it still carries this acquisition's token.
+// AcquireFileLock takes an exclusive cross-process lock at lockPath using the
+// OS kernel advisory locking primitive (flock on Unix, LockFileEx on Windows).
+// Kernel locks auto-release when the owning process exits or crashes, so there
+// is no stale-lock timeout to steal and no delete race. The lock file carries
+// diagnostic PID/timestamp/token metadata and is kept on disk across releases
+// to avoid inode-replacement races between waiters.
 func AcquireFileLock(ctx context.Context, lockPath string) (func(), error) {
 	clean := filepath.Clean(lockPath)
 	if err := os.MkdirAll(filepath.Dir(clean), 0o755); err != nil {
@@ -38,29 +34,31 @@ func AcquireFileLock(ctx context.Context, lockPath string) (func(), error) {
 		os.Getpid(), time.Now().UnixNano(), token)
 
 	for {
-		f, openErr := os.OpenFile(clean, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-		if openErr == nil {
-			if _, werr := f.WriteString(content); werr != nil {
-				_ = f.Close()        //nolint:errcheck // preserve write error
-				_ = os.Remove(clean) //nolint:errcheck // best-effort cleanup
-				return nil, werr
-			}
-			if cerr := f.Close(); cerr != nil {
-				_ = os.Remove(clean) //nolint:errcheck // best-effort cleanup
-				return nil, cerr
-			}
-			return func() { releaseFileLock(clean, token) }, nil
-		}
-		if !errors.Is(openErr, fs.ErrExist) {
+		f, openErr := os.OpenFile(clean, os.O_CREATE|os.O_RDWR, 0o600)
+		if openErr != nil {
 			return nil, openErr
 		}
-		stale, staleErr := fileLockIsStale(clean)
-		if staleErr == nil && stale {
-			if rmErr := os.Remove(clean); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
-				return nil, fmt.Errorf("fabrik: remove stale lock %s: %w", clean, rmErr)
-			}
-			continue
+		locked, lockErr := tryLockFile(f)
+		if lockErr != nil {
+			_ = f.Close() //nolint:errcheck // preserve lock error
+			return nil, lockErr
 		}
+		if locked {
+			if writeErr := writeLockMetadata(f, content); writeErr != nil {
+				_ = unlockFile(f) //nolint:errcheck // preserve write error
+				_ = f.Close()     //nolint:errcheck // preserve write error
+				return nil, writeErr
+			}
+			var once sync.Once
+			release := func() {
+				once.Do(func() {
+					_ = unlockFile(f) //nolint:errcheck // best-effort unlock
+					_ = f.Close()     //nolint:errcheck // best-effort close
+				})
+			}
+			return release, nil
+		}
+		_ = f.Close() //nolint:errcheck // best-effort close before retry
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("fabrik: waiting for lock %s: %w", clean, ctx.Err())
@@ -77,48 +75,32 @@ func newLockToken() (string, error) {
 	return hex.EncodeToString(buf[:]), nil
 }
 
-func fileLockIsStale(lockPath string) (bool, error) {
-	raw, err := os.ReadFile(filepath.Clean(lockPath))
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return true, nil
-		}
-		return false, err
+func writeLockMetadata(f *os.File, content string) error {
+	if err := f.Truncate(0); err != nil {
+		return err
 	}
-	created := lockCreatedTime(raw)
-	if created.IsZero() {
-		info, statErr := os.Stat(filepath.Clean(lockPath))
-		if statErr != nil {
-			if errors.Is(statErr, fs.ErrNotExist) {
-				return true, nil
-			}
-			return false, statErr
-		}
-		created = info.ModTime()
+	if _, err := f.Seek(0, 0); err != nil {
+		return err
 	}
-	return time.Since(created) > fileLockStaleAfter, nil
+	if _, err := f.WriteString(content); err != nil {
+		return err
+	}
+	return nil
 }
 
-func lockCreatedTime(raw []byte) time.Time {
-	for _, line := range strings.Split(string(raw), "\n") {
-		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok || key != "created" {
-			continue
-		}
-		if nanos, err := strconv.ParseInt(strings.TrimSpace(value), 10, 64); err == nil && nanos > 0 {
-			return time.Unix(0, nanos)
-		}
-	}
-	return time.Time{}
-}
-
-func releaseFileLock(lockPath, token string) {
-	raw, err := os.ReadFile(filepath.Clean(lockPath))
+// LockFilePath returns a deterministic cross-process lock path keyed by the
+// target's absolute path. Lock files live under the user's cache directory so
+// persistent advisory lock files never dirty a repository working tree.
+func LockFilePath(target string) string {
+	abs, err := filepath.Abs(target)
 	if err != nil {
-		return
+		abs = filepath.Clean(target)
 	}
-	if !strings.Contains(string(raw), "token="+token) {
-		return
+	abs = filepath.Clean(abs)
+	base, err := os.UserCacheDir()
+	if err != nil || strings.TrimSpace(base) == "" {
+		base = os.TempDir()
 	}
-	_ = os.Remove(filepath.Clean(lockPath)) //nolint:errcheck // best-effort unlock
+	sum := sha256.Sum256([]byte(abs))
+	return filepath.Join(base, AppDirName, "locks", hex.EncodeToString(sum[:16])+".lock")
 }

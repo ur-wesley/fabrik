@@ -3,6 +3,7 @@ package graph
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -60,7 +61,7 @@ func openStagedGraphDB(ctx context.Context, repoRoot, stagePath string) (*DB, er
 func sealAndCloseStagedGraphDB(db *DB) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := db.sql.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+	if err := checkpointStagingWAL(ctx, db.sql); err != nil {
 		closeSQLDB(db.sql)
 		return err
 	}
@@ -71,11 +72,23 @@ func sealAndCloseStagedGraphDB(db *DB) error {
 	return db.sql.Close()
 }
 
+func checkpointStagingWAL(ctx context.Context, sqlDB *sql.DB) error {
+	var busy, logFrames, checkpointed int
+	if err := sqlDB.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).
+		Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return fmt.Errorf("fabrik: graph: wal checkpoint busy=%d", busy)
+	}
+	return nil
+}
+
 // swapStagedGraphDB replaces dbPath with the finished staging database under
 // a cross-process lock. Stale live -wal/-shm/-journal files are moved aside
 // first and restored if the atomic rename itself fails.
 func swapStagedGraphDB(ctx context.Context, dbPath, stagePath string) error {
-	unlock, err := store.AcquireFileLock(ctx, dbPath+".lock")
+	unlock, err := store.AcquireFileLock(ctx, store.LockFilePath(dbPath))
 	if err != nil {
 		return err
 	}
@@ -91,7 +104,10 @@ func swapStagedGraphDB(ctx context.Context, dbPath, stagePath string) error {
 	for _, suf := range []string{"-wal", "-shm", "-journal"} {
 		src := dbPath + suf
 		if _, statErr := os.Stat(src); statErr != nil {
-			continue
+			if errors.Is(statErr, os.ErrNotExist) {
+				continue
+			}
+			return statErr
 		}
 		backup := stagePath + ".old" + suf
 		if renameErr := os.Rename(src, backup); renameErr != nil {
@@ -119,19 +135,27 @@ func (d *DB) runBuildHook(phase string) error {
 }
 
 func (d *DB) closeForSwap() error {
-	if d.sql == nil {
-		return nil
-	}
-	if d.shared {
-		invalidatePath(d.dbPath)
-		d.sql = nil
-		return nil
-	}
-	if err := d.sql.Close(); err != nil {
-		return err
+	if !d.shared && d.sql != nil {
+		if err := d.sql.Close(); err != nil {
+			return err
+		}
 	}
 	d.sql = nil
+	// Always drop any pooled handle for the path, even when this DB handle
+	// itself was not pooled, so Windows can rename over graph.db.
+	invalidatePath(d.dbPath)
 	return nil
+}
+
+func swapFreshGraphDB(ctx context.Context, dbPath, stagePath string) error {
+	poolSwapMu.Lock()
+	defer poolSwapMu.Unlock()
+	invalidatePath(dbPath)
+	swapErr := swapStagedGraphDB(ctx, dbPath, stagePath)
+	// Re-invalidate after the swap so any concurrently pooled pre-swap handle
+	// is gone before the lock is released.
+	invalidatePath(dbPath)
+	return swapErr
 }
 
 func (d *DB) reopenAfterSwap(ctx context.Context) error {
@@ -184,10 +208,17 @@ func (d *DB) buildFullAtomic(
 		return BuildResult{}, sealErr
 	}
 	closed = true
-	if closeErr := d.closeForSwap(); closeErr != nil {
+	poolSwapMu.Lock()
+	closeErr := d.closeForSwap()
+	var swapErr error
+	if closeErr == nil {
+		swapErr = swapStagedGraphDB(ctx, d.dbPath, stagePath)
+		invalidatePath(d.dbPath)
+	}
+	poolSwapMu.Unlock()
+	if closeErr != nil {
 		return BuildResult{}, closeErr
 	}
-	swapErr := swapStagedGraphDB(ctx, d.dbPath, stagePath)
 	reopenErr := d.reopenAfterSwap(ctx)
 	if swapErr != nil {
 		return BuildResult{}, swapErr
@@ -252,8 +283,7 @@ func freshBuildWithHook(
 	closed = true
 	// Close any stale pooled handle before replacing the files so Windows can
 	// rename over graph.db and long-lived hosts reopen the new store.
-	invalidatePath(dbPath)
-	if err := swapStagedGraphDB(ctx, dbPath, stagePath); err != nil {
+	if err := swapFreshGraphDB(ctx, dbPath, stagePath); err != nil {
 		return BuildResult{}, err
 	}
 	built.Fresh = true

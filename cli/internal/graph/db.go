@@ -65,6 +65,9 @@ var (
 	poolShared bool
 	poolDBs    = map[string]*sql.DB{} //nolint:gochecknoglobals // guarded by poolMu.
 	poolMu     sync.Mutex             //nolint:gochecknoglobals // guards poolShared/poolDBs.
+	// poolSwapMu serializes acquireDB handle opens with atomic file swaps so
+	// an Open cannot pool a handle to the pre-swap inode while a swap runs.
+	poolSwapMu sync.RWMutex //nolint:gochecknoglobals // process-wide pool/swap coordination.
 	// ddlReady caches, per db path, the file identity observed right after the
 	// in-v3 DDL + hot-path indexes were applied. A matching stat means a
 	// repeated Open can skip 8+ idempotent ALTER/CREATE statements.
@@ -115,6 +118,8 @@ func invalidatePath(dbPath string) {
 // acquireDB opens (or reuses, under the shared pool) the graph database handle
 // and applies connection pragmas.
 func acquireDB(ctx context.Context, dbPath string) (*sql.DB, bool, error) {
+	poolSwapMu.RLock()
+	defer poolSwapMu.RUnlock()
 	poolMu.Lock()
 	if poolShared {
 		if db := poolDBs[dbPath]; db != nil {

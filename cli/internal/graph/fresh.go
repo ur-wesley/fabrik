@@ -73,10 +73,7 @@ func (d *DB) BuildWithOptions(ctx context.Context, opts BuildOptions) (BuildResu
 	dirty = append(dirty, extraDirty...)
 	sort.Strings(dirty)
 
-	removed, err := d.purgeRemovedFiles(ctx, existing, onDisk)
-	if err != nil {
-		return BuildResult{}, err
-	}
+	removed := listRemovedFiles(existing, onDisk)
 
 	// No-op: nothing changed and nothing removed.
 	if len(dirty) == 0 && len(removed) == 0 {
@@ -90,6 +87,17 @@ func (d *DB) BuildWithOptions(ctx context.Context, opts BuildOptions) (BuildResu
 	if len(files) > 0 && float64(len(closure))/float64(len(files)) > fullRebuildRatio {
 		res.Full = true
 		return d.buildFullAtomic(ctx, files, jobs, res)
+	}
+	// Incremental/removed-only path: now safe to delete removed rows from the
+	// live store, then recompute the closure against the post-purge graph.
+	if len(removed) > 0 {
+		if _, err := d.purgeRemovedFiles(ctx, existing, onDisk); err != nil {
+			return BuildResult{}, err
+		}
+		closure, err = d.dependentsClosure(ctx, dirty)
+		if err != nil {
+			return BuildResult{}, err
+		}
 	}
 	return d.buildIncremental(ctx, files, closure, dirty, hashes, jobs, res)
 }
@@ -156,9 +164,7 @@ func (d *DB) resolveMaybeHashedFiles(
 	return hashes, dirty, nil
 }
 
-func (d *DB) purgeRemovedFiles(
-	ctx context.Context, existing map[string]fileState, onDisk map[string]bool,
-) ([]string, error) {
+func listRemovedFiles(existing map[string]fileState, onDisk map[string]bool) []string {
 	var removed []string
 	for path := range existing {
 		if !onDisk[path] {
@@ -166,6 +172,13 @@ func (d *DB) purgeRemovedFiles(
 		}
 	}
 	sort.Strings(removed)
+	return removed
+}
+
+func (d *DB) purgeRemovedFiles(
+	ctx context.Context, existing map[string]fileState, onDisk map[string]bool,
+) ([]string, error) {
+	removed := listRemovedFiles(existing, onDisk)
 	for _, rel := range removed {
 		if err := d.deleteFile(ctx, rel); err != nil {
 			return nil, err

@@ -39,9 +39,11 @@ func TestApplySQLiteWaitsForMigrationLock(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("ApplySQLite did not finish after unlock")
 	}
-	if _, statErr := os.Stat(dbPath + ".migrate.lock"); !os.IsNotExist(statErr) {
-		t.Fatalf("migration lock file left behind: %v", statErr)
+	unlockAfter, err := acquireDBMigrationLock(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("migration lock must be reusable after ApplySQLite: %v", err)
 	}
+	unlockAfter()
 }
 
 func TestApplySQLiteRespectsCanceledLockWait(t *testing.T) {
@@ -89,5 +91,36 @@ func TestBackupSQLiteFilesPropagatesError(t *testing.T) {
 	backup := filepath.Join(dir, "missing.db.bak")
 	if err := backupSQLiteFiles(missing, backup); err == nil {
 		t.Fatal("expected backup error for missing source")
+	}
+}
+
+func TestRestoreSQLiteFilesMovesLiveAsideAndRestoresBackup(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "memory.db")
+	backupPath := filepath.Join(dir, "memory.db.bak")
+	if err := os.WriteFile(dbPath, []byte("corrupt-live"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dbPath+"-wal", []byte("bad-wal"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(backupPath, []byte("good-backup"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreSQLiteFiles(dbPath, backupPath); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	body, err := os.ReadFile(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "good-backup" {
+		t.Fatalf("db body = %q, want good-backup", string(body))
+	}
+	if _, statErr := os.Stat(dbPath + "-wal"); !os.IsNotExist(statErr) {
+		t.Fatalf("stale live sidecar should not remain after restore: %v", statErr)
+	}
+	if _, statErr := os.Stat(backupPath); !os.IsNotExist(statErr) {
+		t.Fatalf("backup should be moved into place: %v", statErr)
 	}
 }

@@ -50,11 +50,23 @@ func sessionStartWithID(
 	}
 	defer releaseDB(db)
 
-	s, err := scanSessionRow(ctx, db, `
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return SessionStartResult{}, err
+	}
+	committed := false
+	defer func() {
+		if !committed {
+			rollbackQuiet(tx)
+		}
+	}()
+
+	const openSessionQuery = `
 		SELECT id, actor, started_at, ended_at, goal, discoveries, accomplished, next_steps, files
-		FROM sessions WHERE ended_at IS NULL AND actor = ? ORDER BY started_at DESC LIMIT 1`, actor)
+		FROM sessions WHERE ended_at IS NULL AND actor = ? ORDER BY started_at DESC LIMIT 1`
+	existing, err := scanSessionRowQuery(ctx, tx, openSessionQuery, actor)
 	if err == nil {
-		return SessionStartResult{Session: *s, Created: false}, nil
+		return SessionStartResult{Session: *existing, Created: false}, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return SessionStartResult{}, err
@@ -66,13 +78,23 @@ func sessionStartWithID(
 			return SessionStartResult{}, idErr
 		}
 		started := time.Now().UTC().Format(time.RFC3339)
-		_, execErr := db.ExecContext(ctx, `INSERT INTO sessions (id, actor, started_at) VALUES (?, ?, ?)`, id, actor, started)
+		_, execErr := tx.ExecContext(ctx, `INSERT INTO sessions (id, actor, started_at) VALUES (?, ?, ?)`, id, actor, started)
 		if execErr != nil {
+			if isOpenSessionActorConflict(execErr) {
+				// Another process opened the actor's session first: return it.
+				if sess, scanErr := scanSessionRowQuery(ctx, tx, openSessionQuery, actor); scanErr == nil {
+					return SessionStartResult{Session: *sess, Created: false}, nil
+				}
+			}
 			if isUniqueConstraintError(execErr) && attempt < maxIDAttempts-1 {
 				continue
 			}
 			return SessionStartResult{}, execErr
 		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			return SessionStartResult{}, commitErr
+		}
+		committed = true
 		listen.SignalMemory() //nolint:contextcheck // no ctx API.
 		return SessionStartResult{
 			Session: Session{ID: id, Actor: actor, StartedAt: started},

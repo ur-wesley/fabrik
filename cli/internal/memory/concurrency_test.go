@@ -4,12 +4,51 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestSessionStartConcurrentSameActorReturnsExisting(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FABRIK_MEMORY_DIR", dir)
+	ctx := context.Background()
+
+	const workers = 8
+	type result struct {
+		res SessionStartResult
+		err error
+	}
+	out := make(chan result, workers)
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for i := 0; i < workers; i++ {
+		go func() {
+			defer wg.Done()
+			r, err := SessionStart(ctx, "shared-actor")
+			out <- result{res: r, err: err}
+		}()
+	}
+	wg.Wait()
+	close(out)
+
+	var id string
+	created := 0
+	for item := range out {
+		require.NoError(t, item.err)
+		if item.res.Created {
+			created++
+		}
+		if id == "" {
+			id = item.res.ID
+		}
+		assert.Equal(t, id, item.res.ID, "all concurrent SessionStart calls must agree on the open session")
+	}
+	assert.Equal(t, 1, created, "exactly one caller creates the session")
+}
 
 func TestUpdateTombstonedRaceReturnsNotFoundAndSkipsFTS(t *testing.T) {
 	dir := t.TempDir()

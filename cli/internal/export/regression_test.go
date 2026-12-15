@@ -203,6 +203,83 @@ func TestSyncHookPreservesExistingPermissions(t *testing.T) {
 	assert.Equal(t, os.FileMode(0o740), info.Mode().Perm())
 }
 
+func TestPendingExportStaleGenDoesNotFire(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("FABRIK_DATA_DIR", t.TempDir())
+	t.Setenv("FABRIK_MEMORY_DIR", "")
+	t.Setenv("FABRIK_CANVAS_DIR", "")
+	t.Cleanup(CancelPendingForTest)
+
+	repo := newTestGitRepo(t)
+	writeSyncConfig(t, repo, "", true, false, false, true)
+	issueID := createIssueOnly(t, ctx, repo, "stale gen issue")
+	root, err := normalizeRepoRoot(repo)
+	require.NoError(t, err)
+
+	p := &pendingExport{repo: root, issueID: issueID, op: "write", gen: 2}
+	exportMu.Lock()
+	exportPending[root] = p
+	exportMu.Unlock()
+
+	// An already-fired timer (gen 1) blocked on the run mutex must not steal
+	// the rescheduled gen 2 window.
+	runPendingExport(root, p, 1)
+	exportMu.Lock()
+	stillPending := exportPending[root]
+	exportMu.Unlock()
+	assert.Same(t, p, stillPending, "stale generation must leave pending entry intact")
+	_, statErr := os.Stat(filepath.Join(repo, ".fabrik", "export", "issues.jsonl"))
+	assert.True(t, os.IsNotExist(statErr), "stale generation must not export")
+
+	runPendingExport(root, p, 2)
+	exportMu.Lock()
+	_, exists := exportPending[root]
+	exportMu.Unlock()
+	assert.False(t, exists)
+	_, statErr = os.Stat(filepath.Join(repo, ".fabrik", "export", "issues.jsonl"))
+	require.NoError(t, statErr)
+}
+
+func TestRepoPublishStaleGenDoesNotFire(t *testing.T) {
+	ctx := context.Background()
+	t.Setenv("FABRIK_MEMORY_DIR", t.TempDir())
+	t.Setenv("FABRIK_DATA_DIR", "")
+	t.Setenv("FABRIK_CANVAS_DIR", "")
+	t.Cleanup(CancelPendingForTest)
+
+	repo := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".fabrik", "issues.db"), nil, 0o600))
+	writeSyncConfig(t, repo, "", false, true, false, true)
+	_, err := memory.Save(ctx, memory.SaveOptions{
+		Title: "stale repo gen", Body: "body", Kind: "decision", Cwd: repo,
+	})
+	require.NoError(t, err)
+	root, err := normalizeRepoRoot(repo)
+	require.NoError(t, err)
+
+	p := &pendingRepoPublish{repo: root, memory: true, gen: 2}
+	repoPublishMu.Lock()
+	repoPublishPending[root] = p
+	repoPublishMu.Unlock()
+
+	runRepoPublish(root, p, 1)
+	repoPublishMu.Lock()
+	stillPending := repoPublishPending[root]
+	repoPublishMu.Unlock()
+	assert.Same(t, p, stillPending, "stale generation must not delete pending repo publish")
+	_, statErr := os.Stat(filepath.Join(repo, ".fabrik", "export", "observations.jsonl"))
+	assert.True(t, os.IsNotExist(statErr), "stale generation must not export")
+
+	runRepoPublish(root, p, 2)
+	repoPublishMu.Lock()
+	_, exists := repoPublishPending[root]
+	repoPublishMu.Unlock()
+	assert.False(t, exists)
+	_, statErr = os.Stat(filepath.Join(repo, ".fabrik", "export", "observations.jsonl"))
+	require.NoError(t, statErr)
+}
+
 func TestGlobalSyncInitPropagatesCloneError(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv("FABRIK_DATA_DIR", t.TempDir())

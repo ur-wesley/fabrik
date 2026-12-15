@@ -21,3 +21,14 @@ func isUniqueConstraintError(err error) bool {
 	return strings.Contains(lower, "unique constraint") ||
 		strings.Contains(lower, "primary key constraint")
 }
+
+// isOpenSessionActorConflict reports the partial unique-index violation for
+// an already-open session belonging to the same actor.
+func isOpenSessionActorConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	lower := strings.ToLower(err.Error())
+	return strings.Contains(lower, "sessions.actor") ||
+		strings.Contains(lower, "sessions_actor_open")
+}

@@ -2,8 +2,11 @@ package export
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -74,6 +77,8 @@ func TestSyncRepoPullResolvesJSONLConflictSemantically(t *testing.T) {
 	res, err := SyncRepoPull(ctx, repoB)
 	require.NoError(t, err)
 	assert.True(t, res.Pulled)
+	parents := strings.Fields(mustGit(t, repoB, "rev-list", "--parents", "-n", "1", "HEAD"))
+	assert.GreaterOrEqual(t, len(parents), 3, "semantic conflict resolution must create a merge commit")
 
 	body, err := os.ReadFile(filepath.Join(repoB, ".fabrik", "export", "issues.jsonl"))
 	require.NoError(t, err)
@@ -138,6 +143,34 @@ func TestSyncBranchPushMergesRemoteSnapshotBeforeExport(t *testing.T) {
 	require.NoError(t, err)
 	_, err = stA.Get(ctx, issueB)
 	require.NoError(t, err)
+}
+
+func TestSyncRepoPullPreservesUnimportedHeadSnapshotRecords(t *testing.T) {
+	ctx, repoA, repoB := setupDivergedRepoBranches(t)
+
+	// Add a committed HEAD snapshot record that B's local SQLite has never
+	// imported; semantic resolution must import HEAD before re-exporting.
+	headLine := `{"id":"f-aaaaaaaaaaaaaaaa","title":"head only issue","body":"head","status":"open","priority":2,"kind":"task","created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}`
+	snap := filepath.Join(repoB, ".fabrik", "export", "issues.jsonl")
+	f, err := os.OpenFile(snap, os.O_APPEND|os.O_WRONLY, 0o644)
+	require.NoError(t, err)
+	_, err = f.WriteString(headLine + "\n")
+	require.NoError(t, err)
+	require.NoError(t, f.Close())
+	mustGit(t, repoB, "add", ".fabrik/export/issues.jsonl")
+	mustGit(t, repoB, "commit", "-m", "head-only snapshot record")
+
+	res, err := SyncRepoPull(ctx, repoB)
+	require.NoError(t, err)
+	assert.True(t, res.Pulled)
+	parents := strings.Fields(mustGit(t, repoB, "rev-list", "--parents", "-n", "1", "HEAD"))
+	assert.GreaterOrEqual(t, len(parents), 3)
+
+	titles := storeTitles(t, ctx, repoB)
+	assert.Contains(t, titles, "issue from A")
+	assert.Contains(t, titles, "issue from B")
+	assert.Contains(t, titles, "head only issue", "committed HEAD snapshot record must survive semantic merge")
+	_ = repoA
 }
 
 func TestSyncRepoPushResolvesNonFastForwardSemantically(t *testing.T) {
@@ -256,6 +289,29 @@ func TestGlobalSyncPullResolvesJSONLConflictSemantically(t *testing.T) {
 	require.NoError(t, err)
 	_, err = memory.Save(ctx, memory.SaveOptions{Title: "machine two observation", Body: "m2", Kind: "decision"})
 	require.NoError(t, err)
+	// Commit machine 2's snapshot locally (without pushing) so the later pull
+	// genuinely conflicts with machine 1's pushed snapshot. Include a HEAD-only
+	// observation record that local SQLite has not imported yet.
+	cfg2, err := loadEnabledGlobalConfig()
+	require.NoError(t, err)
+	var expGlobal GlobalSyncResult
+	require.NoError(t, exportGlobalData(ctx, cfg2, &expGlobal))
+	headObs := memory.Observation{
+		ID: "o-1111111111111111", Kind: "decision", Title: "head only observation",
+		Body: "head", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z",
+	}
+	headLine, err := json.Marshal(headObs)
+	require.NoError(t, err)
+	obsSnap := filepath.Join(cfg2.Dir, "memory", "observations.jsonl")
+	obsFile, err := os.OpenFile(obsSnap, os.O_APPEND|os.O_WRONLY, 0o600)
+	require.NoError(t, err)
+	_, err = fmt.Fprintln(obsFile, string(headLine))
+	require.NoError(t, err)
+	require.NoError(t, obsFile.Close())
+	committedLocal, err := commitPaths(ctx, cfg2.Dir, existingGlobalPaths(cfg2.Dir),
+		"test: machine two snapshot")
+	require.NoError(t, err)
+	require.True(t, committedLocal)
 
 	setData(data1)
 	_, err = memory.Save(ctx, memory.SaveOptions{Title: "machine one observation", Body: "m1", Kind: "decision"})
@@ -267,6 +323,10 @@ func TestGlobalSyncPullResolvesJSONLConflictSemantically(t *testing.T) {
 	res, err := GlobalSyncPull(ctx)
 	require.NoError(t, err)
 	assert.True(t, res.Pulled)
+	parents := strings.Fields(mustGit(t, filepath.Join(data2, "global-sync"),
+		"rev-list", "--parents", "-n", "1", "HEAD"))
+	assert.GreaterOrEqual(t, len(parents), 3,
+		"global pull must have gone through semantic conflict resolution merge commit")
 	snapshot, err := os.ReadFile(filepath.Join(data2, "global-sync", "memory", "observations.jsonl"))
 	require.NoError(t, err)
 	assert.NotContains(t, string(snapshot), "<<<<<<<")
@@ -280,6 +340,8 @@ func TestGlobalSyncPullResolvesJSONLConflictSemantically(t *testing.T) {
 	assert.Contains(t, titles, "base observation")
 	assert.Contains(t, titles, "machine one observation")
 	assert.Contains(t, titles, "machine two observation")
+	assert.Contains(t, titles, "head only observation",
+		"HEAD snapshot record not yet in SQLite must survive semantic merge")
 
 	pushRes, err := GlobalSyncPush(ctx)
 	require.NoError(t, err)

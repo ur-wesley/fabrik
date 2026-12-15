@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,14 +26,16 @@ func TestNewHashIDIs64Bit(t *testing.T) {
 	}
 }
 
-func TestAcquireFileLockSerializesAndRecoversStale(t *testing.T) {
+func TestAcquireFileLockSerializesAndNeverDeletesLiveLock(t *testing.T) {
 	lockPath := filepath.Join(t.TempDir(), "nested", "x.lock")
 	ctx := context.Background()
 
 	release, err := AcquireFileLock(ctx, lockPath)
 	require.NoError(t, err)
-	_, statErr := os.Stat(lockPath)
-	require.NoError(t, statErr)
+	liveBody, readErr := os.ReadFile(lockPath)
+	require.NoError(t, readErr)
+	assert.Contains(t, string(liveBody), "pid=")
+	require.NoError(t, os.Chtimes(lockPath, time.Unix(1, 0), time.Unix(1, 0)))
 
 	waitCtx, cancel := context.WithTimeout(ctx, 80*time.Millisecond)
 	defer cancel()
@@ -40,21 +43,36 @@ func TestAcquireFileLockSerializesAndRecoversStale(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 
-	release()
-	_, statErr = os.Stat(lockPath)
-	assert.True(t, os.IsNotExist(statErr), "release must remove the lock file")
+	// The live lock file must not be deleted or overwritten by a waiter, even
+	// with an ancient mtime.
+	bodyAfterWait, readErr := os.ReadFile(lockPath)
+	require.NoError(t, readErr)
+	assert.Equal(t, string(liveBody), string(bodyAfterWait))
 
+	release()
+	// The lock path stays on disk; releasing unlocks the OS lock, allowing a
+	// fresh acquisition to overwrite the metadata.
 	release2, err := AcquireFileLock(ctx, lockPath)
 	require.NoError(t, err)
+	newBody, readErr := os.ReadFile(lockPath)
+	require.NoError(t, readErr)
+	assert.NotEqual(t, string(liveBody), string(newBody))
 	release2()
+}
 
-	// An abandoned lock with an old creation timestamp is reclaimed.
-	require.NoError(t, os.WriteFile(lockPath, []byte("pid=999999\ncreated=1\ntoken=old\n"), 0o600))
-	staleCtx, staleCancel := context.WithTimeout(ctx, time.Second)
-	defer staleCancel()
-	release3, err := AcquireFileLock(staleCtx, lockPath)
-	require.NoError(t, err)
-	release3()
+func TestAcquireFileLockReclaimsDeadPIDLockFile(t *testing.T) {
+	lockPath := filepath.Join(t.TempDir(), "dead.lock")
+	require.NoError(t, os.WriteFile(lockPath,
+		[]byte("pid=999999\ncreated=1\ntoken=dead\n"), 0o600))
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	release, err := AcquireFileLock(ctx, lockPath)
+	require.NoError(t, err, "a dead process's unlocked lock file must be reclaimable")
+	body, readErr := os.ReadFile(lockPath)
+	require.NoError(t, readErr)
+	assert.Contains(t, string(body), fmt.Sprintf("pid=%d", os.Getpid()))
+	release()
 }
 
 func TestEnsureMigratedFromLegacyHomeDirRetriesAfterFailure(t *testing.T) {

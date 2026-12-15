@@ -715,6 +715,15 @@ func hasMergeHead(ctx context.Context, repoRoot string) bool {
 	return err == nil
 }
 
+func resolveMergeHead(ctx context.Context, repoRoot string) (string, bool) {
+	out, err := runGit(ctx, repoRoot, "rev-parse", "--verify", "MERGE_HEAD")
+	if err != nil {
+		return "", false
+	}
+	sha := strings.TrimSpace(out)
+	return sha, sha != ""
+}
+
 func commitMergeState(ctx context.Context, repoRoot, message string) (bool, error) {
 	if hasMergeHead(ctx, repoRoot) {
 		if _, err := runGit(ctx, repoRoot,
@@ -786,7 +795,7 @@ func resolveRepoPullConflict(
 			return pullErr
 		}
 	}
-	ref, ok := fetchRemoteRef(ctx, root, remote, branch)
+	ref, ok := resolveMergeHead(ctx, root)
 	if !ok {
 		abortMergeQuiet(ctx, root)
 		return pullErr
@@ -801,15 +810,29 @@ func resolveRepoPullConflict(
 func resolveRepoMergeState(
 	ctx context.Context, root string, cfg store.ProjectConfig, ref string, conflicts []string,
 ) error {
-	tmp, err := os.MkdirTemp("", "fabrik-sync-merge-*")
+	oursTmp, err := os.MkdirTemp("", "fabrik-sync-ours-*")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(tmp) }() //nolint:errcheck // best-effort temp cleanup
-	if err := extractRefFiles(ctx, root, ref, []string{".fabrik/export", ".fabrik/flows"}, tmp); err != nil {
+	defer func() { _ = os.RemoveAll(oursTmp) }() //nolint:errcheck // best-effort temp cleanup
+	theirsTmp, err := os.MkdirTemp("", "fabrik-sync-theirs-*")
+	if err != nil {
 		return err
 	}
-	if _, err := importRepo(ctx, tmp, root, cfg, true); err != nil {
+	defer func() { _ = os.RemoveAll(theirsTmp) }() //nolint:errcheck // best-effort temp cleanup
+	specs := []string{".fabrik/export", ".fabrik/flows"}
+	if err := extractRefFiles(ctx, root, "HEAD", specs, oursTmp); err != nil {
+		return err
+	}
+	if err := extractRefFiles(ctx, root, ref, specs, theirsTmp); err != nil {
+		return err
+	}
+	// Import committed HEAD (OURS) first so snapshot records that were never
+	// auto-imported into local SQLite are merged before THEIRS overrides via LWW.
+	if _, err := importRepo(ctx, oursTmp, root, cfg, true); err != nil {
+		return err
+	}
+	if _, err := importRepo(ctx, theirsTmp, root, cfg, true); err != nil {
 		return err
 	}
 	exp, err := ExportRepoEnabled(ctx, root)
@@ -829,7 +852,7 @@ func resolveRepoMergeState(
 		if wrote[p] {
 			continue
 		}
-		src := filepath.Join(tmp, filepath.FromSlash(p))
+		src := filepath.Join(theirsTmp, filepath.FromSlash(p))
 		dst := filepath.Join(root, filepath.FromSlash(p))
 		if _, statErr := os.Stat(src); statErr == nil {
 			if copyErr := copyFile(src, dst); copyErr != nil {
@@ -873,6 +896,7 @@ func mergeRemoteRepoForPush(
 	if mergeErr != nil {
 		conflicts, lerr := listConflictedPaths(ctx, root)
 		if lerr != nil || len(conflicts) == 0 {
+			abortMergeQuiet(ctx, root)
 			return false, mergeErr
 		}
 		for _, p := range conflicts {

@@ -69,7 +69,7 @@ func (d *DB) persistStruct(
 	}
 	defer closeStmt(stmt)
 	for _, r := range rows {
-		if _, err := stmt.ExecContext(ctx, r.src, r.dst, r.kind, r.conf, edgeWeight(r.conf), 1, r.line); err != nil {
+		if _, err := stmt.ExecContext(ctx, r.src, r.dst, r.kind, r.conf, edgeWeight(r.conf), r.line); err != nil {
 			return err
 		}
 	}
@@ -146,12 +146,6 @@ type sqlExecer interface {
 	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
 }
 
-// deleteScopedEdges removes edges of kind whose src is in scope, plus
-// their edge_candidates rows.
-func (d *DB) deleteScopedEdges(ctx context.Context, scope map[string]bool, kind string) error {
-	return deleteScopedEdgesExec(ctx, d.sql, scope, kind)
-}
-
 func deleteScopedEdgesExec(ctx context.Context, ex sqlExecer, scope map[string]bool, kind string) error {
 	if len(scope) == 0 {
 		return nil
@@ -175,11 +169,7 @@ func deleteScopedEdgesExec(ctx context.Context, ex sqlExecer, scope map[string]b
 	return nil
 }
 
-// deleteScopedRoutes removes routes rows whose handler is in scope.
-func (d *DB) deleteScopedRoutes(ctx context.Context, scope map[string]bool) error {
-	return deleteScopedRoutesExec(ctx, d.sql, scope)
-}
-
+// deleteScopedRoutesExec removes routes rows whose handler is in scope.
 func deleteScopedRoutesExec(ctx context.Context, ex sqlExecer, scope map[string]bool) error {
 	if len(scope) == 0 {
 		return nil

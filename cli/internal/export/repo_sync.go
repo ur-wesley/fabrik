@@ -371,6 +371,7 @@ type pendingRepoPublish struct {
 	memory bool
 	canvas bool
 	timer  *time.Timer
+	gen    uint64
 }
 
 //nolint:gochecknoglobals // debounce state shared across saves by design.
@@ -419,21 +420,23 @@ func scheduleRepoPublish(repoRoot string, wantMemory, wantCanvas bool) error {
 	}
 	pending.memory = pending.memory || wantMemory
 	pending.canvas = pending.canvas || wantCanvas
+	pending.gen++
+	gen := pending.gen
 	if pending.timer != nil {
 		pending.timer.Stop()
 	}
 	pending.timer = time.AfterFunc(exportDebounce, func() {
-		runRepoPublish(root, pending)
+		runRepoPublish(root, pending, gen)
 	})
 	return nil
 }
 
-func runRepoPublish(root string, expected *pendingRepoPublish) {
+func runRepoPublish(root string, expected *pendingRepoPublish, expectedGen uint64) {
 	repoPublishRunMu.Lock()
 	defer repoPublishRunMu.Unlock()
 	repoPublishMu.Lock()
 	p := repoPublishPending[root]
-	if p != expected {
+	if p != expected || p.gen != expectedGen {
 		repoPublishMu.Unlock()
 		return
 	}

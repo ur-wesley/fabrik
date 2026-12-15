@@ -30,5 +30,5 @@ func lockForDBPath(dbPath string) *sync.Mutex {
 // database so two processes (or two instances of the CLI) cannot migrate or
 // swap the same live database concurrently.
 func acquireDBMigrationLock(ctx context.Context, dbPath string) (func(), error) {
-	return store.AcquireFileLock(ctx, filepath.Clean(dbPath)+".migrate.lock")
+	return store.AcquireFileLock(ctx, store.LockFilePath(dbPath))
 }

@@ -25,18 +25,12 @@ type Store interface {
 // merge on import (see issuestore.ImportFile). The file is git-tracked: it
 // is the cross-machine sync unit.
 func Issues(ctx context.Context, st Store) (int, error) {
-	if s, ok := st.(*issuestore.Store); ok {
-		return s.ExportIssues(ctx)
-	}
 	return writeIssuesJSONLTo(ctx, st, filepath.Join(st.RepoPath(), ".fabrik", "export", "issues.jsonl"))
 }
 
 // IssuesTo writes the issues snapshot to an explicit path (used by orphan
 // sync-branch worktrees so the active repo tree stays untouched).
 func IssuesTo(ctx context.Context, st Store, path string) (int, error) {
-	if s, ok := st.(*issuestore.Store); ok {
-		return s.ExportIssuesTo(ctx, path)
-	}
 	return writeIssuesJSONLTo(ctx, st, path)
 }
 

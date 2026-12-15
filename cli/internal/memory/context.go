@@ -150,10 +150,20 @@ func loadAgentContextObservations(ctx context.Context, db *sql.DB, cwd string, l
 	return full, nil
 }
 
+type sessionRowQuerier interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 func scanSessionRow(ctx context.Context, db *sql.DB, q string, args ...any) (*Session, error) {
+	return scanSessionRowQuery(ctx, db, q, args...)
+}
+
+func scanSessionRowQuery(
+	ctx context.Context, q sessionRowQuerier, query string, args ...any,
+) (*Session, error) {
 	var s Session
 	var ended sql.NullString
-	err := db.QueryRowContext(ctx, q, args...).Scan(
+	err := q.QueryRowContext(ctx, query, args...).Scan(
 		&s.ID, &s.Actor, &s.StartedAt, &ended, &s.Goal, &s.Discoveries, &s.Accomplished, &s.NextSteps, &s.Files,
 	)
 	if err != nil {

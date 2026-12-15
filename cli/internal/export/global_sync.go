@@ -267,7 +267,7 @@ func resolveGlobalPullConflict(ctx context.Context, cfg store.GlobalSyncConfig, 
 			return pullErr
 		}
 	}
-	ref, ok := fetchRemoteRef(ctx, cfg.Dir, "origin", cfg.Branch)
+	ref, ok := resolveMergeHead(ctx, cfg.Dir)
 	if !ok {
 		abortMergeQuiet(ctx, cfg.Dir)
 		return pullErr
@@ -282,18 +282,32 @@ func resolveGlobalPullConflict(ctx context.Context, cfg store.GlobalSyncConfig, 
 func resolveGlobalMergeState(
 	ctx context.Context, cfg store.GlobalSyncConfig, ref string, conflicts []string,
 ) error {
-	tmp, err := os.MkdirTemp("", "fabrik-global-merge-*")
+	oursTmp, err := os.MkdirTemp("", "fabrik-global-ours-*")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(tmp) }() //nolint:errcheck // best-effort temp cleanup
-	if err := extractRefFiles(ctx, cfg.Dir, ref, []string{"memory", "canvas", "flows"}, tmp); err != nil {
+	defer func() { _ = os.RemoveAll(oursTmp) }() //nolint:errcheck // best-effort temp cleanup
+	theirsTmp, err := os.MkdirTemp("", "fabrik-global-theirs-*")
+	if err != nil {
 		return err
 	}
-	tmpCfg := cfg
-	tmpCfg.Dir = tmp
+	defer func() { _ = os.RemoveAll(theirsTmp) }() //nolint:errcheck // best-effort temp cleanup
+	specs := []string{"memory", "canvas", "flows"}
+	if err := extractRefFiles(ctx, cfg.Dir, "HEAD", specs, oursTmp); err != nil {
+		return err
+	}
+	if err := extractRefFiles(ctx, cfg.Dir, ref, specs, theirsTmp); err != nil {
+		return err
+	}
+	oursCfg := cfg
+	oursCfg.Dir = oursTmp
 	var impRes GlobalSyncResult
-	if err := importGlobalData(ctx, tmpCfg, &impRes); err != nil {
+	if err := importGlobalData(ctx, oursCfg, &impRes); err != nil {
+		return err
+	}
+	theirsCfg := cfg
+	theirsCfg.Dir = theirsTmp
+	if err := importGlobalData(ctx, theirsCfg, &impRes); err != nil {
 		return err
 	}
 	include := includeSet(cfg.Include)
@@ -319,7 +333,7 @@ func resolveGlobalMergeState(
 	}
 	for _, p := range conflicts {
 		if !exportedPath(p) {
-			src := filepath.Join(tmp, filepath.FromSlash(p))
+			src := filepath.Join(theirsTmp, filepath.FromSlash(p))
 			dst := filepath.Join(cfg.Dir, filepath.FromSlash(p))
 			if _, statErr := os.Stat(src); statErr == nil {
 				if copyErr := copyFile(src, dst); copyErr != nil {
@@ -375,6 +389,7 @@ func mergeGlobalRemoteForPush(ctx context.Context, cfg store.GlobalSyncConfig) (
 	if mergeErr != nil {
 		conflicts, lerr := listConflictedPaths(ctx, cfg.Dir)
 		if lerr != nil || len(conflicts) == 0 {
+			abortMergeQuiet(ctx, cfg.Dir)
 			return false, mergeErr
 		}
 		for _, p := range conflicts {

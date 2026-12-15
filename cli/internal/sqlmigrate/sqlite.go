@@ -149,12 +149,24 @@ func pendingMigrations(files []migrationFile, have int) []migrationFile {
 // checkpointBackupReopen checkpoints the WAL, closes the pool, backs up the
 // database files, and reopens the pool. On reopen failure the backup is
 // restored so the caller can return the error directly.
+func checkpointWAL(ctx context.Context, db *sql.DB) error {
+	var busy, logFrames, checkpointed int
+	if err := db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).
+		Scan(&busy, &logFrames, &checkpointed); err != nil {
+		return err
+	}
+	if busy != 0 {
+		return fmt.Errorf("sqlmigrate: wal checkpoint busy=%d", busy)
+	}
+	return nil
+}
+
 func checkpointBackupReopen(ctx context.Context, db *sql.DB, dbPath, backupPath string) (*sql.DB, error) {
 	// WAL safety: checkpoint so all committed frames are in the main
 	// file, then CLOSE the pool before touching files. Copying or
 	// renaming a live WAL database copies a moving target and strands
 	// -wal/-shm state.
-	if _, checkpointErr := db.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); checkpointErr != nil {
+	if checkpointErr := checkpointWAL(ctx, db); checkpointErr != nil {
 		closeQuiet(db)
 		return nil, checkpointErr
 	}
@@ -279,7 +291,10 @@ func backupSQLiteFiles(dbPath, backupPath string) error {
 	}
 	for _, suf := range sqliteSidecars {
 		if _, statErr := os.Stat(dbPath + suf); statErr != nil {
-			continue
+			if errors.Is(statErr, os.ErrNotExist) {
+				continue
+			}
+			return statErr
 		}
 		if copyErr := fileutil.CopyFile(dbPath+suf, backupPath+suf, fileutil.SecretPerm); copyErr != nil {
 			removeSQLiteBackup(backupPath)
@@ -289,33 +304,89 @@ func backupSQLiteFiles(dbPath, backupPath string) error {
 	return nil
 }
 
-// restoreSQLiteFiles swaps the backup (main + sidecars) back over dbPath,
-// discarding the failed-migration state first. Call only with no open handle
-// on dbPath and while holding the cross-process migration lock.
+// restoreSQLiteFiles moves the current live db aside, swaps the backup (main +
+// sidecars) into place, then removes the old files. A failure undoes the moves
+// so the live database and backup are never lost. Call only with no open
+// handle on dbPath and while holding the cross-process migration lock.
 func restoreSQLiteFiles(dbPath, backupPath string) error {
 	if _, statErr := os.Stat(backupPath); statErr != nil {
 		return fmt.Errorf("backup missing: %w", statErr)
 	}
-	if err := removeSQLiteFile(dbPath); err != nil {
-		return err
+	type backupSidecar struct {
+		suf     string
+		present bool
 	}
+	backupSides := make([]backupSidecar, 0, len(sqliteSidecars))
 	for _, suf := range sqliteSidecars {
-		if err := removeSQLiteFile(dbPath + suf); err != nil {
+		_, statErr := os.Stat(backupPath + suf)
+		switch {
+		case statErr == nil:
+			backupSides = append(backupSides, backupSidecar{suf: suf, present: true})
+		case errors.Is(statErr, os.ErrNotExist):
+			backupSides = append(backupSides, backupSidecar{suf: suf})
+		default:
+			return statErr
+		}
+	}
+
+	type movedFile struct{ from, to string }
+	asideBase := backupPath + ".restore-old"
+	var movedLive []movedFile
+	var placedBackup []movedFile
+	moveIfExists := func(src, dst string) (bool, error) {
+		if _, statErr := os.Stat(src); statErr != nil {
+			if errors.Is(statErr, os.ErrNotExist) {
+				return false, nil
+			}
+			return false, statErr
+		}
+		if err := os.Rename(src, dst); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+	undo := func() {
+		for i := len(placedBackup) - 1; i >= 0; i-- {
+			m := placedBackup[i]
+			_ = os.Rename(m.to, m.from) //nolint:errcheck // best-effort undo
+		}
+		for i := len(movedLive) - 1; i >= 0; i-- {
+			m := movedLive[i]
+			_ = os.Rename(m.to, m.from) //nolint:errcheck // best-effort undo
+		}
+	}
+	// Move the live main db and sidecars aside (never delete first).
+	for _, pair := range []movedFile{
+		{from: dbPath, to: asideBase},
+		{from: dbPath + sqliteSidecars[0], to: asideBase + sqliteSidecars[0]},
+		{from: dbPath + sqliteSidecars[1], to: asideBase + sqliteSidecars[1]},
+	} {
+		moved, err := moveIfExists(pair.from, pair.to)
+		if err != nil {
+			undo()
 			return err
+		}
+		if moved {
+			movedLive = append(movedLive, pair)
 		}
 	}
 	if err := os.Rename(backupPath, dbPath); err != nil {
+		undo()
 		return fmt.Errorf("rename backup over db: %w", err)
 	}
-	for _, suf := range sqliteSidecars {
-		backupSide := backupPath + suf
-		if _, statErr := os.Stat(backupSide); statErr == nil {
-			if err := os.Rename(backupSide, dbPath+suf); err != nil {
-				return fmt.Errorf("rename backup sidecar %s: %w", suf, err)
-			}
-		} else if !errors.Is(statErr, os.ErrNotExist) {
-			return statErr
+	placedBackup = append(placedBackup, movedFile{from: backupPath, to: dbPath})
+	for _, side := range backupSides {
+		if !side.present {
+			continue
 		}
+		if err := os.Rename(backupPath+side.suf, dbPath+side.suf); err != nil {
+			undo()
+			return fmt.Errorf("rename backup sidecar %s: %w", side.suf, err)
+		}
+		placedBackup = append(placedBackup, movedFile{from: backupPath + side.suf, to: dbPath + side.suf})
+	}
+	for _, m := range movedLive {
+		_ = os.Remove(filepath.Clean(m.to)) //nolint:errcheck // best-effort cleanup
 	}
 	return nil
 }

@@ -166,39 +166,36 @@ func copyFileIfAbsent(src, dst string) (retErr error) {
 		}
 	}()
 
-	tmp := dst + ".migrating"
-	cleanTmp := filepath.Clean(tmp)
-	//nolint:gosec // G304: migration staging file in our own dir
-	out, err := os.OpenFile(cleanTmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, srcInfo.Mode().Perm())
+	tmp, err := os.CreateTemp(filepath.Dir(dst), "."+filepath.Base(dst)+".*.migrating")
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(out, in); err != nil {
-		closeErr := out.Close()
-		removeErr := os.Remove(tmp)
-		if closeErr != nil {
-			return closeErr
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName) //nolint:errcheck // best-effort temp cleanup
 		}
-		if removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
-			return removeErr
-		}
+	}()
+	if chmodErr := tmp.Chmod(srcInfo.Mode().Perm()); chmodErr != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve chmod error
+		return chmodErr
+	}
+	if _, err := io.Copy(tmp, in); err != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve copy error
 		return err
 	}
-	if err := out.Sync(); err != nil {
-		_ = out.Close()    //nolint:errcheck // preserve sync error
-		_ = os.Remove(tmp) //nolint:errcheck // best-effort cleanup
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve sync error
 		return err
 	}
-	if err := out.Close(); err != nil {
-		if removeErr := os.Remove(tmp); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
-			return removeErr
-		}
+	if err := tmp.Close(); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, dst); err != nil {
-		_ = os.Remove(tmp) //nolint:errcheck // best-effort cleanup
+	if err := os.Rename(tmpName, dst); err != nil {
 		return err
 	}
+	cleanup = false
 	return nil
 }
 
