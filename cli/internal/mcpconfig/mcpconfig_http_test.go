@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -21,6 +22,9 @@ func isolateHostHome(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("DSH_HOME", "")
+	origHome := userHomeDir
+	userHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { userHomeDir = origHome })
 	return home
 }
 
@@ -35,8 +39,9 @@ func seedDeepSeekProfile(t *testing.T, home string) string {
 }
 
 // TestRegisterWithModeHTTPWritesRemoteEntries covers the shared-daemon
-// transport: hosts that speak remote MCP get the daemon endpoint, stdio-only
-// hosts get --connect so they still reach the same daemon.
+// transport: the user-scoped Cursor config gets the daemon endpoint with
+// owner-only permissions, while committable repo-local configs (opencode.json,
+// repo/.cursor/mcp.json) stay token-free and use the --connect proxy.
 func TestRegisterWithModeHTTPWritesRemoteEntries(t *testing.T) {
 	stubPathHit(t)
 	home := isolateHostHome(t)
@@ -50,27 +55,41 @@ func TestRegisterWithModeHTTPWritesRemoteEntries(t *testing.T) {
 		repo, ModeHTTP, info,
 	))
 
-	// OpenCode: a remote server with bearer credentials.
+	// OpenCode is repo-local: a local --connect proxy with no daemon token.
 	var oc map[string]any
 	require.NoError(t, json.Unmarshal(mustRead(t, filepath.Join(repo, "opencode.json")), &oc))
 	ocFabrik := requireFabrik(t, requireServers(t, oc, "mcp"))
-	assert.Equal(t, "remote", ocFabrik["type"])
-	assert.Equal(t, wantURL, ocFabrik["url"])
-	assert.Equal(t, "Bearer daemon-token", requireAuth(t, ocFabrik))
+	assert.Equal(t, "local", ocFabrik["type"])
+	assert.Equal(t, []any{"fabrik", "mcp", "--connect"}, ocFabrik["command"])
 	assert.Equal(t, true, ocFabrik["enabled"])
-	assert.NotContains(t, ocFabrik, "command")
+	assert.NotContains(t, ocFabrik, "url")
+	assert.NotContains(t, ocFabrik, "headers")
 
-	// Cursor: the mcpServers shape with url + headers, at both scopes.
-	for _, path := range []string{
-		filepath.Join(home, ".cursor", "mcp.json"),
-		filepath.Join(repo, ".cursor", "mcp.json"),
-	} {
-		var root map[string]any
-		require.NoError(t, json.Unmarshal(mustRead(t, path), &root))
-		fabrik := requireFabrik(t, requireServers(t, root, "mcpServers"))
-		assert.Equal(t, wantURL, fabrik["url"], path)
-		assert.Equal(t, "Bearer daemon-token", requireAuth(t, fabrik), path)
-		assert.NotContains(t, fabrik, "command", path)
+	// Repo-local Cursor config never carries the daemon bearer token.
+	repoCursorPath := filepath.Join(repo, ".cursor", "mcp.json")
+	var repoCursor map[string]any
+	require.NoError(t, json.Unmarshal(mustRead(t, repoCursorPath), &repoCursor))
+	repoFabrik := requireFabrik(t, requireServers(t, repoCursor, "mcpServers"))
+	assert.Equal(t, "fabrik", repoFabrik["command"])
+	assert.Equal(t, []any{"mcp", "--connect"}, repoFabrik["args"])
+	assert.NotContains(t, repoFabrik, "url")
+	assert.NotContains(t, repoFabrik, "headers")
+	assert.NotContains(t, string(mustRead(t, repoCursorPath)), "daemon-token")
+	assert.NotContains(t, string(mustRead(t, filepath.Join(repo, "opencode.json"))), "daemon-token")
+
+	// User-scoped Cursor config may use the daemon HTTP endpoint with a bearer
+	// header, and must be written owner-only.
+	homeCursorPath := filepath.Join(home, ".cursor", "mcp.json")
+	var homeCursor map[string]any
+	require.NoError(t, json.Unmarshal(mustRead(t, homeCursorPath), &homeCursor))
+	homeFabrik := requireFabrik(t, requireServers(t, homeCursor, "mcpServers"))
+	assert.Equal(t, wantURL, homeFabrik["url"])
+	assert.Equal(t, "Bearer daemon-token", requireAuth(t, homeFabrik))
+	assert.NotContains(t, homeFabrik, "command")
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(homeCursorPath)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), st.Mode().Perm(), "token-bearing user config must be 0600")
 	}
 
 	// Gemini, Pi, and Antigravity keep a stdio proxy that ensures the daemon.
@@ -158,6 +177,33 @@ func TestRegisterWithModeHTTPWithoutDaemonFallsBackToStdio(t *testing.T) {
 	ocFabrik := requireFabrik(t, requireServers(t, oc, "mcp"))
 	assert.Equal(t, "local", ocFabrik["type"])
 	assert.Equal(t, []any{"fabrik", "mcp", "--connect"}, ocFabrik["command"])
+}
+
+// TestRegisterStdioPreservesStricterCursorPermissions verifies a credential
+// file that was already 0600 is not widened to 0644 when a later stdio
+// registration rewrites it.
+func TestRegisterStdioPreservesStricterCursorPermissions(t *testing.T) {
+	stubPathHit(t)
+	home := isolateHostHome(t)
+	repo := t.TempDir()
+	cursorPath := filepath.Join(home, ".cursor", "mcp.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cursorPath), 0o755))
+	require.NoError(t, os.WriteFile(cursorPath, []byte(`{"mcpServers":{"Fabrik":{"command":"old"}}}`), 0o600))
+	require.NoError(t, os.Chmod(cursorPath, 0o600))
+
+	require.NoError(t, Register([]string{apps.Cursor}, repo))
+
+	var root map[string]any
+	require.NoError(t, json.Unmarshal(mustRead(t, cursorPath), &root))
+	servers := requireServers(t, root, "mcpServers")
+	require.Len(t, servers, 1, "case-variant Fabrik key must be replaced, not duplicated")
+	require.Contains(t, servers, "fabrik")
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(cursorPath)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), st.Mode().Perm(),
+			"stdio re-registration must not widen an existing 0600 file")
+	}
 }
 
 // TestDaemonURLWithCwd covers the query pinning used by the remote entries.

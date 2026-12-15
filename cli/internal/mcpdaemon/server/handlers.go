@@ -2,19 +2,54 @@ package server
 
 import (
 	"bytes"
+	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/ur-wesley/fabrik/cli/internal/mcpdaemon"
 	"github.com/ur-wesley/fabrik/cli/internal/mcpsession"
 )
 
-// authed wraps a handler that requires the daemon bearer token.
-func (s *Server) authed(next http.Handler) http.Handler {
+// sessionEntry is one registered scoped session plus the timestamps used for
+// idle expiration and LRU eviction.
+type sessionEntry struct {
+	createdAt time.Time
+	lastUsed  time.Time
+	cfg       mcpsession.SessionConfig
+}
+
+// requestAuth is the immutable authentication result resolved once by authed:
+// the bound scoped config when a live session token authenticated the request,
+// or scoped=false for an unscoped daemon-admin request.
+type requestAuth struct {
+	cfg    mcpsession.SessionConfig
+	scoped bool
+}
+
+type requestAuthKey struct{}
+
+func withRequestAuth(ctx context.Context, auth requestAuth) context.Context {
+	return context.WithValue(ctx, requestAuthKey{}, auth)
+}
+
+func requestAuthFromContext(ctx context.Context) (requestAuth, bool) {
+	if ctx == nil {
+		return requestAuth{}, false
+	}
+	auth, ok := ctx.Value(requestAuthKey{}).(requestAuth)
+	return auth, ok
+}
+
+// adminOnly wraps an internal control handler that requires the daemon's
+// global admin bearer token. Scoped session tokens are refused here so they can
+// never mint, delete, rebind, or shut down sessions.
+func (s *Server) adminOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.authorized(r) {
+		if !s.adminAuthorized(r) {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 			return
 		}
@@ -22,20 +57,78 @@ func (s *Server) authed(next http.Handler) http.Handler {
 	})
 }
 
-// authorized accepts the token as a bearer credential, the X-Fabrik-MCP-Token
-// header, or a ?token= query parameter (needed by MCP clients that can only be
-// configured with a URL).
+// authed wraps an MCP handler. A request may authenticate with the daemon's
+// admin token or with a live scoped session token; authentication and the
+// resulting bound session config are resolved exactly once here and attached
+// to the request context so downstream handlers never re-query s.sessions.
+func (s *Server) authed(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth, ok := s.authenticateRequest(r)
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+			return
+		}
+		next.ServeHTTP(w, r.WithContext(withRequestAuth(r.Context(), auth)))
+	})
+}
+
+// authenticateRequest resolves both authorization and the scoped session
+// config snapshot a single time.
+func (s *Server) authenticateRequest(r *http.Request) (requestAuth, bool) {
+	if tok := requestSessionToken(r); tok != "" {
+		cfg, ok := s.session(tok)
+		if !ok {
+			return requestAuth{}, false
+		}
+		return requestAuth{cfg: cfg, scoped: true}, true
+	}
+	if tok := bearerToken(r.Header.Get("Authorization")); tok != "" && !constantTimeEqual(tok, s.token) {
+		if cfg, ok := s.session(tok); ok {
+			return requestAuth{cfg: cfg, scoped: true}, true
+		}
+	}
+	if s.adminAuthorized(r) {
+		return requestAuth{scoped: false}, true
+	}
+	return requestAuth{}, false
+}
+
+// authorized is the daemon-admin token check, kept as a named helper for the
+// handlers that also validate directly.
 func (s *Server) authorized(r *http.Request) bool {
+	return s.adminAuthorized(r)
+}
+
+// adminAuthorized accepts the daemon's global token as a bearer credential, the
+// X-Fabrik-MCP-Token header, or a ?token= query parameter. Comparisons are
+// constant-time.
+func (s *Server) adminAuthorized(r *http.Request) bool {
 	if s.token == "" {
 		return false
 	}
-	if bearerToken(r.Header.Get("Authorization")) == s.token {
+	if constantTimeEqual(bearerToken(r.Header.Get("Authorization")), s.token) {
 		return true
 	}
-	if r.Header.Get(mcpdaemon.TokenHeader) == s.token {
+	if constantTimeEqual(strings.TrimSpace(r.Header.Get(mcpdaemon.TokenHeader)), s.token) {
 		return true
 	}
-	return r.URL.Query().Get("token") == s.token
+	return constantTimeEqual(strings.TrimSpace(r.URL.Query().Get("token")), s.token)
+}
+
+// requestAuthorized accepts either a live scoped session token (in the
+// session header or query parameter) or the daemon-admin token. A presented
+// but unknown/expired session token is refused even if an admin token is also
+// present, so stale clients re-register instead of silently falling back.
+func (s *Server) requestAuthorized(r *http.Request) bool {
+	_, ok := s.authenticateRequest(r)
+	return ok
+}
+
+func constantTimeEqual(got, want string) bool {
+	if got == "" || want == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(got), []byte(want)) == 1
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +136,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
 		return
 	}
-	if !s.authorized(r) {
+	if !s.adminAuthorized(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
@@ -64,7 +157,7 @@ func (s *Server) handleSessionRegister(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
 		return
 	}
-	if !s.authorized(r) {
+	if !s.adminAuthorized(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
@@ -79,6 +172,14 @@ func (s *Server) handleSessionRegister(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": "bad session config"})
 			return
 		}
+	}
+	if err := validateBoundCwd(cfg.Cwd); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	if err := validateBoundCwd(cfg.RepoPath); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"ok": false, "error": err.Error()})
+		return
 	}
 	token, err := mcpdaemon.RandomToken()
 	if err != nil {
@@ -98,7 +199,7 @@ func (s *Server) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
 		return
 	}
-	if !s.authorized(r) {
+	if !s.adminAuthorized(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
@@ -137,7 +238,7 @@ func (s *Server) handleSessionTurn(w http.ResponseWriter, r *http.Request, token
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
 		return
 	}
-	if !s.authorized(r) {
+	if !s.adminAuthorized(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
@@ -189,13 +290,17 @@ func (s *Server) rebindSessionTurn(token string, patch mcpsession.SessionConfig)
 	if token == "" {
 		return false
 	}
+	now := s.nowTime()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	current, ok := s.sessions[token]
+	s.pruneSessionsLocked(now)
+	key, entry, ok := s.lookupSessionLocked(token)
 	if !ok {
 		return false
 	}
-	s.sessions[token] = mergeTurnConfig(current, patch)
+	entry.cfg = mergeTurnConfig(entry.cfg, patch)
+	entry.lastUsed = now
+	s.sessions[key] = entry
 	return true
 }
 
@@ -206,7 +311,7 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, map[string]any{"ok": false, "error": "method not allowed"})
 		return
 	}
-	if !s.authorized(r) {
+	if !s.adminAuthorized(r) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
 		return
 	}
@@ -220,38 +325,129 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 	}()
 }
 
+func (s *Server) nowTime() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+func (s *Server) sessionTTLValue() time.Duration {
+	if s.sessionTTL <= 0 {
+		return mcpdaemon.DefaultSessionTTL
+	}
+	return s.sessionTTL
+}
+
+func (s *Server) maxSessionsValue() int {
+	if s.maxSessions <= 0 {
+		return mcpdaemon.DefaultMaxSessions
+	}
+	return s.maxSessions
+}
+
+// pruneSessionsLocked drops idle sessions past their TTL. The caller holds s.mu.
+func (s *Server) pruneSessionsLocked(now time.Time) {
+	ttl := s.sessionTTLValue()
+	for tok, entry := range s.sessions {
+		if now.Sub(entry.lastUsed) >= ttl {
+			delete(s.sessions, tok)
+		}
+	}
+	// Defensive bound in case the configured cap was lowered after sessions
+	// were registered.
+	max := s.maxSessionsValue()
+	for len(s.sessions) > max {
+		s.evictOldestLocked()
+	}
+}
+
+// evictOldestLocked drops the least recently used session. The caller holds s.mu.
+func (s *Server) evictOldestLocked() {
+	var oldestKey string
+	var oldest time.Time
+	found := false
+	for tok, entry := range s.sessions {
+		if !found || entry.lastUsed.Before(oldest) {
+			oldestKey, oldest, found = tok, entry.lastUsed, true
+		}
+	}
+	if found {
+		delete(s.sessions, oldestKey)
+	}
+}
+
+// lookupSessionLocked finds a session using a constant-time token comparison
+// over every entry (no early return timing signal). The caller holds s.mu.
+func (s *Server) lookupSessionLocked(token string) (string, sessionEntry, bool) {
+	if token == "" {
+		return "", sessionEntry{}, false
+	}
+	var matchKey string
+	var matchEntry sessionEntry
+	found := false
+	for key, entry := range s.sessions {
+		if constantTimeEqual(key, token) {
+			matchKey, matchEntry, found = key, entry, true
+		}
+	}
+	return matchKey, matchEntry, found
+}
+
 func (s *Server) saveSession(token string, cfg mcpsession.SessionConfig) {
+	now := s.nowTime()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.sessions[token] = cfg
+	s.pruneSessionsLocked(now)
+	if key, prev, exists := s.lookupSessionLocked(token); exists {
+		s.sessions[key] = sessionEntry{cfg: cfg, createdAt: prev.createdAt, lastUsed: now}
+		return
+	}
+	max := s.maxSessionsValue()
+	for len(s.sessions) >= max {
+		s.evictOldestLocked()
+	}
+	s.sessions[token] = sessionEntry{cfg: cfg, createdAt: now, lastUsed: now}
 }
 
 func (s *Server) session(token string) (mcpsession.SessionConfig, bool) {
 	if token == "" {
 		return mcpsession.SessionConfig{}, false
 	}
+	now := s.nowTime()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cfg, ok := s.sessions[token]
-	return cfg, ok
+	s.pruneSessionsLocked(now)
+	key, entry, ok := s.lookupSessionLocked(token)
+	if !ok {
+		return mcpsession.SessionConfig{}, false
+	}
+	entry.lastUsed = now
+	s.sessions[key] = entry
+	return entry.cfg, true
 }
 
 func (s *Server) deleteSession(token string) bool {
 	if token == "" {
 		return false
 	}
+	now := s.nowTime()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.sessions[token]; !ok {
+	s.pruneSessionsLocked(now)
+	key, _, ok := s.lookupSessionLocked(token)
+	if !ok {
 		return false
 	}
-	delete(s.sessions, token)
+	delete(s.sessions, key)
 	return true
 }
 
 func (s *Server) sessionCount() int {
+	now := s.nowTime()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.pruneSessionsLocked(now)
 	return len(s.sessions)
 }
 

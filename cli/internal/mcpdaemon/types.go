@@ -60,6 +60,11 @@ const (
 
 	// MaxInternalBody caps JSON bodies on the internal control endpoints.
 	MaxInternalBody = 1 << 20
+	// DefaultMaxSessions caps the number of live scoped sessions the daemon
+	// keeps in memory; the oldest idle session is evicted when the cap is hit.
+	DefaultMaxSessions = 256
+	// DefaultSessionTTL bounds how long an idle scoped session stays alive.
+	DefaultSessionTTL = 24 * time.Hour
 
 	// ProbeTimeout bounds discovery/health probes so a dead owner is detected
 	// quickly instead of hanging an agent host at start-up.
@@ -124,7 +129,7 @@ type SessionRegisterResponse struct {
 	SessionToken string `json:"session_token"`
 	MCPURL       string `json:"mcp_url"`
 	SSEURL       string `json:"sse_url"`
-	// ExpiresAt is empty: a scoped session lives until it is deleted or the
-	// daemon stops.
+	// ExpiresAt is empty: scoped sessions are removed after their idle TTL
+	// (mcpdaemon.DefaultSessionTTL, 24h) or when deleted / the daemon stops.
 	ExpiresAt string `json:"expires_at"`
 }

@@ -86,8 +86,16 @@ func daemonURLWithCwd(rawURL, cwd string) string {
 	return endpoint + sep + "cwd=" + url.QueryEscape(clean)
 }
 
-// cursorEntry is the Cursor mcpServers shape: a remote server when the shared
-// daemon can serve it, otherwise the local stdio command.
+// repoCursorEntry is the repo-local .cursor/mcp.json shape. It never carries
+// a bearer credential: committable repo configs get the local stdio proxy so
+// the shared daemon token never leaves the user's home directory.
+func (s registerSpec) repoCursorEntry() map[string]any {
+	return s.stdioEntry()
+}
+
+// cursorEntry is the Cursor mcpServers shape for the user-scoped ~/.cursor
+// config: a remote server when the shared daemon can serve it, otherwise the
+// local stdio command.
 func (s registerSpec) cursorEntry(repoRoot string) map[string]any {
 	if endpoint, authorization, ok := s.remote(repoRoot); ok {
 		return map[string]any{
@@ -109,18 +117,11 @@ func (s registerSpec) stdioEntry() map[string]any {
 
 // openCodeEntry is the OpenCode mcp.fabrik shape per
 // https://opencode.ai/docs/mcp-servers/ (local server: type local, command
-// array, enabled flag; remote server: type remote with url and headers).
+// array, enabled flag). opencode.json lives in the repository, so it always
+// uses the stdio/--connect proxy and never stores a daemon bearer token.
 // Cursor/Pi/Antigravity/Gemini CLI keep the mcpServers shape via cursorEntry;
 // DeepSeek Harness uses its own Cordis patch row.
-func (s registerSpec) openCodeEntry(repoRoot string) map[string]any {
-	if endpoint, authorization, ok := s.remote(repoRoot); ok {
-		return map[string]any{
-			"type":    "remote",
-			"url":     endpoint,
-			"headers": map[string]any{"Authorization": authorization},
-			"enabled": true,
-		}
-	}
+func (s registerSpec) openCodeEntry(_ string) map[string]any {
 	return map[string]any{
 		"type":    "local",
 		"command": append([]any{commandPath()}, s.args()...),

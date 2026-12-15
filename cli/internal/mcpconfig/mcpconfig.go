@@ -161,22 +161,50 @@ func RegisterWithMode(selected []string, repoRoot string, mode RegisterMode, dae
 }
 
 func registerCursor(repoRoot string, spec registerSpec) error {
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
 		return err
 	}
-	entry := spec.cursorEntry(repoRoot)
-	if err := patchMCPJSON(filepath.Join(home, ".cursor", "mcp.json"), entry); err != nil {
+	// The user-scoped file may carry the daemon credential, so write it with
+	// owner-only permissions. The repo-local file is committable and must stay
+	// credential-free.
+	homeEntry := spec.cursorEntry(repoRoot)
+	homePerm := fileutil.ConfigPerm
+	if entryHasCredentials(homeEntry) {
+		homePerm = fileutil.SecretPerm
+	}
+	if err := patchMCPJSONPerm(filepath.Join(home, ".cursor", "mcp.json"), homeEntry, homePerm); err != nil {
 		return err
 	}
 	if repoRoot != "" {
-		return patchMCPJSON(filepath.Join(repoRoot, ".cursor", "mcp.json"), entry)
+		return patchMCPJSON(filepath.Join(repoRoot, ".cursor", "mcp.json"), spec.repoCursorEntry())
 	}
 	return nil
 }
 
+// entryHasCredentials reports whether a host config entry carries an
+// Authorization credential that requires owner-only file permissions.
+func entryHasCredentials(entry map[string]any) bool {
+	headers, ok := entry["headers"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, v := range headers {
+		if strings.EqualFold(k, "Authorization") {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // patchMCPJSON writes one server entry into a host's mcpServers map.
 func patchMCPJSON(path string, entry map[string]any) error {
+	return patchMCPJSONPerm(path, entry, fileutil.ConfigPerm)
+}
+
+func patchMCPJSONPerm(path string, entry map[string]any, perm os.FileMode) error {
 	root, err := readJSONObject(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -190,9 +218,10 @@ func patchMCPJSON(path string, entry map[string]any) error {
 		servers = map[string]any{}
 	}
 	removeLegacyMCP(servers)
+	removeServerKey(servers, "fabrik")
 	servers["fabrik"] = entry
 	root["mcpServers"] = servers
-	return writeJSON(path, root)
+	return writeJSONPerm(path, root, perm)
 }
 
 func registerOpenCode(repoRoot string, spec registerSpec) error {
@@ -210,6 +239,7 @@ func registerOpenCode(repoRoot string, spec registerSpec) error {
 		mcp = map[string]any{}
 	}
 	removeLegacyMCP(mcp)
+	removeServerKey(mcp, "fabrik")
 	mcp["fabrik"] = spec.openCodeEntry(repoRoot)
 	root["mcp"] = mcp
 	return writeJSON(path, root)
@@ -372,6 +402,16 @@ func removeLegacyMCP(servers map[string]any) {
 	}
 }
 
+// removeServerKey deletes any case-variant of name so replacing "fabrik" never
+// leaves a stale duplicate such as "Fabrik".
+func removeServerKey(servers map[string]any, name string) {
+	for k := range servers {
+		if strings.EqualFold(strings.TrimSpace(k), name) {
+			delete(servers, k)
+		}
+	}
+}
+
 func readJSONObject(path string) (map[string]any, error) {
 	cleanPath := filepath.Clean(path)
 	//nolint:gosec // G304: config path from our own store/home resolution
@@ -393,13 +433,59 @@ func readJSONObject(path string) (map[string]any, error) {
 }
 
 func writeJSON(path string, root map[string]any) error {
-	if err := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); err != nil {
+	return writeJSONPerm(path, root, fileutil.ConfigPerm)
+}
+
+func writeJSONPerm(path string, root map[string]any, perm os.FileMode) error {
+	cleanPath := filepath.Clean(path)
+	dir := filepath.Dir(cleanPath)
+	if err := os.MkdirAll(dir, fileutil.DirPerm); err != nil {
 		return err
+	}
+	// Never loosen an existing, stricter mode (notably a 0600 credential file
+	// re-registered in stdio mode with a default 0644 request).
+	if info, serr := os.Stat(cleanPath); serr == nil && info.Mode().IsRegular() {
+		existing := info.Mode().Perm()
+		if perm&^existing != 0 {
+			perm = existing
+		}
 	}
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
 		return err
 	}
 	out = append(out, '\n')
-	return os.WriteFile(path, out, fileutil.ConfigPerm)
+	// Write a fresh temp file in the destination directory (CreateTemp uses
+	// 0600), set the final mode before bytes are written, fsync, then atomically
+	// rename so no partial content or permissive window is visible.
+	tmp, err := os.CreateTemp(dir, ".fabrik-mcp-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close() //nolint:errcheck // best-effort cleanup on error path
+		_ = os.Remove(tmpPath)
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(out); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, cleanPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }

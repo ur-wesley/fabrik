@@ -236,6 +236,124 @@ func TestHostDispatchCanvasNotify(t *testing.T) {
 	assert.Equal(t, boardID, notified)
 }
 
+// setupHostScopedSessions creates one board with a primary session, a sibling
+// session, a same-board child of primary, and a child on another board.
+func setupHostScopedSessions(t *testing.T) (boardID, primaryID, siblingID, childID, crossBoardChildID string) {
+	t.Helper()
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	ctx := background()
+	project, err := canvasstore.CreateProject(ctx, "HS", "")
+	require.NoError(t, err)
+	board, err := canvasstore.CreateBoard(ctx, project.ID, "Board")
+	require.NoError(t, err)
+	otherBoard, err := canvasstore.CreateBoard(ctx, project.ID, "Other")
+	require.NoError(t, err)
+
+	primary, err := canvasstore.CreateACPSessionWithOptions(ctx, board.ID, "opencode", "m", `{}`,
+		canvasstore.CreateACPSessionOptions{AccessMode: "full"})
+	require.NoError(t, err)
+	sibling, err := canvasstore.CreateACPSessionWithOptions(ctx, board.ID, "opencode", "m", `{}`,
+		canvasstore.CreateACPSessionOptions{AccessMode: "full"})
+	require.NoError(t, err)
+	child, err := canvasstore.CreateACPSessionWithOptions(ctx, board.ID, "opencode", "m", `{}`,
+		canvasstore.CreateACPSessionOptions{
+			AccessMode: "full", ThreadKind: "build", ParentSessionID: primary.ID,
+		})
+	require.NoError(t, err)
+	crossChild, err := canvasstore.CreateACPSessionWithOptions(ctx, otherBoard.ID, "opencode", "m", `{}`,
+		canvasstore.CreateACPSessionOptions{
+			AccessMode: "full", ThreadKind: "build", ParentSessionID: primary.ID,
+		})
+	require.NoError(t, err)
+	return board.ID, primary.ID, sibling.ID, child.ID, crossChild.ID
+}
+
+func TestHostDispatchNotifyChangesRejectsUntrustedBoardFallback(t *testing.T) {
+	boardID, primaryID, _, _, _ := setupHostScopedSessions(t)
+	var notified string
+	srv, c := startHostDispatchServer(t, &notified)
+
+	// A non-admin token with no board binding cannot pick a board from the body.
+	noBoardToken := srv.MintSession(primaryID, "")
+	status, decoded := postHostAction(t, c, noBoardToken, "/v1/notify/changes", "canvas.notify",
+		map[string]any{"board_id": "evil-board"})
+	require.Equal(t, http.StatusForbidden, status, "body: %v", decoded)
+	assert.Empty(t, notified)
+
+	// A mismatched body board is refused.
+	token := srv.MintSession(primaryID, boardID)
+	status, decoded = postHostAction(t, c, token, "/v1/notify/changes", "canvas.notify",
+		map[string]any{"board_id": "other-board"})
+	require.Equal(t, http.StatusForbidden, status, "body: %v", decoded)
+	assert.Empty(t, notified)
+
+	// Matching token board (or an empty body) works.
+	status, decoded = postHostAction(t, c, token, "/v1/notify/changes", "canvas.notify",
+		map[string]any{"board_id": boardID})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, boardID, notified)
+
+	// Admin tokens may still target a board from the body.
+	notified = ""
+	adminToken := srv.MintAdmin()
+	status, decoded = postHostAction(t, c, adminToken, "/v1/notify/changes", "canvas.notify",
+		map[string]any{"board_id": "admin-board"})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, "admin-board", notified)
+}
+
+func TestHostDispatchWorktreeAndShipScopeSessionTargets(t *testing.T) {
+	boardID, primaryID, siblingID, childID, crossChildID := setupHostScopedSessions(t)
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession(primaryID, boardID)
+
+	// Worktree: a non-admin session token cannot target a sibling.
+	status, decoded := postHostAction(t, c, token, "/v1/worktree", "worktree.status",
+		map[string]any{"session_id": siblingID})
+	require.Equal(t, http.StatusForbidden, status, "body: %v", decoded)
+	assert.Contains(t, errorField(t, decoded), "not owned")
+
+	// A child on another board is refused as well.
+	status, decoded = postHostAction(t, c, token, "/v1/worktree", "worktree.status",
+		map[string]any{"session_id": crossChildID})
+	require.Equal(t, http.StatusForbidden, status, "body: %v", decoded)
+	assert.Contains(t, errorField(t, decoded), "does not belong")
+
+	// Own session and same-board child pass ownership (then fail on no worktree).
+	status, decoded = postHostAction(t, c, token, "/v1/worktree", "worktree.status",
+		map[string]any{"session_id": childID})
+	require.Equal(t, http.StatusBadRequest, status, "body: %v", decoded)
+	assert.Contains(t, errorField(t, decoded), "no worktree")
+
+	status, decoded = postHostAction(t, c, token, "/v1/worktree", "worktree.status", nil)
+	require.Equal(t, http.StatusBadRequest, status, "body: %v", decoded)
+	assert.Contains(t, errorField(t, decoded), "no worktree")
+
+	// Ship: sibling targeting is denied; own and child sessions are allowed.
+	status, decoded = postHostAction(t, c, token, "/v1/ship", "ship.capabilities",
+		map[string]any{"session_id": siblingID})
+	require.Equal(t, http.StatusForbidden, status, "body: %v", decoded)
+	assert.Contains(t, errorField(t, decoded), "not owned")
+
+	status, decoded = postHostAction(t, c, token, "/v1/ship", "ship.capabilities",
+		map[string]any{"session_id": childID})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["ok"])
+
+	status, decoded = postHostAction(t, c, token, "/v1/ship", "ship.capabilities", nil)
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["ok"])
+
+	// Admin tokens keep the ability to target any session.
+	adminToken := srv.MintAdmin()
+	status, decoded = postHostAction(t, c, adminToken, "/v1/ship", "ship.capabilities",
+		map[string]any{"board_id": boardID, "session_id": siblingID})
+	require.Equal(t, http.StatusOK, status, "body: %v", decoded)
+	assert.Equal(t, true, decoded["ok"])
+}
+
 // postSubagentEvent posts one child-subagent event to the host control plane.
 func postSubagentEvent(t *testing.T, c *hostipc.Client, token string, payload map[string]any) (int, map[string]any) {
 	t.Helper()

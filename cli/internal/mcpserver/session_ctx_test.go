@@ -195,6 +195,21 @@ func TestSessionConfigFromContext(t *testing.T) {
 	assert.Equal(t, "/repo", cfg.Cwd)
 }
 
+func TestSessionCwdRejectsUnsafeBoundPaths(t *testing.T) {
+	for _, cwd := range []string{"/repo/../escape", "/repo\ncontrol", "/repo\x00nul"} {
+		_, err := sessionCwd(WithSessionConfig(context.Background(), SessionConfig{Cwd: cwd}))
+		require.Error(t, err, "cwd %q", cwd)
+	}
+	_, err := sessionCwd(WithSessionConfig(context.Background(), SessionConfig{RepoPath: "/repo/../escape"}))
+	require.Error(t, err)
+
+	// A path component that merely contains ".." as a substring is valid.
+	got, err := sessionCwd(WithSessionConfig(context.Background(),
+		SessionConfig{Cwd: `C:\Users\dev\foo..bar`}))
+	require.NoError(t, err)
+	assert.Equal(t, `C:\Users\dev\foo..bar`, got)
+}
+
 func TestTwoServersResolveTheirOwnRepo(t *testing.T) {
 	clearSessionEnv(t)
 	t.Setenv("FABRIK_MEMORY_DIR", t.TempDir())

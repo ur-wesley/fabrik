@@ -148,9 +148,22 @@ func NewHostDispatchHandler(deps HostDispatchDeps) hostipc.Handlers {
 			return handleHostShip(deps, sessionID, boardID, admin, parseDispatchRequest(body))
 		},
 		NotifyChanges: func(sessionID, boardID string, admin bool, body []byte) (int, any) {
+			req := parseDispatchRequest(body)
 			bid := strings.TrimSpace(boardID)
-			if bid == "" {
-				bid = strings.TrimSpace(parseDispatchRequest(body).BoardID)
+			bodyBoard := strings.TrimSpace(req.BoardID)
+			if admin {
+				if bid == "" {
+					bid = bodyBoard
+				}
+			} else {
+				if bid == "" {
+					return hostErr(http.StatusForbidden,
+						fmt.Errorf("fabrik: board id is missing from session token"))
+				}
+				if bodyBoard != "" && bodyBoard != bid {
+					return hostErr(http.StatusForbidden,
+						fmt.Errorf("fabrik: board mismatch for session %s", strings.TrimSpace(sessionID)))
+				}
 			}
 			if deps.OnCanvasNotify != nil && bid != "" {
 				notifySafely(deps.OnCanvasNotify, bid)
@@ -464,6 +477,67 @@ func hostCaller(
 	}
 	hasRepo := hostBoardHasRepo(ctx, board)
 	return sess, board, hasRepo, sid, nil
+}
+
+// resolveHostTargetSession resolves the session a worktree/ship action targets.
+// Admin tokens may target any session id. A non-admin session token is pinned
+// to its own session or a validated descendant within the same board; sibling
+// or cross-board session ids are rejected.
+func resolveHostTargetSession(
+	ctx context.Context,
+	admin bool,
+	boardID string,
+	caller canvasstore.ACPSession,
+	requested string,
+) (string, error) {
+	requested = strings.TrimSpace(requested)
+	callerID := strings.TrimSpace(caller.ID)
+	boardID = strings.TrimSpace(boardID)
+	if admin {
+		if requested != "" {
+			return requested, nil
+		}
+		return callerID, nil
+	}
+	if callerID == "" {
+		return "", fmt.Errorf("fabrik: session token is required")
+	}
+	if requested == "" || requested == callerID {
+		return callerID, nil
+	}
+	target, err := canvasstore.GetACPSession(ctx, requested)
+	if err != nil {
+		return "", fmt.Errorf("fabrik: session %s is not accessible: %w", requested, err)
+	}
+	if strings.TrimSpace(target.BoardID) != boardID {
+		return "", fmt.Errorf("fabrik: session %s does not belong to board %s", requested, boardID)
+	}
+	const maxOwnershipHops = 64
+	seen := map[string]bool{}
+	cur := target
+	for hops := 0; hops < maxOwnershipHops; hops++ {
+		curID := strings.TrimSpace(cur.ID)
+		if curID == "" || seen[curID] {
+			break
+		}
+		seen[curID] = true
+		parentID := strings.TrimSpace(cur.ParentSessionID)
+		if parentID == "" {
+			break
+		}
+		if parentID == callerID {
+			return strings.TrimSpace(target.ID), nil
+		}
+		parent, perr := canvasstore.GetACPSession(ctx, parentID)
+		if perr != nil {
+			break
+		}
+		if strings.TrimSpace(parent.BoardID) != boardID {
+			break
+		}
+		cur = parent
+	}
+	return "", fmt.Errorf("fabrik: session %s is not owned by session %s", requested, callerID)
 }
 
 func hostBoardHasRepo(ctx context.Context, board canvasstore.Board) bool {
@@ -1071,9 +1145,9 @@ func handleHostWorktree(
 	}
 	action := shortAction(r.Action)
 	boardID = strings.TrimSpace(board.ID)
-	targetSession := strings.TrimSpace(r.SessionID)
-	if targetSession == "" {
-		targetSession = strings.TrimSpace(sess.ID)
+	targetSession, terr := resolveHostTargetSession(ctx, admin, boardID, sess, r.SessionID)
+	if terr != nil {
+		return hostErr(http.StatusForbidden, terr)
 	}
 	switch action {
 	case "create":
@@ -1134,9 +1208,11 @@ func handleHostShip(deps HostDispatchDeps, sessionID, boardID string, admin bool
 		sess: sess, req: r, boardID: strings.TrimSpace(board.ID),
 		session: strings.TrimSpace(r.SessionID), admin: admin, hasRepo: hasRepo,
 	}
-	if in.session == "" {
-		in.session = strings.TrimSpace(sess.ID)
+	targetSession, terr := resolveHostTargetSession(background(), admin, in.boardID, sess, r.SessionID)
+	if terr != nil {
+		return hostErr(http.StatusForbidden, terr)
 	}
+	in.session = targetSession
 	return in.dispatch(shortAction(r.Action))
 }
 

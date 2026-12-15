@@ -19,6 +19,9 @@ func TestRegisterCursorMergesAndRemovesEngram(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
+	origHome := userHomeDir
+	userHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { userHomeDir = origHome })
 	repo := t.TempDir()
 
 	cursorPath := filepath.Join(home, ".cursor", "mcp.json")
@@ -403,7 +406,7 @@ func TestRegisterUpdatesExistingEntryInsteadOfDuplicating(t *testing.T) {
 	require.NoError(t, Register([]string{"cursor"}, repo))
 
 	// Second run: fabrik now on PATH; the entry is replaced, not added.
-	stubPathHit(t)
+	stubResolver(t, resolverStub{pathHit: true, home: home})
 	require.NoError(t, Register([]string{"cursor"}, repo))
 
 	var root map[string]any
