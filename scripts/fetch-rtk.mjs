@@ -1,4 +1,4 @@
-// Stage checksum-verified rtk binary into gui/bin/ from cli/internal/deps/deps.json.
+// Stage SHA-256-pinned rtk binary into gui/bin/ from cli/internal/deps/deps.json.
 // Usage: node scripts/fetch-rtk.mjs [--os windows|darwin|linux] [--arch amd64|arm64] [--out gui/bin] [--dry-run] [--force]
 import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
@@ -46,21 +46,6 @@ function parseArgs(argv) {
   return opts;
 }
 
-function parseChecksum(text, asset) {
-  for (const rawLine of text.split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (!line) continue;
-    const parts = line.split(/\s+/);
-    if (parts.length < 2) continue;
-    const hash = parts[0].toLowerCase();
-    const name = path.basename(parts[1].replace(/^\*/, ""));
-    if (name === asset && /^[0-9a-f]{64}$/.test(hash)) {
-      return hash;
-    }
-  }
-  return null;
-}
-
 function findFileRecursive(dir, targetName) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -100,30 +85,30 @@ async function main() {
     throw new Error("cli/internal/deps/deps.json is missing rtk config");
   }
   const key = `${opts.os}_${opts.arch}`;
+  if (!rtk.sha256 || !rtk.sha256[key]) {
+    throw new Error(`No pinned sha256 for rtk ${key} in cli/internal/deps/deps.json`);
+  }
   const asset = rtk.assets[key];
   if (!asset) {
     throw new Error(`No rtk release asset pinned for ${key}`);
+  }
+  const wantHash = String(rtk.sha256[key]).toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(wantHash)) {
+    throw new Error(`Invalid pinned sha256 for rtk ${key}: ${wantHash}`);
   }
   const binName = opts.os === "windows" ? `${rtk.binary}.exe` : rtk.binary;
   const targetPath = path.join(opts.out, binName);
   const baseUrl = `https://github.com/${rtk.repo}/releases/download/${rtk.tag}`;
   const assetUrl = `${baseUrl}/${asset}`;
-  const checksumUrl = `${baseUrl}/${rtk.checksumFile || "checksums.txt"}`;
 
   if (opts.dryRun) {
-    console.log(JSON.stringify({ key, version: rtk.version, assetUrl, checksumUrl, targetPath }, null, 2));
+    console.log(JSON.stringify({ key, version: rtk.version, assetUrl, sha256: wantHash, targetPath }, null, 2));
     return;
   }
 
   if (!opts.force && opts.os === normOS() && opts.arch === normArch() && existingMatchesVersion(targetPath, rtk.version)) {
     console.log(`rtk ${rtk.version} already staged at ${targetPath}`);
     return;
-  }
-
-  const checksumsText = (await fetchBuffer(checksumUrl)).toString("utf8");
-  const wantHash = parseChecksum(checksumsText, asset);
-  if (!wantHash) {
-    throw new Error(`Checksum missing for ${asset} in ${checksumUrl}`);
   }
 
   const archiveBuf = await fetchBuffer(assetUrl);

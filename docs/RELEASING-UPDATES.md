@@ -2,7 +2,7 @@
 
 The desktop GUI updates itself from signed release manifests. This guide covers the one-time key setup, what CI publishes, key rotation, local testing, and troubleshooting.
 
-**Quick path:** no key yet? Run `bun run update-key -- --out ~/keys/fabrik-update.pem --write-pubkey --gh-secret` and commit `update-pubkeys.txt` ([details](#one-time-setup)). Key already set up? Skip to [What CI publishes](#what-ci-publishes).
+**Quick path:** no key yet? Create the protected `release` environment with tag rule `v*` ([details](#one-time-setup)), then run `bun run update-key -- --out ~/keys/fabrik-update.pem --write-pubkey --gh-secret --env release` and commit `update-pubkeys.txt`. Key already set up? Skip to [What CI publishes](#what-ci-publishes).
 
 ## One-time setup
 
@@ -14,13 +14,21 @@ The desktop GUI updates itself from signed release manifests. This guide covers 
    ```
 
    - `--out` refuses paths inside the repo and won't overwrite an existing file unless you pass `--force`.
-   - `--gh-secret` sets `FABRIK_UPDATE_SIGNING_KEY`. The key goes to `gh` on stdin, never on the command line. Add `--env <name>` to store it as a secret of a GitHub environment. Recommended: an environment that only tag-triggered runs can use. The release job doesn't reference an environment yet (see [Known gaps](#known-gaps)).
+   - `--gh-secret` sets `FABRIK_UPDATE_SIGNING_KEY`. The key goes to `gh` on stdin, never on the command line. Use `--env release` to store it as a secret of the protected GitHub environment named `release` that the release job uses. Do not store it as a repository secret.
    - `--write-pubkey` appends the public key to `gui/internal/appupdate/update-pubkeys.txt` and skips duplicates.
    - With no flags, the script only prints both keys and writes nothing.
 
-2. Commit `update-pubkeys.txt`. Never commit the private key.
+2. **Protect the `release` environment (once per repo).** In GitHub: **Settings → Environments → New environment → `release`**. Under **Deployment branches and tags**, choose **Selected branches and tags**, add a **tag** rule whose pattern is exactly `v*` (no branch rules), and save. This is what keeps the signing secret away from untrusted `workflow_dispatch` runs on branches: jobs with `environment: release` can only start for refs matching the tag rule. Also add `NPM_TOKEN` (if you use a token fallback instead of npm trusted publishing) as an **environment** secret of `release`.
 
-3. Move the `--out` file to an offline backup (password manager or encrypted drive), then delete the local copy.
+   Then generate the key into that environment:
+
+   ```bash
+   bun run update-key -- --out ~/keys/fabrik-update.pem --write-pubkey --gh-secret --env release
+   ```
+
+3. Commit `update-pubkeys.txt`. Never commit the private key.
+
+4. Move the `--out` file to an offline backup (password manager or encrypted drive), then delete the local copy.
 
 > **Critical:** losing the private key means installed apps can no longer auto-update. Users would have to reinstall by hand. Keep at least one offline backup.
 
@@ -36,7 +44,7 @@ The desktop GUI updates itself from signed release manifests. This guide covers 
 | `--write-pubkey` | Appends the public key to `gui/internal/appupdate/update-pubkeys.txt`. Comments and existing keys stay. A key that is already there is not added twice. |
 | `--pubkeys <path>` | Uses a different public key file. Useful for tests. |
 | `--gh-secret` | Runs `gh secret set FABRIK_UPDATE_SIGNING_KEY` in the repo and passes the key on stdin, never on the command line. Needs `gh auth login` with access to repo secrets. |
-| `--env <name>` | With `--gh-secret`: sets the secret on that GitHub environment instead of the repo. |
+| `--env <name>` | With `--gh-secret`: sets the secret on that GitHub environment instead of the repo. Use `--env release`. |
 
 **Order and safety:**
 
@@ -50,10 +58,7 @@ The desktop GUI updates itself from signed release manifests. This guide covers 
 **Common recipes:**
 
 ```bash
-# First-time setup
-bun run update-key -- --out ~/keys/fabrik-update.pem --write-pubkey --gh-secret
-
-# Same, with the secret in a protected "release" environment
+# First-time setup (after creating the `release` environment with tag rule v*)
 bun run update-key -- --out ~/keys/fabrik-update.pem --write-pubkey --gh-secret --env release
 
 # Rotation, step 1 (adds the new public key next to the old one; secret is switched later)
@@ -75,7 +80,7 @@ bun run update-key -- --out ~/tmp/fabrik-test-key.pem --write-pubkey
 
 ## What CI publishes
 
-The `release` job in `.github/workflows/release.yml` does this for each tag:
+The `release` job in `.github/workflows/release.yml` does this for each tag. Before any build can publish, a `test` job calls `.github/workflows/ci.yml` (`workflow_call`) at the release tag and runs the full gate: CLI/GUI Go tests (including the Linux race job), frontend guard/check/typecheck/tests/build, and the Node release-script tests. The `release` and `publish-npm` jobs depend on `test` and run in the protected `release` GitHub environment (deployment tag rule `v*`), so the signing key and publish credentials are only available to tag runs.
 
 1. The macOS build also produces `fabrik-gui-darwin-arm64.app.tar.gz`. The `.dmg` stays for first installs.
 2. `checksums.txt` is created.
@@ -105,7 +110,7 @@ Rotation keeps old and new keys trusted during the switch (see the header of `up
 2. **After release N is out:** switch the secret to the new key. Release N+1 is signed with it.
 
    ```bash
-   gh secret set FABRIK_UPDATE_SIGNING_KEY < ~/keys/fabrik-update-<year>.pem
+   gh secret set FABRIK_UPDATE_SIGNING_KEY --env release < ~/keys/fabrik-update-<year>.pem
    ```
 
 3. **Release N+1 or later:** remove the **old** public key line once no supported client needs it. Keep the old private key backup until then.
@@ -158,5 +163,4 @@ The app only trusts keys embedded at build time. A test key must be added to `up
 
 ## Known gaps
 
-- **No protected environment:** the release job has no `environment:` key, so `FABRIK_UPDATE_SIGNING_KEY` is available to any run of the job, including `workflow_dispatch` runs. Add `environment:` with a tag-only deployment rule to limit it.
 - **No pre-release channel:** the app reads `/releases/latest`, which skips pre-releases. The `include_prereleases` opt-in from the spec is not implemented. Release-candidate tests therefore cannot be discovered by installed clients yet.

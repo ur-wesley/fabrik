@@ -1,7 +1,7 @@
 # CI for Fabrik: Go CLI + SolidJS frontend + Go GUI backend.
 #
-# Runs on main pushes and PRs. Release packaging lives in release.yml;
-# this workflow gates merges so release.yml can skip redundant unit tests.
+# Runs on main pushes and PRs. Also callable as a reusable workflow (workflow_call)
+# from release.yml so releases are gated by the same tests before publishing.
 name: ci
 
 "on":
@@ -10,15 +10,38 @@ name: ci
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: "Optional git ref to check out (release.yml passes the release tag)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Fixed "ci-" prefix so a workflow_call from release.yml never shares the
+  # caller's "release-<ref>" concurrency group.
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+
+      - name: release script tests
+        run: npm run test:scripts
+
   cli:
     runs-on: ubuntu-latest
     defaults:
@@ -26,6 +49,8 @@ jobs:
         working-directory: cli
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-go@v7
         with:
@@ -53,7 +78,9 @@ jobs:
       - name: test
         env:
           CGO_ENABLED: "0"
-        run: go test ./...
+        # 20m: cli/canvasapi (TestHostDispatchDelegateLifecycle) can exceed Go's
+        # default 10m per-package timeout on slow two-core runners. Matches cli-os.
+        run: go test -timeout 20m ./...
 
       - name: build
         env:
@@ -77,6 +104,8 @@ jobs:
         working-directory: cli
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-go@v7
         with:
@@ -102,6 +131,8 @@ jobs:
         working-directory: gui/frontend
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: oven-sh/setup-bun@v2
         with:
@@ -152,6 +183,8 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
 
       - uses: actions/setup-go@v7
         with:
@@ -171,6 +204,13 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
 
+      - name: golangci-lint
+        if: runner.os == 'Linux'
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15.0
+          working-directory: gui
+
       # gui/main.go embeds frontend/dist, restored from frontend-dist artifact above.
       - name: verify Go backend (vet, test)
         working-directory: gui
@@ -187,3 +227,47 @@ jobs:
         run: |
           go build -tags headless -trimpath -buildvcs=false -ldflags="-s -w" -o /dev/null .
           go test -tags headless -run TestServerCLI .
+
+  race:
+    needs: gui-frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+          cache-dependency-path: |
+            cli/go.sum
+            gui/go.sum
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: gui/frontend/dist
+
+      - name: install Linux GUI build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev libwebkitgtk-6.0-dev
+
+      - name: race tests (CLI concurrency-critical packages)
+        working-directory: cli
+        env:
+          CGO_ENABLED: "1"
+        run: >-
+          go test -race -timeout 20m
+          ./canvasapi/...
+          ./internal/canvasacp/...
+          ./internal/scheduler/...
+          ./internal/mcpdaemon/...
+          ./internal/issuestore/...
+          ./internal/memory/...
+
+      - name: race tests (GUI backend)
+        working-directory: gui
+        env:
+          CGO_ENABLED: "1"
+        run: go test -race -timeout 20m ./...

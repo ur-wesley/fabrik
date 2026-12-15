@@ -34,6 +34,7 @@
     "cli:version": "node scripts/sync-versions.mjs --print-version",
     "versions:sync": "node scripts/sync-versions.mjs",
     "versions:check": "node scripts/sync-versions.mjs --check",
+    "test:scripts": "node --test scripts/make-update-manifest.test.mjs scripts/gen-update-key.test.mjs",
     "release": "bumpp",
     "update-key": "node scripts/gen-update-key.mjs"
   },

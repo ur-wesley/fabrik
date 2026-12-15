@@ -103,6 +103,10 @@ run = "node scripts/dev-gui.mjs"
 
 # --- Versions & Release ---
 
+[tasks."scripts:test"]
+description = "Run Node tests for release/update scripts"
+run = "node --test scripts/make-update-manifest.test.mjs scripts/gen-update-key.test.mjs"
+
 [tasks."versions:check"]
 description = "Verify versions are in sync across package.json and GUI metadata"
 run = "node scripts/sync-versions.mjs --check"
@@ -120,5 +124,5 @@ description = "Run all code verification gates (CLI + GUI)"
 depends = ["cli:check", "gui:check"]
 
 [tasks."release:check"]
-description = "Run pre-release gate (versions:check + check)"
-depends = ["versions:check", "check"]
+description = "Run pre-release gate (versions:check + scripts:test + check)"
+depends = ["versions:check", "scripts:test", "check"]

@@ -1,5 +1,7 @@
 # Gaps vs Beads, Engram, Graphify / GitNexus
 
+> **Historical / superseded (v2):** This file records the gap inventory from the v2 era. It is not a current roadmap or capability list. Fabrik v3 now ships several items listed below as absent/skipped, including Cypher (`fabrik graph cypher`), god-nodes (`fabrik graph god-nodes`), coordinated rename (`fabrik graph rename`), and route-map (`fabrik graph route-map`). See [README.md](../README.md) and [docs/PRD.md](../docs/PRD.md) for the current product.
+
 Fabrik v2 replaces the **daily agent loop** of those tools in one binary ([IDEA.md](IDEA.md)). This file is the inventory of what Fabrik **does not** copy. It is not a build backlog.
 
 ## Status legend
