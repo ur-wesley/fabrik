@@ -247,7 +247,21 @@ func TestIssueListAndReadyRejectArgs(t *testing.T) {
 	t.Chdir(dir)
 
 	_, err := run(t, "issue", "list", "extra")
-	require.Error(t, err)
+	requireUsage(t, err)
 	_, err = run(t, "issue", "ready", "extra")
-	require.Error(t, err)
+	requireUsage(t, err)
+}
+
+func TestIssueNoteTooLongIsUsageError(t *testing.T) {
+	dir := t.TempDir()
+	initIssueStore(t, dir)
+	t.Chdir(dir)
+
+	out, err := run(t, "issue", "create", "Notes", "--json")
+	require.NoError(t, err)
+	id := issueIDFromJSON(t, out)
+
+	_, err = run(t, "issue", "note", id, strings.Repeat("n", 8001))
+	requireUsage(t, err)
+	assert.Contains(t, err.Error(), "note is too long")
 }

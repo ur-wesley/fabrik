@@ -74,7 +74,12 @@ func newIssueListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List issues",
-		Args:  cobra.NoArgs,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return clierr.Usage("fabrik: usage: fabrik issue list")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if status != "" && !issuestore.IsValidStatus(status) {
 				return clierr.Usage(
@@ -449,7 +454,12 @@ func newIssueReadyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ready",
 		Short: "List ready issues",
-		Args:  cobra.NoArgs,
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return clierr.Usage("fabrik: usage: fabrik issue ready")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := openIssueStore(cmd)
 			if err != nil {

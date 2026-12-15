@@ -70,7 +70,7 @@ func TestOpenListCreateShow(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.True(t, iss.Ready)
-	assert.Regexp(t, `^f-[0-9a-f]{8}$`, iss.ID)
+	assert.Regexp(t, `^f-[0-9a-f]{8,32}$`, iss.ID)
 
 	list, err = st.List(ctx, "")
 	require.NoError(t, err)
@@ -146,7 +146,7 @@ func TestReadyClaimCloseDepNote(t *testing.T) {
 
 	note, err := st.Note(ctx, blocked.ID, "progress")
 	require.NoError(t, err)
-	assert.Regexp(t, `^n-[0-9a-f]{8}$`, note.ID)
+	assert.Regexp(t, `^n-[0-9a-f]{8,32}$`, note.ID)
 
 	shown, err := st.Show(ctx, blocked.ID)
 	require.NoError(t, err)

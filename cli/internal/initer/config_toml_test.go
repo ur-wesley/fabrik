@@ -84,3 +84,30 @@ func TestInitRepairsEmptyAppsIntoCanonicalToml(t *testing.T) {
 	assert.Equal(t, []string{"cursor", "pi"}, cfg.Project.Apps)
 	require.FileExists(t, filepath.Join(repo, ".fabrik", "config.toml"))
 }
+
+func TestInitTOMLOnlyGetsAppsAndCreatesNoYAML(t *testing.T) {
+	repo := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(repo, ".fabrik"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, ".fabrik", "config.toml"),
+		[]byte("[sync]\nissues = false\n"), 0o644))
+
+	f := &exec.Fake{}
+	d, out := testEnv(t, repo, f)
+	d.SelectApps = func([]string, bool) ([]string, error) {
+		return nil, errors.New("must not prompt when --apps is passed")
+	}
+	require.NoError(t, Init(context.Background(), Config{
+		RepoPath: repo, Yes: true, Apps: []string{"cursor"}, JSON: true,
+	}, d))
+
+	var parsed initJSON
+	require.NoError(t, json.Unmarshal(out.Bytes(), &parsed))
+	assert.Equal(t, []string{"cursor"}, parsed.Apps)
+
+	cfg, err := store.LoadProjectConfig(repo)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"cursor"}, cfg.Project.Apps)
+	assert.False(t, cfg.Sync.Issues, "existing TOML sync settings must survive")
+	assert.NoFileExists(t, filepath.Join(repo, ".fabrik", "config.yaml"),
+		"TOML-only repo must not gain a legacy config.yaml mirror")
+}

@@ -16,9 +16,14 @@ var ErrNoReady = errors.New("no ready issues")
 // them to usage errors and StoreErr does not prepend the store prefix.
 type ErrValidation struct {
 	Msg string
+	Err error
 }
 
 func (e *ErrValidation) Error() string { return e.Msg }
+
+// Unwrap exposes the underlying domain error while keeping the validation
+// classification for CLI usage-error mapping.
+func (e *ErrValidation) Unwrap() error { return e.Err }
 
 // Validationf builds a validation error whose message carries the fabrik prefix.
 func Validationf(format string, args ...any) error {

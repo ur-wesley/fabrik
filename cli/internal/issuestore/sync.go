@@ -132,10 +132,10 @@ func (s *Store) importDepRecords(ctx context.Context, q dbtx, records []Record, 
 				res.DepsPresent++
 				continue
 			}
+			if blocked == blocker {
+				continue
+			}
 			if kind == "blocks" {
-				if blocked == blocker {
-					continue
-				}
 				cyc, cerr := s.depWouldCycle(ctx, q, blocked, blocker)
 				if cerr != nil {
 					return cerr
@@ -175,10 +175,14 @@ func (s *Store) importNoteRecords(
 				issueID = rec.ID
 			}
 			var have string
-			if err := q.QueryRowContext(ctx,
-				`SELECT id FROM issue_notes WHERE id = ?`, n.ID).Scan(&have); err == nil {
+			serr := q.QueryRowContext(ctx,
+				`SELECT id FROM issue_notes WHERE id = ?`, n.ID).Scan(&have)
+			if serr == nil {
 				res.NotesPresent++
 				continue
+			}
+			if !errors.Is(serr, sql.ErrNoRows) {
+				return serr
 			}
 			when := strings.TrimSpace(n.CreatedAt)
 			if when == "" {
@@ -199,6 +203,27 @@ func (s *Store) importNoteRecords(
 	return nil
 }
 
+// steerStatusRank orders comment steering progress monotonically so importing
+// an older snapshot cannot regress a comment that already progressed.
+func steerStatusRank(status string) int {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "":
+		return 0
+	case "queued":
+		return 1
+	case "coalesced":
+		return 2
+	case "delivering":
+		return 3
+	case "delivered":
+		return 4
+	case "read":
+		return 5
+	default:
+		return 1
+	}
+}
+
 // importCommentRecords merges the threaded comments.
 func (s *Store) importCommentRecords(
 	ctx context.Context, q dbtx, records []Record, now string, res *ImportResult,
@@ -212,20 +237,24 @@ func (s *Store) importCommentRecords(
 			if issueID == "" {
 				issueID = rec.ID
 			}
-			var have string
+			var have, existingSteer string
 			serr := q.QueryRowContext(ctx,
-				`SELECT id FROM issue_comments WHERE id = ?`, c.ID).Scan(&have)
+				`SELECT id, steer_status FROM issue_comments WHERE id = ?`, c.ID).Scan(&have, &existingSteer)
 			if serr == nil {
 				res.CommentsPresent++
 				steer := strings.TrimSpace(c.SteerStatus)
 				delivery := strings.TrimSpace(c.DeliveryMode)
-				if steer != "" || delivery != "" {
+				mergedSteer := existingSteer
+				if steerStatusRank(steer) > steerStatusRank(existingSteer) {
+					mergedSteer = steer
+				}
+				if mergedSteer != existingSteer || delivery != "" {
 					if _, uerr := q.ExecContext(ctx, `
 						UPDATE issue_comments
-						SET steer_status = CASE WHEN ? <> '' THEN ? ELSE steer_status END,
+						SET steer_status = ?,
 							delivery_mode = CASE WHEN ? <> '' THEN ? ELSE delivery_mode END
 						WHERE id = ?`,
-						steer, steer, delivery, delivery, c.ID); uerr != nil {
+						mergedSteer, delivery, delivery, c.ID); uerr != nil {
 						return fmt.Errorf("fabrik: merge comment %s: %w", c.ID, uerr)
 					}
 				}
@@ -267,10 +296,11 @@ func (s *Store) importCommentRecords(
 // max(updated_at). It reports true when the row was inserted or replaced.
 func (s *Store) importIssue(ctx context.Context, q dbtx, rec Record) (bool, error) {
 	e := rec.ExportIssue
-	assignee := sql.NullString{}
-	if e.Assignee != nil && strings.TrimSpace(*e.Assignee) != "" {
-		assignee = sql.NullString{String: strings.TrimSpace(*e.Assignee), Valid: true}
+	assigneeID := ""
+	if e.Assignee != nil {
+		assigneeID = strings.TrimSpace(*e.Assignee)
 	}
+	assignee, assigneeType := assigneeColumns(assigneeID, e.AssigneeType)
 	parentID := sql.NullString{}
 	if e.ParentID != nil && strings.TrimSpace(*e.ParentID) != "" {
 		parentID = sql.NullString{String: strings.TrimSpace(*e.ParentID), Valid: true}
@@ -302,7 +332,7 @@ func (s *Store) importIssue(ctx context.Context, q dbtx, rec Record) (bool, erro
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			e.ID, e.Title, e.Body, e.Acceptance, e.Status, e.Priority, e.Kind,
 			assignee, parentID, labelsJSON, reporter, e.CreatedAt, e.UpdatedAt, started, closed,
-			normalizeAssigneeType(e.AssigneeType), e.Stage,
+			assigneeType, e.Stage,
 		)
 		if err != nil {
 			return false, fmt.Errorf("fabrik: import issue %s: %w", e.ID, err)
@@ -322,7 +352,7 @@ func (s *Store) importIssue(ctx context.Context, q dbtx, rec Record) (bool, erro
 			assignee_type = ?, stage = ? WHERE id = ?`,
 		e.Title, e.Body, e.Acceptance, e.Status, e.Priority, e.Kind,
 		assignee, parentID, labelsJSON, reporter, e.CreatedAt, e.UpdatedAt, started, closed,
-		normalizeAssigneeType(e.AssigneeType), e.Stage, e.ID,
+		assigneeType, e.Stage, e.ID,
 	)
 	if err != nil {
 		return false, fmt.Errorf("fabrik: import issue %s: %w", e.ID, err)

@@ -142,10 +142,11 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 	if i.StartedAt != nil && *i.StartedAt != "" {
 		started = *i.StartedAt
 	}
+	assigneeVal, assigneeType := assigneeColumns(by, "")
 	res, err := s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'active', assignee = ?, started_at = ?, updated_at = ?
+		UPDATE issues SET status = 'active', assignee = ?, assignee_type = ?, started_at = ?, updated_at = ?
 		WHERE id = ? AND status = 'open'
-	`, by, started, ts, id)
+	`, assigneeVal, assigneeType, started, ts, id)
 	if err != nil {
 		return Issue{}, err
 	}
@@ -158,6 +159,7 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 	}
 	i.Status = "active"
 	i.Assignee = &by
+	i.AssigneeType = assigneeType
 	i.StartedAt = &started
 	i.UpdatedAt = ts
 	i.Ready = false
@@ -191,33 +193,45 @@ func (s *Store) Unclaim(ctx context.Context, id, by string, force bool) (Issue, 
 	if by == "" {
 		by = "fabrik"
 	}
-	i, err := s.Get(ctx, id)
-	if err != nil {
-		return Issue{}, err
+	var out Issue
+	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
+		i, err := s.getWith(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if i.Status != "active" {
+			return &ErrIssueStatus{ID: id, Status: i.Status}
+		}
+		if !force && i.Assignee != nil && *i.Assignee != by {
+			return &ErrNotAssignee{ID: id, Assignee: *i.Assignee}
+		}
+		ts := nowRFC3339()
+		res, xerr := tx.ExecContext(ctx, `
+			UPDATE issues SET status = 'open', assignee = NULL, assignee_type = '',
+				started_at = NULL, updated_at = ?
+			WHERE id = ? AND status = 'active'
+		`, ts, id)
+		if xerr != nil {
+			return xerr
+		}
+		n, rerr := res.RowsAffected()
+		if rerr != nil {
+			return rerr
+		}
+		if n == 0 {
+			return &ErrClaimLost{ID: id}
+		}
+		updated, uerr := s.getWith(ctx, tx, id)
+		if uerr != nil {
+			return uerr
+		}
+		out = updated
+		return nil
+	})
+	if txErr != nil {
+		return Issue{}, txErr
 	}
-	if i.Status != "active" {
-		return Issue{}, &ErrIssueStatus{ID: id, Status: i.Status}
-	}
-	if !force && i.Assignee != nil && *i.Assignee != by {
-		return Issue{}, &ErrNotAssignee{ID: id, Assignee: *i.Assignee}
-	}
-	ts := nowRFC3339()
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'open', assignee = NULL, assignee_type = '',
-			started_at = NULL, updated_at = ?
-		WHERE id = ? AND status = 'active'
-	`, ts, id)
-	if err != nil {
-		return Issue{}, err
-	}
-	n, rerr := res.RowsAffected()
-	if rerr != nil {
-		return Issue{}, rerr
-	}
-	if n == 0 {
-		return Issue{}, &ErrClaimLost{ID: id}
-	}
-	return s.Get(ctx, id)
+	return out, nil
 }
 
 func (s *Store) allBlockersDone(ctx context.Context, q dbtx, blockedID string) (bool, error) {
@@ -282,12 +296,13 @@ func (s *Store) CloseIssueBy(ctx context.Context, id, reason, by string, force b
 	if err := validateIssueID(id); err != nil {
 		return CloseResult{}, err
 	}
-	i, err := s.Get(ctx, id)
-	if err != nil {
+	reason = strings.TrimSpace(reason)
+	if err := validateCloseReason(reason); err != nil {
 		return CloseResult{}, err
 	}
-	if IsTerminalStatus(i.Status) {
-		return CloseResult{}, &ErrIssueStatus{ID: id, Status: i.Status}
+	by = strings.TrimSpace(by)
+	if err := validateAssignee(by); err != nil {
+		return CloseResult{}, err
 	}
-	return s.Transition(ctx, id, "done", by, reason, force)
+	return s.transition(ctx, id, "done", by, reason, force, true)
 }

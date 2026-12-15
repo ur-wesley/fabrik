@@ -94,7 +94,17 @@ func PrintShowText(w io.Writer, i Issue) {
 	}
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "Relates:")
-	relates := append(append([]IssueRef{}, blockerRelates...), blockingRelates...)
+	seenRelates := map[string]bool{}
+	var relates []IssueRef
+	for _, group := range [][]IssueRef{blockerRelates, blockingRelates} {
+		for _, r := range group {
+			if seenRelates[r.ID] {
+				continue
+			}
+			seenRelates[r.ID] = true
+			relates = append(relates, r)
+		}
+	}
 	if len(relates) == 0 {
 		fmt.Fprintln(w, "(none)")
 	} else {

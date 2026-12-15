@@ -29,19 +29,15 @@ func (s *Store) insertNoteTx(ctx context.Context, q dbtx, issueID, body, ts stri
 }
 
 func (s *Store) checkAssigneeGuard(i Issue, by string, force bool) error {
-	if i.Status != "active" || force {
+	if i.Status != "active" || force || i.Assignee == nil {
 		return nil
 	}
 	actor := strings.TrimSpace(by)
 	if actor == "" {
 		actor = "fabrik"
 	}
-	if i.Assignee == nil || *i.Assignee != actor {
-		assignee := ""
-		if i.Assignee != nil {
-			assignee = *i.Assignee
-		}
-		return &ErrNotAssignee{ID: i.ID, Assignee: assignee}
+	if *i.Assignee != actor {
+		return &ErrNotAssignee{ID: i.ID, Assignee: *i.Assignee}
 	}
 	return nil
 }
@@ -119,12 +115,23 @@ func (s *Store) Transition(ctx context.Context, id, targetStatus, by, note strin
 	if terr != nil {
 		return CloseResult{}, terr
 	}
+	return s.transition(ctx, id, targetStatus, by, note, force, false)
+}
 
+// transition performs one status transition inside a single transaction.
+// Callers validate inputs up front; rejectTerminal makes closing terminal
+// issues fail atomically with the status check inside the same transaction.
+func (s *Store) transition(
+	ctx context.Context, id, targetStatus, by, note string, force, rejectTerminal bool,
+) (CloseResult, error) {
 	var res CloseResult
 	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
 		i, err := s.getWith(ctx, tx, id)
 		if err != nil {
 			return err
+		}
+		if rejectTerminal && IsTerminalStatus(i.Status) {
+			return &ErrIssueStatus{ID: id, Status: i.Status}
 		}
 		if gerr := s.checkAssigneeGuard(i, by, force); gerr != nil {
 			return gerr

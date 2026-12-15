@@ -437,3 +437,171 @@ func TestNoteAndAddCommentAtomicOnFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, comments, "failed comment must not leave an orphan comment row")
 }
+
+func TestUnassignedActiveIssueCanTransitionAndClose(t *testing.T) {
+	st, ctx := openTestStore(t)
+	iss, err := st.Create(ctx, CreateInput{Title: "Unassigned active", Kind: "task"})
+	require.NoError(t, err)
+	_, err = st.Transition(ctx, iss.ID, "active", "alice", "started", false)
+	require.NoError(t, err)
+
+	// Clear the assignee to model create --status active / move active without an assignee.
+	_, err = st.DB.ExecContext(ctx, `UPDATE issues SET assignee = NULL, assignee_type = '' WHERE id = ?`, iss.ID)
+	require.NoError(t, err)
+
+	closed, err := st.CloseIssueBy(ctx, iss.ID, "done", "bob", false)
+	require.NoError(t, err)
+	assert.Equal(t, "done", closed.Issue.Status)
+}
+
+func TestCloseIssueByTerminalCheckRunsInsideTransaction(t *testing.T) {
+	st, ctx := openTestStore(t)
+	iss, err := st.Create(ctx, CreateInput{Title: "Cancelled", Kind: "task"})
+	require.NoError(t, err)
+	_, err = st.Transition(ctx, iss.ID, "cancelled", "human", "won't fix", false)
+	require.NoError(t, err)
+	before, err := st.IssueNotes(ctx, iss.ID)
+	require.NoError(t, err)
+
+	_, err = st.CloseIssueBy(ctx, iss.ID, "should not be written", "human", true)
+	var statusErr *ErrIssueStatus
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, "cancelled", statusErr.Status)
+
+	after, err := st.IssueNotes(ctx, iss.ID)
+	require.NoError(t, err)
+	assert.Len(t, after, len(before), "terminal rejection must not insert an audit note")
+}
+
+func TestUnclaimRollsBackOnUpdateFailure(t *testing.T) {
+	st, ctx := openTestStore(t)
+	iss, err := st.Create(ctx, CreateInput{Title: "Unclaim atomic", Kind: "task"})
+	require.NoError(t, err)
+	_, err = st.Claim(ctx, iss.ID, "alice")
+	require.NoError(t, err)
+	_, err = st.DB.ExecContext(ctx, `
+		CREATE TRIGGER fail_unclaim BEFORE UPDATE ON issues
+		WHEN NEW.id = '`+iss.ID+`' AND NEW.status = 'open'
+		BEGIN SELECT RAISE(ABORT, 'boom'); END;
+	`)
+	require.NoError(t, err)
+
+	_, err = st.Unclaim(ctx, iss.ID, "alice", false)
+	require.Error(t, err)
+	got, err := st.Get(ctx, iss.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "active", got.Status)
+	require.NotNil(t, got.Assignee)
+	assert.Equal(t, "alice", *got.Assignee)
+}
+
+func TestClaimClearsStaleAssigneeType(t *testing.T) {
+	st, ctx := openTestStore(t)
+	iss, err := st.Create(ctx, CreateInput{
+		Title: "Stale type", Kind: "task", Assignee: "old", AssigneeType: "agent",
+	})
+	require.NoError(t, err)
+	_, err = st.DB.ExecContext(ctx,
+		`UPDATE issues SET status = 'open', assignee = NULL, assignee_type = 'squad' WHERE id = ?`, iss.ID)
+	require.NoError(t, err)
+
+	claimed, err := st.Claim(ctx, iss.ID, "new")
+	require.NoError(t, err)
+	require.NotNil(t, claimed.Assignee)
+	assert.Equal(t, "new", *claimed.Assignee)
+	assert.Empty(t, claimed.AssigneeType, "claim must not leave a stale assignee_type behind")
+}
+
+func TestRelatesSectionDeduplicatesBidirectionalLinks(t *testing.T) {
+	st, ctx := openTestStore(t)
+	a, err := st.Create(ctx, CreateInput{Title: "A", Kind: "task"})
+	require.NoError(t, err)
+	b, err := st.Create(ctx, CreateInput{Title: "B", Kind: "task"})
+	require.NoError(t, err)
+	_, err = st.Dep(ctx, a.ID, b.ID, "relates")
+	require.NoError(t, err)
+	_, err = st.Dep(ctx, b.ID, a.ID, "relates")
+	require.NoError(t, err)
+
+	shown, err := st.Show(ctx, a.ID)
+	require.NoError(t, err)
+	var sb strings.Builder
+	PrintShowText(&sb, shown)
+	out := sb.String()
+	idx := strings.Index(out, "Relates:")
+	require.GreaterOrEqual(t, idx, 0)
+	assert.Equal(t, 1, strings.Count(out[idx:], b.ID), "bidirectional relates should print once")
+}
+
+func TestNoteTooLongIsValidationError(t *testing.T) {
+	st, ctx := openTestStore(t)
+	iss, err := st.Create(ctx, CreateInput{Title: "Notes", Kind: "task"})
+	require.NoError(t, err)
+	_, err = st.Note(ctx, iss.ID, strings.Repeat("n", 8001))
+	require.Error(t, err)
+	assert.True(t, IsValidation(err))
+	var tooLong *ErrNoteTooLong
+	assert.ErrorAs(t, err, &tooLong)
+}
+
+func TestImportSelfRelatesSkipped(t *testing.T) {
+	st, ctx := openTestStore(t)
+	rec := Record{
+		ExportIssue: ExportIssue{ID: "f-12345678", Title: "Self", Status: "open", Priority: 2, Kind: "task",
+			CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+		Deps: []Dep{{BlockerID: "f-12345678", BlockedID: "f-12345678", Kind: "relates"}},
+	}
+	res, err := st.ImportRecords(ctx, []Record{rec})
+	require.NoError(t, err)
+	assert.Equal(t, 0, res.Deps)
+	deps, err := st.IssueDeps(ctx)
+	require.NoError(t, err)
+	assert.Empty(t, deps)
+}
+
+func TestImportNoteQueryErrorsPropagate(t *testing.T) {
+	st, ctx := openTestStore(t)
+	_, err := st.DB.ExecContext(ctx, `DROP TABLE issue_notes`)
+	require.NoError(t, err)
+	rec := Record{
+		ExportIssue: ExportIssue{ID: "f-12345678", Title: "Issue", Status: "open", Priority: 2, Kind: "task",
+			CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+		Notes: []Note{{ID: "n-12345678", Body: "body"}},
+	}
+	_, err = st.ImportRecords(ctx, []Record{rec})
+	require.Error(t, err)
+}
+
+func TestImportAssigneeColumnsAndMonotonicSteerStatus(t *testing.T) {
+	st, ctx := openTestStore(t)
+	rec := Record{
+		ExportIssue: ExportIssue{ID: "f-12345678", Title: "Issue", Status: "open", Priority: 2, Kind: "task",
+			AssigneeType: "agent", CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
+		Comments: []Comment{{
+			ID: "c-12345678", IssueID: "f-12345678", Body: "hello", SteerStatus: "read",
+			CreatedAt: "2026-01-01T00:00:00Z",
+		}},
+	}
+	_, err := st.ImportRecords(ctx, []Record{rec})
+	require.NoError(t, err)
+
+	got, err := st.Get(ctx, "f-12345678")
+	require.NoError(t, err)
+	assert.Nil(t, got.Assignee)
+	assert.Empty(t, got.AssigneeType, "import with no assignee must not keep a stray assignee_type")
+
+	rec.Comments[0].SteerStatus = "queued"
+	_, err = st.ImportRecords(ctx, []Record{rec})
+	require.NoError(t, err)
+	comments, err := st.ListComments(ctx, "f-12345678")
+	require.NoError(t, err)
+	require.Len(t, comments, 1)
+	assert.Equal(t, "read", comments[0].SteerStatus, "older steer status must not regress a progressed comment")
+
+	rec.Comments[0].SteerStatus = "delivered"
+	_, err = st.ImportRecords(ctx, []Record{rec})
+	require.NoError(t, err)
+	comments, err = st.ListComments(ctx, "f-12345678")
+	require.NoError(t, err)
+	assert.Equal(t, "read", comments[0].SteerStatus)
+}

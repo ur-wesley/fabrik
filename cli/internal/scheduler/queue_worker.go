@@ -239,16 +239,15 @@ func CloseIssueForJob(ctx context.Context, repoPath, issueID, reason, by string)
 	if strings.TrimSpace(reason) == "" {
 		reason = "queue job done"
 	}
+	if strings.TrimSpace(by) == "" {
+		by = "canvas-queue"
+	}
 	st, err := issuestore.Open(ctx, repoPath)
 	if err != nil {
 		return err
 	}
 	defer closeQuiet(st)
-	if strings.TrimSpace(by) == "" {
-		_, err = st.CloseIssue(ctx, issueID, reason)
-	} else {
-		_, err = st.CloseIssueBy(ctx, issueID, reason, by, false)
-	}
+	_, err = st.CloseIssueBy(ctx, issueID, reason, by, false)
 	return err
 }
 

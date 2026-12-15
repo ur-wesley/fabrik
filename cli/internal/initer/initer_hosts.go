@@ -80,13 +80,19 @@ func readConfigApps(path string) []string {
 }
 
 func writeConfigYaml(out io.Writer, dry bool, abs string, selectedApps []string) error {
-	if err := writeLegacyConfigYaml(out, dry, abs, selectedApps); err != nil {
+	hadTOML := exists(store.ProjectConfigTOMLPath(abs))
+	if err := writeCanonicalProjectConfig(out, dry, abs, selectedApps); err != nil {
 		return err
 	}
-	return writeCanonicalProjectConfig(out, dry, abs, selectedApps)
+	if hadTOML {
+		// A TOML-only repo must not gain a legacy config.yaml mirror; an
+		// existing legacy file is still repaired when its apps list is empty.
+		return writeLegacyConfigYaml(out, dry, abs, selectedApps, false)
+	}
+	return writeLegacyConfigYaml(out, dry, abs, selectedApps, true)
 }
 
-func writeLegacyConfigYaml(out io.Writer, dry bool, abs string, selectedApps []string) error {
+func writeLegacyConfigYaml(out io.Writer, dry bool, abs string, selectedApps []string, create bool) error {
 	dst := filepath.Join(abs, ".fabrik", "config.yaml")
 	if exists(dst) {
 		if len(selectedApps) > 0 && len(readConfigApps(dst)) == 0 {
@@ -96,6 +102,9 @@ func writeLegacyConfigYaml(out io.Writer, dry bool, abs string, selectedApps []s
 				return write(out, dry, dst, renderConfigYaml(string(existingBody), selectedApps))
 			}
 		}
+		return nil
+	}
+	if !create {
 		return nil
 	}
 	baseTmpl, err := tmpl.Read("fabrik/config.yaml")

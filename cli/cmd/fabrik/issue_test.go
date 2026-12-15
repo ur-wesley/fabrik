@@ -38,7 +38,7 @@ func TestIssueCreateShow(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &iss))
 	id, idOK := iss["id"].(string)
 	require.True(t, idOK, "issue id must be a string, got %T", iss["id"])
-	require.Regexp(t, `^f-[0-9a-f]{8}$`, id)
+	require.Regexp(t, `^f-[0-9a-f]{8,32}$`, id)
 
 	out, err = run(t, "issue", "show", id, "--json")
 	require.NoError(t, err)

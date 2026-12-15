@@ -234,7 +234,8 @@ func validateNoteBody(body string) error {
 		return Validationf("note is empty")
 	}
 	if utf8.RuneCountInString(body) > 8000 {
-		return &ErrNoteTooLong{}
+		tooLong := &ErrNoteTooLong{}
+		return &ErrValidation{Msg: tooLong.Error(), Err: tooLong}
 	}
 	return nil
 }
