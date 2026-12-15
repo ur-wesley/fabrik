@@ -436,6 +436,9 @@ function createAppUpdatesStore(): AppUpdatesStoreInternal {
       void refreshAppUpdateState();
       autoCheckTimeout = setTimeout(() => {
         autoCheckTimeout = undefined;
+        if (!autoCheckRunning) {
+          return;
+        }
         runAutoCheck();
         autoCheckInterval = setInterval(runAutoCheck, APP_UPDATE_CHECK_INTERVAL_MS);
       }, APP_UPDATE_FIRST_CHECK_DELAY_MS);
@@ -470,11 +473,14 @@ function createAppUpdatesStore(): AppUpdatesStoreInternal {
     refreshRestorePrevious,
     restorePrevious,
     resetForTest: () => {
+      stopAutoCheck();
       checkMachine.send({ type: 'RESET' });
       setStatusOverride(null);
       setProgress(IDLE_PROGRESS);
       setDismissedVersionSignal(null);
       removeStorage(APP_UPDATE_DISMISSED_VERSION_KEY);
+      setAutoCheckSignal(true);
+      removeStorage(APP_UPDATE_AUTO_CHECK_KEY);
       setInstallDialogOpen(false);
       setCanRestorePrevious(false);
     },

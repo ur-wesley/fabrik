@@ -46,12 +46,21 @@ func ExistingRepoFiles(repoPath string, fileRefs []string) []string {
 	if repoPath == "" {
 		return []string{}
 	}
-	// One resolver per call: the repo's absolute path and symlink target are
-	// evaluated once instead of on every ref.
+	// One resolver and one root per call: the repo's absolute path and symlink
+	// target are evaluated once and every ref opens through the same root.
 	resolver, err := repopath.NewResolver(repoPath)
 	if err != nil {
 		return []string{}
 	}
+	absRepo := repopath.CleanAbs(repoPath)
+	if absRepo == "" {
+		return []string{}
+	}
+	root, err := os.OpenRoot(absRepo)
+	if err != nil {
+		return []string{}
+	}
+	defer func() { _ = root.Close() }()
 	seen := make(map[string]struct{})
 	out := make([]string, 0, len(fileRefs))
 	for _, ref := range fileRefs {
@@ -68,7 +77,7 @@ func ExistingRepoFiles(repoPath string, fileRefs []string) []string {
 		if err != nil {
 			continue
 		}
-		f, _, err := openRepoRootFile(repoPath, rel)
+		f, _, err := openRootedRepoFile(root, absRepo, rel)
 		if err != nil {
 			continue
 		}

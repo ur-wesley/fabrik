@@ -489,4 +489,34 @@ describe('useChatQueue mutations', () => {
     await flushQueueMicrotasks();
     expect(view.items().map((entry) => entry.id)).toEqual(['q-fresh']);
   });
+
+  it('a live queue event supersedes an older in-flight refresh response', async () => {
+    const handlers = installQueueEventHandlers();
+    let refreshResolve!: (value: Result<CanvasChatQueueState, Error>) => void;
+    const pendingRefresh = new ResultAsync<CanvasChatQueueState, Error>(
+      new Promise((resolve) => {
+        refreshResolve = resolve;
+      }),
+    );
+    activeSpies.push(spyOn(api, 'canvasChatListQueue').mockImplementation(() => pendingRefresh));
+    const view = mountQueueHarness('s-1');
+    await flushQueueMicrotasks();
+
+    emitQueue(handlers, {
+      session_id: 's-1',
+      items: [item('q-live', 'live', 1, 'user')],
+      paused: false,
+      can_steer: true,
+    });
+    refreshResolve(
+      okAsync({
+        items: [item('q-stale', 'stale', 1, 'user')],
+        paused: false,
+        can_steer: true,
+      }) as unknown as Result<CanvasChatQueueState, Error>,
+    );
+    await flushQueueMicrotasks();
+
+    expect(view.items().map((entry) => entry.id)).toEqual(['q-live']);
+  });
 });

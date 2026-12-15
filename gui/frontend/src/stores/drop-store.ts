@@ -6,7 +6,7 @@
 import { createRoot, createSignal } from 'solid-js';
 import { api } from '../lib/api';
 import { createAsyncDecisionPreset } from '../lib/decision-machine';
-import { fetchDropItems, fetchDropItemsByBoard } from '../lib/queries';
+import { fetchDropItems, fetchDropItemsByBoard, invalidateDropQueries } from '../lib/queries';
 import type {
   CanvasDropItem,
   CanvasDropItemInput,
@@ -90,7 +90,8 @@ function createStoreInner(initialOpen: boolean, deps?: DropStoreDeps): DropStore
   const [mutationError, setMutationError] = createSignal<string | null>(null);
   const [open, setOpen] = createSignal(initialOpen);
 
-  const loadByProjectFn = deps?.loadByProject ?? fetchDropItems;
+  const loadByProjectFn =
+    deps?.loadByProject ?? ((projectID: string) => fetchDropItems(projectID, { fresh: true }));
   const loadByBoardFn =
     deps?.loadByBoard ?? ((boardID: string) => fetchDropItemsByBoard(boardID, { fresh: true }));
 
@@ -142,6 +143,7 @@ function createStoreInner(initialOpen: boolean, deps?: DropStoreDeps): DropStore
     const res = await api.canvasCreateDropItem(projectID, input);
     if (res.isOk()) {
       setItems((prev) => [...prev, res.value]);
+      invalidateDropQueries();
       return true;
     }
     setMutationError(res.error.message);
@@ -153,6 +155,7 @@ function createStoreInner(initialOpen: boolean, deps?: DropStoreDeps): DropStore
     if (res.isOk()) {
       const next = res.value;
       setItems((prev) => prev.map((it) => (it.id === id ? next : it)));
+      invalidateDropQueries();
       return true;
     }
     setMutationError(res.error.message);
@@ -164,6 +167,7 @@ function createStoreInner(initialOpen: boolean, deps?: DropStoreDeps): DropStore
     if (res.isOk()) {
       setMutationError(null);
       setItems((prev) => prev.filter((it) => it.id !== id));
+      invalidateDropQueries();
       return true;
     }
     setMutationError(res.error.message);

@@ -46,8 +46,6 @@ function sequentialProgress(jobs: readonly { readonly status: string }[]): {
   return { total, completed };
 }
 
-let paletteModelsSeq = 0;
-
 export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const {
     state,
@@ -69,6 +67,7 @@ export function useShellPaletteData(opts: UseShellPaletteDataOptions) {
   const [paletteModels, setPaletteModels] = createSignal<readonly CanvasModel[]>([]);
   const [footerNowMs, setFooterNowMs] = createSignal(Date.now());
   let lastPaletteModelsProvider = '';
+  let paletteModelsSeq = 0;
   let lastPaletteBoardId = '';
   let lastPaletteProjectId = '';
   let paletteWasOpen = false;

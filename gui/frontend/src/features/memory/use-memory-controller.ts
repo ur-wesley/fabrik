@@ -161,6 +161,8 @@ export function useMemoryController(): MemoryController {
     setWriteError(null);
     setDetailLoading(false);
     setDiagnosticsLoading(false);
+    setCheck(null);
+    setStats(null);
     if (untrack(() => state.screen) !== 'memory') {
       dirty = true;
     }
@@ -364,14 +366,15 @@ export function useMemoryController(): MemoryController {
   };
 
   const handleDelete = async (id: string): Promise<void> => {
-    if (repo() === '') {
+    const targetRepo = repo();
+    if (targetRepo === '') {
       return;
     }
     const snapshot =
       detail()?.id === id ? detail() : (loadedObservations().find((o) => o.id === id) ?? null);
     setWriteBusy(true);
     setWriteError(null);
-    const res = await api.deleteMemory(repo(), id);
+    const res = await api.deleteMemory(targetRepo, id);
     setWriteBusy(false);
     if (res.isOk()) {
       setDeleteConfirm(null);
@@ -388,7 +391,7 @@ export function useMemoryController(): MemoryController {
               return;
             }
             void api
-              .saveMemory(repo(), {
+              .saveMemory(targetRepo, {
                 title: restore.title,
                 body: restore.body,
                 kind: toKindInput(restore.kind),

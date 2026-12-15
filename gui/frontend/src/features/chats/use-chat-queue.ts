@@ -130,6 +130,9 @@ export function useChatQueue(opts: UseChatQueueOptions): ChatQueueView {
           return;
         }
         const sessionId = selectedSessionId();
+        if (sessionId !== null && data.session_id === sessionId) {
+          refreshSeq += 1;
+        }
         setState((prev) => applyQueueEvent(prev, data, sessionId));
         if (queueEventStartedId(data, sessionId) !== null) {
           opts.onStarted(data.session_id);
@@ -189,6 +192,9 @@ export function useChatQueue(opts: UseChatQueueOptions): ChatQueueView {
       return;
     }
     const res = await api.canvasChatRemoveQueued(id, queueID);
+    if (selectedSessionId() !== id) {
+      return;
+    }
     if (!res.isOk()) {
       toast.error(`Remove queued message failed: ${res.error.message}`);
       return;
@@ -269,6 +275,9 @@ export function useChatQueue(opts: UseChatQueueOptions): ChatQueueView {
       return;
     }
     const res = await api.canvasChatResumeQueue(id);
+    if (selectedSessionId() !== id) {
+      return;
+    }
     if (!res.isOk()) {
       toast.error(`Resume queue failed: ${res.error.message}`);
       return;

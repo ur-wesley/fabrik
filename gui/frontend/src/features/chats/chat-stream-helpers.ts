@@ -209,14 +209,14 @@ export function showRejectedSend(
 export function acceptBufferedPatches(opts: {
   readonly buffered: readonly BufferedLivePatch[];
   readonly accept: (turnId: string, index: number) => boolean;
-  readonly ingestPatch: (ev: CanvasPatchEvent) => void;
+  readonly ingestPatch: (ev: CanvasPatchEvent, entry: BufferedLivePatch) => void;
   readonly onBoardMutated: () => void;
 }): void {
   for (const entry of opts.buffered) {
     if (!opts.accept(entry.turnId, entry.index)) {
       continue;
     }
-    opts.ingestPatch(entry.event);
+    opts.ingestPatch(entry.event, entry);
     reportBoardMutation(entry.event, opts.onBoardMutated);
   }
 }

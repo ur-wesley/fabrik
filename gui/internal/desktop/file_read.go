@@ -94,10 +94,14 @@ func openRootedRepoFile(root *os.Root, absRepo, rel string) (*os.File, os.FileIn
 	if rerr != nil {
 		return nil, nil, err
 	}
-	if verr := repopath.VerifyContainedSymlinks(absRepo, resolved); verr != nil {
+	realRepo, rerr := filepath.EvalSymlinks(absRepo)
+	if rerr != nil {
+		return nil, nil, err
+	}
+	if verr := repopath.VerifyContainedSymlinks(realRepo, resolved); verr != nil {
 		return nil, nil, fmt.Errorf("fabrik: path escapes repository: %w", verr)
 	}
-	targetRel, rerr := filepath.Rel(absRepo, resolved)
+	targetRel, rerr := filepath.Rel(realRepo, resolved)
 	if rerr != nil || targetRel == "." || targetRel == ".." ||
 		strings.HasPrefix(targetRel, ".."+string(filepath.Separator)) {
 		return nil, nil, fmt.Errorf("fabrik: path escapes repository")
@@ -280,23 +284,18 @@ func openAllowedArtifactFile(absPath string) (*os.File, os.FileInfo, error) {
 	}
 	resolved, rerr := filepath.EvalSymlinks(clean)
 	if rerr != nil {
-		return nil, nil, rerr
+		return nil, nil, err
 	}
 	parentResolved, perr := filepath.EvalSymlinks(parent)
 	if perr != nil {
-		return nil, nil, perr
+		return nil, nil, err
 	}
 	rel, relErr := filepath.Rel(parentResolved, resolved)
 	if relErr != nil || rel == "." || rel == ".." ||
 		strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return nil, nil, fmt.Errorf("fabrik: artifact symlink escapes its directory")
 	}
-	targetRoot, terr := os.OpenRoot(parentResolved)
-	if terr != nil {
-		return nil, nil, terr
-	}
-	defer func() { _ = targetRoot.Close() }()
-	f2, oerr := targetRoot.Open(rel)
+	f2, oerr := root.Open(rel)
 	if oerr != nil {
 		return nil, nil, oerr
 	}

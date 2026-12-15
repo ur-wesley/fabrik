@@ -149,9 +149,14 @@ export async function fetchCanvasBoards(
   );
 }
 
-export async function fetchDropItems(projectId: string): Promise<readonly CanvasDropItem[]> {
-  return cachedFetchQuery(fabrikKeys.canvas.drops(projectId), () =>
-    unwrapResult(api.canvasListDropItems(projectId)),
+export async function fetchDropItems(
+  projectId: string,
+  options?: { readonly fresh?: boolean },
+): Promise<readonly CanvasDropItem[]> {
+  return cachedFetchQuery(
+    fabrikKeys.canvas.drops(projectId),
+    () => unwrapResult(api.canvasListDropItems(projectId)),
+    options,
   );
 }
 

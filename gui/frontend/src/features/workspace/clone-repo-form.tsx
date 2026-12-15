@@ -42,8 +42,11 @@ export function CloneRepoForm(props: CloneRepoFormProps): JSX.Element {
   const [chosenParent, setChosenParent] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
-  // Set by Cancel: a clone still running on the server must not be reported as chosen afterwards.
+  // Set by Cancel or unmount: a clone still running must not be reported as chosen afterwards.
   let cancelled = false;
+  onCleanup(() => {
+    cancelled = true;
+  });
 
   const parent = (): string => {
     if (!props.remote) {
@@ -75,7 +78,13 @@ export function CloneRepoForm(props: CloneRepoFormProps): JSX.Element {
     if (props.remote) {
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'o') {
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.altKey &&
+      !event.shiftKey &&
+      !busy() &&
+      event.key.toLowerCase() === 'o'
+    ) {
       event.preventDefault();
       void browseParent();
     }

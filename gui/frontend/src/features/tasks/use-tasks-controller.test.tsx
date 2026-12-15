@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { QueryClientProvider } from '@tanstack/solid-query';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
+import { errAsync, ok, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
 import { AppContext, type AppActions, type AppState } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { queryClient } from '../../lib/query-client';
@@ -128,13 +128,20 @@ function mountTasks(initialRepo: string, initialBoard = 'board-1') {
   };
 }
 
-function installTasksApiMocks(repo: string) {
+function installTasksApiMocks(
+  repo: string,
+  opts: {
+    readonly showIssue?: () => ResultAsync<IssueDetail, Error>;
+  } = {},
+) {
   activeSpies.push(
     spyOn(api, 'listIssues').mockImplementation((r) =>
       okAsync(r === repo ? [makeIssue('f-1')] : []),
     ),
     spyOn(api, 'readyIssues').mockImplementation(() => okAsync([])),
-    spyOn(api, 'showIssue').mockImplementation(() => okAsync(makeDetail('f-1'))),
+    spyOn(api, 'showIssue').mockImplementation(() =>
+      opts.showIssue === undefined ? okAsync(makeDetail('f-1')) : opts.showIssue(),
+    ),
     spyOn(api, 'canvasListProjects').mockImplementation(() =>
       okAsync([{ id: 'proj-1', title: 'Repo', repo_path: repo } as never]),
     ),
@@ -230,5 +237,31 @@ describe('useTasksController board changes and load errors', () => {
 
     expect(h.ctrl.boardLoadError()).toContain('thoughts offline');
     expect(h.ctrl.loadError()).toContain('thoughts offline');
+  });
+
+  test('a stale issue detail load from the previous repo cannot reopen the modal after a repo switch', async () => {
+    const repo = 'C:/repo/tasks-detail-race-old';
+    let resolveDetail!: (value: Result<IssueDetail, Error>) => void;
+    const pendingDetail = new ResultAsync<IssueDetail, Error>(
+      new Promise((resolve) => {
+        resolveDetail = resolve;
+      }),
+    );
+    installTasksApiMocks(repo, { showIssue: () => pendingDetail });
+    const h = mountTasks(repo);
+    await flush();
+
+    const selection = h.ctrl.handleSelectIssue('f-1');
+    await flush();
+    h.setCurrentRepo('C:/repo/tasks-detail-race-new');
+    await flush();
+
+    resolveDetail(ok(makeDetail('f-1')));
+    await selection;
+    await flush();
+
+    expect(h.ctrl.detail()).toBeNull();
+    expect(h.ctrl.detailOpen()).toBe(false);
+    expect(h.ctrl.loading()).toBe(false);
   });
 });

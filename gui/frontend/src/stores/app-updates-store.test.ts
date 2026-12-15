@@ -373,6 +373,15 @@ describe('app-updates-store', () => {
     }
   });
 
+  it('resetForTest stops the scheduler and re-enables automatic checks', () => {
+    const store = useAppUpdatesStore();
+    store.setAutoCheckEnabled(false);
+    expect(store.autoCheckEnabled()).toBe(false);
+
+    resetAppUpdatesStoreForTest();
+    expect(store.autoCheckEnabled()).toBe(true);
+  });
+
   it('startAutoCheck runs one coordinated cycle and stops both timers', async () => {
     const originalSetTimeout = globalThis.setTimeout;
     const originalClearTimeout = globalThis.clearTimeout;

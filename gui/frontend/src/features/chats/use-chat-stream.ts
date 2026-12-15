@@ -112,11 +112,11 @@ export function useChatStream(opts: UseChatStreamOptions) {
       return buffered;
     };
     const onBoardMutated = (): void => opts.onBoardMutated()?.();
-    const replayBuffered = (turnId = ''): void => {
+    const replayBuffered = (): void => {
       acceptBufferedPatches({
         buffered: takeBuffered(),
         accept: (entryTurnId, index) => guard.accept(entryTurnId, index),
-        ingestPatch: (ev) => live.ingestPatch(ev, turnId),
+        ingestPatch: (ev, entry) => live.ingestPatch(ev, entry.turnId),
         onBoardMutated,
       });
       live.flushPendingDeltas();
@@ -184,7 +184,7 @@ export function useChatStream(opts: UseChatStreamOptions) {
       acceptBufferedPatches({
         buffered: takeBuffered(),
         accept: (turnId, index) => guard.accept(turnId, index),
-        ingestPatch: (ev) => live.ingestPatch(ev, turn.turn_id ?? ''),
+        ingestPatch: (ev, entry) => live.ingestPatch(ev, entry.turnId),
         onBoardMutated,
       });
       live.flushPendingDeltas();

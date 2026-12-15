@@ -27,6 +27,7 @@ type ProviderSwitchProvider = ReturnType<ChatCenterStateStore['provider']>;
 
 interface ProviderSwitchTracker {
   readonly seq: number;
+  readonly sessionId: string | null;
   readonly baseProvider: ProviderSwitchProvider;
   readonly baseModel: string;
 }
@@ -54,21 +55,26 @@ export async function switchChatProvider(
   if (state.sending()) {
     return null;
   }
+  const sessionId = opts.sessionId();
   const existing = switchTrackers.get(state);
+  const sameSession = sessionId !== null && existing?.sessionId === sessionId;
   const seq = (existing?.seq ?? 0) + 1;
-  const baseProvider = existing?.baseProvider ?? state.provider();
-  const baseModel = existing?.baseModel ?? state.model();
-  switchTrackers.set(state, { seq, baseProvider, baseModel });
-  const isCurrent = (): boolean => switchTrackers.get(state)?.seq === seq;
-  const clearIfCurrent = (): void => {
-    if (isCurrent()) {
+  const baseProvider =
+    sameSession && existing !== undefined ? existing.baseProvider : state.provider();
+  const baseModel = sameSession && existing !== undefined ? existing.baseModel : state.model();
+  switchTrackers.set(state, { seq, sessionId, baseProvider, baseModel });
+  const isCurrent = (): boolean =>
+    switchTrackers.get(state)?.seq === seq && opts.sessionId() === sessionId;
+  const clearIfOwned = (): void => {
+    if (switchTrackers.get(state)?.seq === seq) {
       switchTrackers.delete(state);
     }
   };
-  state.setProvider(value);
-  const sessionId = opts.sessionId();
+  if (isCurrent()) {
+    state.setProvider(value);
+  }
   if (sessionId === null) {
-    clearIfCurrent();
+    clearIfOwned();
     return null;
   }
   const restore = (): void => {
@@ -87,6 +93,7 @@ export async function switchChatProvider(
     () => null,
   );
   if (!isCurrent()) {
+    clearIfOwned();
     return null;
   }
   if (listed !== null) {
@@ -96,30 +103,36 @@ export async function switchChatProvider(
     listed === null ? null : resolveModelForProvider(listed, baseModel, card?.default_model ?? '');
   if (model === null) {
     restore();
-    clearIfCurrent();
+    clearIfOwned();
     toast.error(`No enabled models for ${value} — enable one in Settings`);
     return null;
   }
   const res = await api.canvasChatSetProvider(sessionId, value, model);
-  if (!isCurrent()) {
-    return null;
-  }
+  const current = isCurrent();
   if (!res.isOk()) {
-    restore();
-    clearIfCurrent();
-    toast.error(`Provider switch failed: ${res.error.message}`);
+    if (current) {
+      restore();
+      clearIfOwned();
+      toast.error(`Provider switch failed: ${res.error.message}`);
+    } else {
+      clearIfOwned();
+    }
     return null;
   }
-  // Keep provider and model in one update path so a late completion can never pair
-  // provider B with model A.
-  state.setProvider(value);
-  state.setModel(model);
-  clearIfCurrent();
+  if (current) {
+    // Keep provider and model in one update path so a late completion can never pair
+    // provider B with model A.
+    state.setProvider(value);
+    state.setModel(model);
+    clearIfOwned();
+  }
   invalidateTurnChanges(sessionId);
   invalidateChatHistoryQueries(sessionId);
   opts.onSessionUpdated?.(res.value);
-  void opts.reloadHistory?.(sessionId);
-  toast.success(`Switched this thread to ${value}`);
+  if (current) {
+    void opts.reloadHistory?.(sessionId);
+    toast.success(`Switched this thread to ${value}`);
+  }
   return res.value;
 }
 

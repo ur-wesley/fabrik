@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import { ok, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
+import { ok, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
 import { AppContext, type AppActions, type AppState } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { queryClient } from '../../lib/query-client';
@@ -128,6 +128,25 @@ describe('useMemoryController loading resets', () => {
     expect(h.ctrl.stats()).toBeNull();
   });
 
+  test('repo switch clears diagnostics check and stats as well as loading flags', async () => {
+    activeSpies.push(
+      spyOn(api, 'memCheck').mockImplementation(() => okAsync({} as MemCheck)),
+      spyOn(api, 'memStats').mockImplementation(() => okAsync({} as MemStats)),
+    );
+    const h = mountMemory('C:\\repo-diag-a');
+    await flush();
+
+    h.ctrl.toggleDiagnostics();
+    await flush();
+    expect(h.ctrl.check()).not.toBeNull();
+    expect(h.ctrl.stats()).not.toBeNull();
+
+    h.setCurrentRepo('C:\\repo-diag-b');
+    await flush();
+    expect(h.ctrl.check()).toBeNull();
+    expect(h.ctrl.stats()).toBeNull();
+  });
+
   test('closeDetail resets detailLoading and a late response cannot reopen the detail', async () => {
     const detailPending = deferred<Observation>();
     const timelinePending = deferred<MemTimeline>();
@@ -159,12 +178,8 @@ describe('useMemoryController loading resets', () => {
       spyOn(api, 'memDetail').mockImplementation((_repo, id) =>
         id === 'obs-a' ? first.resultAsync : second.resultAsync,
       ),
-      spyOn(api, 'memTimeline').mockImplementation(
-        () =>
-          Promise.resolve({
-            ok: true,
-            value: { id: 'x', before: [], after: [] },
-          } as never) as never,
+      spyOn(api, 'memTimeline').mockImplementation(() =>
+        okAsync({ id: 'x', before: [], after: [] }),
       ),
     );
     const h = mountMemory('C:\\repo-a');

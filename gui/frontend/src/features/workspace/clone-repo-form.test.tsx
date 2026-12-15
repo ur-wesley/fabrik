@@ -272,6 +272,17 @@ describe('CloneRepoForm on this machine', () => {
       });
       await flush(5);
 
+      const shifted = new KeyboardEvent('keydown', {
+        key: 'o',
+        ctrlKey: true,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(shifted);
+      await flush(5);
+      expect(selectSpy).not.toHaveBeenCalled();
+
       const event = new KeyboardEvent('keydown', {
         key: 'o',
         ctrlKey: true,

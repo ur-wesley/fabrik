@@ -40,6 +40,36 @@ describe('drop-store refresh', () => {
     expect(store.state.items()).toEqual([]);
   });
 
+  test('successful create invalidates cached project drop queries', async () => {
+    const projectId = 'proj-create-invalidate';
+    queryClient.setQueryData(fabrikKeys.canvas.drops(projectId), [makeDrop('d-old', 'old')]);
+    const spy = spyOn(api, 'canvasCreateDropItem').mockImplementation(() =>
+      okAsync(makeDrop('d-new', 'new')),
+    );
+    try {
+      const store = createDropStore(false);
+      expect(
+        await store.actions.create(projectId, {
+          ProjectID: projectId,
+          ClearProject: false,
+          BoardID: '',
+          Body: 'new',
+          Kind: 'note',
+          Source: 'user',
+          TagsJSON: '[]',
+          Status: 'unsorted',
+          TargetThoughtID: '',
+        }),
+      ).toBe(true);
+      expect(queryClient.getQueryState(fabrikKeys.canvas.drops(projectId))?.isInvalidated).toBe(
+        true,
+      );
+    } finally {
+      spy.mockRestore();
+      queryClient.removeQueries({ queryKey: fabrikKeys.canvas.drops(projectId) });
+    }
+  });
+
   test('remove keeps the item and returns false when the backend rejects deletion', async () => {
     const spy = spyOn(api, 'canvasDeleteDropItem').mockImplementation(() =>
       errAsync(new Error('delete denied')),
@@ -55,6 +85,28 @@ describe('drop-store refresh', () => {
       expect(store.state.error()).toContain('delete denied');
     } finally {
       spy.mockRestore();
+    }
+  });
+
+  test('refresh requests fresh project drops instead of reusing the cached list', async () => {
+    const projectId = 'proj-refresh-fresh';
+    let calls = 0;
+    const spy = spyOn(api, 'canvasListDropItems').mockImplementation(() => {
+      calls += 1;
+      return okAsync([makeDrop(`d-${calls}`, `loaded ${calls}`)]);
+    });
+    try {
+      const store = createDropStore(false);
+      await store.actions.refresh(projectId);
+      expect(calls).toBe(1);
+      expect(store.state.items().map((item) => item.id)).toEqual(['d-1']);
+
+      await store.actions.refresh(projectId);
+      expect(calls).toBe(2);
+      expect(store.state.items().map((item) => item.id)).toEqual(['d-2']);
+    } finally {
+      spy.mockRestore();
+      queryClient.removeQueries({ queryKey: fabrikKeys.canvas.drops(projectId) });
     }
   });
 

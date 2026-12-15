@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, spyOn } from 'bun:test';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { toast } from 'solid-sonner';
-import { errAsync, ok, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
+import { err, errAsync, ok, okAsync, ResultAsync, type Result } from '@ur-wesley/ts-prelude/result';
 import { AppProvider } from '../../context/app-context';
 import { api } from '../../lib/api';
 import { fabrikKeys } from '../../lib/queries';
@@ -602,6 +602,71 @@ describe('useChatPaneActions provider switch', () => {
     expect(h.state.provider()).toBe('cursor');
     expect(h.state.model()).toBe('cursor-model');
     expect(setProvider.mock.calls).toEqual([['cas-1', 'cursor', 'cursor-model']]);
+  });
+
+  it('does not clobber the newly selected session when an older switch rollback resolves', async () => {
+    const list = spyOn(api, 'canvasListModels').mockImplementation((provider) =>
+      provider === 'cursor'
+        ? okAsync([{ id: 'new-model', label: 'New' }])
+        : okAsync([{ id: 'claude-model', label: 'Claude' }]),
+    );
+    const setResponse = deferred<CanvasACPSession>();
+    const setProvider = spyOn(api, 'canvasChatSetProvider').mockImplementation(
+      () => setResponse.resultAsync,
+    );
+    activeSpies.push(list, setProvider);
+    spyTurnReads();
+    const h = mountHarness('cas-old');
+    await flushMicrotasks();
+
+    const pending = h.actions.handleProviderChange('claude');
+    await flushMicrotasks();
+    h.setSessionId('cas-new');
+    await flushMicrotasks();
+    h.state.setProvider('cursor');
+    h.state.setModel('new-model');
+    await flushMicrotasks();
+
+    setResponse.resolve(err(new Error('provider unavailable')));
+    await pending;
+    await flushMicrotasks();
+
+    expect(h.state.provider()).toBe('cursor');
+    expect(h.state.model()).toBe('new-model');
+    expect(h.reloaded).toEqual([]);
+  });
+
+  it('does not apply a stale successful switch to a newly selected session', async () => {
+    const list = spyOn(api, 'canvasListModels').mockImplementation((provider) =>
+      provider === 'cursor'
+        ? okAsync([{ id: 'new-model', label: 'New' }])
+        : okAsync([{ id: 'claude-model', label: 'Claude' }]),
+    );
+    const setResponse = deferred<CanvasACPSession>();
+    const setProvider = spyOn(api, 'canvasChatSetProvider').mockImplementation(
+      () => setResponse.resultAsync,
+    );
+    activeSpies.push(list, setProvider);
+    spyTurnReads();
+    const h = mountHarness('cas-old');
+    await flushMicrotasks();
+
+    const pending = h.actions.handleProviderChange('claude');
+    await flushMicrotasks();
+    h.setSessionId('cas-new');
+    await flushMicrotasks();
+    h.state.setProvider('cursor');
+    h.state.setModel('new-model');
+    await flushMicrotasks();
+
+    setResponse.resolve(ok(makeSession('cas-old', { provider: 'claude', model: 'claude-model' })));
+    await pending;
+    await flushMicrotasks();
+
+    expect(h.state.provider()).toBe('cursor');
+    expect(h.state.model()).toBe('new-model');
+    expect(h.reloaded).not.toContain('cas-old');
+    expect(h.updated.map((session) => session.id)).toContain('cas-old');
   });
 });
 

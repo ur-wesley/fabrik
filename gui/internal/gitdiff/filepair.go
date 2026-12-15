@@ -12,16 +12,7 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
 
-func readFileLimited(repo, rel string, maxBytes int64) ([]byte, bool, error) {
-	absRepo := repopath.CleanAbs(repo)
-	if absRepo == "" {
-		return nil, false, errors.New("repository path is required")
-	}
-	root, err := os.OpenRoot(absRepo)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = root.Close() }()
+func readRootFileLimited(root *os.Root, rel string, maxBytes int64) ([]byte, bool, error) {
 	f, err := root.Open(filepath.FromSlash(rel))
 	if err != nil {
 		return nil, false, err
@@ -42,6 +33,19 @@ func readFileLimited(repo, rel string, maxBytes int64) ([]byte, bool, error) {
 		return nil, true, nil
 	}
 	return data, false, nil
+}
+
+func readFileLimited(repo, rel string, maxBytes int64) ([]byte, bool, error) {
+	absRepo := repopath.CleanAbs(repo)
+	if absRepo == "" {
+		return nil, false, errors.New("repository path is required")
+	}
+	root, err := os.OpenRoot(absRepo)
+	if err != nil {
+		return nil, false, err
+	}
+	defer func() { _ = root.Close() }()
+	return readRootFileLimited(root, rel, maxBytes)
 }
 
 // GetFilePair returns old and new full contents for filePath under scope.

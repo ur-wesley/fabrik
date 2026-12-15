@@ -4,6 +4,7 @@ import type { CanvasDropItemInput } from '../../bindings/github.com/ur-wesley/fa
 import type { AppActions } from '../context/app-context';
 import { api } from '../lib/api';
 import { filterDropItemsForProject } from '../lib/drop-project-scope';
+import { invalidateDropQueries } from '../lib/queries';
 import { type createDropStore, setSharedTriageSuggestions } from '../stores/drop-store';
 import type { createGraphStore } from '../stores/graph-store';
 import type { DropItem } from '../types/drop';
@@ -264,6 +265,7 @@ export function useDropActions(opts: UseDropActionsOptions) {
           return;
         }
       }
+      invalidateDropQueries();
       await dropStore.actions.refresh(pid ?? '');
       toast('Scratchpad cleared', {
         description: `${snapshot.length} drops removed`,

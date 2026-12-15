@@ -2,6 +2,7 @@ package gitdiff
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -200,6 +201,15 @@ func appendUntrackedFiles(
 	for _, f := range files {
 		seen[f.Path] = true
 	}
+	absRepo := repopath.CleanAbs(repo)
+	if absRepo == "" {
+		return files
+	}
+	root, rootErr := os.OpenRoot(absRepo)
+	if rootErr != nil {
+		return files
+	}
+	defer func() { _ = root.Close() }()
 	addedCount := 0
 	for _, rawRel := range strings.Split(untrackedRaw, "\n") {
 		rel := strings.TrimSpace(rawRel)
@@ -210,7 +220,7 @@ func appendUntrackedFiles(
 		if rerr != nil {
 			continue
 		}
-		data, tooLarge, ferr := readFileLimited(repo, filepath.ToSlash(normRel), maxFilePairBytes)
+		data, tooLarge, ferr := readRootFileLimited(root, filepath.ToSlash(normRel), maxFilePairBytes)
 		if ferr != nil || tooLarge {
 			continue
 		}

@@ -111,9 +111,13 @@ export function useTasksController(opts?: TasksControllerOptions) {
   });
 
   let fetchAllSeq = 0;
+  let detailSeq = 0;
   let dirty = false;
 
   const clearTasksForRepoSwitch = (): void => {
+    fetchAllSeq += 1;
+    detailSeq += 1;
+    setLoading(false);
     setQueuedIds(new Set<string>());
     setBoardJobs([]);
     setBoardThoughts([]);
@@ -178,15 +182,13 @@ export function useTasksController(opts?: TasksControllerOptions) {
     setLoading(false);
   };
 
-  let detailSeq = 0;
-
   const refreshDetail = async (id: string): Promise<void> => {
     const current = repo() ?? '';
     if (current === '') return;
     const seq = ++detailSeq;
     try {
       const value = await fetchIssueDetail(current, id, { fresh: true });
-      if (seq !== detailSeq) return;
+      if (seq !== detailSeq || repo() !== current) return;
       setDetail(value);
     } catch {
       /* keep the currently rendered detail */
@@ -261,14 +263,14 @@ export function useTasksController(opts?: TasksControllerOptions) {
       return;
     }
     if (repoChanged || boardChanged || readyChanged) {
-      void fetchAll(false);
+      void untrack(() => fetchAll(false));
     }
   });
 
   createEffect(() => {
     if (state.screen === 'tasks' && dirty) {
       dirty = false;
-      void fetchAll(false);
+      void untrack(() => fetchAll(false));
     }
   });
 
@@ -301,12 +303,12 @@ export function useTasksController(opts?: TasksControllerOptions) {
     const seq = ++detailSeq;
     try {
       const value = await fetchIssueDetail(current, id);
-      if (seq !== detailSeq) return;
+      if (seq !== detailSeq || repo() !== current) return;
       setCreateOpen(false);
       setDetail(value);
       setDetailOpen(true);
     } catch (err: unknown) {
-      if (seq !== detailSeq) return;
+      if (seq !== detailSeq || repo() !== current) return;
       toast.error(
         'Failed to load issue: '.concat(err instanceof Error ? err.message : String(err)),
       );
