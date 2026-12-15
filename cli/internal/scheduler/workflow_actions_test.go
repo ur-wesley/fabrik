@@ -177,6 +177,11 @@ func TestWorkflowActionsMultiTriggerConditionsEnvAndStreaming(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotEmpty(t, chunks)
+	var logText strings.Builder
+	for _, ch := range chunks {
+		logText.WriteString(ch.Chunk)
+	}
+	require.Contains(t, logText.String(), "staging-main")
 	require.Len(t, notified, 1)
 	require.Equal(t, "Done staging", notified[0].Title)
 	require.Equal(t, "Branch main", notified[0].Message)

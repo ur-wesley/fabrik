@@ -50,3 +50,17 @@ func TestHookRejectsOversizedPayload(t *testing.T) {
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "exceeds")
 }
+
+func TestHookAcceptsExactPayloadBoundary(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("FABRIK_MEMORY_DIR", filepath.Join(home, ".fabrik"))
+	t.Setenv("FABRIK_USAGE", "off")
+
+	prefix := `{"prompt":"`
+	suffix := `"}`
+	payload := prefix + strings.Repeat("a", maxHookPayloadBytes-len(prefix)-len(suffix)) + suffix
+	require.Len(t, payload, maxHookPayloadBytes)
+	require.NoError(t, Hook(context.Background(), "cursor", "beforeSubmitPrompt", strings.NewReader(payload)))
+}

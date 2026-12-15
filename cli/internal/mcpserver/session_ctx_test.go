@@ -202,6 +202,12 @@ func TestSessionCwdRejectsUnsafeBoundPaths(t *testing.T) {
 	}
 	_, err := sessionCwd(WithSessionConfig(context.Background(), SessionConfig{RepoPath: "/repo/../escape"}))
 	require.Error(t, err)
+
+	// A path component that merely contains ".." as a substring is valid.
+	got, err := sessionCwd(WithSessionConfig(context.Background(),
+		SessionConfig{Cwd: `C:\Users\dev\foo..bar`}))
+	require.NoError(t, err)
+	assert.Equal(t, `C:\Users\dev\foo..bar`, got)
 }
 
 func TestTwoServersResolveTheirOwnRepo(t *testing.T) {

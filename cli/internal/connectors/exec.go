@@ -100,7 +100,32 @@ func splitCommandLine(cmdLine string) ([]string, error) {
 			continue
 		}
 		switch {
+		case r == '{' && i+1 < len(runes) && runes[i+1] == '{':
+			// Keep spaced workflow placeholders like {{ inputs.target }} inside
+			// one token so expandDirectToken can resolve them after splitting.
+			end := -1
+			for j := i + 2; j+1 < len(runes); j++ {
+				if runes[j] == '}' && runes[j+1] == '}' {
+					end = j
+					break
+				}
+			}
+			if end >= 0 {
+				cur.WriteString(string(runes[i : end+2]))
+				i = end + 1
+				inToken = true
+				continue
+			}
+			cur.WriteRune(r)
+			inToken = true
 		case r == '\\':
+			// Preserve a leading Windows UNC prefix (\\server\share).
+			if !inToken && i+1 < len(runes) && runes[i+1] == '\\' {
+				cur.WriteString(`\\`)
+				i++
+				inToken = true
+				continue
+			}
 			if i+1 < len(runes) {
 				next := runes[i+1]
 				if next == ' ' || next == '\t' || next == '\n' || next == '\r' ||
@@ -171,6 +196,7 @@ func newMetaShellCmd(ctx context.Context, cmdLine string) *exec.Cmd {
 	if runtime.GOOS == "windows" || os.Getenv("OS") == "Windows_NT" {
 		// #nosec G204 -- cmdLine is an authored flow shell string; metachars intentionally route via cmd.
 		cmd = exec.CommandContext(ctx, "cmd", "/C", cmdLine)
+		applyPlatformShellCommand(cmd, cmdLine)
 	} else {
 		// #nosec G204 -- same: explicit shell routing for pipelines/conditionals in flow commands.
 		cmd = exec.CommandContext(ctx, "/bin/sh", "-c", cmdLine)
@@ -280,26 +306,47 @@ func interpolateShellTemplate(template string, vars map[string]string, flavor sh
 func advanceQuoteState(segment string, quote *rune, flavor shellFlavor) {
 	for i := 0; i < len(segment); i++ {
 		c := segment[i]
-		if *quote == '\'' {
+		if flavor == shellUnix {
+			if *quote == '\'' {
+				if c == '\'' {
+					*quote = 0
+				}
+				continue
+			}
+			if c == '\\' && (*quote == '"' || *quote == 0) {
+				if i+1 < len(segment) {
+					i++
+				}
+				continue
+			}
+			if *quote == '"' {
+				if c == '"' {
+					*quote = 0
+				}
+				continue
+			}
 			if c == '\'' {
-				*quote = 0
+				*quote = '\''
+				continue
+			}
+			if c == '"' {
+				*quote = '"'
 			}
 			continue
 		}
-		if c == '\\' && (*quote == '"' || *quote == 0) {
-			if i+1 < len(segment) {
-				i++
-			}
-			continue
-		}
+		// Windows cmd.exe: backslash is an ordinary character (even before a
+		// closing double quote such as "C:\dir\"), and caret escapes the next
+		// character only outside double quotes.
 		if *quote == '"' {
 			if c == '"' {
 				*quote = 0
 			}
 			continue
 		}
-		if c == '\'' && flavor == shellUnix {
-			*quote = '\''
+		if c == '^' {
+			if i+1 < len(segment) {
+				i++
+			}
 			continue
 		}
 		if c == '"' {
@@ -321,6 +368,9 @@ func quoteShellValue(value string, quote rune, flavor shellFlavor) (string, erro
 		}
 		if strings.ContainsAny(value, "\"%!") {
 			return "", fmt.Errorf("fabrik: unsafe shell character in shell variable value")
+		}
+		if strings.HasSuffix(value, `\`) {
+			return "", fmt.Errorf("fabrik: trailing backslash is unsafe in a Windows shell variable value")
 		}
 		if quote == '"' {
 			return value, nil
@@ -370,6 +420,19 @@ func renderArgvForRewrite(argv []string, flavor shellFlavor) string {
 		parts[i] = quoteArgForShell(arg, flavor)
 	}
 	return strings.Join(parts, " ")
+}
+
+// argvSafeForRTKRewrite reports whether every argv element is free of shell
+// syntax that could turn an RTK rewrite into command injection.
+func argvSafeForRTKRewrite(argv []string) bool {
+	for _, arg := range argv {
+		if strings.ContainsAny(arg, "\"'%!\r\n\x00") ||
+			strings.Contains(arg, "$(") ||
+			strings.ContainsAny(arg, shellMetaRunes) {
+			return false
+		}
+	}
+	return true
 }
 
 // ExpandEnv replaces ${VAR} from process environment.
@@ -478,10 +541,13 @@ func RunShell(ctx context.Context, req ShellRequest) (ShellResult, error) {
 				argv[i] = expandDirectToken(token, req.Vars)
 			}
 		}
-		if rtkBin != "" && req.RTK.AutoRewrite {
+		if rtkBin != "" && req.RTK.AutoRewrite && argvSafeForRTKRewrite(argv) {
 			rendered := renderArgvForRewrite(argv, flavor)
-			if rewritten, ok := rtk.RewriteCommand(ctx, rtkBin, rendered, req.RTK.UltraCompact); ok {
-				cmd = newShellCmd(ctx, rewritten, rtkBin)
+			if rewritten, ok := rtk.RewriteCommand(ctx, rtkBin, rendered, req.RTK.UltraCompact); ok &&
+				!hasShellMeta(rewritten) {
+				if rtokens, rerr := splitCommandLine(rewritten); rerr == nil && len(rtokens) > 0 {
+					cmd = newArgvCmd(ctx, rtokens, rtkBin)
+				}
 			}
 		}
 		if cmd == nil {

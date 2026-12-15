@@ -39,6 +39,7 @@ func TestScopedSessionTokenCannotAccessInternalEndpoints(t *testing.T) {
 
 	// ...but never the daemon-admin control endpoints.
 	cases := []struct{ method, path string }{
+		{http.MethodGet, mcpdaemon.HealthPath},
 		{http.MethodPost, mcpdaemon.SessionsPath},
 		{http.MethodDelete, mcpdaemon.SessionsPath + "/" + reg.SessionToken},
 		{http.MethodPost, mcpdaemon.SessionTurnPath(reg.SessionToken)},
@@ -83,6 +84,9 @@ func TestScopedSessionIgnoresRequestOverrides(t *testing.T) {
 	r.Header.Set(mcpdaemon.CwdHeader, other)
 	r.Header.Set(mcpdaemon.ToolsHeader, "all")
 	r.Header.Set(mcpdaemon.Trim2Header, "max")
+	auth, ok := srv.authenticateRequest(r)
+	require.True(t, ok)
+	r = r.WithContext(withRequestAuth(r.Context(), auth))
 
 	got := srv.configForRequest(r)
 	assert.Equal(t, repo, got.Cwd)
@@ -96,10 +100,57 @@ func TestScopedSessionIgnoresRequestOverrides(t *testing.T) {
 	srv.saveSession(emptyToken, mcpsession.SessionConfig{})
 	q.Set(mcpdaemon.SessionQueryParam, emptyToken)
 	r2 := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
+	auth2, ok := srv.authenticateRequest(r2)
+	require.True(t, ok)
+	r2 = r2.WithContext(withRequestAuth(r2.Context(), auth2))
 	got2 := srv.configForRequest(r2)
 	assert.Empty(t, got2.Cwd)
 	assert.Empty(t, got2.RawTools)
 	assert.Empty(t, got2.Tools)
+
+	// Missing auth context fails closed: no unscoped cwd/tools override.
+	bare := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
+	assert.Equal(t, mcpsession.SessionConfig{}, srv.configForRequest(bare))
+}
+
+func TestDeletedScopedSessionCannotFallThroughToUnscopedOverrides(t *testing.T) {
+	isolateEnv(t)
+	srv, _ := startTestDaemon(t, Options{})
+	repo := t.TempDir()
+	other := t.TempDir()
+
+	cfg := mcpsession.SessionConfig{
+		Cwd:   repo,
+		Tools: []string{"mem_current_project"},
+	}
+	token := "race-scoped-token"
+	srv.saveSession(token, cfg)
+
+	q := url.Values{}
+	q.Set(mcpdaemon.SessionQueryParam, token)
+	q.Set("cwd", other)
+	q.Set("tools", "all")
+	req := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
+
+	var got mcpsession.SessionConfig
+	var scoped bool
+	h := srv.authed(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Simulate concurrent deletion/eviction/expiry after authed resolved
+		// the session but before configForRequest runs.
+		require.True(t, srv.deleteSession(token))
+		auth, ok := requestAuthFromContext(r.Context())
+		require.True(t, ok)
+		scoped = auth.scoped
+		got = srv.configForRequest(r)
+		w.WriteHeader(http.StatusOK)
+	}))
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.True(t, scoped, "request remains pinned to its authenticated scoped session")
+	assert.Equal(t, repo, got.Cwd, "request cwd override must not be used after session deletion")
+	assert.Equal(t, []string{"mem_current_project"}, got.Tools)
+	assert.Empty(t, got.RawTools)
 }
 
 func TestUnscopedRequestCwdValidationAndNormalization(t *testing.T) {
@@ -116,7 +167,10 @@ func TestUnscopedRequestCwdValidationAndNormalization(t *testing.T) {
 	q.Set("token", info.Token)
 	q.Set("cwd", raw)
 	r := httptest.NewRequest(http.MethodPost, mcpdaemon.MCPPath+"?"+q.Encode(), nil)
-	got := srv.configForRequest(r)
+	auth, ok := srv.authenticateRequest(r)
+	require.True(t, ok)
+	assert.False(t, auth.scoped)
+	got := srv.configForRequest(r.WithContext(withRequestAuth(r.Context(), auth)))
 	assert.Equal(t, filepath.Clean(repo), got.Cwd)
 
 	// Invalid cases are rejected by validation.

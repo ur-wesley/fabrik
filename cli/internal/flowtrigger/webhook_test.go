@@ -160,7 +160,7 @@ func TestWebhookRejectsCrossOriginBrowserRequests(t *testing.T) {
 	require.Greater(t, st.Port, 0)
 
 	endpoint := fmt.Sprintf("http://127.0.0.1:%d/hooks/unsigned", st.Port)
-	post := func(contentType, origin, secFetchSite string) int {
+	postRequest := func(contentType, origin, secFetchSite, host string) int {
 		t.Helper()
 		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint,
 			strings.NewReader(`{"msg":"hello"}`))
@@ -174,19 +174,31 @@ func TestWebhookRejectsCrossOriginBrowserRequests(t *testing.T) {
 		if secFetchSite != "" {
 			req.Header.Set("Sec-Fetch-Site", secFetchSite)
 		}
+		if host != "" {
+			req.Host = host
+		}
 		resp, derr := http.DefaultClient.Do(req)
 		require.NoError(t, derr)
 		defer func() { _ = resp.Body.Close() }() //nolint:errcheck // test cleanup.
 		return resp.StatusCode
 	}
+	post := func(contentType, origin, secFetchSite string) int {
+		return postRequest(contentType, origin, secFetchSite, "")
+	}
 
-	// Cross-origin HTML form, no-cors text/plain fetch, and cross-origin JSON
-	// are all rejected before the webhook fires.
+	// Cross-origin HTML form, no-cors text/plain fetch, multipart form, null
+	// origin, cross-origin JSON, and non-loopback Host are all rejected.
 	require.Equal(t, http.StatusForbidden, post("application/x-www-form-urlencoded", "http://evil.example", "cross-site"))
 	require.Equal(t, http.StatusForbidden, post("text/plain", "http://evil.example", "cross-site"))
 	require.Equal(t, http.StatusForbidden, post("application/json", "http://evil.example", ""))
 	require.Equal(t, http.StatusForbidden, post("application/json", "", "cross-site"))
-	require.Zero(t, launches.Load(), "cross-origin requests must never trigger the webhook")
+	require.Equal(t, http.StatusForbidden, post("application/json", "null", ""))
+	require.Equal(t, http.StatusForbidden, post("multipart/form-data; boundary=x", "http://evil.example", "cross-site"))
+	require.Equal(t, http.StatusForbidden, post("multipart/form-data; boundary=x", "", ""))
+	require.Equal(t, http.StatusForbidden, postRequest("application/json", "", "", "evil.example"))
+	require.Equal(t, http.StatusForbidden, post("application/json",
+		fmt.Sprintf("ftp://127.0.0.1:%d", st.Port), ""))
+	require.Zero(t, launches.Load(), "rejected requests must never trigger the webhook")
 
 	// Local programmatic JSON POST and a plain curl form POST still work.
 	require.Equal(t, http.StatusAccepted, post("application/json", "", ""))

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -48,8 +49,11 @@ func TestSplitCommandLineQuotesAndEscapes(t *testing.T) {
 		{`echo it\'s`, []string{"echo", "it's"}},
 		{`echo say\ \"hi\"`, []string{"echo", `say "hi"`}},
 		{`C:\repo\x --flag`, []string{`C:\repo\x`, "--flag"}},
+		{`copy \\server\share\file C:\dest`, []string{"copy", `\\server\share\file`, `C:\dest`}},
 		{`echo ""`, []string{"echo", ""}},
 		{`tool "a b"c`, []string{"tool", "a bc"}},
+		{`echo ${{ inputs.target }}-${{ trigger.branch }}`, []string{"echo", "${{ inputs.target }}-${{ trigger.branch }}"}},
+		{`echo {{ trigger.branch }}`, []string{"echo", "{{ trigger.branch }}"}},
 	}
 	for _, tc := range cases {
 		got, err := splitCommandLine(tc.in)
@@ -120,6 +124,120 @@ func TestRunShellShellTemplateEscapesUntrustedVars(t *testing.T) {
 		require.NoFileExists(t, marker, "payload %q must not execute a shell command", payload)
 		require.Contains(t, res.Stdout, "shell-done")
 	}
+}
+
+func TestInterpolateShellTemplateWindowsQuoteState(t *testing.T) {
+	vars := map[string]string{"msg": "& echo pwned"}
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "backslash before closing quote does not escape quote",
+			in:   `echo "C:\dir\" && echo {{msg}}`,
+			want: `echo "C:\dir\" && echo "& echo pwned"`,
+		},
+		{
+			name: "caret quote outside quotes is escaped",
+			in:   `echo ^" && echo {{msg}}`,
+			want: `echo ^" && echo "& echo pwned"`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := interpolateShellTemplate(tc.in, vars, shellWindows)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+		})
+	}
+	_, err := quoteShellValue(`C:\dir\`, 0, shellWindows)
+	require.Error(t, err, "trailing backslash must be rejected on Windows")
+}
+
+func TestRunShellWindowsQuoteStateCannotInject(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("cmd.exe regression test only runs on Windows")
+	}
+	ctx := context.Background()
+	templates := []string{
+		`echo "C:\dir\" && echo {{msg}}`,
+		`echo ^" && echo {{msg}}`,
+	}
+	for _, template := range templates {
+		res, err := RunShell(ctx, ShellRequest{
+			Command: template,
+			Vars:    map[string]string{"msg": "& echo pwned"},
+		})
+		require.NoError(t, err, template)
+		require.Equal(t, 0, res.ExitCode, "%s: %s", template, res.Stderr)
+		for _, line := range strings.Split(strings.ReplaceAll(res.Stdout, "\r\n", "\n"), "\n") {
+			require.NotEqual(t, "pwned", strings.TrimSpace(line),
+				"template %q must not execute the injected echo: %s", template, res.Stdout)
+		}
+	}
+}
+
+func TestRunShellDirectRTKRewriteRejectsUnsafeArgv(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "rtk-invoked")
+	var fakeRTK string
+	if runtime.GOOS == "windows" {
+		fakeRTK = filepath.Join(dir, "rtk.cmd")
+		script := "@echo off\r\necho invoked> \"" + marker + "\"\r\necho calc\r\nexit /b 3\r\n"
+		require.NoError(t, os.WriteFile(fakeRTK, []byte(script), 0o755))
+	} else {
+		fakeRTK = filepath.Join(dir, "rtk")
+		script := "#!/bin/sh\necho invoked > '" + marker + "'\necho calc\nexit 3\n"
+		require.NoError(t, os.WriteFile(fakeRTK, []byte(script), 0o755))
+	}
+
+	msg := `foo" & echo pwned & "`
+	res, err := RunShell(ctx, ShellRequest{
+		Command: helperCommandTemplate() + `{{trigger.payload.msg}}`,
+		Vars:    map[string]string{"trigger.payload.msg": msg},
+		Env:     helperEnv(),
+		RTK: &ShellRTKOptions{
+			Enabled:     true,
+			AutoRewrite: true,
+			Bin:         fakeRTK,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, res.ExitCode, res.Stderr)
+	require.NoFileExists(t, marker, "RTK rewrite must be skipped for unsafe argv")
+	require.Contains(t, res.Stdout, msg)
+}
+
+func TestRunShellDirectRTKRewriteCannotRouteThroughShell(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "rtk-pwned")
+	var fakeRTK string
+	if runtime.GOOS == "windows" {
+		fakeRTK = filepath.Join(dir, "rtk.cmd")
+		script := "@echo off\r\necho echo pwned ^> \"" + marker + "\"\r\nexit /b 3\r\n"
+		require.NoError(t, os.WriteFile(fakeRTK, []byte(script), 0o755))
+	} else {
+		fakeRTK = filepath.Join(dir, "rtk")
+		script := "#!/bin/sh\nprintf '%s\\n' 'echo pwned > \"" + marker + "\"'\nexit 3\n"
+		require.NoError(t, os.WriteFile(fakeRTK, []byte(script), 0o755))
+	}
+
+	res, err := RunShell(ctx, ShellRequest{
+		Command: helperCommandTemplate() + `safe-arg`,
+		Env:     helperEnv(),
+		RTK: &ShellRTKOptions{
+			Enabled:     true,
+			AutoRewrite: true,
+			Bin:         fakeRTK,
+		},
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, res.ExitCode, res.Stderr)
+	require.NoFileExists(t, marker, "a rewritten shell string must not be executed via shell")
+	require.Contains(t, res.Stdout, "safe-arg")
 }
 
 func TestInterpolate(t *testing.T) {

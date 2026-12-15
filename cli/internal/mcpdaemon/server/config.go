@@ -19,16 +19,18 @@ type requestOverrides struct {
 	trim2 string
 }
 
-// configForRequest resolves the SessionConfig behind one HTTP request: a
-// registered scoped session when its token is presented, otherwise the daemon's
-// own environment plus the request's explicit overrides.
-//
-// A scoped session's bound cwd/tools are immutable: request headers and query
-// parameters can never override or fill them. Unscoped requests get a
-// validated, normalized cwd.
+// configForRequest resolves the SessionConfig behind one HTTP request from the
+// immutable auth snapshot authed attached to the request context. A scoped
+// session keeps its bound cwd/tools and ignores request overrides; unscoped
+// requests get a validated, normalized cwd. Requests without auth context fail
+// closed to an empty config.
 func (s *Server) configForRequest(r *http.Request) mcpsession.SessionConfig {
-	if scoped, ok := s.scopedSessionConfig(r); ok {
-		return scoped
+	auth, ok := requestAuthFromContext(r.Context())
+	if !ok {
+		return mcpsession.SessionConfig{}
+	}
+	if auth.scoped {
+		return auth.cfg
 	}
 	cfg := mcpsession.SessionConfigFromEnv()
 	o := overridesForRequest(r)
@@ -49,10 +51,15 @@ func (s *Server) configForRequest(r *http.Request) mcpsession.SessionConfig {
 
 // validatedRequest rejects an unscoped daemon request carrying an invalid cwd
 // before the MCP SDK handler runs. Scoped session requests use their bound
-// cwd and ignore request overrides.
+// cwd and ignore request overrides. Missing auth context fails closed.
 func (s *Server) validatedRequest(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, scoped := s.scopedSessionConfig(r); !scoped {
+		auth, ok := requestAuthFromContext(r.Context())
+		if !ok {
+			writeJSON(w, http.StatusUnauthorized, map[string]any{"ok": false, "error": "unauthorized"})
+			return
+		}
+		if !auth.scoped {
 			raw := firstNonEmpty(r.Header.Get(mcpdaemon.CwdHeader), r.URL.Query().Get("cwd"))
 			if raw != "" {
 				if _, err := validateRequestCwd(raw); err != nil {
@@ -63,19 +70,6 @@ func (s *Server) validatedRequest(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-// scopedSessionConfig resolves the registered session for a request: the
-// explicit session header/query token first, then a bearer credential that is a
-// live scoped session token (never the daemon admin token).
-func (s *Server) scopedSessionConfig(r *http.Request) (mcpsession.SessionConfig, bool) {
-	if tok := requestSessionToken(r); tok != "" {
-		return s.session(tok)
-	}
-	if tok := bearerToken(r.Header.Get("Authorization")); tok != "" && !constantTimeEqual(tok, s.token) {
-		return s.session(tok)
-	}
-	return mcpsession.SessionConfig{}, false
 }
 
 func requestSessionToken(r *http.Request) string {

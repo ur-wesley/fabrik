@@ -22,6 +22,9 @@ func isolateHostHome(t *testing.T) string {
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("DSH_HOME", "")
+	origHome := userHomeDir
+	userHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { userHomeDir = origHome })
 	return home
 }
 
@@ -174,6 +177,33 @@ func TestRegisterWithModeHTTPWithoutDaemonFallsBackToStdio(t *testing.T) {
 	ocFabrik := requireFabrik(t, requireServers(t, oc, "mcp"))
 	assert.Equal(t, "local", ocFabrik["type"])
 	assert.Equal(t, []any{"fabrik", "mcp", "--connect"}, ocFabrik["command"])
+}
+
+// TestRegisterStdioPreservesStricterCursorPermissions verifies a credential
+// file that was already 0600 is not widened to 0644 when a later stdio
+// registration rewrites it.
+func TestRegisterStdioPreservesStricterCursorPermissions(t *testing.T) {
+	stubPathHit(t)
+	home := isolateHostHome(t)
+	repo := t.TempDir()
+	cursorPath := filepath.Join(home, ".cursor", "mcp.json")
+	require.NoError(t, os.MkdirAll(filepath.Dir(cursorPath), 0o755))
+	require.NoError(t, os.WriteFile(cursorPath, []byte(`{"mcpServers":{"Fabrik":{"command":"old"}}}`), 0o600))
+	require.NoError(t, os.Chmod(cursorPath, 0o600))
+
+	require.NoError(t, Register([]string{apps.Cursor}, repo))
+
+	var root map[string]any
+	require.NoError(t, json.Unmarshal(mustRead(t, cursorPath), &root))
+	servers := requireServers(t, root, "mcpServers")
+	require.Len(t, servers, 1, "case-variant Fabrik key must be replaced, not duplicated")
+	require.Contains(t, servers, "fabrik")
+	if runtime.GOOS != "windows" {
+		st, err := os.Stat(cursorPath)
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), st.Mode().Perm(),
+			"stdio re-registration must not widen an existing 0600 file")
+	}
 }
 
 // TestDaemonURLWithCwd covers the query pinning used by the remote entries.

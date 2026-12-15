@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -241,28 +242,55 @@ func (ws *webhookServer) handleWebhook(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "runs": runs})
 }
 
-// isSafeLocalWebhookRequest rejects cross-site browser requests and non-JSON
-// browser-originated payloads, so a web page cannot CSRF-trigger unsigned
-// loopback webhooks via HTML forms or text/plain no-cors fetches. Local CLI
-// and curl requests without browser metadata keep working.
+// isSafeLocalWebhookRequest rejects DNS-rebinding Host headers, cross-site
+// browser requests, non-http(s) Origins, and browser-originated non-JSON
+// payloads, so a web page cannot CSRF-trigger unsigned loopback webhooks via
+// HTML forms, multipart forms, or text/plain no-cors fetches. Local CLI and
+// curl requests without browser metadata keep working.
 func isSafeLocalWebhookRequest(r *http.Request) bool {
-	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if !isLoopbackWebhookHost(r.Host) {
+		return false
+	}
+	mediaType := ""
+	if raw := strings.TrimSpace(r.Header.Get("Content-Type")); raw != "" {
+		if mt, _, err := mime.ParseMediaType(raw); err == nil {
+			mediaType = strings.ToLower(mt)
+		}
+	}
 	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
 		return false
 	}
 	origin := strings.TrimSpace(r.Header.Get("Origin"))
 	if origin != "" {
 		u, err := url.Parse(origin)
-		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+		if err != nil || u.Host == "" ||
+			(!strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https")) ||
+			!strings.EqualFold(u.Host, r.Host) {
 			return false
 		}
 	}
 	browserOriginated := origin != "" || strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")) != ""
-	if (browserOriginated || strings.HasPrefix(ct, "text/plain")) &&
-		!strings.HasPrefix(ct, "application/json") {
+	if (browserOriginated || mediaType == "text/plain" || mediaType == "multipart/form-data") &&
+		mediaType != "application/json" {
 		return false
 	}
 	return true
+}
+
+func isLoopbackWebhookHost(hostport string) bool {
+	host := strings.TrimSpace(hostport)
+	if host == "" {
+		return false
+	}
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(strings.ToLower(host), "[]")
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func webhookMethodAllowed(methods []string, method string) bool {

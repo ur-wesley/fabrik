@@ -161,7 +161,7 @@ func RegisterWithMode(selected []string, repoRoot string, mode RegisterMode, dae
 }
 
 func registerCursor(repoRoot string, spec registerSpec) error {
-	home, err := os.UserHomeDir()
+	home, err := userHomeDir()
 	if err != nil {
 		return err
 	}
@@ -218,6 +218,7 @@ func patchMCPJSONPerm(path string, entry map[string]any, perm os.FileMode) error
 		servers = map[string]any{}
 	}
 	removeLegacyMCP(servers)
+	removeServerKey(servers, "fabrik")
 	servers["fabrik"] = entry
 	root["mcpServers"] = servers
 	return writeJSONPerm(path, root, perm)
@@ -238,6 +239,7 @@ func registerOpenCode(repoRoot string, spec registerSpec) error {
 		mcp = map[string]any{}
 	}
 	removeLegacyMCP(mcp)
+	removeServerKey(mcp, "fabrik")
 	mcp["fabrik"] = spec.openCodeEntry(repoRoot)
 	root["mcp"] = mcp
 	return writeJSON(path, root)
@@ -400,6 +402,16 @@ func removeLegacyMCP(servers map[string]any) {
 	}
 }
 
+// removeServerKey deletes any case-variant of name so replacing "fabrik" never
+// leaves a stale duplicate such as "Fabrik".
+func removeServerKey(servers map[string]any, name string) {
+	for k := range servers {
+		if strings.EqualFold(strings.TrimSpace(k), name) {
+			delete(servers, k)
+		}
+	}
+}
+
 func readJSONObject(path string) (map[string]any, error) {
 	cleanPath := filepath.Clean(path)
 	//nolint:gosec // G304: config path from our own store/home resolution
@@ -426,19 +438,54 @@ func writeJSON(path string, root map[string]any) error {
 
 func writeJSONPerm(path string, root map[string]any, perm os.FileMode) error {
 	cleanPath := filepath.Clean(path)
-	if err := os.MkdirAll(filepath.Dir(cleanPath), fileutil.DirPerm); err != nil {
+	dir := filepath.Dir(cleanPath)
+	if err := os.MkdirAll(dir, fileutil.DirPerm); err != nil {
 		return err
+	}
+	// Never loosen an existing, stricter mode (notably a 0600 credential file
+	// re-registered in stdio mode with a default 0644 request).
+	if info, serr := os.Stat(cleanPath); serr == nil && info.Mode().IsRegular() {
+		existing := info.Mode().Perm()
+		if perm&^existing != 0 {
+			perm = existing
+		}
 	}
 	out, err := json.MarshalIndent(root, "", "  ")
 	if err != nil {
 		return err
 	}
 	out = append(out, '\n')
-	//nolint:gosec // G703: config path from our own store/home resolution
-	if err := os.WriteFile(cleanPath, out, perm); err != nil {
+	// Write a fresh temp file in the destination directory (CreateTemp uses
+	// 0600), set the final mode before bytes are written, fsync, then atomically
+	// rename so no partial content or permissive window is visible.
+	tmp, err := os.CreateTemp(dir, ".fabrik-mcp-*.tmp")
+	if err != nil {
 		return err
 	}
-	// Existing files keep their old mode across WriteFile; enforce the target
-	// permission explicitly (notably 0600 for credential-bearing user configs).
-	return os.Chmod(cleanPath, perm)
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		_ = tmp.Close() //nolint:errcheck // best-effort cleanup on error path
+		_ = os.Remove(tmpPath)
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmp.Write(out); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, cleanPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return nil
 }

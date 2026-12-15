@@ -492,6 +492,7 @@ func resolveHostTargetSession(
 ) (string, error) {
 	requested = strings.TrimSpace(requested)
 	callerID := strings.TrimSpace(caller.ID)
+	boardID = strings.TrimSpace(boardID)
 	if admin {
 		if requested != "" {
 			return requested, nil
@@ -511,16 +512,21 @@ func resolveHostTargetSession(
 	if strings.TrimSpace(target.BoardID) != boardID {
 		return "", fmt.Errorf("fabrik: session %s does not belong to board %s", requested, boardID)
 	}
+	const maxOwnershipHops = 64
 	seen := map[string]bool{}
 	cur := target
-	for cur.ID != "" && !seen[cur.ID] {
-		seen[cur.ID] = true
+	for hops := 0; hops < maxOwnershipHops; hops++ {
+		curID := strings.TrimSpace(cur.ID)
+		if curID == "" || seen[curID] {
+			break
+		}
+		seen[curID] = true
 		parentID := strings.TrimSpace(cur.ParentSessionID)
 		if parentID == "" {
 			break
 		}
 		if parentID == callerID {
-			return target.ID, nil
+			return strings.TrimSpace(target.ID), nil
 		}
 		parent, perr := canvasstore.GetACPSession(ctx, parentID)
 		if perr != nil {
