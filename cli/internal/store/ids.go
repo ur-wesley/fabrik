@@ -11,6 +11,7 @@ func NewHashID(prefix string) (string, error) {
 	if _, err := rand.Read(nonce[:]); err != nil {
 		return "", err
 	}
+	// 64-bit collision-resistant id: 8 random bytes encoded as 16 hex chars.
 	sum := sha256.Sum256(nonce[:])
-	return prefix + hex.EncodeToString(sum[:4]), nil
+	return prefix + hex.EncodeToString(sum[:8]), nil
 }

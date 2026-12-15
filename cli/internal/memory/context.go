@@ -88,7 +88,7 @@ func loadContextSession(ctx context.Context, db *sql.DB, actor string) (*Session
 	actor = NormalizeActor(actor)
 	openQ := `
 		SELECT id, actor, started_at, ended_at, goal, discoveries, accomplished, next_steps, files
-		FROM sessions WHERE ended_at IS NULL AND actor = ? LIMIT 1`
+		FROM sessions WHERE ended_at IS NULL AND actor = ? ORDER BY started_at DESC LIMIT 1`
 	s, err := scanSessionRow(ctx, db, openQ, actor)
 	if err == nil {
 		return s, nil

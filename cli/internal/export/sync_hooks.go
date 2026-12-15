@@ -91,9 +91,17 @@ func hooksDir(ctx context.Context, repoRoot string) (string, error) {
 }
 
 func writeHookBlock(path, action string) error {
-	existing, err := os.ReadFile(filepath.Clean(path))
+	cleanPath := filepath.Clean(path)
+	existing, err := os.ReadFile(cleanPath)
+	existed := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
+	}
+	desiredMode := os.FileMode(0o700)
+	if existed {
+		if info, statErr := os.Stat(cleanPath); statErr == nil {
+			desiredMode = info.Mode().Perm() | 0o100
+		}
 	}
 	content := stripHookBlockText(string(existing))
 	if strings.TrimSpace(content) == "" {
@@ -102,11 +110,12 @@ func writeHookBlock(path, action string) error {
 		content += "\n"
 	}
 	content += buildHookBlock(action)
-	if err := os.WriteFile(filepath.Clean(path), []byte(content), 0o600); err != nil {
+	if err := os.WriteFile(cleanPath, []byte(content), 0o600); err != nil {
 		return err
 	}
-	// os.WriteFile honours umask on Windows; Chmod keeps Unix hooks executable.
-	chmodErr := os.Chmod(filepath.Clean(path), 0o700) //nolint:gosec // G302: git hooks must be executable
+	// Preserve existing hook permissions and ensure the owner-exec bit; only
+	// brand-new hooks fall back to 0o700.
+	chmodErr := os.Chmod(cleanPath, desiredMode) //nolint:gosec // G302: git hooks must be executable
 	if chmodErr != nil && !errors.Is(chmodErr, fs.ErrInvalid) {
 		return chmodErr
 	}

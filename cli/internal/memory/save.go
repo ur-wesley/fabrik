@@ -29,9 +29,16 @@ type SaveOptions struct {
 	CapturePrompt string
 	SymbolID      string
 	Cwd           string
+	Actor         string
 }
 
 func Save(ctx context.Context, opt SaveOptions) (Observation, error) {
+	return saveWithID(ctx, opt, store.NewHashID)
+}
+
+func saveWithID(
+	ctx context.Context, opt SaveOptions, newID func(string) (string, error),
+) (Observation, error) {
 	title, body, kind, err := normalizeSaveInput(opt)
 	if err != nil {
 		return Observation{}, err
@@ -43,52 +50,61 @@ func Save(ctx context.Context, opt SaveOptions) (Observation, error) {
 	}
 	defer releaseDB(db)
 
-	id, err := store.NewHashID("o-")
-	if err != nil {
-		return Observation{}, err
-	}
-	created := time.Now().UTC().Format(time.RFC3339)
-
 	project, err := resolveCwdProject(opt.Cwd) //nolint:contextcheck // no ctx API.
 	if err != nil {
 		return Observation{}, err
 	}
 
-	sessionID, err := currentOpenSessionID(ctx, db)
+	sessionID, err := currentOpenSessionID(ctx, db, opt.Actor)
 	if err != nil {
 		return Observation{}, err
 	}
 	sym, topic := saveOptionalRefs(opt)
 
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return Observation{}, err
-	}
-	if err := persistSaveObservation(
-		ctx, tx, id, sessionID, topic, sym, project, kind, title, body, created,
-	); err != nil {
-		rollbackQuiet(tx)
-		return Observation{}, err
-	}
-	if commitErr := tx.Commit(); commitErr != nil {
-		return Observation{}, commitErr
-	}
+	for attempt := 0; attempt < maxIDAttempts; attempt++ {
+		id, idErr := newID("o-")
+		if idErr != nil {
+			return Observation{}, idErr
+		}
+		created := time.Now().UTC().Format(time.RFC3339)
+		tx, txErr := db.BeginTx(ctx, nil)
+		if txErr != nil {
+			return Observation{}, txErr
+		}
+		if persistErr := persistSaveObservation(
+			ctx, tx, id, sessionID, topic, sym, project, kind, title, body, created,
+		); persistErr != nil {
+			rollbackQuiet(tx)
+			if isUniqueConstraintError(persistErr) && attempt < maxIDAttempts-1 {
+				continue
+			}
+			return Observation{}, persistErr
+		}
+		if commitErr := tx.Commit(); commitErr != nil {
+			if isUniqueConstraintError(commitErr) && attempt < maxIDAttempts-1 {
+				continue
+			}
+			return Observation{}, commitErr
+		}
 
-	listen.SignalMemory() //nolint:contextcheck // no ctx API.
+		listen.SignalMemory() //nolint:contextcheck // no ctx API.
 
-	o := Observation{
-		ID: id, Project: project, Kind: kind, Title: title, Body: body, CreatedAt: created, UpdatedAt: created,
+		o := Observation{
+			ID: id, Project: project, Kind: kind, Title: title, Body: body,
+			CreatedAt: created, UpdatedAt: created,
+		}
+		if sessionID.Valid {
+			o.SessionID = &sessionID.String
+		}
+		if sym.Valid {
+			o.SymbolID = &sym.String
+		}
+		if topic.Valid {
+			o.TopicKey = &topic.String
+		}
+		return o, nil
 	}
-	if sessionID.Valid {
-		o.SessionID = &sessionID.String
-	}
-	if sym.Valid {
-		o.SymbolID = &sym.String
-	}
-	if topic.Valid {
-		o.TopicKey = &topic.String
-	}
-	return o, nil
+	return Observation{}, errors.New("fabrik: could not allocate a unique observation id")
 }
 
 // normalizeSaveInput trims and validates the user-supplied save fields,
@@ -121,11 +137,25 @@ func normalizeSaveInput(opt SaveOptions) (string, string, string, error) {
 	return title, body, kind, nil
 }
 
-// currentOpenSessionID returns the open session id, if any, without failing
-// when no session row exists yet.
-func currentOpenSessionID(ctx context.Context, db *sql.DB) (sql.NullString, error) {
+// currentOpenSessionID returns the open session id attributed to actor, if
+// any, without failing when no session row exists yet. A non-empty actor only
+// matches sessions owned by that normalized actor; when the caller supplies no
+// actor at all we fall back to the most recent open session for compatibility
+// with callers that do not track identities.
+func currentOpenSessionID(ctx context.Context, db *sql.DB, actor string) (sql.NullString, error) {
+	rawActor := strings.TrimSpace(actor)
+	normalized := NormalizeActor(rawActor)
 	var sid string
-	err := db.QueryRowContext(ctx, `SELECT id FROM sessions WHERE ended_at IS NULL LIMIT 1`).Scan(&sid)
+	err := db.QueryRowContext(ctx, `
+		SELECT id FROM sessions
+		WHERE ended_at IS NULL AND actor = ?
+		ORDER BY started_at DESC LIMIT 1`, normalized).Scan(&sid)
+	if errors.Is(err, sql.ErrNoRows) && rawActor == "" {
+		err = db.QueryRowContext(ctx, `
+			SELECT id FROM sessions
+			WHERE ended_at IS NULL
+			ORDER BY started_at DESC LIMIT 1`).Scan(&sid)
+	}
 	if err == nil {
 		return sql.NullString{String: sid, Valid: true}, nil
 	}

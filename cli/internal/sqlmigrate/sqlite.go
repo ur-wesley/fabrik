@@ -3,6 +3,7 @@ package sqlmigrate
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -37,6 +38,15 @@ func ApplySQLite(ctx context.Context, kind, dbPath string) (bool, error) {
 		return false, listErr
 	}
 	maxBin := maxMigrationVersion(files)
+
+	if mkdirErr := os.MkdirAll(filepath.Dir(dbPath), fileutil.DirPerm); mkdirErr != nil {
+		return false, mkdirErr
+	}
+	unlock, lockErr := acquireDBMigrationLock(ctx, dbPath)
+	if lockErr != nil {
+		return false, lockErr
+	}
+	defer unlock()
 
 	needCreate, statErr := ensureSQLiteParent(dbPath)
 	if statErr != nil {
@@ -76,7 +86,9 @@ func ApplySQLite(ctx context.Context, kind, dbPath string) (bool, error) {
 	if applyErr := applyPendingMigrations(ctx, db, pending); applyErr != nil {
 		closeQuiet(db)
 		if !needCreate {
-			restoreSQLiteFiles(dbPath, backupPath)
+			if restoreErr := restoreSQLiteFiles(dbPath, backupPath); restoreErr != nil {
+				return false, errors.Join(applyErr, fmt.Errorf("sqlmigrate: restore backup: %w", restoreErr))
+			}
 		}
 		return false, applyErr
 	}
@@ -154,13 +166,17 @@ func checkpointBackupReopen(ctx context.Context, db *sql.DB, dbPath, backupPath 
 	}
 	reopened, openErr := sql.Open("sqlite", sqliteutil.DSN(dbPath))
 	if openErr != nil {
-		restoreSQLiteFiles(dbPath, backupPath)
+		if restoreErr := restoreSQLiteFiles(dbPath, backupPath); restoreErr != nil {
+			return nil, errors.Join(openErr, fmt.Errorf("sqlmigrate: restore backup: %w", restoreErr))
+		}
 		return nil, openErr
 	}
 	reopened.SetMaxOpenConns(1)
 	if pingErr := reopened.PingContext(ctx); pingErr != nil {
 		closeQuiet(reopened)
-		restoreSQLiteFiles(dbPath, backupPath)
+		if restoreErr := restoreSQLiteFiles(dbPath, backupPath); restoreErr != nil {
+			return nil, errors.Join(pingErr, fmt.Errorf("sqlmigrate: restore backup: %w", restoreErr))
+		}
 		return nil, pingErr
 	}
 	return reopened, nil
@@ -275,23 +291,45 @@ func backupSQLiteFiles(dbPath, backupPath string) error {
 
 // restoreSQLiteFiles swaps the backup (main + sidecars) back over dbPath,
 // discarding the failed-migration state first. Call only with no open handle
-// on dbPath.
-func restoreSQLiteFiles(dbPath, backupPath string) {
-	removeQuiet(dbPath)
-	for _, suf := range sqliteSidecars {
-		removeQuiet(dbPath + suf)
+// on dbPath and while holding the cross-process migration lock.
+func restoreSQLiteFiles(dbPath, backupPath string) error {
+	if _, statErr := os.Stat(backupPath); statErr != nil {
+		return fmt.Errorf("backup missing: %w", statErr)
 	}
-	renameQuiet(backupPath, dbPath)
+	if err := removeSQLiteFile(dbPath); err != nil {
+		return err
+	}
 	for _, suf := range sqliteSidecars {
-		if _, statErr := os.Stat(backupPath + suf); statErr == nil {
-			renameQuiet(backupPath+suf, dbPath+suf)
+		if err := removeSQLiteFile(dbPath + suf); err != nil {
+			return err
 		}
 	}
+	if err := os.Rename(backupPath, dbPath); err != nil {
+		return fmt.Errorf("rename backup over db: %w", err)
+	}
+	for _, suf := range sqliteSidecars {
+		backupSide := backupPath + suf
+		if _, statErr := os.Stat(backupSide); statErr == nil {
+			if err := os.Rename(backupSide, dbPath+suf); err != nil {
+				return fmt.Errorf("rename backup sidecar %s: %w", suf, err)
+			}
+		} else if !errors.Is(statErr, os.ErrNotExist) {
+			return statErr
+		}
+	}
+	return nil
+}
+
+func removeSQLiteFile(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", path, err)
+	}
+	return nil
 }
 
 func removeSQLiteBackup(backupPath string) {
-	removeQuiet(backupPath)
+	_ = removeSQLiteFile(backupPath) //nolint:errcheck // best-effort backup cleanup
 	for _, suf := range sqliteSidecars {
-		removeQuiet(backupPath + suf)
+		_ = removeSQLiteFile(backupPath + suf) //nolint:errcheck // best-effort backup cleanup
 	}
 }

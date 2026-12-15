@@ -115,12 +115,18 @@ func (s *fileStmts) closeAll() {
 func (d *DB) persistFilePlans(
 	ctx context.Context, plans []filePersistPlan, impMap importMap, purge bool,
 ) error {
+	return d.persistFilePlansMode(ctx, plans, impMap, purge, true)
+}
+
+func (d *DB) persistFilePlansMode(
+	ctx context.Context, plans []filePersistPlan, impMap importMap, purge, writeFileRows bool,
+) error {
 	for start := 0; start < len(plans); start += persistChunkSize {
 		end := start + persistChunkSize
 		if end > len(plans) {
 			end = len(plans)
 		}
-		if err := d.persistFileChunk(ctx, plans[start:end], impMap, purge); err != nil {
+		if err := d.persistFileChunk(ctx, plans[start:end], impMap, purge, writeFileRows); err != nil {
 			return err
 		}
 	}
@@ -128,7 +134,7 @@ func (d *DB) persistFilePlans(
 }
 
 func (d *DB) persistFileChunk(
-	ctx context.Context, plans []filePersistPlan, impMap importMap, purge bool,
+	ctx context.Context, plans []filePersistPlan, impMap importMap, purge, writeFileRows bool,
 ) error {
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
@@ -141,7 +147,7 @@ func (d *DB) persistFileChunk(
 	}
 	defer stmts.closeAll()
 	for _, p := range plans {
-		if err := d.writeFilePlan(ctx, stmts, p, impMap, purge); err != nil {
+		if err := d.writeFilePlan(ctx, stmts, p, impMap, purge, writeFileRows); err != nil {
 			return err
 		}
 	}
@@ -153,7 +159,7 @@ func (d *DB) persistFileChunk(
 // per-file import binds into file_imports so incremental rebuilds can
 // rebuild the import map from the DB without re-parsing (spec section 5).
 func (d *DB) writeFilePlan(
-	ctx context.Context, stmts *fileStmts, p filePersistPlan, impMap importMap, purge bool,
+	ctx context.Context, stmts *fileStmts, p filePersistPlan, impMap importMap, purge, writeFileRow bool,
 ) error {
 	rel := p.rel
 	if purge {
@@ -170,6 +176,9 @@ func (d *DB) writeFilePlan(
 	}
 	if err := d.persistFileImportBinds(ctx, stmts, rel, fid, p.fe, impMap); err != nil {
 		return err
+	}
+	if !writeFileRow {
+		return nil
 	}
 	_, err := stmts.upsertFile.ExecContext(ctx, rel, p.lang, p.mtime, p.size, p.hash, p.dirty, p.pkg)
 	return err
@@ -274,14 +283,14 @@ func (d *DB) persistCalls(
 	idx *resolveIndex, impMap importMap, stats map[string]*LangStats,
 	scope map[string]bool,
 ) (unresolved, ambiguous int, err error) {
-	if clearErr := d.clearCallRefEdges(ctx, scope); clearErr != nil {
-		return 0, 0, clearErr
-	}
 	tx, err := d.sql.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer rollbackTx(tx)
+	if clearErr := clearCallRefEdgesTx(ctx, tx, scope); clearErr != nil {
+		return 0, 0, clearErr
+	}
 	callStmt, candStmt, refStmt, err := prepareCallRefStmts(ctx, tx)
 	if err != nil {
 		return 0, 0, err
@@ -312,18 +321,18 @@ func (d *DB) persistCalls(
 	return unresolved, ambiguous, nil
 }
 
-func (d *DB) clearCallRefEdges(ctx context.Context, scope map[string]bool) error {
+func clearCallRefEdgesTx(ctx context.Context, tx *sql.Tx, scope map[string]bool) error {
 	for _, kind := range []string{"calls", "references"} {
 		if scope == nil {
-			if _, err := d.sql.ExecContext(ctx, `DELETE FROM edge_candidates WHERE kind = ?`, kind); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM edge_candidates WHERE kind = ?`, kind); err != nil {
 				return err
 			}
-			if _, err := d.sql.ExecContext(ctx, `DELETE FROM edges WHERE kind = ?`, kind); err != nil {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM edges WHERE kind = ?`, kind); err != nil {
 				return err
 			}
 			continue
 		}
-		if err := d.deleteScopedEdges(ctx, scope, kind); err != nil {
+		if err := deleteScopedEdgesExec(ctx, tx, scope, kind); err != nil {
 			return err
 		}
 	}

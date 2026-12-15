@@ -56,20 +56,33 @@ func writeIssuesJSONLTo(ctx context.Context, st Store, path string) (int, error)
 	if merr := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); merr != nil {
 		return 0, merr
 	}
-	f, err := os.Create(filepath.Clean(path)) //nolint:gosec // path is the caller's snapshot destination
+	cleanPath := filepath.Clean(path)
+	tmp, err := os.CreateTemp(filepath.Dir(cleanPath), "."+filepath.Base(cleanPath)+".*.tmp")
 	if err != nil {
 		return 0, err
 	}
-	defer closeQuiet(f)
-	enc := json.NewEncoder(f)
+	tmpName := tmp.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpName) //nolint:errcheck // best-effort temp cleanup
+		}
+	}()
+	if chmodErr := tmp.Chmod(fileutil.ConfigPerm); chmodErr != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve chmod error
+		return 0, chmodErr
+	}
+	enc := json.NewEncoder(tmp)
 	for _, iss := range issues {
 		notes, err := st.IssueNotes(ctx, iss.ID)
 		if err != nil {
+			_ = tmp.Close() //nolint:errcheck // preserve notes error
 			return 0, err
 		}
 		comments, cerr := st.ListComments(ctx, iss.ID)
 		if cerr != nil {
-			comments = nil
+			_ = tmp.Close() //nolint:errcheck // preserve comments error
+			return 0, cerr
 		}
 		rec := issuestore.Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes, Comments: comments}
 		if rec.Deps == nil {
@@ -88,8 +101,20 @@ func writeIssuesJSONLTo(ctx context.Context, st Store, path string) (int, error)
 			rec.Comments[i].IssueID = iss.ID
 		}
 		if err := enc.Encode(rec); err != nil {
+			_ = tmp.Close() //nolint:errcheck // preserve encode error
 			return 0, err
 		}
 	}
+	if syncErr := tmp.Sync(); syncErr != nil {
+		_ = tmp.Close() //nolint:errcheck // preserve sync error
+		return 0, syncErr
+	}
+	if closeErr := tmp.Close(); closeErr != nil {
+		return 0, closeErr
+	}
+	if renameErr := os.Rename(tmpName, cleanPath); renameErr != nil {
+		return 0, renameErr
+	}
+	cleanup = false
 	return len(issues), nil
 }

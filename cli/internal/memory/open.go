@@ -212,7 +212,9 @@ func OpenSessionID(ctx context.Context, actor string) (string, error) {
 	defer releaseDB(db)
 	var sid string
 	err = db.QueryRowContext(ctx, `
-		SELECT id FROM sessions WHERE ended_at IS NULL AND actor = ? LIMIT 1`, actor).Scan(&sid)
+		SELECT id FROM sessions
+		WHERE ended_at IS NULL AND actor = ?
+		ORDER BY started_at DESC LIMIT 1`, actor).Scan(&sid)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

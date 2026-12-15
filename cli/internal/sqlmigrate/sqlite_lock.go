@@ -1,8 +1,11 @@
 package sqlmigrate
 
 import (
+	"context"
 	"path/filepath"
 	"sync"
+
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
 
 var (
@@ -20,4 +23,12 @@ func lockForDBPath(dbPath string) *sync.Mutex {
 		applyLock[key] = m
 	}
 	return m
+}
+
+// acquireDBMigrationLock takes the cross-process lock that serializes schema
+// migration, backup and restore for dbPath. The lock file sits beside the
+// database so two processes (or two instances of the CLI) cannot migrate or
+// swap the same live database concurrently.
+func acquireDBMigrationLock(ctx context.Context, dbPath string) (func(), error) {
+	return store.AcquireFileLock(ctx, filepath.Clean(dbPath)+".migrate.lock")
 }

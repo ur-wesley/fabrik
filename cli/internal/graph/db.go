@@ -55,6 +55,9 @@ type DB struct {
 	// shared marks a handle owned by the process-wide pool: Close leaves it
 	// open so the next Open for the same path reuses warm connections.
 	shared bool
+	dbPath string
+	// buildHook is an unexported test seam called at build phase boundaries.
+	buildHook func(string) error
 }
 
 var (
@@ -182,7 +185,7 @@ func Open(ctx context.Context, repoRoot string) (*DB, error) {
 		closeIfOwned(sqlDB, shared)
 		return nil, err
 	}
-	return &DB{Repo: root, sql: sqlDB, shared: shared}, nil
+	return &DB{Repo: root, sql: sqlDB, shared: shared, dbPath: dbPath}, nil
 }
 
 // closeIfOwned closes a non-pooled handle after a failed Open.
@@ -222,32 +225,12 @@ func ddlStat(dbPath string) (ddlFingerprint, bool) {
 	return ddlFingerprint{size: st.Size(), modNano: st.ModTime().UnixNano()}, true
 }
 
-// FreshBuild deletes graph.db* sidecars and rebuilds the v3 store from
-// zero. It never tries to open an old database first, so it also repairs
-// v1/v2 stores that Open would refuse.
+// FreshBuild builds a v3 store from zero in a staging file and swaps it over
+// graph.db atomically. It never tries to open an old database first, so it
+// also repairs v1/v2 stores that Open would refuse, and a failed build leaves
+// the previous graph.db intact.
 func FreshBuild(ctx context.Context, repoRoot string) (BuildResult, error) {
-	//nolint:contextcheck // RequireRepo has no ctx API.
-	root, err := store.RequireRepo(repoRoot)
-	if err != nil {
-		return BuildResult{}, err
-	}
-	dbPath := store.GraphDBPath(root)
-	// Close any pooled handle and drop the DDL cache before the files vanish.
-	invalidatePath(dbPath)
-	for _, p := range []string{dbPath, dbPath + "-wal", dbPath + "-shm", dbPath + "-journal", dbPath + ".bak"} {
-		removeFileQuietly(p)
-	}
-	db, err := Open(ctx, root)
-	if err != nil {
-		return BuildResult{}, err
-	}
-	defer closeGraphDB(db)
-	res, err := db.Build(ctx)
-	if err != nil {
-		return BuildResult{}, err
-	}
-	res.Fresh = true
-	return res, nil
+	return freshBuildWithHook(ctx, repoRoot, nil)
 }
 
 func createV3(ctx context.Context, dbPath string) error {
