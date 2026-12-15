@@ -169,7 +169,11 @@ func buildPrompt(cmd *cobra.Command, opts *chatPromptOptions, args []string) (st
 		return joinPromptParts(argText, string(data)), nil
 	}
 	if len(argParts) > 0 {
-		if data := autoReadPipedStdin(cmd.InOrStdin()); strings.TrimSpace(string(data)) != "" {
+		data, rerr := autoReadPipedStdin(cmd.InOrStdin())
+		if rerr != nil {
+			return "", fmt.Errorf("fabrik: read stdin: %w", rerr)
+		}
+		if strings.TrimSpace(string(data)) != "" {
 			return joinPromptParts(argText, string(data)), nil
 		}
 	}
@@ -191,41 +195,54 @@ func joinPromptParts(argsText, stdinText string) string {
 
 // autoReadPipedStdin reads piped stdin without ever blocking on an idle,
 // unclosed parent pipe. Non-file readers (tests, SetIn) are read synchronously.
-func autoReadPipedStdin(in io.Reader) []byte {
+// A pipe timeout returns (nil, nil): no data is ready, not a read failure.
+func autoReadPipedStdin(in io.Reader) ([]byte, error) {
 	if in == nil {
-		return nil
+		return nil, nil
 	}
 	f, ok := in.(*os.File)
 	if !ok {
-		data, _ := io.ReadAll(io.LimitReader(in, maxPromptStdinBytes))
-		return data
+		data, err := io.ReadAll(io.LimitReader(in, maxPromptStdinBytes))
+		if err != nil {
+			return nil, err
+		}
+		return data, nil
 	}
 	fi, err := f.Stat()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	mode := fi.Mode()
 	if mode.IsRegular() {
 		if fi.Size() == 0 {
-			return nil
+			return nil, nil
 		}
-		data, _ := io.ReadAll(io.LimitReader(f, maxPromptStdinBytes))
-		return data
+		data, rerr := io.ReadAll(io.LimitReader(f, maxPromptStdinBytes))
+		if rerr != nil {
+			return nil, rerr
+		}
+		return data, nil
 	}
 	if mode&os.ModeNamedPipe == 0 {
-		return nil
+		return nil, nil
 	}
-	type readResult struct{ data []byte }
+	type readResult struct {
+		data []byte
+		err  error
+	}
 	ch := make(chan readResult, 1)
 	go func() {
-		data, _ := io.ReadAll(io.LimitReader(f, maxPromptStdinBytes))
-		ch <- readResult{data: data}
+		data, rerr := io.ReadAll(io.LimitReader(f, maxPromptStdinBytes))
+		ch <- readResult{data: data, err: rerr}
 	}()
 	select {
 	case r := <-ch:
-		return r.data
+		if r.err != nil {
+			return nil, r.err
+		}
+		return r.data, nil
 	case <-time.After(pipeReadWait):
-		return nil
+		return nil, nil
 	}
 }
 

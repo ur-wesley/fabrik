@@ -28,16 +28,7 @@ func (s *Store) ExportIssuesTo(ctx context.Context, path string) (int, error) {
 	for _, d := range deps {
 		byBlocked[d.BlockedID] = append(byBlocked[d.BlockedID], d)
 	}
-	clean := filepath.Clean(path)
-	if merr := os.MkdirAll(filepath.Dir(clean), fileutil.DirPerm); merr != nil {
-		return 0, merr
-	}
-	f, err := os.Create(clean) //nolint:gosec // G304: caller-provided snapshot destination.
-	if err != nil {
-		return 0, err
-	}
-	defer closeQuiet(f)
-	enc := json.NewEncoder(f)
+	records := make([]Record, 0, len(issues))
 	for _, iss := range issues {
 		notes, nerr := s.IssueNotes(ctx, iss.ID)
 		if nerr != nil {
@@ -45,7 +36,7 @@ func (s *Store) ExportIssuesTo(ctx context.Context, path string) (int, error) {
 		}
 		comments, cerr := s.ListComments(ctx, iss.ID)
 		if cerr != nil {
-			comments = nil
+			return 0, cerr
 		}
 		rec := Record{ExportIssue: iss.Export(), Deps: byBlocked[iss.ID], Notes: notes, Comments: comments}
 		if rec.Deps == nil {
@@ -63,11 +54,57 @@ func (s *Store) ExportIssuesTo(ctx context.Context, path string) (int, error) {
 		for i := range rec.Comments {
 			rec.Comments[i].IssueID = iss.ID
 		}
-		if eerr := enc.Encode(rec); eerr != nil {
-			return 0, eerr
-		}
+		records = append(records, rec)
+	}
+	if werr := writeSnapshotAtomic(path, records); werr != nil {
+		return 0, werr
 	}
 	return len(issues), nil
+}
+
+// writeSnapshotAtomic writes a same-directory temp file, syncs and closes it,
+// then renames it over target so a failed export never truncates the live
+// snapshot in place.
+func writeSnapshotAtomic(path string, records []Record) error {
+	clean := filepath.Clean(path)
+	dir := filepath.Dir(clean)
+	if merr := os.MkdirAll(dir, fileutil.DirPerm); merr != nil {
+		return merr
+	}
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(clean)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	removeTmp := true
+	defer func() {
+		if removeTmp {
+			_ = os.Remove(tmpName) //nolint:errcheck // best-effort temp cleanup
+		}
+	}()
+	enc := json.NewEncoder(tmp)
+	for _, rec := range records {
+		if eerr := enc.Encode(rec); eerr != nil {
+			closeQuiet(tmp)
+			return eerr
+		}
+	}
+	if cerr := tmp.Chmod(fileutil.ConfigPerm); cerr != nil {
+		closeQuiet(tmp)
+		return cerr
+	}
+	if serr := tmp.Sync(); serr != nil {
+		closeQuiet(tmp)
+		return serr
+	}
+	if cerr := tmp.Close(); cerr != nil {
+		return cerr
+	}
+	if rerr := os.Rename(tmpName, clean); rerr != nil {
+		return rerr
+	}
+	removeTmp = false
+	return nil
 }
 
 // ExportPath returns the sync snapshot path for this store.

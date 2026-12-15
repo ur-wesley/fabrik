@@ -1,10 +1,15 @@
 package issuestore
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 	"unicode/utf8"
+)
+
+const (
+	maxBodyRunes       = 64000
+	maxAcceptanceRunes = 32000
+	maxCommentRunes    = 32000
 )
 
 var (
@@ -59,32 +64,57 @@ func TierOfKind(kind string) string {
 func validateTitle(title string) (string, error) {
 	title = strings.TrimSpace(title)
 	if title == "" {
-		return "", fmt.Errorf("fabrik: title is required")
+		return "", Validationf("title is required")
 	}
 	if utf8.RuneCountInString(title) > 200 {
-		return "", fmt.Errorf("fabrik: title is too long")
+		return "", Validationf("title is too long")
 	}
 	return title, nil
 }
 
 func validatePriority(p int) error {
 	if p < 0 || p > 4 {
-		return fmt.Errorf("fabrik: priority must be 0..4")
+		return Validationf("priority must be 0..4")
 	}
 	return nil
 }
 
 func validateKind(kind string) error {
 	if !validIssueKinds[kind] {
-		return fmt.Errorf("fabrik: kind must be task, bug, feature, epic, or chore")
+		return Validationf("kind must be task, bug, feature, epic, or chore")
 	}
 	return nil
 }
 
 func validateStatus(status string) error {
 	if !ValidStatuses[status] {
-		return fmt.Errorf("fabrik: status must be backlog, open, active, in_review, " +
+		return Validationf("status must be backlog, open, active, in_review, " +
 			"needs_testing, blocked, done, or cancelled")
+	}
+	return nil
+}
+
+func validateBody(body string) error {
+	if utf8.RuneCountInString(body) > maxBodyRunes {
+		return Validationf("body is too long")
+	}
+	return nil
+}
+
+func validateAcceptance(acceptance string) error {
+	if utf8.RuneCountInString(acceptance) > maxAcceptanceRunes {
+		return Validationf("acceptance is too long")
+	}
+	return nil
+}
+
+func validateCommentBody(body string) error {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" {
+		return Validationf("comment body is required")
+	}
+	if utf8.RuneCountInString(trimmed) > maxCommentRunes {
+		return Validationf("comment body is too long")
 	}
 	return nil
 }
@@ -102,7 +132,7 @@ func NormalizeLabels(labels []string) ([]string, error) {
 			continue
 		}
 		if utf8.RuneCountInString(l) > 32 || !labelRe.MatchString(l) {
-			return nil, fmt.Errorf("fabrik: invalid label %q (use a-z, 0-9, ., _, - up to 32 chars)", raw)
+			return nil, Validationf("invalid label %q (use a-z, 0-9, ., _, - up to 32 chars)", raw)
 		}
 		if seen[l] {
 			continue
@@ -110,7 +140,7 @@ func NormalizeLabels(labels []string) ([]string, error) {
 		seen[l] = true
 		out = append(out, l)
 		if len(out) > 16 {
-			return nil, fmt.Errorf("fabrik: at most 16 labels allowed")
+			return nil, Validationf("at most 16 labels allowed")
 		}
 	}
 	return out, nil
@@ -142,12 +172,13 @@ func normalizeCreateInput(in *CreateInput) error {
 	if serr := validateStatus(in.Status); serr != nil {
 		return serr
 	}
-	in.ParentID = strings.TrimSpace(in.ParentID)
-	if in.ParentID != "" {
-		if iderr := validateIssueID(in.ParentID); iderr != nil {
-			return iderr
-		}
+	if berr := validateBody(in.Body); berr != nil {
+		return berr
 	}
+	if aerr := validateAcceptance(in.Acceptance); aerr != nil {
+		return aerr
+	}
+	in.ParentID = strings.TrimSpace(in.ParentID)
 	labels, err := NormalizeLabels(in.Labels)
 	if err != nil {
 		return err
@@ -155,7 +186,7 @@ func normalizeCreateInput(in *CreateInput) error {
 	in.Labels = labels
 	in.Reporter = strings.TrimSpace(in.Reporter)
 	if utf8.RuneCountInString(in.Reporter) > 128 {
-		return fmt.Errorf("fabrik: reporter is too long")
+		return Validationf("reporter is too long")
 	}
 	in.Assignee = strings.TrimSpace(in.Assignee)
 	if in.Assignee != "" {
@@ -175,14 +206,14 @@ func normalizeCreateInput(in *CreateInput) error {
 
 func validateIssueID(id string) error {
 	if !issueIDRe.MatchString(id) {
-		return fmt.Errorf("fabrik: invalid issue id %q", id)
+		return Validationf("invalid issue id %q", id)
 	}
 	return nil
 }
 
 func validateAssignee(by string) error {
 	if utf8.RuneCountInString(by) > 128 {
-		return fmt.Errorf("fabrik: assignee is too long")
+		return Validationf("assignee is too long")
 	}
 	return nil
 }
@@ -192,7 +223,7 @@ func validateCloseReason(reason string) error {
 		return nil
 	}
 	if utf8.RuneCountInString(reason) > 4000 {
-		return fmt.Errorf("fabrik: reason is too long")
+		return Validationf("reason is too long")
 	}
 	return nil
 }
@@ -200,10 +231,11 @@ func validateCloseReason(reason string) error {
 func validateNoteBody(body string) error {
 	body = strings.TrimSpace(body)
 	if body == "" {
-		return fmt.Errorf("fabrik: note is empty")
+		return Validationf("note is empty")
 	}
 	if utf8.RuneCountInString(body) > 8000 {
-		return &ErrNoteTooLong{}
+		tooLong := &ErrNoteTooLong{}
+		return &ErrValidation{Msg: tooLong.Error(), Err: tooLong}
 	}
 	return nil
 }
@@ -213,7 +245,30 @@ func validateDepKind(kind string) error {
 		return nil
 	}
 	if kind != "blocks" && kind != "relates" {
-		return fmt.Errorf("fabrik: kind must be blocks or relates")
+		return Validationf("kind must be blocks or relates")
 	}
 	return nil
+}
+
+//nolint:gochecknoglobals // allow-list table is intentionally package-level and read-only after init.
+var validDeliveryModes = map[string]bool{
+	"queue_after":      true,
+	"steer_active":     true,
+	"steer":            true,
+	"stop_and_restart": true,
+	"no_trigger":       true,
+	"won_t_start":      true,
+	"wont_start":       true,
+}
+
+func validateDeliveryMode(mode string) (string, error) {
+	m := strings.ToLower(strings.TrimSpace(mode))
+	if m == "" {
+		return "", nil
+	}
+	if !validDeliveryModes[m] {
+		return "", Validationf("delivery_mode must be queue_after, steer_active, steer, " +
+			"stop_and_restart, no_trigger, won_t_start, or wont_start")
+	}
+	return m, nil
 }

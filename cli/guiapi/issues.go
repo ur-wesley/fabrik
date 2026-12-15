@@ -9,16 +9,18 @@ import (
 
 // IssueCreateInput mirrors `fabrik issue create` flags.
 type IssueCreateInput struct {
-	RequestKey string
-	Title      string
-	Body       string
-	Acceptance string
-	Kind       string
-	Status     string
-	ParentID   string
-	Reporter   string
-	Labels     []string
-	Priority   int
+	RequestKey   string
+	Title        string
+	Body         string
+	Acceptance   string
+	Kind         string
+	Status       string
+	ParentID     string
+	Reporter     string
+	Assignee     string
+	AssigneeType string
+	Labels       []string
+	Priority     int
 }
 
 // IssueUpdateInput mirrors `fabrik issue edit` flags: nil means "flag absent".
@@ -32,9 +34,12 @@ type IssueUpdateInput struct {
 	ParentID      *string
 	Labels        *[]string
 	Assignee      *string
+	AssigneeType  *string
 	Reporter      *string
+	By            string
 	ClearParent   bool
 	ClearAssignee bool
+	Force         bool
 }
 
 // IssueList returns the `fabrik issue list --json` payload.
@@ -95,16 +100,18 @@ func IssueCreate(ctx context.Context, repo string, in IssueCreateInput) ([]byte,
 	defer closeQuiet(st)
 	p := in.Priority
 	iss, err := st.Create(ctx, issuestore.CreateInput{
-		RequestKey: in.RequestKey,
-		Title:      in.Title,
-		Body:       in.Body,
-		Acceptance: in.Acceptance,
-		Priority:   &p,
-		Kind:       in.Kind,
-		Status:     in.Status,
-		ParentID:   in.ParentID,
-		Labels:     in.Labels,
-		Reporter:   in.Reporter,
+		RequestKey:   in.RequestKey,
+		Title:        in.Title,
+		Body:         in.Body,
+		Acceptance:   in.Acceptance,
+		Priority:     &p,
+		Kind:         in.Kind,
+		Status:       in.Status,
+		ParentID:     in.ParentID,
+		Labels:       in.Labels,
+		Reporter:     in.Reporter,
+		Assignee:     in.Assignee,
+		AssigneeType: in.AssigneeType,
 	})
 	if err != nil {
 		return nil, issueStoreErr(in.ParentID, err)
@@ -149,9 +156,12 @@ func IssueEdit(ctx context.Context, repo, id string, in IssueUpdateInput) ([]byt
 		ParentID:      in.ParentID,
 		Labels:        in.Labels,
 		Assignee:      in.Assignee,
+		AssigneeType:  in.AssigneeType,
 		Reporter:      in.Reporter,
+		By:            in.By,
 		ClearParent:   in.ClearParent,
 		ClearAssignee: in.ClearAssignee,
+		Force:         in.Force,
 	})
 	if err != nil {
 		return nil, issueStoreErr(id, err)

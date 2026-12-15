@@ -371,7 +371,7 @@ func TestBuildFeatureGantt_IssueLifecycleMilestones(t *testing.T) {
 	require.NoError(t, err)
 	_, err = st.Claim(ctx, iss.ID, "tester")
 	require.NoError(t, err)
-	_, err = st.CloseIssue(ctx, iss.ID, "done")
+	_, err = st.CloseIssueBy(ctx, iss.ID, "done", "tester", false)
 	require.NoError(t, err)
 	closeQuiet(st)
 

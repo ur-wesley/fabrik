@@ -9,7 +9,9 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/internal/agentdef"
 	"github.com/ur-wesley/fabrik/cli/internal/apps"
+	"github.com/ur-wesley/fabrik/cli/internal/fileutil"
 	"github.com/ur-wesley/fabrik/cli/internal/hostplugin"
+	"github.com/ur-wesley/fabrik/cli/internal/store"
 	"github.com/ur-wesley/fabrik/cli/internal/tmpl"
 )
 
@@ -36,9 +38,12 @@ func resolveApps(cfg Config, d Deps, abs string) ([]string, error) {
 	if len(cfg.Apps) > 0 {
 		return apps.Normalize(cfg.Apps)
 	}
-	configPath := filepath.Join(abs, ".fabrik", "config.yaml")
-	if configApps := readConfigApps(configPath); len(configApps) > 0 {
-		return apps.Normalize(configApps)
+	projectCfg, err := store.LoadProjectConfig(abs)
+	if err != nil {
+		return nil, err
+	}
+	if len(projectCfg.Project.Apps) > 0 {
+		return apps.Normalize(projectCfg.Project.Apps)
 	}
 	selected, err := d.SelectApps(apps.All, cfg.Yes)
 	if err != nil {
@@ -75,6 +80,19 @@ func readConfigApps(path string) []string {
 }
 
 func writeConfigYaml(out io.Writer, dry bool, abs string, selectedApps []string) error {
+	hadTOML := exists(store.ProjectConfigTOMLPath(abs))
+	if err := writeCanonicalProjectConfig(out, dry, abs, selectedApps); err != nil {
+		return err
+	}
+	if hadTOML {
+		// A TOML-only repo must not gain a legacy config.yaml mirror; an
+		// existing legacy file is still repaired when its apps list is empty.
+		return writeLegacyConfigYaml(out, dry, abs, selectedApps, false)
+	}
+	return writeLegacyConfigYaml(out, dry, abs, selectedApps, true)
+}
+
+func writeLegacyConfigYaml(out io.Writer, dry bool, abs string, selectedApps []string, create bool) error {
 	dst := filepath.Join(abs, ".fabrik", "config.yaml")
 	if exists(dst) {
 		if len(selectedApps) > 0 && len(readConfigApps(dst)) == 0 {
@@ -86,11 +104,69 @@ func writeConfigYaml(out io.Writer, dry bool, abs string, selectedApps []string)
 		}
 		return nil
 	}
+	if !create {
+		return nil
+	}
 	baseTmpl, err := tmpl.Read("fabrik/config.yaml")
 	if err != nil {
 		return fmt.Errorf("template fabrik/config.yaml: %w", err)
 	}
 	return write(out, dry, dst, renderConfigYaml(baseTmpl, selectedApps))
+}
+
+func writeCanonicalProjectConfig(out io.Writer, dry bool, abs string, selectedApps []string) error {
+	tomlPath := store.ProjectConfigTOMLPath(abs)
+	var cfg store.ProjectConfig
+	if store.ProjectConfigExists(abs) {
+		loaded, err := store.LoadProjectConfig(abs)
+		if err != nil {
+			return err
+		}
+		cfg = loaded
+		if len(cfg.Project.Apps) == 0 && len(selectedApps) > 0 {
+			cfg.Project.Apps = selectedApps
+		} else if exists(tomlPath) {
+			return nil
+		}
+	} else {
+		loaded, err := templateProjectConfig(selectedApps)
+		if err != nil {
+			return err
+		}
+		cfg = loaded
+		if len(selectedApps) > 0 {
+			cfg.Project.Apps = selectedApps
+		}
+	}
+	if dry {
+		outf(out, "dry-run: write %s\n", tomlPath)
+		return nil
+	}
+	return store.SaveProjectConfig(abs, cfg)
+}
+
+// templateProjectConfig parses the embedded config.yaml template into the
+// canonical ProjectConfig shape so init can persist it as config.toml.
+func templateProjectConfig(selectedApps []string) (store.ProjectConfig, error) {
+	baseTmpl, err := tmpl.Read("fabrik/config.yaml")
+	if err != nil {
+		return store.ProjectConfig{}, fmt.Errorf("template fabrik/config.yaml: %w", err)
+	}
+	dir, err := os.MkdirTemp("", "fabrik-config-template-*")
+	if err != nil {
+		return store.ProjectConfig{}, err
+	}
+	defer func() {
+		_ = os.RemoveAll(dir) //nolint:errcheck // best-effort temp cleanup
+	}()
+	path := filepath.Join(dir, ".fabrik", "config.yaml")
+	if merr := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); merr != nil {
+		return store.ProjectConfig{}, merr
+	}
+	if werr := os.WriteFile(path, []byte(renderConfigYaml(baseTmpl, selectedApps)), fileutil.ConfigPerm); werr != nil {
+		return store.ProjectConfig{}, werr
+	}
+	return store.LoadProjectConfig(dir)
 }
 
 func renderConfigYaml(baseTmpl string, selectedApps []string) string {

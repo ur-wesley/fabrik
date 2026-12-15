@@ -201,7 +201,7 @@ func TestPlanAndEnqueueSubtreeBuildResumesSkippingDoneAndClosed(t *testing.T) {
 	require.NoError(t, err)
 	issClosed, err := st.Create(ctx, issuestore.CreateInput{Title: "Closed Issue Task", Kind: "task"})
 	require.NoError(t, err)
-	_, err = st.CloseIssue(ctx, issClosed.ID, "already implemented")
+	_, err = st.CloseIssueBy(ctx, issClosed.ID, "already implemented", "tester", false)
 	require.NoError(t, err)
 	closeQuiet(st)
 

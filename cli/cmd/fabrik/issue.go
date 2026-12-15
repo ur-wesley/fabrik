@@ -41,7 +41,16 @@ func newIssueCmd() *cobra.Command {
 }
 
 func issueStoreErr(id string, err error) error {
+	if err == nil {
+		return nil
+	}
+	if issuestore.IsValidation(err) {
+		return clierr.Usage(err.Error())
+	}
 	if errors.Is(err, issuestore.ErrNotFound) {
+		if id == "" {
+			return fmt.Errorf("fabrik: issue not found")
+		}
 		return fmt.Errorf("fabrik: issue %s not found", id)
 	}
 	return issuestore.StoreErr(err)
@@ -65,6 +74,12 @@ func newIssueListCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List issues",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return clierr.Usage("fabrik: usage: fabrik issue list")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if status != "" && !issuestore.IsValidStatus(status) {
 				return clierr.Usage(
@@ -170,7 +185,7 @@ func applyCreateTemplate(tpl string, cmd *cobra.Command, kind, status, body, acc
 
 func newIssueCreateCmd() *cobra.Command {
 	var asJSON, backlog bool
-	var requestKey, body, acceptance, kind, status, parentID, reporter, template string
+	var requestKey, body, acceptance, kind, status, parentID, reporter, assignee, assigneeType, template string
 	var priority int
 	var labels []string
 	cmd := &cobra.Command{
@@ -197,16 +212,18 @@ func newIssueCreateCmd() *cobra.Command {
 			defer closeQuiet(st)
 			p := priority
 			iss, err := st.Create(cmd.Context(), issuestore.CreateInput{
-				RequestKey: requestKey,
-				Title:      title,
-				Body:       body,
-				Acceptance: acceptance,
-				Priority:   &p,
-				Kind:       kind,
-				Status:     status,
-				ParentID:   parentID,
-				Labels:     labels,
-				Reporter:   reporter,
+				RequestKey:   requestKey,
+				Title:        title,
+				Body:         body,
+				Acceptance:   acceptance,
+				Priority:     &p,
+				Kind:         kind,
+				Status:       status,
+				ParentID:     parentID,
+				Labels:       labels,
+				Reporter:     reporter,
+				Assignee:     assignee,
+				AssigneeType: assigneeType,
 			})
 			if err != nil {
 				return issueStoreErr(parentID, err)
@@ -232,6 +249,8 @@ func newIssueCreateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&parentID, "parent", "", "parent issue id")
 	cmd.Flags().StringSliceVar(&labels, "label", nil, "issue labels (repeatable or comma-separated)")
 	cmd.Flags().StringVar(&reporter, "reporter", "", "reporter name")
+	cmd.Flags().StringVar(&assignee, "assignee", "", "assignee name or id")
+	cmd.Flags().StringVar(&assigneeType, "assignee-type", "", "assignee type (human|agent|squad)")
 	cmd.Flags().StringVar(&template, "template", "", "ticket template (bug|feature|epic|task)")
 	return cmd
 }
@@ -298,7 +317,7 @@ func mergeLabels(cur, add, remove []string) []string {
 
 func newIssueEditCmd() *cobra.Command {
 	var asJSON, clearParent, clearAssignee, force bool
-	var title, body, acceptance, kind, status, parentID, assignee, reporter, by string
+	var title, body, acceptance, kind, status, parentID, assignee, assigneeType, reporter, by string
 	var priority int
 	var labels, addLabels, removeLabels []string
 	cmd := &cobra.Command{
@@ -346,6 +365,9 @@ func newIssueEditCmd() *cobra.Command {
 			if flags.Changed("assignee") {
 				in.Assignee = &assignee
 			}
+			if flags.Changed("assignee-type") {
+				in.AssigneeType = &assigneeType
+			}
 			if flags.Changed("reporter") {
 				in.Reporter = &reporter
 			}
@@ -387,6 +409,7 @@ func newIssueEditCmd() *cobra.Command {
 	cmd.Flags().StringSliceVar(&removeLabels, "remove-label", nil, "remove labels")
 	cmd.Flags().StringVar(&assignee, "assignee", "", "new assignee")
 	cmd.Flags().BoolVar(&clearAssignee, "clear-assignee", false, "clear assignee")
+	cmd.Flags().StringVar(&assigneeType, "assignee-type", "", "new assignee type (human|agent|squad)")
 	cmd.Flags().StringVar(&reporter, "reporter", "", "new reporter")
 	cmd.Flags().StringVar(&by, "by", "", "actor performing edit")
 	cmd.Flags().BoolVar(&force, "force", false, "override active assignee check")
@@ -431,6 +454,12 @@ func newIssueReadyCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "ready",
 		Short: "List ready issues",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) > 0 {
+				return clierr.Usage("fabrik: usage: fabrik issue ready")
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			st, err := openIssueStore(cmd)
 			if err != nil {
@@ -571,7 +600,7 @@ func newIssueCloseCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&asJSON, "json", false, "machine-readable output")
 	cmd.Flags().StringVar(&reason, "reason", "", "close reason (stored as note)")
-	cmd.Flags().StringVar(&by, "by", "", "assignee closing (required when status is active)")
+	cmd.Flags().StringVar(&by, "by", "fabrik", "assignee closing (must match active assignee unless --force)")
 	cmd.Flags().BoolVar(&force, "force", false, "close even if assignee differs")
 	return cmd
 }
@@ -580,19 +609,52 @@ func newIssueDepCmd() *cobra.Command {
 	var asJSON bool
 	var kind string
 	cmd := &cobra.Command{
-		Use:   "dep [blocked] [blocker]",
-		Short: "Add issue dependency",
+		Use:   "dep [rm] [blocked] [blocker]",
+		Short: "Add or remove an issue dependency",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if len(args) != 2 || !issueIDRe.MatchString(args[0]) || !issueIDRe.MatchString(args[1]) {
-				return clierr.Usage("fabrik: usage: fabrik issue dep <blocked> <blocker>")
+			remove := false
+			var blocked, blocker string
+			switch {
+			case len(args) == 3 && args[0] == "rm":
+				remove = true
+				blocked, blocker = args[1], args[2]
+			case len(args) == 2:
+				blocked, blocker = args[0], args[1]
+			default:
+				return clierr.Usage("fabrik: usage: fabrik issue dep [rm] <blocked> <blocker>")
 			}
-			blocked, blocker := args[0], args[1]
+			if !issueIDRe.MatchString(blocked) || !issueIDRe.MatchString(blocker) {
+				return clierr.Usage("fabrik: usage: fabrik issue dep [rm] <blocked> <blocker>")
+			}
 			st, err := openIssueStore(cmd)
 			if err != nil {
 				return err
 			}
 			defer closeQuiet(st)
-			res, err := st.Dep(cmd.Context(), blocked, blocker, kind)
+			effectiveKind := strings.ToLower(strings.TrimSpace(kind))
+			if effectiveKind == "" {
+				effectiveKind = "blocks"
+			}
+			if remove {
+				res, rerr := st.RemoveDep(cmd.Context(), blocked, blocker, effectiveKind)
+				if rerr != nil {
+					return issueStoreErr(blocked, rerr)
+				}
+				if err := publishIssueWrite(cmd.Context(), st, res.Issue.ID); err != nil {
+					return err
+				}
+				if asJSON {
+					return json.NewEncoder(cmd.OutOrStdout()).Encode(res.Issue)
+				}
+				if effectiveKind == "relates" {
+					writeOut(cmd, "%s no longer relates to %s\n", blocker, blocked)
+				} else {
+					writeOut(cmd, "%s no longer blocks %s\n", blocker, blocked)
+				}
+				issuestore.PrintIssueLine(cmd.OutOrStdout(), res.Issue)
+				return nil
+			}
+			res, err := st.Dep(cmd.Context(), blocked, blocker, effectiveKind)
 			if err != nil {
 				if errors.Is(err, issuestore.ErrNotFound) {
 					if _, e := st.Get(cmd.Context(), blocked); errors.Is(e, issuestore.ErrNotFound) {
@@ -610,10 +672,14 @@ func newIssueDepCmd() *cobra.Command {
 			if asJSON {
 				return json.NewEncoder(cmd.OutOrStdout()).Encode(res.Issue)
 			}
+			verb := "blocks"
+			if effectiveKind == "relates" {
+				verb = "relates to"
+			}
 			if res.AlreadyExists {
-				writeOut(cmd, "%s already blocks %s\n", blocker, blocked)
+				writeOut(cmd, "%s already %s %s\n", blocker, verb, blocked)
 			} else {
-				writeOut(cmd, "%s blocks %s\n", blocker, blocked)
+				writeOut(cmd, "%s %s %s\n", blocker, verb, blocked)
 			}
 			issuestore.PrintIssueLine(cmd.OutOrStdout(), res.Issue)
 			return nil

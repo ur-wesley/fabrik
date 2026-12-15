@@ -17,6 +17,28 @@ type Store struct {
 	Repo string
 }
 
+// dbtx is the query surface shared by *sql.DB and *sql.Tx so store helpers can
+// run either standalone or inside a real SQLite transaction.
+type dbtx interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// withTx runs fn inside a SQLite transaction, rolling back on error and
+// committing only when fn returns nil.
+func (s *Store) withTx(ctx context.Context, fn func(tx *sql.Tx) error) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer rollbackQuiet(tx)
+	if err := fn(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // Open opens (creating on demand) the .fabrik/issues.db SQLite store under
 // repoRoot and applies pending sql/issues migrations.
 func Open(ctx context.Context, repoRoot string) (*Store, error) {
@@ -55,10 +77,6 @@ func (s *Store) RepoPath() string {
 		return ""
 	}
 	return s.Repo
-}
-
-func (s *Store) Commit(_ context.Context, _ string) error {
-	return nil
 }
 
 func checkMetaSchema(ctx context.Context, db *sql.DB) error {

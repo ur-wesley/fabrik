@@ -35,9 +35,9 @@ func (s *Store) Ready(ctx context.Context) ([]Issue, error) {
 	return out, rows.Err()
 }
 
-func (s *Store) firstIncompleteBlocker(ctx context.Context, blockedID string) (string, error) {
+func (s *Store) firstIncompleteBlocker(ctx context.Context, q dbtx, blockedID string) (string, error) {
 	var id string
-	err := s.DB.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		SELECT b.id FROM issue_deps d
 		INNER JOIN issues b ON b.id = d.blocker_id
 		WHERE d.blocked_id = ? AND d.kind = 'blocks' AND b.status <> 'done'
@@ -53,9 +53,9 @@ func (s *Store) firstIncompleteBlocker(ctx context.Context, blockedID string) (s
 	return id, nil
 }
 
-func (s *Store) firstBlockerID(ctx context.Context, blockedID string) (string, error) {
+func (s *Store) firstBlockerID(ctx context.Context, q dbtx, blockedID string) (string, error) {
 	var id string
-	err := s.DB.QueryRowContext(ctx, `
+	err := q.QueryRowContext(ctx, `
 		SELECT b.id FROM issue_deps d
 		INNER JOIN issues b ON b.id = d.blocker_id
 		WHERE d.blocked_id = ? AND d.kind = 'blocks'
@@ -76,21 +76,12 @@ func (s *Store) ReclaimStaleActive(ctx context.Context, ttl time.Duration) error
 		ttl = defaultStaleActive
 	}
 	cutoff := time.Now().UTC().Add(-ttl).Format(time.RFC3339)
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'open', assignee = NULL, updated_at = ?
+	_, err := s.DB.ExecContext(ctx, `
+		UPDATE issues SET status = 'open', assignee = NULL, assignee_type = '',
+			started_at = NULL, updated_at = ?
 		WHERE status = 'active' AND updated_at < ?
 	`, nowRFC3339(), cutoff)
-	if err != nil {
-		return err
-	}
-	n, rerr := res.RowsAffected()
-	if rerr != nil {
-		return rerr
-	}
-	if n == 0 {
-		return nil
-	}
-	return s.Commit(ctx, "issue reclaim stale active")
+	return err
 }
 
 func (s *Store) firstReadyID(ctx context.Context) (string, error) {
@@ -144,17 +135,18 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 		return Issue{}, fmt.Errorf("fabrik: issue %s is an epic; break it into tasks to claim", id)
 	}
 	if !i.Ready {
-		return Issue{}, s.blockedErr(ctx, id, i.Status)
+		return Issue{}, s.blockedErr(ctx, s.DB, id, i.Status)
 	}
 	ts := nowRFC3339()
 	started := ts
 	if i.StartedAt != nil && *i.StartedAt != "" {
 		started = *i.StartedAt
 	}
+	assigneeVal, assigneeType := assigneeColumns(by, "")
 	res, err := s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'active', assignee = ?, started_at = ?, updated_at = ?
+		UPDATE issues SET status = 'active', assignee = ?, assignee_type = ?, started_at = ?, updated_at = ?
 		WHERE id = ? AND status = 'open'
-	`, by, started, ts, id)
+	`, assigneeVal, assigneeType, started, ts, id)
 	if err != nil {
 		return Issue{}, err
 	}
@@ -165,11 +157,9 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 	if n == 0 {
 		return Issue{}, &ErrClaimLost{ID: id}
 	}
-	if cerr := s.Commit(ctx, fmt.Sprintf("issue claim %s", id)); cerr != nil {
-		return Issue{}, cerr
-	}
 	i.Status = "active"
 	i.Assignee = &by
+	i.AssigneeType = assigneeType
 	i.StartedAt = &started
 	i.UpdatedAt = ts
 	i.Ready = false
@@ -177,14 +167,14 @@ func (s *Store) Claim(ctx context.Context, id, by string) (Issue, error) {
 }
 
 // blockedErr resolves why a not-ready issue cannot be claimed.
-func (s *Store) blockedErr(ctx context.Context, id, status string) error {
-	blocker, err := s.firstIncompleteBlocker(ctx, id)
+func (s *Store) blockedErr(ctx context.Context, q dbtx, id, status string) error {
+	blocker, err := s.firstIncompleteBlocker(ctx, q, id)
 	if err != nil {
 		return err
 	}
 	if blocker == "" {
 		var ferr error
-		blocker, ferr = s.firstBlockerID(ctx, id)
+		blocker, ferr = s.firstBlockerID(ctx, q, id)
 		if ferr != nil {
 			return ferr
 		}
@@ -203,81 +193,93 @@ func (s *Store) Unclaim(ctx context.Context, id, by string, force bool) (Issue, 
 	if by == "" {
 		by = "fabrik"
 	}
-	i, err := s.Get(ctx, id)
-	if err != nil {
-		return Issue{}, err
+	var out Issue
+	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
+		i, err := s.getWith(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if i.Status != "active" {
+			return &ErrIssueStatus{ID: id, Status: i.Status}
+		}
+		if !force && i.Assignee != nil && *i.Assignee != by {
+			return &ErrNotAssignee{ID: id, Assignee: *i.Assignee}
+		}
+		ts := nowRFC3339()
+		res, xerr := tx.ExecContext(ctx, `
+			UPDATE issues SET status = 'open', assignee = NULL, assignee_type = '',
+				started_at = NULL, updated_at = ?
+			WHERE id = ? AND status = 'active'
+		`, ts, id)
+		if xerr != nil {
+			return xerr
+		}
+		n, rerr := res.RowsAffected()
+		if rerr != nil {
+			return rerr
+		}
+		if n == 0 {
+			return &ErrClaimLost{ID: id}
+		}
+		updated, uerr := s.getWith(ctx, tx, id)
+		if uerr != nil {
+			return uerr
+		}
+		out = updated
+		return nil
+	})
+	if txErr != nil {
+		return Issue{}, txErr
 	}
-	if i.Status != "active" {
-		return Issue{}, &ErrIssueStatus{ID: id, Status: i.Status}
-	}
-	if !force && i.Assignee != nil && *i.Assignee != by {
-		return Issue{}, &ErrNotAssignee{ID: id, Assignee: *i.Assignee}
-	}
-	ts := nowRFC3339()
-	res, err := s.DB.ExecContext(ctx, `
-		UPDATE issues SET status = 'open', assignee = NULL, updated_at = ?
-		WHERE id = ? AND status = 'active'
-	`, ts, id)
-	if err != nil {
-		return Issue{}, err
-	}
-	n, rerr := res.RowsAffected()
-	if rerr != nil {
-		return Issue{}, rerr
-	}
-	if n == 0 {
-		return Issue{}, &ErrClaimLost{ID: id}
-	}
-	if cerr := s.Commit(ctx, fmt.Sprintf("issue unclaim %s", id)); cerr != nil {
-		return Issue{}, cerr
-	}
-	return s.Get(ctx, id)
+	return out, nil
 }
 
-func (s *Store) allBlockersDone(ctx context.Context, blockedID string) (bool, error) {
-	blocker, err := s.firstIncompleteBlocker(ctx, blockedID)
+func (s *Store) allBlockersDone(ctx context.Context, q dbtx, blockedID string) (bool, error) {
+	blocker, err := s.firstIncompleteBlocker(ctx, q, blockedID)
 	if err != nil {
 		return false, err
 	}
 	return blocker == "", nil
 }
 
-func (s *Store) unblockDependents(ctx context.Context, blockerID string, ts string) error {
-	rows, err := s.DB.QueryContext(ctx, `
+func (s *Store) unblockDependents(ctx context.Context, q dbtx, blockerID string, ts string) error {
+	rows, err := q.QueryContext(ctx, `
 		SELECT d.blocked_id FROM issue_deps d
 		WHERE d.blocker_id = ? AND d.kind = 'blocks'
 	`, blockerID)
 	if err != nil {
 		return err
 	}
-	defer closeQuiet(rows)
 	var dependents []string
 	for rows.Next() {
 		var id string
 		if serr := rows.Scan(&id); serr != nil {
+			closeQuiet(rows)
 			return serr
 		}
 		dependents = append(dependents, id)
 	}
 	if rerr := rows.Err(); rerr != nil {
+		closeQuiet(rows)
 		return rerr
 	}
+	closeQuiet(rows)
 	for _, depID := range dependents {
 		var status string
-		if qerr := s.DB.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, depID).Scan(&status); qerr != nil {
+		if qerr := q.QueryRowContext(ctx, `SELECT status FROM issues WHERE id = ?`, depID).Scan(&status); qerr != nil {
 			return qerr
 		}
 		if status != "blocked" {
 			continue
 		}
-		ok, derr := s.allBlockersDone(ctx, depID)
+		ok, derr := s.allBlockersDone(ctx, q, depID)
 		if derr != nil {
 			return derr
 		}
 		if !ok {
 			continue
 		}
-		if _, err = s.DB.ExecContext(ctx, `
+		if _, err = q.ExecContext(ctx, `
 			UPDATE issues SET status = 'open', started_at = NULL, updated_at = ? WHERE id = ?
 		`, ts, depID); err != nil {
 			return err
@@ -294,12 +296,13 @@ func (s *Store) CloseIssueBy(ctx context.Context, id, reason, by string, force b
 	if err := validateIssueID(id); err != nil {
 		return CloseResult{}, err
 	}
-	i, err := s.Get(ctx, id)
-	if err != nil {
+	reason = strings.TrimSpace(reason)
+	if err := validateCloseReason(reason); err != nil {
 		return CloseResult{}, err
 	}
-	if i.Status == "done" {
-		return CloseResult{}, &ErrIssueStatus{ID: id, Status: "done"}
+	by = strings.TrimSpace(by)
+	if err := validateAssignee(by); err != nil {
+		return CloseResult{}, err
 	}
-	return s.Transition(ctx, id, "done", by, reason, force)
+	return s.transition(ctx, id, "done", by, reason, force, true)
 }

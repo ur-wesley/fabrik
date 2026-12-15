@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/ur-wesley/fabrik/cli/internal/export"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 	"github.com/ur-wesley/fabrik/cli/internal/store"
 )
@@ -87,6 +88,9 @@ func registerIssues(r *Registry) {
 				created, err := store.Create(ctx, issuestore.CreateInput{Title: a.Title, Body: a.Body, Priority: a.Priority})
 				if err != nil {
 					return nil, nil, err
+				}
+				if perr := export.PublishAfterSave(ctx, store, created.ID, "write"); perr != nil {
+					return nil, nil, perr
 				}
 				return created, nil, nil
 			})

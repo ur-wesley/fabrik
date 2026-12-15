@@ -20,21 +20,28 @@ func normalizeAssigneeType(t string) string {
 	}
 }
 
+// assigneeColumns is the single source of truth for the assignee /
+// assignee_type pair. An empty assignee always clears the type.
+func assigneeColumns(assigneeID, assigneeType string) (sql.NullString, string) {
+	a := strings.TrimSpace(assigneeID)
+	if a == "" {
+		return sql.NullString{}, ""
+	}
+	return sql.NullString{String: a, Valid: true}, normalizeAssigneeType(assigneeType)
+}
+
 // Assign sets assignee + assignee_type on an issue.
 func (s *Store) Assign(ctx context.Context, id, assigneeType, assigneeID, by string) (Issue, error) {
 	if err := validateIssueID(id); err != nil {
 		return Issue{}, err
 	}
 	assigneeID = strings.TrimSpace(assigneeID)
-	assigneeType = normalizeAssigneeType(assigneeType)
-	if assigneeID == "" {
-		assigneeType = ""
-	}
 	if assigneeID != "" {
 		if err := validateAssignee(assigneeID); err != nil {
 			return Issue{}, err
 		}
 	}
+	aval, at := assigneeColumns(assigneeID, assigneeType)
 	cur, err := s.Get(ctx, id)
 	if err != nil {
 		return Issue{}, err
@@ -42,16 +49,9 @@ func (s *Store) Assign(ctx context.Context, id, assigneeType, assigneeID, by str
 	_ = cur
 	_ = by
 	ts := nowRFC3339()
-	var aval sql.NullString
-	if assigneeID != "" {
-		aval = sql.NullString{String: assigneeID, Valid: true}
-	}
 	if _, err := s.DB.ExecContext(ctx,
 		`UPDATE issues SET assignee = ?, assignee_type = ?, updated_at = ? WHERE id = ?`,
-		aval, assigneeType, ts, id); err != nil {
-		return Issue{}, err
-	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue assign %s", id)); err != nil {
+		aval, at, ts, id); err != nil {
 		return Issue{}, err
 	}
 	return s.Get(ctx, id)
@@ -86,17 +86,13 @@ func (s *Store) AddComment(ctx context.Context, issueID string, in CommentInput)
 		return Comment{}, err
 	}
 	body := strings.TrimSpace(in.Body)
-	if body == "" {
-		return Comment{}, fmt.Errorf("fabrik: comment body is required")
-	}
-	if _, err := s.Get(ctx, issueID); err != nil {
+	if err := validateCommentBody(body); err != nil {
 		return Comment{}, err
 	}
-	id, err := store.NewHashID("c-")
+	delivery, err := validateDeliveryMode(in.DeliveryMode)
 	if err != nil {
 		return Comment{}, err
 	}
-	ts := nowRFC3339()
 	authorType := strings.ToLower(strings.TrimSpace(in.AuthorType))
 	if authorType == "" {
 		authorType = "human"
@@ -105,42 +101,60 @@ func (s *Store) AddComment(ctx context.Context, issueID string, in CommentInput)
 	if in.IsNote {
 		isNote = 1
 	}
-	if _, err := s.DB.ExecContext(ctx, `
-		INSERT INTO issue_comments (id, issue_id, thread_id, author_type, author_id, author_name,
-			body, is_note, source_run_id, mentions_json, delivery_mode, steer_status, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?)`,
-		id, issueID, strings.TrimSpace(in.ThreadID), authorType,
-		strings.TrimSpace(in.AuthorID), strings.TrimSpace(in.AuthorName),
-		body, isNote, strings.TrimSpace(in.SourceRunID), encodeMentions(in.Mentions), ts); err != nil {
-		// Table may not exist on old DBs (pre-005): fall back to legacy notes for compat.
-		if strings.Contains(err.Error(), "no such table") {
-			return s.insertLegacyNote(ctx, issueID, body, ts, in)
+
+	var out Comment
+	txErr := s.withTx(ctx, func(tx *sql.Tx) error {
+		if _, gerr := s.getWith(ctx, tx, issueID); gerr != nil {
+			return gerr
 		}
-		return Comment{}, err
+		id, herr := store.NewHashID("c-")
+		if herr != nil {
+			return herr
+		}
+		ts := nowRFC3339()
+		if _, ierr := tx.ExecContext(ctx, `
+			INSERT INTO issue_comments (id, issue_id, thread_id, author_type, author_id, author_name,
+				body, is_note, source_run_id, mentions_json, delivery_mode, steer_status, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?)`,
+			id, issueID, strings.TrimSpace(in.ThreadID), authorType,
+			strings.TrimSpace(in.AuthorID), strings.TrimSpace(in.AuthorName),
+			body, isNote, strings.TrimSpace(in.SourceRunID), encodeMentions(in.Mentions),
+			delivery, ts); ierr != nil {
+			// Table may not exist on old DBs (pre-005): fall back to legacy notes for compat.
+			if strings.Contains(ierr.Error(), "no such table") {
+				c, lerr := s.insertLegacyNote(ctx, tx, issueID, body, ts, in)
+				if lerr != nil {
+					return lerr
+				}
+				out = c
+				return nil
+			}
+			return ierr
+		}
+		if _, uerr := tx.ExecContext(ctx, `UPDATE issues SET updated_at = ? WHERE id = ?`, ts, issueID); uerr != nil {
+			return uerr
+		}
+		out = Comment{ID: id, IssueID: issueID, ThreadID: strings.TrimSpace(in.ThreadID),
+			AuthorType: authorType, AuthorID: strings.TrimSpace(in.AuthorID),
+			AuthorName: strings.TrimSpace(in.AuthorName), Body: body, IsNote: in.IsNote,
+			SourceRunID: strings.TrimSpace(in.SourceRunID), DeliveryMode: delivery,
+			Mentions: in.Mentions, CreatedAt: ts}
+		return nil
+	})
+	if txErr != nil {
+		return Comment{}, txErr
 	}
-	if _, err := s.DB.ExecContext(ctx, `UPDATE issues SET updated_at = ? WHERE id = ?`, ts, issueID); err != nil {
-		return Comment{}, err
-	}
-	if err := s.Commit(ctx, fmt.Sprintf("issue comment %s", issueID)); err != nil {
-		return Comment{}, err
-	}
-	return Comment{ID: id, IssueID: issueID, ThreadID: strings.TrimSpace(in.ThreadID),
-		AuthorType: authorType, AuthorID: strings.TrimSpace(in.AuthorID),
-		AuthorName: strings.TrimSpace(in.AuthorName), Body: body, IsNote: in.IsNote,
-		SourceRunID: strings.TrimSpace(in.SourceRunID), Mentions: in.Mentions, CreatedAt: ts}, nil
+	return out, nil
 }
 
 // insertLegacyNote stores a comment as a note on a pre-005 database that has no
 // issue_comments table yet.
 func (s *Store) insertLegacyNote(
-	ctx context.Context, issueID, body, ts string, in CommentInput,
+	ctx context.Context, q dbtx, issueID, body, ts string, in CommentInput,
 ) (Comment, error) {
-	nid, err := s.insertNoteTx(ctx, issueID, body, ts)
+	nid, err := s.insertNoteTx(ctx, q, issueID, body, ts)
 	if err != nil {
 		return Comment{}, err
-	}
-	if cerr := s.Commit(ctx, fmt.Sprintf("issue comment %s", issueID)); cerr != nil {
-		return Comment{}, cerr
 	}
 	return Comment{
 		ID: nid, IssueID: issueID, Body: body, IsNote: in.IsNote,
@@ -162,13 +176,17 @@ func (s *Store) UpdateCommentSteerStatus(ctx context.Context, commentID, status 
 
 // ListComments returns comments for one issue in creation order.
 func (s *Store) ListComments(ctx context.Context, issueID string) ([]Comment, error) {
-	rows, err := s.DB.QueryContext(ctx, `
+	return s.listComments(ctx, s.DB, issueID)
+}
+
+func (s *Store) listComments(ctx context.Context, q dbtx, issueID string) ([]Comment, error) {
+	rows, err := q.QueryContext(ctx, `
 		SELECT id, issue_id, thread_id, author_type, author_id, author_name, body, is_note,
 			source_run_id, mentions_json, delivery_mode, steer_status, created_at
 		FROM issue_comments WHERE issue_id = ? ORDER BY created_at ASC, id ASC`, issueID)
 	if err != nil {
 		if strings.Contains(err.Error(), "no such table") {
-			notes, nerr := s.loadNotes(ctx, issueID)
+			notes, nerr := s.loadNotes(ctx, q, issueID)
 			if nerr != nil {
 				return nil, nerr
 			}
