@@ -2,12 +2,125 @@ package connectors
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+// TestExecHelperProcess is a child-process helper: when FABRIK_EXEC_HELPER is
+// set it prints every argument after "--" joined by "|" and exits.
+func TestExecHelperProcess(t *testing.T) {
+	if os.Getenv("FABRIK_EXEC_HELPER") != "1" {
+		return
+	}
+	args := os.Args
+	for i, a := range args {
+		if a == "--" {
+			args = args[i+1:]
+			break
+		}
+	}
+	_, _ = fmt.Fprintln(os.Stdout, strings.Join(args, "|"))
+	os.Exit(0)
+}
+
+func helperCommandTemplate() string {
+	exe := strings.ReplaceAll(os.Args[0], `"`, `\"`)
+	return `"` + exe + `" -test.run=TestExecHelperProcess -- `
+}
+
+func helperEnv() map[string]string {
+	return map[string]string{"FABRIK_EXEC_HELPER": "1"}
+}
+
+func TestSplitCommandLineQuotesAndEscapes(t *testing.T) {
+	cases := []struct {
+		in   string
+		want []string
+	}{
+		{`git commit -m "hello world"`, []string{"git", "commit", "-m", "hello world"}},
+		{`git commit -m 'hello world'`, []string{"git", "commit", "-m", "hello world"}},
+		{`echo "say \"hi\""`, []string{"echo", `say "hi"`}},
+		{`echo it\'s`, []string{"echo", "it's"}},
+		{`echo say\ \"hi\"`, []string{"echo", `say "hi"`}},
+		{`C:\repo\x --flag`, []string{`C:\repo\x`, "--flag"}},
+		{`echo ""`, []string{"echo", ""}},
+		{`tool "a b"c`, []string{"tool", "a bc"}},
+	}
+	for _, tc := range cases {
+		got, err := splitCommandLine(tc.in)
+		require.NoError(t, err, tc.in)
+		require.Equal(t, tc.want, got, tc.in)
+	}
+	_, err := splitCommandLine(`git commit -m "unterminated`)
+	require.Error(t, err)
+}
+
+func TestRunShellQuotedArgumentsReachArgv(t *testing.T) {
+	template := helperCommandTemplate() + `"hello world" 'single quoted' "say \"hi\""`
+	res, err := RunShell(context.Background(), ShellRequest{
+		Command: template,
+		Env:     helperEnv(),
+	})
+	require.NoError(t, err)
+	require.Equal(t, 0, res.ExitCode, res.Stderr)
+	require.Contains(t, res.Stdout, `hello world|single quoted|say "hi"`)
+}
+
+func TestRunShellDirectTemplateKeepsMaliciousPayloadAsArg(t *testing.T) {
+	ctx := context.Background()
+	payloads := []string{
+		"; echo pwned > %s",
+		"$(echo pwned > %s)",
+		"& echo pwned > %s",
+		"`echo pwned > %s`",
+	}
+	for _, raw := range payloads {
+		marker := filepath.Join(t.TempDir(), "pwned-marker")
+		payload := fmt.Sprintf(raw, marker)
+		template := helperCommandTemplate() + `{{trigger.payload.msg}}`
+		res, err := RunShell(ctx, ShellRequest{
+			Command: template,
+			Vars:    map[string]string{"trigger.payload.msg": payload},
+			Env:     helperEnv(),
+		})
+		require.NoError(t, err)
+		require.Equal(t, 0, res.ExitCode, res.Stderr)
+		require.NoFileExists(t, marker, "payload %q must not execute a shell command", payload)
+		require.Contains(t, res.Stdout, payload, "payload must remain one literal argv element")
+	}
+}
+
+func TestRunShellShellTemplateEscapesUntrustedVars(t *testing.T) {
+	ctx := context.Background()
+	payloads := []string{
+		"; echo pwned > %s",
+		"$(echo pwned > %s)",
+		"& echo pwned > %s",
+		"`echo pwned > %s`",
+		"it's; echo pwned > %s",
+	}
+	for _, raw := range payloads {
+		marker := filepath.Join(t.TempDir(), "pwned-marker")
+		payload := fmt.Sprintf(raw, marker)
+		template := "echo start {{trigger.payload.msg}} && echo shell-done"
+		if os.Getenv("OS") == "Windows_NT" {
+			template = "cmd /c echo start {{trigger.payload.msg}} && echo shell-done"
+		}
+		res, err := RunShell(ctx, ShellRequest{
+			Command: template,
+			Vars:    map[string]string{"trigger.payload.msg": payload},
+		})
+		require.NoError(t, err)
+		require.Equal(t, 0, res.ExitCode, res.Stderr)
+		require.NoFileExists(t, marker, "payload %q must not execute a shell command", payload)
+		require.Contains(t, res.Stdout, "shell-done")
+	}
+}
 
 func TestInterpolate(t *testing.T) {
 	got := Interpolate("issue {{trigger.issue.id}} on ${{ trigger.branch }}", map[string]string{

@@ -143,7 +143,9 @@ func TestCanvasGetMCPHostStatusReportsRemoteEndpoints(t *testing.T) {
 }
 
 // TestCanvasRegisterFabrikMCPUsesHTTPModeWithLiveDaemon proves registration
-// credits a running shared daemon: hosts that speak remote MCP get its endpoint.
+// credits a running shared daemon: the user-scoped Cursor config gets the HTTP
+// endpoint with its bearer token, while repo-local files (opencode.json and
+// repo/.cursor/mcp.json) stay credential-free with the --connect proxy.
 func TestCanvasRegisterFabrikMCPUsesHTTPModeWithLiveDaemon(t *testing.T) {
 	home := t.TempDir()
 	repo := filepath.Join(t.TempDir(), "repo")
@@ -158,20 +160,31 @@ func TestCanvasRegisterFabrikMCPUsesHTTPModeWithLiveDaemon(t *testing.T) {
 	byApp := hostByApp(status)
 
 	require.True(t, byApp[apps.OpenCode].Registered)
-	require.Equal(t, wantURL, byApp[apps.OpenCode].Command)
+	require.NotEmpty(t, byApp[apps.OpenCode].Command)
 	require.True(t, byApp[apps.Cursor].Registered)
-	require.Equal(t, wantURL, byApp[apps.Cursor].Command)
+	require.NotEmpty(t, byApp[apps.Cursor].Command)
 
 	ocFabrik := requireMCPEntry(t, readJSONFile(t, filepath.Join(repo, "opencode.json")), "mcp")
-	require.Equal(t, "remote", ocFabrik["type"])
-	require.Equal(t, wantURL, ocFabrik["url"])
-	require.NotContains(t, ocFabrik, "command")
+	require.Equal(t, "local", ocFabrik["type"])
+	require.Contains(t, ocFabrik, "command")
+	require.NotContains(t, ocFabrik, "url")
+	require.NotContains(t, ocFabrik, "headers")
+	rawOC, err := os.ReadFile(filepath.Join(repo, "opencode.json"))
+	require.NoError(t, err)
+	require.NotContains(t, string(rawOC), "daemon-token")
 
-	for _, path := range []string{filepath.Join(home, ".cursor", "mcp.json")} {
-		entry := requireMCPEntry(t, readJSONFile(t, path), "mcpServers")
-		require.Equal(t, wantURL, entry["url"], path)
-		require.NotContains(t, entry, "command", path)
-	}
+	repoCursorPath := filepath.Join(repo, ".cursor", "mcp.json")
+	repoEntry := requireMCPEntry(t, readJSONFile(t, repoCursorPath), "mcpServers")
+	require.Contains(t, repoEntry, "command")
+	require.NotContains(t, repoEntry, "url")
+	require.NotContains(t, repoEntry, "headers")
+	rawRepoCursor, err := os.ReadFile(repoCursorPath)
+	require.NoError(t, err)
+	require.NotContains(t, string(rawRepoCursor), "daemon-token")
+
+	homeEntry := requireMCPEntry(t, readJSONFile(t, filepath.Join(home, ".cursor", "mcp.json")), "mcpServers")
+	require.Equal(t, wantURL, homeEntry["url"])
+	require.NotContains(t, homeEntry, "command")
 
 	require.FileExists(t, infoPath)
 }

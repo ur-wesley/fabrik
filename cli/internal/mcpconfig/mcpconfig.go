@@ -165,18 +165,46 @@ func registerCursor(repoRoot string, spec registerSpec) error {
 	if err != nil {
 		return err
 	}
-	entry := spec.cursorEntry(repoRoot)
-	if err := patchMCPJSON(filepath.Join(home, ".cursor", "mcp.json"), entry); err != nil {
+	// The user-scoped file may carry the daemon credential, so write it with
+	// owner-only permissions. The repo-local file is committable and must stay
+	// credential-free.
+	homeEntry := spec.cursorEntry(repoRoot)
+	homePerm := fileutil.ConfigPerm
+	if entryHasCredentials(homeEntry) {
+		homePerm = fileutil.SecretPerm
+	}
+	if err := patchMCPJSONPerm(filepath.Join(home, ".cursor", "mcp.json"), homeEntry, homePerm); err != nil {
 		return err
 	}
 	if repoRoot != "" {
-		return patchMCPJSON(filepath.Join(repoRoot, ".cursor", "mcp.json"), entry)
+		return patchMCPJSON(filepath.Join(repoRoot, ".cursor", "mcp.json"), spec.repoCursorEntry())
 	}
 	return nil
 }
 
+// entryHasCredentials reports whether a host config entry carries an
+// Authorization credential that requires owner-only file permissions.
+func entryHasCredentials(entry map[string]any) bool {
+	headers, ok := entry["headers"].(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, v := range headers {
+		if strings.EqualFold(k, "Authorization") {
+			if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // patchMCPJSON writes one server entry into a host's mcpServers map.
 func patchMCPJSON(path string, entry map[string]any) error {
+	return patchMCPJSONPerm(path, entry, fileutil.ConfigPerm)
+}
+
+func patchMCPJSONPerm(path string, entry map[string]any, perm os.FileMode) error {
 	root, err := readJSONObject(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -192,7 +220,7 @@ func patchMCPJSON(path string, entry map[string]any) error {
 	removeLegacyMCP(servers)
 	servers["fabrik"] = entry
 	root["mcpServers"] = servers
-	return writeJSON(path, root)
+	return writeJSONPerm(path, root, perm)
 }
 
 func registerOpenCode(repoRoot string, spec registerSpec) error {
@@ -393,7 +421,12 @@ func readJSONObject(path string) (map[string]any, error) {
 }
 
 func writeJSON(path string, root map[string]any) error {
-	if err := os.MkdirAll(filepath.Dir(path), fileutil.DirPerm); err != nil {
+	return writeJSONPerm(path, root, fileutil.ConfigPerm)
+}
+
+func writeJSONPerm(path string, root map[string]any, perm os.FileMode) error {
+	cleanPath := filepath.Clean(path)
+	if err := os.MkdirAll(filepath.Dir(cleanPath), fileutil.DirPerm); err != nil {
 		return err
 	}
 	out, err := json.MarshalIndent(root, "", "  ")
@@ -401,5 +434,11 @@ func writeJSON(path string, root map[string]any) error {
 		return err
 	}
 	out = append(out, '\n')
-	return os.WriteFile(path, out, fileutil.ConfigPerm)
+	//nolint:gosec // G703: config path from our own store/home resolution
+	if err := os.WriteFile(cleanPath, out, perm); err != nil {
+		return err
+	}
+	// Existing files keep their old mode across WriteFile; enforce the target
+	// permission explicitly (notably 0600 for credential-bearing user configs).
+	return os.Chmod(cleanPath, perm)
 }

@@ -195,6 +195,15 @@ func TestSessionConfigFromContext(t *testing.T) {
 	assert.Equal(t, "/repo", cfg.Cwd)
 }
 
+func TestSessionCwdRejectsUnsafeBoundPaths(t *testing.T) {
+	for _, cwd := range []string{"/repo/../escape", "/repo\ncontrol", "/repo\x00nul"} {
+		_, err := sessionCwd(WithSessionConfig(context.Background(), SessionConfig{Cwd: cwd}))
+		require.Error(t, err, "cwd %q", cwd)
+	}
+	_, err := sessionCwd(WithSessionConfig(context.Background(), SessionConfig{RepoPath: "/repo/../escape"}))
+	require.Error(t, err)
+}
+
 func TestTwoServersResolveTheirOwnRepo(t *testing.T) {
 	clearSessionEnv(t)
 	t.Setenv("FABRIK_MEMORY_DIR", t.TempDir())

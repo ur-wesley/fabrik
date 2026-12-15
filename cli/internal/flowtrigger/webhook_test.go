@@ -9,7 +9,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -114,4 +116,80 @@ func TestWebhookVerificationAndManagerDispatch(t *testing.T) {
 	require.Equal(t, "trigger.fabrik_event", launched[1].TriggerKind)
 	require.Equal(t, "f-42", launched[1].IssueID)
 	mu.Unlock()
+}
+
+func TestWebhookRejectsCrossOriginBrowserRequests(t *testing.T) {
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	ctx := context.Background()
+
+	def := flowcatalog.PresetDefinition{
+		ID:      "flow-hook-csrf",
+		Slug:    "hook-csrf",
+		Title:   "Hook CSRF",
+		Enabled: true,
+		Nodes: []flowcatalog.PresetNode{
+			{
+				ID:     "n_wh",
+				Kind:   "trigger.webhook_event",
+				Title:  "Webhook",
+				Config: map[string]any{"path": "/hooks/unsigned", "methods": []string{"POST"}},
+			},
+		},
+	}
+	_, err := canvasstore.SaveWorkflow(ctx, canvasstore.WorkflowSaveInput{
+		Slug:       def.Slug,
+		Title:      def.Title,
+		Scope:      canvasstore.WorkflowScopeGlobal,
+		Definition: def,
+	})
+	require.NoError(t, err)
+
+	var launches atomic.Int32
+	mgr := NewManager(ManagerConfig{
+		Host:       "test",
+		Port:       0,
+		DaemonPath: t.TempDir() + "/flow-daemon.json",
+		Launcher: func(_ context.Context, _ TriggerLaunchRequest) (string, error) {
+			launches.Add(1)
+			return "wr-csrf", nil
+		},
+	})
+	require.NoError(t, mgr.Start(ctx))
+	defer mgr.Stop()
+	st := mgr.Status(ctx, "")
+	require.Greater(t, st.Port, 0)
+
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/hooks/unsigned", st.Port)
+	post := func(contentType, origin, secFetchSite string) int {
+		t.Helper()
+		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, endpoint,
+			strings.NewReader(`{"msg":"hello"}`))
+		require.NoError(t, rerr)
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+		}
+		if secFetchSite != "" {
+			req.Header.Set("Sec-Fetch-Site", secFetchSite)
+		}
+		resp, derr := http.DefaultClient.Do(req)
+		require.NoError(t, derr)
+		defer func() { _ = resp.Body.Close() }() //nolint:errcheck // test cleanup.
+		return resp.StatusCode
+	}
+
+	// Cross-origin HTML form, no-cors text/plain fetch, and cross-origin JSON
+	// are all rejected before the webhook fires.
+	require.Equal(t, http.StatusForbidden, post("application/x-www-form-urlencoded", "http://evil.example", "cross-site"))
+	require.Equal(t, http.StatusForbidden, post("text/plain", "http://evil.example", "cross-site"))
+	require.Equal(t, http.StatusForbidden, post("application/json", "http://evil.example", ""))
+	require.Equal(t, http.StatusForbidden, post("application/json", "", "cross-site"))
+	require.Zero(t, launches.Load(), "cross-origin requests must never trigger the webhook")
+
+	// Local programmatic JSON POST and a plain curl form POST still work.
+	require.Equal(t, http.StatusAccepted, post("application/json", "", ""))
+	require.Equal(t, http.StatusAccepted, post("application/x-www-form-urlencoded", "", ""))
+	require.GreaterOrEqual(t, launches.Load(), int32(1))
 }

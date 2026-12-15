@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -46,6 +47,59 @@ func TestFlattenVarsAndEvaluateIf(t *testing.T) {
 	ok, err = EvaluateIf("!failure()", vars, true)
 	require.NoError(t, err)
 	require.False(t, ok)
+}
+
+// TestWorkflowUntrustedTriggerPayloadCannotInjectShellCommands proves the
+// scheduler's app_cli and quality_gate nodes keep webhook payload values literal
+// even when the template uses shell operators.
+func TestWorkflowUntrustedTriggerPayloadCannotInjectShellCommands(t *testing.T) {
+	payloads := []string{
+		"; echo pwned > %s",
+		"$(echo pwned > %s)",
+		"& echo pwned > %s",
+		"`echo pwned > %s`",
+	}
+	for _, raw := range payloads {
+		marker := filepath.Join(t.TempDir(), "pwned-marker")
+		payload := strings.ReplaceAll(raw, "%s", marker)
+		cliCmd := "echo cli {{trigger.payload.msg}} && echo cli-done"
+		gateCmd := "echo gate {{trigger.payload.msg}} && echo gate-done"
+		if os.Getenv("OS") == "Windows_NT" {
+			cliCmd = "cmd /c echo cli {{trigger.payload.msg}} && echo cli-done"
+			gateCmd = "cmd /c echo gate {{trigger.payload.msg}} && echo gate-done"
+		}
+		def := flowcatalog.PresetDefinition{
+			Slug: "payload-injection",
+			Nodes: []flowcatalog.PresetNode{
+				{ID: "t", Kind: "trigger.manual", Title: "Start"},
+				{
+					ID:     "n_cli",
+					Kind:   "connector.app_cli",
+					Title:  "Run CLI",
+					Config: map[string]any{"command": cliCmd},
+				},
+				{
+					ID:     "n_gate",
+					Kind:   "control.quality_gate",
+					Title:  "Gate",
+					Config: map[string]any{"commands": []any{gateCmd}},
+				},
+			},
+			Edges: []flowcatalog.PresetEdge{
+				{ID: "e1", From: "t", FromPort: "out", To: "n_cli", ToPort: "in"},
+				{ID: "e2", From: "n_cli", FromPort: "out", To: "n_gate", ToPort: "in"},
+			},
+		}
+		engine := &WorkflowEngine{Pool: NewParallelPool(2)}
+		err := engine.Run(context.Background(), def, WorkflowRunOptions{
+			RunID:          "wr-inject",
+			RepoPath:       t.TempDir(),
+			TriggerKind:    "trigger.webhook_event",
+			TriggerPayload: map[string]any{"msg": payload},
+		})
+		require.NoError(t, err, "payload %q", payload)
+		require.NoFileExists(t, marker, "payload %q must not execute a shell command", payload)
+	}
 }
 
 func TestWorkflowActionsMultiTriggerConditionsEnvAndStreaming(t *testing.T) {

@@ -73,6 +73,9 @@ type ShellRequest struct {
 	Dir     string                     `json:"dir"`
 	Command string                     `json:"command"`
 	Timeout int                        `json:"timeout_seconds"`
+	// Trusted skips shell escaping of interpolated vars for shell-mode
+	// templates. Direct templates always stay argv-isolated regardless.
+	Trusted bool `json:"trusted,omitempty"`
 }
 
 type ShellResult struct {

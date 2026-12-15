@@ -62,8 +62,9 @@ func CanvasGetMCPHostStatus(repoPath string) ([]MCPHostRegistration, error) {
 
 // CanvasRegisterFabrikMCP writes the Fabrik MCP server configuration into the
 // selected IDE/harness config files and returns the updated registration status
-// list. When a shared loopback daemon is already running, the hosts that speak
-// remote MCP get its HTTP endpoint (ModeHTTP) instead of a local stdio server.
+// list. When a shared loopback daemon is already running, user-scoped configs
+// may point at its HTTP endpoint; repo-local configs stay credential-free and
+// use the --connect stdio proxy (mcpconfig enforces that split internally).
 func CanvasRegisterFabrikMCP(selectedApps []string, repoPath string) ([]MCPHostRegistration, error) {
 	if len(selectedApps) == 0 {
 		return nil, errors.New("select at least one IDE or harness to register")

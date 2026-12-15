@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/internal/memory"
 )
+
+const maxHookPayloadBytes = 1 << 20
 
 type hookPayload map[string]any
 
@@ -25,9 +28,18 @@ func Hook(ctx context.Context, host, event string, r io.Reader) error {
 		return fmt.Errorf("fabrik: usage hook event is required")
 	}
 
+	body, err := io.ReadAll(io.LimitReader(r, maxHookPayloadBytes+1))
+	if err != nil {
+		return fmt.Errorf("fabrik: usage hook stdin: %w", err)
+	}
+	if len(body) > maxHookPayloadBytes {
+		return fmt.Errorf("fabrik: usage hook stdin exceeds %d bytes", maxHookPayloadBytes)
+	}
 	var raw hookPayload
-	if err := json.NewDecoder(r).Decode(&raw); err != nil && err != io.EOF {
-		return fmt.Errorf("fabrik: usage hook JSON: %w", err)
+	if len(bytes.TrimSpace(body)) > 0 {
+		if jerr := json.Unmarshal(body, &raw); jerr != nil {
+			return fmt.Errorf("fabrik: usage hook JSON: %w", jerr)
+		}
 	}
 	if raw == nil {
 		raw = hookPayload{}

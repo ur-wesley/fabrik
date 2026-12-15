@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -159,6 +160,10 @@ func normalizeWebhookPath(raw, slug string) string {
 }
 
 func (ws *webhookServer) handleWebhook(w http.ResponseWriter, r *http.Request) {
+	if !isSafeLocalWebhookRequest(r) {
+		http.Error(w, "unsafe webhook request", http.StatusForbidden)
+		return
+	}
 	reqPath := r.URL.Path
 	ws.mu.RLock()
 	routes := append([]WebhookSpec(nil), ws.routes...)
@@ -234,6 +239,30 @@ func (ws *webhookServer) handleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, map[string]any{"ok": true, "runs": runs})
+}
+
+// isSafeLocalWebhookRequest rejects cross-site browser requests and non-JSON
+// browser-originated payloads, so a web page cannot CSRF-trigger unsigned
+// loopback webhooks via HTML forms or text/plain no-cors fetches. Local CLI
+// and curl requests without browser metadata keep working.
+func isSafeLocalWebhookRequest(r *http.Request) bool {
+	ct := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Type")))
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return false
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+			return false
+		}
+	}
+	browserOriginated := origin != "" || strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")) != ""
+	if (browserOriginated || strings.HasPrefix(ct, "text/plain")) &&
+		!strings.HasPrefix(ct, "application/json") {
+		return false
+	}
+	return true
 }
 
 func webhookMethodAllowed(methods []string, method string) bool {

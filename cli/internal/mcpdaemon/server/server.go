@@ -23,7 +23,6 @@ import (
 	"github.com/ur-wesley/fabrik/cli/internal/connectors"
 	"github.com/ur-wesley/fabrik/cli/internal/mcpdaemon"
 	"github.com/ur-wesley/fabrik/cli/internal/mcpserver"
-	"github.com/ur-wesley/fabrik/cli/internal/mcpsession"
 	"github.com/ur-wesley/fabrik/cli/internal/memory"
 	"github.com/ur-wesley/fabrik/cli/internal/version"
 )
@@ -52,16 +51,19 @@ type Server struct {
 	ln        net.Listener
 	serveDone chan struct{}
 	http      *http.Server
-	sessions  map[string]mcpsession.SessionConfig
+	sessions  map[string]sessionEntry
 	lockFile  *os.File
+	now       func() time.Time
 
 	token    string
 	lockPath string
 	infoPath string
 	info     mcpdaemon.DaemonInfo
 
-	closeOnce sync.Once
-	mu        sync.Mutex
+	sessionTTL  time.Duration
+	maxSessions int
+	closeOnce   sync.Once
+	mu          sync.Mutex
 }
 
 // NewServer binds a loopback-only listener, claims the discovery path, and
@@ -116,14 +118,17 @@ func NewServer(opts Options) (*Server, error) {
 	canvasstore.EnableSharedPool(true)
 
 	s := &Server{
-		ln:        ln,
-		token:     token,
-		infoPath:  infoPath,
-		lockPath:  lockPath,
-		lockFile:  lockFile,
-		sessions:  map[string]mcpsession.SessionConfig{},
-		serveDone: make(chan struct{}),
-		info:      newDaemonInfo(ln, token),
+		ln:          ln,
+		token:       token,
+		infoPath:    infoPath,
+		lockPath:    lockPath,
+		lockFile:    lockFile,
+		sessions:    map[string]sessionEntry{},
+		serveDone:   make(chan struct{}),
+		now:         time.Now,
+		sessionTTL:  mcpdaemon.DefaultSessionTTL,
+		maxSessions: mcpdaemon.DefaultMaxSessions,
+		info:        newDaemonInfo(ln, token),
 	}
 	s.http = &http.Server{Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second}
 	if werr := mcpdaemon.WriteInfo(infoPath, s.info); werr != nil {
@@ -234,6 +239,9 @@ func (s *Server) Close() error {
 			}
 		}
 		connectors.ClosePooledSessions()
+		s.mu.Lock()
+		s.sessions = map[string]sessionEntry{}
+		s.mu.Unlock()
 		mcpdaemon.RemoveOwnInfo(s.infoPath, s.info.Token)
 		mcpdaemon.ReleaseLock(s.lockFile, s.lockPath)
 	})
@@ -242,20 +250,22 @@ func (s *Server) Close() error {
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc(mcpdaemon.HealthPath, s.handleHealth)
-	mux.HandleFunc(mcpdaemon.SessionsPath, s.handleSessionRegister)
-	mux.HandleFunc(mcpdaemon.SessionsPath+"/", s.handleSessionRoute)
-	mux.HandleFunc(mcpdaemon.ShutdownPath, s.handleShutdown)
+	// Internal control endpoints are daemon-admin only: a scoped session token
+	// can drive /mcp but must never mint, delete, rebind, or shut down sessions.
+	mux.Handle(mcpdaemon.HealthPath, s.adminOnly(http.HandlerFunc(s.handleHealth)))
+	mux.Handle(mcpdaemon.SessionsPath, s.adminOnly(http.HandlerFunc(s.handleSessionRegister)))
+	mux.Handle(mcpdaemon.SessionsPath+"/", s.adminOnly(http.HandlerFunc(s.handleSessionRoute)))
+	mux.Handle(mcpdaemon.ShutdownPath, s.adminOnly(http.HandlerFunc(s.handleShutdown)))
 
 	streamable := mcp.NewStreamableHTTPHandler(s.serverForRequest, nil)
-	mux.Handle(mcpdaemon.MCPPath, s.authed(streamable))
+	mux.Handle(mcpdaemon.MCPPath, s.authed(s.validatedRequest(streamable)))
 
 	// The SSE handler answers both the hanging GET (/sse) and the POSTs to the
 	// endpoint it advertises; /message stays mounted for legacy clients that
 	// post there instead.
 	sse := mcp.NewSSEHandler(s.serverForRequest, nil)
-	mux.Handle(mcpdaemon.SSEPath, s.authed(sse))
-	mux.Handle(mcpdaemon.MessagePath, s.authed(sse))
+	mux.Handle(mcpdaemon.SSEPath, s.authed(s.validatedRequest(sse)))
+	mux.Handle(mcpdaemon.MessagePath, s.authed(s.validatedRequest(sse)))
 	return mux
 }
 

@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 
@@ -33,17 +34,40 @@ func SessionConfigFromContext(ctx context.Context) (SessionConfig, bool) {
 }
 
 // sessionCwd resolves the session working directory: an explicit Cwd, then the
-// session RepoPath, then the process working directory.
+// session RepoPath, then the process working directory. Bound paths are
+// validated against control characters and traversal segments.
 func sessionCwd(ctx context.Context) (string, error) {
 	if cfg, ok := SessionConfigFromContext(ctx); ok {
 		if cwd := strings.TrimSpace(cfg.Cwd); cwd != "" {
+			if err := validateSessionPath(cwd); err != nil {
+				return "", err
+			}
 			return cwd, nil
 		}
 		if repo := strings.TrimSpace(cfg.RepoPath); repo != "" {
+			if err := validateSessionPath(repo); err != nil {
+				return "", err
+			}
 			return repo, nil
 		}
 	}
 	return os.Getwd()
+}
+
+func validateSessionPath(path string) error {
+	for _, r := range path {
+		if r == 0 || r < 0x20 || r == 0x7f {
+			return fmt.Errorf("fabrik: session path contains control characters")
+		}
+	}
+	for _, seg := range strings.FieldsFunc(path, func(r rune) bool {
+		return r == '/' || r == '\\'
+	}) {
+		if seg == ".." {
+			return fmt.Errorf("fabrik: session path contains a traversal segment")
+		}
+	}
+	return nil
 }
 
 // sessionConfigOrEnv returns the session config from ctx, or the process
