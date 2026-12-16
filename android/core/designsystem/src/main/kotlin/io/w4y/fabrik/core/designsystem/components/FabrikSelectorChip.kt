@@ -2,12 +2,13 @@ package io.w4y.fabrik.core.designsystem.components
 
 import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
 import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
+import io.w4y.fabrik.core.designsystem.FabrikDesignTokens.TouchTarget
 import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,10 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
-/** Compact picker chip for model, thinking and mode selectors (40dp minimum tap height). */
+/** Compact picker chip for model, thinking and mode selectors (48dp minimum tap height). */
 @Composable
 fun FabrikSelectorChip(
     label: String,
@@ -46,17 +49,19 @@ fun FabrikSelectorChip(
         selected -> colors.accentText
         else -> colors.textFg
     }
-    val borderColor = if (selected && enabled) colors.accentBorder else colors.borderLine
-    val leadingTint = if (selected) colors.accentText else colors.textMuted
+    val highlighted = selected && enabled
+    val borderColor = if (highlighted) colors.accentBorder else colors.borderLine
+    val leadingTint = if (highlighted) colors.accentText else colors.textMuted
     val trailingTint = if (enabled) colors.textMuted else colors.textPlaceholder
     Surface(
         onClick = onClick,
-        modifier = modifier.defaultMinSize(minHeight = 40.dp),
+        modifier = modifier.sizeIn(minWidth = TouchTarget, minHeight = TouchTarget)
+            .semantics { this.selected = selected },
         enabled = enabled,
         shape = shape,
         color = container,
         contentColor = contentColor,
-        border = BorderStroke(1.dp, borderColor),
+        border = BorderStroke(if (highlighted) 2.dp else 1.dp, borderColor),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
@@ -75,8 +80,9 @@ fun FabrikSelectorChip(
             }
             Text(
                 text = label,
-                style = FabrikTextStyles.BodyStrong,
-                maxLines = 1,
+                style = FabrikTextStyles.Button,
+                modifier = Modifier.weight(1f, fill = false),
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (trailingIcon != null) {

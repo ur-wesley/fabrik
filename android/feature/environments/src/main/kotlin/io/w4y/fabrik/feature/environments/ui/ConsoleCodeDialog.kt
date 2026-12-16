@@ -1,22 +1,17 @@
 package io.w4y.fabrik.feature.environments.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,7 +22,6 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
@@ -45,7 +39,7 @@ internal fun ConsoleCodeDialog(
 ) {
     val colors = LocalFabrikColors.current
     val clipboard = LocalClipboardManager.current
-    var code by remember { mutableStateOf("") }
+    var code by remember(state) { mutableStateOf("") }
     EnvironmentDialog(title = "Enter pair code", onDismiss = onCancel) {
         Text(
             text = "Enter the 6-digit short code printed on the remote console, an fbk-… code, " +
@@ -70,7 +64,9 @@ internal fun ConsoleCodeDialog(
             },
             textStyle = FabrikTextStyles.Code.copy(fontSize = 14.sp, color = colors.textFg),
             trailingIcon = {
-                PasteButton(
+                EnvironmentActionButton(
+                    text = "Paste",
+                    primary = false,
                     onClick = {
                         val pasted = clipboard.getText()?.text?.trim().orEmpty()
                         if (pasted.isNotEmpty()) code = pasted
@@ -113,49 +109,23 @@ internal fun ConsoleCodeDialog(
 }
 
 @Composable
-private fun PasteButton(onClick: () -> Unit) {
+internal fun HostFingerprintChip(host: String, port: Int, fingerprint: String) {
     val colors = LocalFabrikColors.current
-    TextButton(
-        onClick = onClick,
-        modifier = Modifier.heightIn(min = 48.dp),
-    ) {
-        Text(
-            text = "Paste",
-            style = FabrikTextStyles.Button,
-            color = colors.accent,
-        )
-    }
-}
-
-@Composable
-private fun HostFingerprintChip(host: String, port: Int, fingerprint: String) {
-    val colors = LocalFabrikColors.current
-    Surface(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(FabrikRadius.Control),
-        color = colors.bgSunken,
-        border = BorderStroke(1.dp, colors.borderLineSubtle),
-        tonalElevation = 0.dp,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            Text(
-                text = "$host:$port",
-                style = FabrikTextStyles.Code.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                color = colors.textFg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = shortFingerprint(fingerprint),
-                style = FabrikTextStyles.Code.copy(fontSize = 11.sp),
-                color = colors.textMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+        Text("HOST & CERTIFICATE", style = FabrikTextStyles.Eyebrow, color = colors.accentText)
+        Text(
+            text = "$host:$port",
+            style = FabrikTextStyles.Code.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
+            color = colors.textFg,
+        )
+        Text(
+            text = shortFingerprint(fingerprint),
+            style = FabrikTextStyles.Code.copy(fontSize = 11.sp),
+            color = colors.textMuted,
+        )
     }
 }
 

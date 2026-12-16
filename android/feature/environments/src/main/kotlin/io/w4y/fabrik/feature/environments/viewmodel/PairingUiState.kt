@@ -38,5 +38,6 @@ sealed interface PairingUiState {
         val title: String,
         val detail: String,
         val canRetry: Boolean,
+        val retryManualAddress: Boolean = false,
     ) : PairingUiState
 }

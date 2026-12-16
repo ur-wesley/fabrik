@@ -230,6 +230,7 @@ type ServerDirEntry struct {
 	Path      string `json:"path"`
 	Name      string `json:"name"`
 	IsGitRepo bool   `json:"is_git_repo"`
+	HasFabrik bool   `json:"has_fabrik,omitempty"`
 }
 
 // ServerDirSuggestions is the answer to SuggestDirectories. Base is the folder whose children
@@ -340,10 +341,11 @@ func isDirEntry(base string, e os.DirEntry) bool {
 	return e.Type()&os.ModeSymlink != 0 && isExistingDir(filepath.Join(base, e.Name()))
 }
 
-// serverDirEntry describes one folder, marking it when it holds a .git entry.
+// serverDirEntry describes one folder, marking it when it holds a .git entry or .fabrik store.
 func serverDirEntry(path, name string) ServerDirEntry {
-	_, err := os.Stat(filepath.Join(path, ".git"))
-	return ServerDirEntry{Path: path, Name: name, IsGitRepo: err == nil}
+	_, gitErr := os.Stat(filepath.Join(path, ".git"))
+	_, fabrikErr := os.Stat(filepath.Join(path, ".fabrik"))
+	return ServerDirEntry{Path: path, Name: name, IsGitRepo: gitErr == nil, HasFabrik: fabrikErr == nil}
 }
 
 func capSuggestions(res ServerDirSuggestions, limit int) ServerDirSuggestions {

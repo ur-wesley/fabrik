@@ -1,7 +1,6 @@
 package io.w4y.fabrik.feature.chat.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -9,35 +8,44 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.rememberHazeState
 import io.w4y.fabrik.core.chat.model.ChatWorkspaceState
-import io.w4y.fabrik.core.chat.model.ThreadState
-import io.w4y.fabrik.core.designsystem.components.FabrikEmptyState
 import io.w4y.fabrik.core.designsystem.components.FabrikNotificationStatus
-import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
 import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
 import io.w4y.fabrik.core.designsystem.theme.StatusTone
 import io.w4y.fabrik.core.network.ws.ConnectionState
@@ -46,6 +54,8 @@ import io.w4y.fabrik.feature.chat.viewmodel.ChatSidebarActions
 import io.w4y.fabrik.feature.chat.viewmodel.ChatTopBarActions
 import io.w4y.fabrik.feature.chat.viewmodel.ChatUiCoordinator
 import io.w4y.fabrik.feature.chat.viewmodel.ChatWorkspaceActions
+import java.time.Instant
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -68,15 +78,23 @@ fun ChatWorkspaceScreen(
     notificationStatus: FabrikNotificationStatus = FabrikNotificationStatus.ACTIVE,
 ) {
     val colors = LocalFabrikColors.current
-    val coordinator = remember { ChatUiCoordinator() }
+    val coordinator = remember(state.environmentId, state.selectedSessionId) { ChatUiCoordinator() }
     val extras = coordinator.extras
+    val workspace = state.forDisplay(connectionState)
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val drawerShape = RoundedCornerShape(topEnd = 24.dp, bottomEnd = 24.dp)
+    BackHandler(enabled = workspace.selectedSessionId != null && !drawerState.isOpen) {
+        actions.onOpenHome()
+    }
     BackHandler(enabled = drawerState.isOpen) {
         scope.launch { drawerState.close() }
     }
     val sidebarActions = ChatSidebarActions(
+        onOpenHome = {
+            actions.onOpenHome()
+            scope.launch { drawerState.close() }
+        },
         onSelectSession = { session ->
             actions.onSelectSession(session.id)
             scope.launch { drawerState.close() }
@@ -91,44 +109,46 @@ fun ChatWorkspaceScreen(
             onOpenEnvironments()
         },
     )
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        modifier = modifier.fillMaxSize(),
-        drawerContent = {
-            ModalDrawerSheet(
-                modifier = Modifier.fillMaxHeight().fillMaxWidth(0.88f).widthIn(max = 340.dp),
-                drawerShape = drawerShape,
-                drawerContainerColor = colors.bgSunken,
-                drawerContentColor = colors.textFg,
-                drawerTonalElevation = 0.dp,
-                windowInsets = WindowInsets(0, 0, 0, 0),
-            ) {
-                ChatSidebarDrawer(
-                    state = state,
-                    connectionState = connectionState,
-                    searchQuery = extras.drawerSearchQuery,
-                    onSearchQueryChange = coordinator::setSearchQuery,
-                    actions = sidebarActions,
-                )
-            }
-        },
-    ) {
-        ChatWorkspaceScaffold(
-            state = state,
-            connectionState = connectionState,
-            actions = actions,
-            coordinator = coordinator,
-            onOpenDrawer = { scope.launch { drawerState.open() } },
-            onOpenEnvironments = onOpenEnvironments,
-            onReconnect = onReconnect,
-            onOpenExternalLink = onOpenExternalLink,
-            onOpenNotifications = onOpenNotifications,
-            notificationStatus = notificationStatus,
-        )
+    WorkspaceTime {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            modifier = modifier.fillMaxSize(),
+            drawerContent = {
+                ModalDrawerSheet(
+                    modifier = Modifier.fillMaxHeight().widthIn(max = 380.dp).fillMaxWidth(0.9f),
+                    drawerShape = drawerShape,
+                    drawerContainerColor = colors.bgSunken,
+                    drawerContentColor = colors.textFg,
+                    drawerTonalElevation = 0.dp,
+                    windowInsets = WindowInsets(0, 0, 0, 0),
+                ) {
+                    ChatSidebarDrawer(
+                        state = workspace,
+                        connectionState = connectionState,
+                        searchQuery = extras.drawerSearchQuery,
+                        onSearchQueryChange = coordinator::setSearchQuery,
+                        actions = sidebarActions,
+                    )
+                }
+            },
+        ) {
+            ChatWorkspaceScaffold(
+                state = workspace,
+                connectionState = connectionState,
+                actions = actions,
+                coordinator = coordinator,
+                onOpenDrawer = { scope.launch { drawerState.open() } },
+                onOpenEnvironments = onOpenEnvironments,
+                onReconnect = onReconnect,
+                onOpenExternalLink = onOpenExternalLink,
+                onOpenNotifications = onOpenNotifications,
+                notificationStatus = notificationStatus,
+            )
+        }
     }
     ChatWorkspaceDialogs(
-        state = state,
-        session = state.thread?.session,
+        state = workspace,
+        session = workspace.thread?.session,
         extras = extras,
         coordinator = coordinator,
         actions = actions,
@@ -153,14 +173,34 @@ private fun ChatWorkspaceScaffold(
     val selectedSession = thread?.session
     val contentHazeState = rememberHazeState()
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    val transcriptTopPadding = statusBarTop + 69.dp
+    var headerHeight by remember { mutableIntStateOf(0) }
+    val transcriptTopPadding = if (headerHeight == 0) statusBarTop + 76.dp else {
+        with(LocalDensity.current) { headerHeight.toDp() } + 12.dp
+    }
     val forkMessageId = thread?.messages
         ?.lastOrNull { it.id.isNotBlank() && !it.id.startsWith("local-") }
         ?.id
+    val canCreate = state.canCreateChat
+    var choosingProject by remember(state.environmentId, state.selectedSessionId, canCreate) { mutableStateOf(false) }
+    if (choosingProject) {
+        ChatProjectPicker(
+            projects = state.projects,
+            onDismiss = { choosingProject = false },
+            onChoose = { repo ->
+                choosingProject = false
+                coordinator.openNewChat(repo)
+            },
+        )
+    }
     val topBarActions = ChatTopBarActions(
         onOpenDrawer = onOpenDrawer,
         onNewChat = {
-            (selectedProjectRepo(state) ?: firstProjectRepo(state))?.let(coordinator::openNewChat)
+            val repo = selectedProjectRepo(state)
+            when {
+                !canCreate -> onOpenDrawer()
+                thread != null && repo != null -> coordinator.openNewChat(repo)
+                else -> choosingProject = true
+            }
         },
         onRename = { selectedSession?.let(coordinator::openRename) },
         onFork = { forkMessageId?.let(actions.onForkSession) },
@@ -176,7 +216,7 @@ private fun ChatWorkspaceScaffold(
         containerColor = colors.bgBase,
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         bottomBar = {
-            if (thread != null) {
+            if (thread != null) key(state.environmentId, thread.session.id) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     StickyTodoBar(todos = thread.latestTodos)
                     ChatComposer(
@@ -194,16 +234,17 @@ private fun ChatWorkspaceScaffold(
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             WorkspaceBody(
                 state = state,
-                thread = thread,
                 actions = actions,
                 onOpenDrawer = onOpenDrawer,
                 onOpenExternalLink = onOpenExternalLink,
+                onNewChat = topBarActions.onNewChat.takeIf { canCreate },
                 contentHazeState = contentHazeState,
                 transcriptTopPadding = transcriptTopPadding,
                 modifier = Modifier.fillMaxSize(),
             )
             Column(
-                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+                modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
+                    .onSizeChanged { headerHeight = it.height },
             ) {
                 ChatTopBar(
                     state = state,
@@ -228,14 +269,15 @@ private fun ChatWorkspaceScaffold(
 @Composable
 private fun WorkspaceBody(
     state: ChatWorkspaceState,
-    thread: ThreadState?,
     actions: ChatWorkspaceActions,
     onOpenDrawer: () -> Unit,
     onOpenExternalLink: (String) -> Unit,
+    onNewChat: (() -> Unit)?,
     contentHazeState: HazeState,
     transcriptTopPadding: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val thread = state.thread
     Column(modifier = modifier) {
         val workspaceError = state.errorBanner?.takeIf { it.isNotBlank() }
         if (workspaceError != null) {
@@ -254,81 +296,39 @@ private fun WorkspaceBody(
                 ),
             )
         }
+        val inset = if (workspaceError == null) transcriptTopPadding else 8.dp
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (thread == null) {
-                NoThreadState(state = state, onOpenDrawer = onOpenDrawer)
-            } else {
+                Box(Modifier.padding(top = inset)) {
+                    ChatHome(state, actions.onSelectSession, onOpenDrawer, onNewChat, actions.onRefresh)
+                }
+            } else key(state.environmentId) {
                 ChatTranscriptList(
                     thread = thread,
                     actions = actions,
                     modifier = Modifier.fillMaxSize(),
                     onOpenExternalLink = onOpenExternalLink,
                     hazeState = contentHazeState,
-                    topContentPadding = transcriptTopPadding,
-                    chatEnabled = state.canChat,
+                    topContentPadding = inset,
+                    chatEnabled = state.canChat && state.isConnected,
+                    connected = state.isConnected,
                 )
             }
         }
-        if (thread != null) {
-            InteractivePromptSection(
-                thread = thread,
-                actions = actions,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-            ChatQueueStrip(
-                thread = thread,
-                actions = actions,
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 4.dp),
-            )
+        if (thread != null && state.canChat && state.isConnected) key(state.environmentId, thread.session.id) {
+            Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+                InteractivePromptSection(
+                    thread = thread,
+                    actions = actions,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+                ChatQueueStrip(
+                    thread = thread,
+                    actions = actions,
+                    modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 4.dp),
+                )
+            }
         }
-    }
-}
-
-@Composable
-private fun NoThreadState(state: ChatWorkspaceState, onOpenDrawer: () -> Unit) {
-    val colors = LocalFabrikColors.current
-    if (state.isLoadingWorkspace) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            CircularProgressIndicator(color = colors.accent, modifier = Modifier.size(28.dp), strokeWidth = 2.dp)
-            Text(
-                text = "Loading workspace…",
-                style = FabrikTextStyles.Body,
-                color = colors.textMuted,
-                modifier = Modifier.padding(top = 12.dp),
-            )
-        }
-    } else {
-        NoThreadEmptyState(hasProjects = state.projects.isNotEmpty(), onOpenDrawer = onOpenDrawer)
-    }
-}
-
-@Composable
-private fun NoThreadEmptyState(hasProjects: Boolean, onOpenDrawer: () -> Unit) {
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        FabrikEmptyState(
-            title = if (hasProjects) "Pick a thread" else "No projects yet",
-            description = if (hasProjects) {
-                "Choose a thread from the sidebar or start a new chat in any project."
-            } else {
-                "Add a project on your desktop, then start a chat here."
-            },
-            icon = Icons.Rounded.ChatBubbleOutline,
-            showMark = true,
-        )
-        ChatActionButton(
-            label = "Open chats",
-            onClick = onOpenDrawer,
-            style = ChatButtonStyle.SECONDARY,
-            modifier = Modifier.padding(bottom = 24.dp),
-        )
     }
 }
 
@@ -338,5 +338,31 @@ private fun selectedProjectRepo(state: ChatWorkspaceState): String? {
     return group?.project?.repoPath?.takeIf { it.isNotBlank() }
 }
 
-private fun firstProjectRepo(state: ChatWorkspaceState): String? =
-    state.projects.firstNotNullOfOrNull { item -> item.project.repoPath?.takeIf { it.isNotBlank() } }
+internal val ChatWorkspaceState.canCreateChat: Boolean
+    get() = isConnected && canChat && projects.any { !it.project.repoPath.isNullOrBlank() }
+
+internal fun ChatWorkspaceState.forDisplay(connection: ConnectionState): ChatWorkspaceState {
+    val connected = isConnected && connection is ConnectionState.Connected
+    return copy(
+        thread = thread?.takeIf { it.session.id == selectedSessionId },
+        isConnected = connected,
+        activeSessionIds = if (connected) activeSessionIds else emptySet(),
+    )
+}
+
+internal val LocalWorkspaceTime = compositionLocalOf { Instant.now() }
+
+/** Share one clock between visible rows. Recompute immediately after returning to the app. */
+@Composable
+private fun WorkspaceTime(content: @Composable () -> Unit) {
+    val owner = LocalLifecycleOwner.current
+    val now by produceState(Instant.now(), owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = Instant.now()
+                delay(60_000L)
+            }
+        }
+    }
+    CompositionLocalProvider(LocalWorkspaceTime provides now, content = content)
+}

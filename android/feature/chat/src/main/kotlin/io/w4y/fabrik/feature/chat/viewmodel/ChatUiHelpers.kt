@@ -26,8 +26,8 @@ fun filterProjectsByQuery(projects: List<ProjectThreadsGroup>, query: String): L
         val projectMatches = projectMatchesQuery(group.project, needle)
         val matchingSessions = group.sessions.filter { sessionMatchesQuery(it, needle) }
         when {
-            projectMatches -> group
-            matchingSessions.isNotEmpty() -> group.copy(sessions = matchingSessions)
+            projectMatches -> group.copy(isExpanded = true)
+            matchingSessions.isNotEmpty() -> group.copy(sessions = matchingSessions, isExpanded = true)
             else -> null
         }
     }

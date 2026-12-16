@@ -14,6 +14,13 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import io.w4y.fabrik.core.protocol.PairLinkParser
+import io.w4y.fabrik.core.protocol.PairLinkParseResult
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -77,13 +84,19 @@ fun QrScannerScreen(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val colors = LocalFabrikColors.current
+    var candidate by remember { mutableStateOf<String?>(null) }
+    var resumed by remember { mutableStateOf(false) }
     val context = LocalContext.current
     BackHandler(onBack = onClose)
     var hasPermission by remember {
         mutableStateOf(
             context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED,
         )
+    }
+    LifecycleResumeEffect(context) {
+        hasPermission = context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        resumed = true
+        onPauseOrDispose { resumed = false }
     }
     var permissionRequested by remember { mutableStateOf(false) }
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -103,7 +116,12 @@ fun QrScannerScreen(
             .background(Color.Black),
     ) {
         if (hasPermission) {
-            CameraScannerPreview(onScanned = onScanned, modifier = Modifier.fillMaxSize())
+            val raw = candidate
+            if (raw != null) {
+                ReviewScan(raw, onConfirm = { onScanned(raw) }, onRetry = { candidate = null })
+            } else if (resumed) {
+                CameraScannerPreview(onScanned = { candidate = it }, modifier = Modifier.fillMaxSize())
+            }
         } else {
             CameraPermissionFallback(
                 permissionRequested = permissionRequested,
@@ -127,18 +145,26 @@ fun QrScannerScreen(
                     .padding(16.dp),
             )
         }
-        if (!hasPermission && permissionRequested) {
-            Text(
-                text = "Camera access is optional — go back to paste a pair link or host address.",
-                style = FabrikTextStyles.Meta,
-                color = colors.textMuted,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(20.dp),
-            )
+    }
+}
+
+@Composable
+private fun ReviewScan(raw: String, onConfirm: () -> Unit, onRetry: () -> Unit) {
+    val parsed = remember(raw) { PairLinkParser.parseResult(raw) }
+    EnvironmentDialog("Review pairing", onRetry) {
+        when (parsed) {
+            is PairLinkParseResult.Success -> {
+                val link = parsed.link
+                Text("Pair only if you recognize this host and certificate.")
+                Spacer(Modifier.height(12.dp))
+                HostFingerprintChip(link.host, link.port, link.fingerprint)
+                Spacer(Modifier.height(16.dp))
+                EnvironmentActionButton("Pair with host", onConfirm, modifier = Modifier.fillMaxWidth())
+            }
+            is PairLinkParseResult.Failure -> Text(parsed.message)
         }
+        Spacer(Modifier.height(8.dp))
+        EnvironmentActionButton("Scan again", onRetry, primary = false, modifier = Modifier.fillMaxWidth())
     }
 }
 
@@ -190,7 +216,7 @@ private fun ScannerHint(modifier: Modifier = Modifier) {
         tonalElevation = 0.dp,
     ) {
         Text(
-            text = "Point the camera at the QR code in Fabrik → Settings → This machine → Pair a device.",
+            text = "Frame the pairing QR code from Fabrik.",
             style = FabrikTextStyles.Body,
             color = colors.textFg,
             textAlign = TextAlign.Center,
@@ -210,7 +236,10 @@ private fun CameraPermissionFallback(
     Column(
         modifier = modifier
             .background(colors.bgBase)
-            .padding(horizontal = 24.dp, vertical = 72.dp),
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 96.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
@@ -241,7 +270,7 @@ private fun CameraPermissionFallback(
         )
         Spacer(Modifier.height(8.dp))
         EnvironmentActionButton(
-            text = "Go back",
+            text = "Use an address instead",
             onClick = onClose,
             primary = false,
             modifier = Modifier.fillMaxWidth(),
@@ -262,10 +291,14 @@ private fun CameraScannerPreview(
     }
     val scanner = remember { createQrScanner() }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-    val delivered = remember { AtomicBoolean(false) }
+    val currentOnScanned by rememberUpdatedState(onScanned)
+    val delivered = remember(lifecycleOwner) { AtomicBoolean(false) }
     val binding = remember { CameraBindingHolder() }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    DisposableEffect(delivered) {
+        onDispose { delivered.set(true) }
+    }
     DisposableEffect(Unit) {
         onDispose {
             binding.unbind()
@@ -292,14 +325,18 @@ private fun CameraScannerPreview(
                 .build()
                 .also { analyzer ->
                     analyzer.setAnalyzer(analysisExecutor) { imageProxy ->
-                        analyzeImage(imageProxy, scanner, delivered, onScanned)
+                        analyzeImage(imageProxy, scanner, delivered) { raw ->
+                            if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                                currentOnScanned(raw)
+                            }
+                        }
                     }
                 }
             val bindError = bindCamera(provider, lifecycleOwner, preview, analysis)
             if (bindError != null) {
                 errorMessage = bindError
             } else {
-                binding.bind(provider, analysis)
+                binding.bind(provider, preview, analysis)
                 try {
                     awaitCancellation()
                 } finally {
@@ -359,7 +396,6 @@ private fun bindCamera(
     preview: Preview,
     analysis: ImageAnalysis,
 ): String? = try {
-    provider.unbindAll()
     provider.bindToLifecycle(
         lifecycleOwner,
         CameraSelector.DEFAULT_BACK_CAMERA,
@@ -406,16 +442,23 @@ private fun analyzeImage(
 /** Tracks the currently bound camera so disposal can clear the analyzer and unbind first. */
 private class CameraBindingHolder {
     private var provider: ProcessCameraProvider? = null
+    private var preview: Preview? = null
     private var analysis: ImageAnalysis? = null
 
-    fun bind(provider: ProcessCameraProvider, analysis: ImageAnalysis) {
+    fun bind(provider: ProcessCameraProvider, preview: Preview, analysis: ImageAnalysis) {
         this.provider = provider
+        this.preview = preview
         this.analysis = analysis
     }
 
     fun unbind() {
         analysis?.clearAnalyzer()
-        runCatching { provider?.unbindAll() }
+        val boundPreview = preview
+        val boundAnalysis = analysis
+        if (boundPreview != null && boundAnalysis != null) {
+            provider?.unbind(boundPreview, boundAnalysis)
+        }
+        preview = null
         analysis = null
         provider = null
     }

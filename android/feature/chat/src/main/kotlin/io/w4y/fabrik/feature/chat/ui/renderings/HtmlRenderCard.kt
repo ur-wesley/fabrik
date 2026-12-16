@@ -74,6 +74,7 @@ fun HtmlRenderCard(
     onDraft: (String) -> Unit,
     onSend: (String) -> Unit,
     modifier: Modifier = Modifier,
+    chatEnabled: Boolean = true,
 ) {
     val colors = LocalFabrikColors.current
     val initialHeight = if (renderRef.height > 0) renderRef.height else DEFAULT_HTML_HEIGHT
@@ -132,7 +133,9 @@ fun HtmlRenderCard(
             }
 
             is FrameBridgeEvent.Message -> {
-                if (event.mode == "draft") onDraft(event.text) else pendingSend = event.text
+                if (chatEnabled) {
+                    if (event.mode == "draft") onDraft(event.text) else pendingSend = event.text
+                }
             }
         }
     }
@@ -207,7 +210,7 @@ fun HtmlRenderCard(
             )
 
             else -> {
-                pendingSend?.let { prompt ->
+                if (chatEnabled) pendingSend?.let { prompt ->
                     HtmlFrameConfirmBanner(
                         prompt = prompt,
                         onCancel = { pendingSend = null },

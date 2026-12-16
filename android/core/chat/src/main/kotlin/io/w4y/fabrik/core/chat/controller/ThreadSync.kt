@@ -29,7 +29,7 @@ internal data class ThreadSnapshot(
  */
 internal class ThreadSync(
     private val gateway: ChatGateway,
-    private val scope: CoroutineScope,
+    val scope: CoroutineScope,
     private val currentState: () -> ChatWorkspaceState,
     private val dispatch: (ChatAction) -> Unit,
     private val isCurrent: (Long) -> Boolean,
@@ -48,6 +48,14 @@ internal class ThreadSync(
             queue = queueTask.await(),
             artifacts = artifactsTask.await(),
         )
+    }
+
+    fun refreshArtifacts(gen: Long, sessionId: String) {
+        scope.launch {
+            if (!isCurrent(gen) || currentState().selectedSessionId != sessionId) return@launch
+            val result = safeCall { gateway.listArtifacts(sessionId) }
+            result.getOrNull()?.let { dispatch(ChatAction.ArtifactsLoaded(sessionId, it)) }
+        }
     }
 
     fun maybeRefreshPending(gen: Long) {

@@ -1,6 +1,7 @@
 package io.w4y.fabrik.core.designsystem.theme
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 import kotlin.math.abs
 import kotlin.test.Test
@@ -156,13 +157,13 @@ class FabrikThemeTokensTest {
 
     @Test
     fun typographyScaleMatchesMobileLegibilityTokens() {
-        assertEquals(14.5f, FabrikTextStyles.Body.fontSize.value, 0.001f)
-        assertEquals(15f, FabrikTextStyles.Composer.fontSize.value, 0.001f)
-        assertEquals(12f, FabrikTextStyles.Meta.fontSize.value, 0.001f)
-        assertEquals(12f, FabrikTextStyles.Label.fontSize.value, 0.001f)
-        assertEquals(12.5f, FabrikTextStyles.Code.fontSize.value, 0.001f)
-        assertEquals(15f, FabrikTextStyles.Title.fontSize.value, 0.001f)
-        assertEquals(18f, FabrikTextStyles.Heading.fontSize.value, 0.001f)
+        assertEquals(16f, FabrikTextStyles.Body.fontSize.value, 0.001f)
+        assertEquals(17f, FabrikTextStyles.Composer.fontSize.value, 0.001f)
+        assertEquals(13f, FabrikTextStyles.Meta.fontSize.value, 0.001f)
+        assertEquals(13f, FabrikTextStyles.Label.fontSize.value, 0.001f)
+        assertEquals(14f, FabrikTextStyles.Code.fontSize.value, 0.001f)
+        assertEquals(17f, FabrikTextStyles.Title.fontSize.value, 0.001f)
+        assertEquals(22f, FabrikTextStyles.Heading.fontSize.value, 0.001f)
 
         val styles = listOf(
             FabrikTextStyles.Body,
@@ -181,6 +182,31 @@ class FabrikThemeTokensTest {
             val weight = textStyle.fontWeight?.weight ?: 400
             assertTrue(weight < 700, "Fabrik typography must not use 700 bold weights")
         }
+    }
+
+    @Test
+    fun controlsAndStatusLabelsMeetTextContrastAcrossPresets() {
+        val palettes = accents.flatMap { listOf(fabrikLightColors(it), fabrikDarkColors(it)) }
+        for (colors in palettes) {
+            val surfaces = listOf(colors.bgBase, colors.bgSunken, colors.bgSurface, colors.bgCard, colors.bgElevated)
+            assertReadable(colors.btnPrimaryFg, colors.btnPrimary)
+            assertReadable(colors.onAccent, colors.accent)
+            assertReadable(colors.accentText, colors.accentSubtle)
+            for (surface in surfaces) {
+                assertReadable(colors.textMuted, surface)
+                assertReadable(colors.textPlaceholder, surface)
+                assertReadable(colors.accent, surface)
+                for (tone in StatusTone.entries) {
+                    val status = colors.status(tone)
+                    assertReadable(status.fg, status.bg.compositeOver(surface))
+                }
+            }
+        }
+    }
+
+    private fun assertReadable(fg: Color, bg: Color) {
+        val ratio = contrastRatio(fg, bg)
+        assertTrue(ratio >= 4.5f, "$fg on $bg has contrast $ratio")
     }
 
     private fun assertAchromatic(color: Color) {

@@ -2,10 +2,14 @@ package io.w4y.fabrik.core.designsystem.components
 
 import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
 import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
+import io.w4y.fabrik.core.designsystem.FabrikDesignTokens.TouchTarget
 import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
@@ -38,7 +42,7 @@ internal fun FabrikActionButton(
     }
     Surface(
         onClick = onClick,
-        modifier = modifier.defaultMinSize(minHeight = 36.dp),
+        modifier = modifier.sizeIn(minWidth = TouchTarget, minHeight = TouchTarget),
         shape = RoundedCornerShape(FabrikRadius.Control),
         color = container,
         contentColor = contentColor,
@@ -46,11 +50,11 @@ internal fun FabrikActionButton(
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
-        Text(
-            text = label,
-            style = FabrikTextStyles.Button,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(text = label, style = FabrikTextStyles.Button, textAlign = TextAlign.Center)
+        }
     }
 }

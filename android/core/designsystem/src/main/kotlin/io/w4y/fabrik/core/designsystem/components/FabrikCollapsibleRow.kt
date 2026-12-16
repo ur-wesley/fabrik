@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
 import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
+import io.w4y.fabrik.core.designsystem.FabrikDesignTokens.TouchTarget
 import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
 import io.w4y.fabrik.core.designsystem.theme.StatusTone
 
@@ -137,7 +138,7 @@ private fun CollapsibleHeader(
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onToggle)
             .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-            .heightIn(min = if (compact) 40.dp else 44.dp)
+            .heightIn(min = TouchTarget)
             .padding(
                 horizontal = if (compact) 10.dp else 12.dp,
                 vertical = if (compact) 8.dp else 10.dp,

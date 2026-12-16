@@ -126,6 +126,7 @@ data class ChatWorkspaceState(
     val providers: List<ProviderDiscovery> = emptyList(),
     val modelsByProvider: Map<String, List<ProviderModel>> = emptyMap(),
     val isLoadingWorkspace: Boolean = false,
+    val isRefreshing: Boolean = false,
     val errorBanner: String? = null,
 ) {
     /** True only when the paired device holds the chat capability. View-only devices cannot send. */

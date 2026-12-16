@@ -21,6 +21,7 @@ import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
 import io.w4y.fabrik.core.protocol.ProviderModel
 import io.w4y.fabrik.core.protocol.RecentRepo
+import io.w4y.fabrik.core.protocol.RootRepoDiscovery
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -136,6 +137,7 @@ internal class FakeChatGateway : ChatGateway {
     }
     var activeSessions: List<ActiveChatSession> = emptyList()
     var rootRepos: List<RecentRepo> = emptyList()
+    var containerRoots: Set<String> = emptySet()
     var rootReposHandler: suspend () -> List<RecentRepo> = { rootRepos }
     var discovery: List<ProviderDiscovery> = emptyList()
     var projectSessionsHandler: suspend (String) -> List<ACPSession> = { emptyList() }
@@ -172,6 +174,11 @@ internal class FakeChatGateway : ChatGateway {
     override suspend fun listRootRepos(): List<RecentRepo> {
         calls += "listRootRepos"
         return rootReposHandler()
+    }
+
+    override suspend fun listRootRepoDiscovery(): RootRepoDiscovery {
+        calls += "listRootRepoDiscovery"
+        return RootRepoDiscovery(repos = rootReposHandler(), containerRoots = containerRoots)
     }
 
     override suspend fun listProjectSessions(repoPath: String): List<ACPSession> {

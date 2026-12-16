@@ -91,13 +91,14 @@ fun FabrikBanner(
                     style = FabrikTextStyles.Body,
                     color = colors.textFg,
                 )
-            }
-            if (actionLabel != null && onAction != null) {
-                FabrikActionButton(
-                    label = actionLabel,
-                    onClick = onAction,
-                    variant = FabrikActionVariant.SECONDARY,
-                )
+                if (actionLabel != null && onAction != null) {
+                    Spacer(Modifier.height(8.dp))
+                    FabrikActionButton(
+                        label = actionLabel,
+                        onClick = onAction,
+                        variant = FabrikActionVariant.SECONDARY,
+                    )
+                }
             }
         }
     }

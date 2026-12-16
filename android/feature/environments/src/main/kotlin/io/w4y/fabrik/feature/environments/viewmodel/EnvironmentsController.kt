@@ -16,6 +16,8 @@ import java.security.GeneralSecurityException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -116,6 +118,9 @@ class EnvironmentsController(
 
     /** Updates the manual address / pasted-link field. */
     fun updateManualInput(value: String) {
+        if (value == state.value.manualInput) return
+        if (state.value.pairingState is PairingUiState.Connecting) cancelPairing()
+        dismissPairingError()
         updateState { it.copy(manualInput = value) }
     }
 
@@ -170,14 +175,7 @@ class EnvironmentsController(
     fun pairDiscovered(server: DiscoveredServer) {
         if (server.conflict) {
             cancelPairingJob()
-            setPairingState(
-                PairingUiState.Error(
-                    title = "Server identity conflict",
-                    detail = "Another device on this network claims the same server id with a " +
-                        "different certificate. For your safety pairing with this server is blocked.",
-                    canRetry = false,
-                ),
-            )
+            setPairingState(identityConflict())
             return
         }
         val serverName = server.name.ifBlank { server.host }
@@ -195,18 +193,18 @@ class EnvironmentsController(
         updateState { it.copy(manualInput = input) }
         when (val parsed = ManualInputParser.parse(input)) {
             is ManualInputParseResult.PairLink -> handlePairLinkOrQr(parsed.raw)
-            is ManualInputParseResult.Endpoint -> launchPairing {
+            is ManualInputParseResult.Endpoint -> launchPairing(manualAddress = true) {
+                setPairingState(PairingUiState.Connecting("Finding ${parsed.host}…"))
                 val probed = if (parsed.explicitPort) null else hostProbe.probeHost(parsed.host)
-                if (probed != null) {
+                currentCoroutineContext().ensureActive()
+                if (probed?.conflict == true) {
+                    setPairingState(identityConflict())
+                } else if (probed != null) {
                     startApprovalFlow(
                         host = parsed.host,
                         port = probed.port,
                         serverName = probed.name.ifBlank { parsed.host },
-                        knownFingerprint = if (probed.conflict) {
-                            null
-                        } else {
-                            probed.fingerprint.ifBlank { null }
-                        },
+                        knownFingerprint = probed.fingerprint.ifBlank { null },
                     )
                 } else {
                     startApprovalFlow(
@@ -323,6 +321,7 @@ class EnvironmentsController(
 
     /** Selects a saved environment as active. */
     fun selectEnvironment(envId: String) {
+        cancelPairing()
         repository.select(envId)
         syncRepositoryState()
     }
@@ -363,6 +362,7 @@ class EnvironmentsController(
             deviceId = repository.deviceId(),
             knownFingerprint = knownFingerprint,
         )
+        currentCoroutineContext().ensureActive()
         when (result) {
             is ApprovalStartResult.Interactive -> awaitInteractiveApproval(host, port, serverName, result)
             is ApprovalStartResult.ConsoleCodeLogged -> setPairingState(
@@ -405,7 +405,8 @@ class EnvironmentsController(
         finishPairing(credentials, serverName)
     }
 
-    private fun finishPairing(credentials: PairedCredentials, friendlyName: String) {
+    private suspend fun finishPairing(credentials: PairedCredentials, friendlyName: String) {
+        currentCoroutineContext().ensureActive()
         val environment = repository.savePaired(credentials, friendlyName)
         repository.select(environment.id)
         updateState {
@@ -419,16 +420,20 @@ class EnvironmentsController(
         }
     }
 
-    private fun launchPairing(block: suspend () -> Unit) {
+    private fun launchPairing(manualAddress: Boolean = false, block: suspend () -> Unit) {
         cancelPairingJob()
+        setPairingState(PairingUiState.Connecting("Connecting…"))
         pairingJob = scope.launch {
             try {
                 block()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PairingException) {
-                setPairingState(e.toPairingError())
+                currentCoroutineContext().ensureActive()
+                val error = e.toPairingError()
+                setPairingState(error.copy(retryManualAddress = manualAddress && error.canRetry))
             } catch (e: IllegalArgumentException) {
+                currentCoroutineContext().ensureActive()
                 setPairingState(
                     PairingUiState.Error(
                         title = "Invalid pairing request",
@@ -437,12 +442,21 @@ class EnvironmentsController(
                     ),
                 )
             } catch (e: IllegalStateException) {
+                currentCoroutineContext().ensureActive()
                 setPairingState(secureStorageError(e))
             } catch (e: GeneralSecurityException) {
+                currentCoroutineContext().ensureActive()
                 setPairingState(secureStorageError(e))
             }
         }
     }
+
+    private fun identityConflict() = PairingUiState.Error(
+        title = "Server identity conflict",
+        detail = "Different certificates were advertised for the same server ID. " +
+            "Check the host identity before pairing.",
+        canRetry = false,
+    )
 
     private fun secureStorageError(e: Exception): PairingUiState.Error = PairingUiState.Error(
         title = "Secure storage unavailable",

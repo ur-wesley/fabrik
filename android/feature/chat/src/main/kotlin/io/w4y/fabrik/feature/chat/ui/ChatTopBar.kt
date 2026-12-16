@@ -17,17 +17,18 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CallSplit
+import androidx.compose.material.icons.automirrored.rounded.Segment
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material.icons.rounded.Warning
@@ -90,8 +91,12 @@ fun ChatTopBar(
     val projectName = selectedProjectName(state)
     val envName = state.environmentName?.takeIf { it.isNotBlank() }
     val title = session?.let(::deriveThreadTitle) ?: envName ?: "Chat"
-    val subtitle = listOfNotNull(projectName, envName).distinct().joinToString(" · ").ifBlank { "Fabrik" }
-    var menuOpen by remember { mutableStateOf(false) }
+    val subtitle = when {
+        connectionState !is ConnectionState.Connected -> connectionStatusLabel(connectionState)
+        session == null -> "Fabrik"
+        else -> listOfNotNull(projectName, envName).distinct().joinToString(" · ").ifBlank { "Fabrik" }
+    }
+    var menuOpen by remember(state.environmentId, session?.id) { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -99,15 +104,18 @@ fun ChatTopBar(
             .statusBarsPadding(),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 4.dp),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ChatIconButton(
-                icon = Icons.Rounded.Menu,
+                icon = Icons.AutoMirrored.Rounded.Segment,
                 contentDescription = "Open chats",
                 onClick = actions.onOpenDrawer,
             )
-            Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
+            Column(
+                modifier = Modifier.weight(1f).padding(horizontal = 4.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
                     text = title,
                     style = FabrikTextStyles.Title,
@@ -142,14 +150,15 @@ fun ChatTopBar(
             }
             Box {
                 ChatIconButton(
-                    icon = Icons.Rounded.MoreVert,
-                    contentDescription = "Thread actions",
+                    icon = Icons.Rounded.MoreHoriz,
+                    contentDescription = if (session == null) "Workspace actions" else "Thread actions",
                     onClick = { menuOpen = true },
                 )
                 TopBarOverflowMenu(
                     expanded = menuOpen,
                     sessionArchived = session?.archivedAt?.isNotBlank() == true,
-                    hasSession = session != null,
+                    hasSession = session != null && state.isConnected && state.canChat,
+                    canCreate = state.canCreateChat,
                     canFork = forkMessageId != null,
                     onDismiss = { menuOpen = false },
                     actions = actions,
@@ -160,7 +169,7 @@ fun ChatTopBar(
     }
 }
 
-/** Single-row frosted pill banner for degraded/blocked transports. */
+/** Connection details and a recovery action for degraded or blocked transports. */
 @Composable
 fun ChatConnectionBanner(
     connectionState: ConnectionState,
@@ -180,7 +189,7 @@ fun ChatConnectionBanner(
         exit = fadeOut(tween(120)) + slideOutVertically(tween(120)) { height -> -height / 2 },
         modifier = modifier.fillMaxWidth(),
     ) {
-        val banner = displayed ?: return@AnimatedVisibility
+        val banner = info ?: displayed ?: return@AnimatedVisibility
         ConnectionBannerPill(
             info = banner,
             onReconnect = onReconnect,
@@ -203,7 +212,7 @@ private fun ConnectionBannerPill(
     val haptics = rememberFabrikHaptics()
     val toneColors = colors.status(info.tone)
     val action = if (info.action == ConnectionBannerAction.RECONNECT) onReconnect else onOpenEnvironments
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = RoundedCornerShape(18.dp)
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -226,7 +235,7 @@ private fun ConnectionBannerPill(
             text = "${info.title} · ${info.message}",
             style = FabrikTextStyles.Meta,
             color = colors.textFg,
-            maxLines = 1,
+            maxLines = 3,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
@@ -235,7 +244,8 @@ private fun ConnectionBannerPill(
                 haptics.tap()
                 action()
             },
-            shape = RoundedCornerShape(percent = 50),
+            modifier = Modifier.widthIn(max = 144.dp),
+            shape = RoundedCornerShape(16.dp),
             color = toneColors.bg,
             contentColor = toneColors.fg,
             border = BorderStroke(1.dp, toneColors.border),
@@ -243,14 +253,15 @@ private fun ConnectionBannerPill(
             shadowElevation = 0.dp,
         ) {
             Box(
-                modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 12.dp),
+                modifier = Modifier.heightIn(min = 48.dp).padding(horizontal = 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = info.actionLabel,
                     style = FabrikTextStyles.Pill,
                     color = toneColors.fg,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -262,40 +273,43 @@ private fun BoxScope.TopBarOverflowMenu(
     expanded: Boolean,
     sessionArchived: Boolean,
     hasSession: Boolean,
+    canCreate: Boolean,
     canFork: Boolean,
     onDismiss: () -> Unit,
     actions: ChatTopBarActions,
 ) {
     FabrikGlassDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        ChatDropdownMenuItem("New chat", Icons.Rounded.Add) {
+        ChatDropdownMenuItem("New chat", Icons.Rounded.Add, enabled = canCreate) {
             onDismiss()
             actions.onNewChat()
         }
-        ChatDropdownMenuItem("Rename", Icons.Rounded.Edit, enabled = hasSession) {
-            onDismiss()
-            actions.onRename()
-        }
-        ChatDropdownMenuItem("Fork", Icons.AutoMirrored.Rounded.CallSplit, enabled = hasSession && canFork) {
-            onDismiss()
-            actions.onFork()
-        }
-        ChatDropdownMenuItem("Compact", Icons.Rounded.Compress, enabled = hasSession) {
-            onDismiss()
-            actions.onCompact()
-        }
-        ChatDropdownMenuItem(
-            text = if (sessionArchived) "Unarchive" else "Archive",
-            icon = if (sessionArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-            enabled = hasSession,
-        ) {
-            onDismiss()
-            actions.onArchive()
-        }
-        ChatDropdownMenuItem("Delete", Icons.Rounded.Delete, enabled = hasSession, danger = true) {
-            onDismiss()
-            actions.onDelete()
-        }
         DropdownMenuDivider()
+        if (hasSession) {
+            ChatDropdownMenuItem("Rename", Icons.Rounded.Edit) {
+                onDismiss()
+                actions.onRename()
+            }
+            ChatDropdownMenuItem("Fork", Icons.AutoMirrored.Rounded.CallSplit, enabled = canFork) {
+                onDismiss()
+                actions.onFork()
+            }
+            ChatDropdownMenuItem("Compact", Icons.Rounded.Compress) {
+                onDismiss()
+                actions.onCompact()
+            }
+            ChatDropdownMenuItem(
+                text = if (sessionArchived) "Unarchive" else "Archive",
+                icon = if (sessionArchived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+            ) {
+                onDismiss()
+                actions.onArchive()
+            }
+            ChatDropdownMenuItem("Delete", Icons.Rounded.Delete, danger = true) {
+                onDismiss()
+                actions.onDelete()
+            }
+            DropdownMenuDivider()
+        }
         ChatDropdownMenuItem("Environments", Icons.Rounded.Settings) {
             onDismiss()
             actions.onOpenEnvironments()

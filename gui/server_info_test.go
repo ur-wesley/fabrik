@@ -497,6 +497,56 @@ func TestServerInfoBrowseDirectoriesSingleRoot(t *testing.T) {
 	}
 }
 
+func TestServerInfoBrowseDirectoriesMarksFabrikRepos(t *testing.T) {
+	svc, root := newCloneTestService(t)
+	resolved := resolveTestRoot(t, root)
+	mustMkdirAll(t, filepath.Join(root, "fabrik-only", ".fabrik"))
+	mustMkdirAll(t, filepath.Join(root, "both", ".git"))
+	mustMkdirAll(t, filepath.Join(root, "both", ".fabrik"))
+	mustMkdirAll(t, filepath.Join(root, "plain"))
+
+	res, err := svc.BrowseDirectories("", false)
+	if err != nil {
+		t.Fatalf("BrowseDirectories(\"\"): %v", err)
+	}
+	byName := make(map[string]ServerDirEntry, len(res.Entries))
+	for _, e := range res.Entries {
+		byName[e.Name] = e
+	}
+	fabrikOnly, ok := byName["fabrik-only"]
+	if !ok {
+		t.Fatalf("missing fabrik-only entry in %+v", res.Entries)
+	}
+	if !fabrikOnly.HasFabrik || fabrikOnly.IsGitRepo {
+		t.Fatalf("fabrik-only = %+v, want HasFabrik=true IsGitRepo=false", fabrikOnly)
+	}
+	if fabrikOnly.Path != filepath.Join(resolved, "fabrik-only") {
+		t.Fatalf("fabrik-only path = %q, want %q", fabrikOnly.Path, filepath.Join(resolved, "fabrik-only"))
+	}
+	both, ok := byName["both"]
+	if !ok {
+		t.Fatalf("missing both entry in %+v", res.Entries)
+	}
+	if !both.HasFabrik || !both.IsGitRepo {
+		t.Fatalf("both = %+v, want HasFabrik=true IsGitRepo=true", both)
+	}
+	plain, ok := byName["plain"]
+	if !ok {
+		t.Fatalf("missing plain entry in %+v", res.Entries)
+	}
+	if plain.HasFabrik || plain.IsGitRepo {
+		t.Fatalf("plain = %+v, want HasFabrik=false IsGitRepo=false", plain)
+	}
+
+	direct := serverDirEntry(filepath.Join(root, "fabrik-only"), "fabrik-only")
+	if !direct.HasFabrik || direct.IsGitRepo {
+		t.Fatalf("serverDirEntry(fabrik-only) = %+v, want HasFabrik=true IsGitRepo=false", direct)
+	}
+	if plainDirect := serverDirEntry(filepath.Join(root, "plain"), "plain"); plainDirect.HasFabrik {
+		t.Fatalf("serverDirEntry(plain) = %+v, want HasFabrik=false", plainDirect)
+	}
+}
+
 func TestServerInfoBrowseDirectoriesAboveRootFallsBack(t *testing.T) {
 	svc, root := newCloneTestService(t)
 	resolved := resolveTestRoot(t, root)

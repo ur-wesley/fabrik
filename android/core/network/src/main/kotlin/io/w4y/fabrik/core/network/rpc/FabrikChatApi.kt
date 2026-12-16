@@ -18,6 +18,7 @@ import io.w4y.fabrik.core.protocol.ProviderModel
 import io.w4y.fabrik.core.protocol.RecentRepo
 import io.w4y.fabrik.core.protocol.RepoBinaryContent
 import io.w4y.fabrik.core.protocol.RepoFileContent
+import io.w4y.fabrik.core.protocol.RootRepoDiscovery
 import io.w4y.fabrik.core.protocol.RpcMethods
 import io.w4y.fabrik.core.protocol.ServerDirBrowseResult
 import io.w4y.fabrik.core.protocol.ServerDirEntry
@@ -76,46 +77,125 @@ class FabrikChatApi(private val session: FabrikRemoteSession) {
     )
 
     /**
-     * Lists top-level Git repos under the server's shared roots: the children of the single shared
-     * root, or the children of every shared root on a multi-root server. Returns an empty list on
-     * any failure, so older servers keep working.
+     * Lists top-level repos under the server's shared roots. Returns an empty list on any failure,
+     * so older servers keep working.
+     */
+    suspend fun discoverRootRepos(): List<RecentRepo> = discoverRootReposWithContainers().repos
+
+    /**
+     * Lists top-level repos under the server's shared roots and marks the roots that only act as
+     * containers for discovered child projects. Single-root servers list the root's children
+     * (preferring Git repos and `.fabrik` projects, then plain child folders); multi-root servers
+     * keep roots that are Git repos themselves instead of probing their children. Returns an empty
+     * discovery on any failure, so older servers keep working.
      */
     @Suppress("TooGenericExceptionCaught")
-    suspend fun discoverRootRepos(): List<RecentRepo> = try {
+    suspend fun discoverRootReposWithContainers(): RootRepoDiscovery = try {
         val listing = browseDirectories("", false)
-        val entries = if (listing.currentDir.isBlank()) {
-            probeRootsForRepos(listing)
+        if (listing.currentDir.isBlank()) {
+            discoverMultiRootRepos(listing)
         } else {
-            listing.entries.filter { it.isGitRepo }
+            discoverSingleRootRepos(listing)
         }
-        dedupeRootRepos(entries)
     } catch (e: CancellationException) {
         throw e
     } catch (_: Exception) {
-        emptyList()
+        RootRepoDiscovery()
     }
 
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun probeRootsForRepos(listing: ServerDirBrowseResult): List<ServerDirEntry> {
-        val roots = listing.roots.ifEmpty { listing.entries.map { it.path } }
+    private fun discoverSingleRootRepos(listing: ServerDirBrowseResult): RootRepoDiscovery {
+        val root = listing.currentDir.trim()
+        if (root.isEmpty()) return RootRepoDiscovery()
+        val children = selectProjectEntries(listing.entries)
+        if (children.isNotEmpty()) {
+            return RootRepoDiscovery(
+                repos = dedupeRootRepos(children),
+                containerRoots = dedupeContainerRoots(listOf(root)),
+            )
+        }
+        val rootEntry = ServerDirEntry(path = root, name = repoDisplayName(root))
+        return RootRepoDiscovery(repos = dedupeRootRepos(listOf(rootEntry)))
+    }
+
+    private suspend fun discoverMultiRootRepos(listing: ServerDirBrowseResult): RootRepoDiscovery {
+        val rootEntries = multiRootEntries(listing)
+        val parts = coroutineScope {
+            rootEntries.map { entry -> async { discoverMultiRootEntry(entry) } }.awaitAll()
+        }
+        return RootRepoDiscovery(
+            repos = dedupeRootRepos(parts.flatMap { it.repos }),
+            containerRoots = dedupeContainerRoots(parts.flatMap { it.containerRoots }),
+        )
+    }
+
+    private fun multiRootEntries(listing: ServerDirBrowseResult): List<ServerDirEntry> {
+        val entries = listing.entries.filter { it.path.isNotBlank() }
+        if (entries.isNotEmpty()) return entries.distinctBy { repoPathDedupeKey(it.path) }
+        return listing.roots
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .distinct()
             .take(MAX_ROOT_PROBES)
-        return coroutineScope {
-            roots.map { root ->
-                async {
-                    try {
-                        browseDirectories(root, false).entries.filter { it.isGitRepo }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                }
-            }.awaitAll().flatten()
+            .map { root -> ServerDirEntry(path = root, name = repoDisplayName(root)) }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun discoverMultiRootEntry(entry: ServerDirEntry): RootRepoPart {
+        if (entry.isGitRepo || entry.hasFabrik) {
+            return RootRepoPart(listOf(entry), emptyList())
+        }
+        val root = entry.path.trim()
+        if (root.isEmpty()) return RootRepoPart(emptyList(), emptyList())
+        return try {
+            val children = selectProjectEntries(browseDirectories(root, false).entries)
+            if (children.isNotEmpty()) {
+                RootRepoPart(children, listOf(root))
+            } else {
+                RootRepoPart(listOf(entry), listOf(root))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            RootRepoPart(emptyList(), emptyList())
         }
     }
+
+    /** Prefers Git repos and `.fabrik` projects; falls back to plain non-noise child folders. */
+    private fun selectProjectEntries(entries: List<ServerDirEntry>): List<ServerDirEntry> {
+        val candidates = entries.filter { entry ->
+            val path = entry.path.trim()
+            if (path.isEmpty()) return@filter false
+            val name = entryName(entry)
+            !name.startsWith(".") && !isNonProjectDir(name)
+        }
+        val projects = candidates.filter { it.isGitRepo || it.hasFabrik }
+        return projects.ifEmpty { candidates }
+    }
+
+    private fun entryName(entry: ServerDirEntry): String {
+        val name = entry.name.trim()
+        return if (name.isEmpty()) repoDisplayName(entry.path) else name
+    }
+
+    private fun isNonProjectDir(name: String): Boolean =
+        NON_PROJECT_DIR_NAMES.any { it.equals(name, ignoreCase = true) }
+
+    private fun dedupeContainerRoots(paths: List<String>): Set<String> {
+        val seen = HashSet<String>()
+        val roots = LinkedHashSet<String>()
+        for (raw in paths) {
+            val normalized = normalizeRepoPath(raw)
+            val key = repoPathDedupeKey(normalized)
+            if (key.isEmpty() || !seen.add(key)) continue
+            roots += normalized
+        }
+        return roots
+    }
+
+    private data class RootRepoPart(
+        val repos: List<ServerDirEntry>,
+        val containerRoots: List<String>,
+    )
 
     private fun dedupeRootRepos(entries: List<ServerDirEntry>): List<RecentRepo> {
         val seen = HashSet<String>()
@@ -576,6 +656,15 @@ class FabrikChatApi(private val session: FabrikRemoteSession) {
         const val DEFAULT_BOARD_TITLE = "Main"
         const val STEER_FALLBACK_MODE = "queued"
         const val MAX_ROOT_PROBES = 16
+        val NON_PROJECT_DIR_NAMES = setOf(
+            "node_modules",
+            "dist",
+            "build",
+            "target",
+            "vendor",
+            "__pycache__",
+            "tmp",
+        )
         val REVOKE_CLOSE_HINTS = listOf("connection lost", "revoked", "closed", "disconnected")
     }
 }

@@ -53,14 +53,25 @@ internal fun selectGuiProjects(
     recentRepos: List<RecentRepo>?,
     rootRepos: List<RecentRepo>? = null,
     permissions: PermissionsView? = null,
+    containerRoots: Set<String> = emptySet(),
 ): List<CanvasProject> {
     val byPathKey = canvasProjectsByPathKey(canvasProjects)
+    val containerRootKeys = normalizeContainerRootKeys(containerRoots)
     val knownKeys = knownRepoKeys(byPathKey.keys, recentRepos, rootRepos)
     val selected = LinkedHashMap<String, CanvasProject>()
-    addRecentRepos(selected, byPathKey, knownKeys, recentRepos)
-    addCanvasProjects(selected, knownKeys, canvasProjects)
-    addRootRepos(selected, byPathKey, knownKeys, rootRepos, permissions)
+    addRecentRepos(selected, byPathKey, knownKeys, containerRootKeys, recentRepos)
+    addCanvasProjects(selected, knownKeys, containerRootKeys, canvasProjects)
+    addRootRepos(selected, byPathKey, knownKeys, containerRootKeys, rootRepos, permissions)
     return selected.values.toList()
+}
+
+private fun normalizeContainerRootKeys(containerRoots: Set<String>): Set<String> {
+    val keys = HashSet<String>(containerRoots.size)
+    for (root in containerRoots) {
+        val key = normalizeRepoPathKey(root)
+        if (key.isNotEmpty()) keys += key
+    }
+    return keys
 }
 
 private fun canvasProjectsByPathKey(canvasProjects: List<CanvasProject>): HashMap<String, CanvasProject> {
@@ -89,24 +100,28 @@ private fun addRecentRepos(
     selected: MutableMap<String, CanvasProject>,
     byPathKey: Map<String, CanvasProject>,
     knownKeys: Set<String>,
+    containerRootKeys: Set<String>,
     recentRepos: List<RecentRepo>?,
 ) {
     for (repo in recentRepos.orEmpty()) {
         val key = normalizeRepoPathKey(repo.path)
         if (key.isEmpty()) continue
-        addRepoCandidate(selected, knownKeys, key, byPathKey[key] ?: syntheticGuiProject(repo, key))
+        val canvasRow = byPathKey[key]
+        val project = canvasRow ?: syntheticGuiProject(repo, key)
+        addRepoCandidate(selected, knownKeys, containerRootKeys, key, project, hasCanvasRow = canvasRow != null)
     }
 }
 
 private fun addCanvasProjects(
     selected: MutableMap<String, CanvasProject>,
     knownKeys: Set<String>,
+    containerRootKeys: Set<String>,
     canvasProjects: List<CanvasProject>,
 ) {
     for (project in canvasProjects) {
         val key = normalizeRepoPathKey(project.repoPath.orEmpty())
         if (key.isEmpty()) continue
-        addRepoCandidate(selected, knownKeys, key, project)
+        addRepoCandidate(selected, knownKeys, containerRootKeys, key, project, hasCanvasRow = true)
     }
 }
 
@@ -114,6 +129,7 @@ private fun addRootRepos(
     selected: MutableMap<String, CanvasProject>,
     byPathKey: Map<String, CanvasProject>,
     knownKeys: Set<String>,
+    containerRootKeys: Set<String>,
     rootRepos: List<RecentRepo>?,
     permissions: PermissionsView?,
 ) {
@@ -123,26 +139,53 @@ private fun addRootRepos(
     for (repo in sortedRoots) {
         val key = normalizeRepoPathKey(repo.path)
         if (key.isEmpty()) continue
-        addRepoCandidate(selected, knownKeys, key, byPathKey[key] ?: syntheticRootProject(repo, key))
+        val canvasRow = byPathKey[key]
+        val project = canvasRow ?: syntheticRootProject(repo, key)
+        addRepoCandidate(selected, knownKeys, containerRootKeys, key, project, hasCanvasRow = canvasRow != null)
     }
 }
 
 private fun addRepoCandidate(
     selected: MutableMap<String, CanvasProject>,
     knownKeys: Set<String>,
+    containerRootKeys: Set<String>,
     key: String,
     project: CanvasProject,
+    hasCanvasRow: Boolean,
 ) {
     if (key.isEmpty() || selected.containsKey(key)) return
-    if (isExcludedRepoPath(key) || hasKnownParent(key, knownKeys)) return
+    if (isExcludedRepoPath(key) || hasKnownParent(key, knownKeys, containerRootKeys)) return
+    if (isBareContainerRoot(key, knownKeys, containerRootKeys, hasCanvasRow)) return
     selected[key] = project
 }
 
 private fun isExcludedRepoPath(pathKey: String): Boolean =
     pathKey.split('/').any { segment -> EXCLUDED_PATH_SEGMENTS.any { it.equals(segment, ignoreCase = true) } }
 
-private fun hasKnownParent(pathKey: String, knownKeys: Set<String>): Boolean =
-    knownKeys.any { parent -> parent != pathKey && pathKey.startsWith("$parent/") }
+private fun hasKnownParent(
+    pathKey: String,
+    knownKeys: Set<String>,
+    containerRootKeys: Set<String>,
+): Boolean = knownKeys.any { parent ->
+    parent != pathKey && parent !in containerRootKeys && pathKey.startsWith("$parent/")
+}
+
+/**
+ * Drops a synthetic bare container root (for example `/workspace` from an older server's recent
+ * list) when real child projects were discovered under it. A container root that has its own
+ * canvas project row is kept so existing chats are never lost.
+ */
+private fun isBareContainerRoot(
+    key: String,
+    knownKeys: Set<String>,
+    containerRootKeys: Set<String>,
+    hasCanvasRow: Boolean,
+): Boolean {
+    if (hasCanvasRow || key !in containerRootKeys) return false
+    return knownKeys.any { child ->
+        child != key && child.startsWith("$key/") && !isExcludedRepoPath(child)
+    }
+}
 
 /** Mirrors Go `remoteserver.Permissions.AllowsRepo`: the repo is a granted project or inside one. */
 private fun isAllowedByPermissions(pathKey: String, permissions: PermissionsView?): Boolean {

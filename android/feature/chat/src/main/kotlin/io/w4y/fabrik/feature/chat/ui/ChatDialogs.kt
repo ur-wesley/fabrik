@@ -17,6 +17,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.SmartToy
 import androidx.compose.material3.Icon
@@ -31,6 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -345,11 +348,13 @@ fun NewChatSheet(
     }
     val canStart = state.canChat && projectRepo.isNotBlank() &&
         selectedProvider.isNotBlank() && selectedModel.isNotBlank()
-    PickerSheet(title = "New chat", onDismiss = onDismiss) {
+    PickerSheet(title = "New chat", onDismiss = onDismiss, displayTitle = true) {
         Text(
-            text = "Project: ${repoBasename(projectRepo).ifBlank { projectRepo }}",
-            style = FabrikTextStyles.Meta,
-            color = colors.textMuted,
+            text = repoBasename(projectRepo).ifBlank { projectRepo },
+            style = FabrikTextStyles.BodyStrong,
+            color = colors.accentText,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
         if (providers.isEmpty()) {
             FabrikEmptyState(
@@ -359,7 +364,7 @@ fun NewChatSheet(
             )
         } else {
             Column(
-                modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 NewChatProviderModelSection(
@@ -374,14 +379,14 @@ fun NewChatSheet(
                     onSelectModel = { selectedModel = it },
                     onLoadModels = onLoadModels,
                 )
-                ChatSectionLabel("Thinking")
+                SetupLabel("Thinking")
                 OptionChipRow(
                     options = THINKING_LEVEL_OPTIONS,
                     selected = thinking,
                     labelFor = ::thinkingLevelLabel,
                     onSelect = { thinking = it },
                 )
-                ChatSectionLabel("Access")
+                SetupLabel("Access")
                 OptionChipRow(
                     options = ACCESS_MODE_OPTIONS,
                     selected = accessMode,
@@ -399,6 +404,7 @@ fun NewChatSheet(
             )
             ChatActionButton(
                 label = "Start chat",
+                leadingIcon = Icons.Rounded.Add,
                 onClick = {
                     onCreate(
                         NewChatRequest(
@@ -429,7 +435,7 @@ private fun NewChatProviderModelSection(
     onSelectModel: (String) -> Unit,
     onLoadModels: (String) -> Unit,
 ) {
-    ChatSectionLabel("Provider")
+    SetupLabel("Provider")
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -438,11 +444,12 @@ private fun NewChatProviderModelSection(
             ChatChoiceChip(
                 label = provider.provider,
                 selected = provider.provider == selectedProvider,
+                showCheckWhenSelected = true,
                 onClick = { onSelectProvider(provider) },
             )
         }
     }
-    ChatSectionLabel("Model")
+    SetupLabel("Model")
     if (models.isEmpty()) {
         ChatActionButton(
             label = "Load models",
@@ -480,6 +487,7 @@ private fun OptionChipRow(
             ChatChoiceChip(
                 label = labelFor(option),
                 selected = option == selected,
+                showCheckWhenSelected = true,
                 onClick = { onSelect(option) },
             )
         }
@@ -487,9 +495,20 @@ private fun OptionChipRow(
 }
 
 @Composable
+private fun SetupLabel(label: String) {
+    Text(
+        text = label.uppercase(),
+        style = FabrikTextStyles.Eyebrow,
+        color = LocalFabrikColors.current.textMuted,
+        modifier = Modifier.padding(top = 10.dp, start = 4.dp),
+    )
+}
+
+@Composable
 private fun PickerSheet(
     title: String,
     onDismiss: () -> Unit,
+    displayTitle: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = LocalFabrikColors.current
@@ -501,7 +520,11 @@ private fun PickerSheet(
                 .padding(top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Text(text = title, style = FabrikTextStyles.Heading, color = colors.textFg)
+            Text(
+                text = title,
+                style = if (displayTitle) FabrikTextStyles.Display else FabrikTextStyles.Heading,
+                color = colors.textFg,
+            )
             content()
         }
     }
@@ -518,7 +541,7 @@ private fun PickerOptionRow(
     val colors = LocalFabrikColors.current
     Surface(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).semantics { this.selected = selected },
         shape = RoundedCornerShape(FabrikRadius.Card),
         color = if (selected) colors.accentSubtle else colors.bgCard,
         border = BorderStroke(1.dp, if (selected) colors.accentBorder else colors.borderLine),
@@ -552,7 +575,7 @@ private fun PickerOptionRow(
             if (selected) {
                 Icon(
                     imageVector = Icons.Rounded.Check,
-                    contentDescription = "Selected",
+                    contentDescription = null,
                     tint = colors.accentText,
                     modifier = Modifier.size(20.dp),
                 )

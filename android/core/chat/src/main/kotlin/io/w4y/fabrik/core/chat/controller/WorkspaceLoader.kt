@@ -7,6 +7,7 @@ import io.w4y.fabrik.core.protocol.CanvasProject
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
 import io.w4y.fabrik.core.protocol.RecentRepo
+import io.w4y.fabrik.core.protocol.RootRepoDiscovery
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -30,14 +31,14 @@ internal class WorkspaceLoader(
             val responses = coroutineScope {
                 val projects = async { safeCall { gateway.listProjects() } }
                 val recentRepos = async { safeCall { gateway.listRecentRepos() } }
-                val rootRepos = async { safeCall { gateway.listRootRepos() } }
+                val rootDiscovery = async { safeCall { gateway.listRootRepoDiscovery() } }
                 val permissions = async { safeCall { gateway.permissions.firstOrNull() } }
                 val active = async { safeCall { gateway.listActiveSessions() } }
                 val discovery = async { safeCall { gateway.acpDiscovery() } }
                 WorkspaceResponses(
                     projects = projects.await(),
                     recentRepos = recentRepos.await(),
-                    rootRepos = rootRepos.await(),
+                    rootDiscovery = rootDiscovery.await(),
                     permissions = permissions.await(),
                     activeSessions = active.await(),
                     discovery = discovery.await(),
@@ -46,14 +47,15 @@ internal class WorkspaceLoader(
             if (!isCurrent(gen)) return
             val rawProjects = responses.projects.getOrNull()
             val recentRepos = responses.recentRepos.getOrNull()
-            val rootRepos = responses.rootRepos.getOrNull()
+            val rootDiscovery = responses.rootDiscovery.getOrNull()
+            val rootRepos = rootDiscovery?.repos
             if (rawProjects == null && recentRepos == null && rootRepos == null) {
                 if (currentState().projects.isEmpty()) dispatch(ChatAction.WorkspaceLoaded(emptyList()))
                 val error = responses.projects.exceptionOrNull()?.message ?: "Failed to load projects"
                 dispatch(ChatAction.ErrorBanner(error))
                 return
             }
-            // Merge GUI recents, top-level canvas projects and shared-root Git repos, dropping
+            // Merge GUI recents, top-level canvas projects and shared-root repos, dropping
             // worktrees, virtual rows and nested sub-projects. One failing source never kills the rest.
             val permissions = responses.permissions.getOrNull() ?: currentState().permissions
             val projects = selectGuiProjects(
@@ -61,6 +63,7 @@ internal class WorkspaceLoader(
                 recentRepos = recentRepos,
                 rootRepos = rootRepos,
                 permissions = permissions,
+                containerRoots = rootDiscovery?.containerRoots.orEmpty(),
             )
             dispatch(
                 ChatAction.WorkspaceLoaded(
@@ -106,7 +109,7 @@ internal class WorkspaceLoader(
 private data class WorkspaceResponses(
     val projects: Result<List<CanvasProject>>,
     val recentRepos: Result<List<RecentRepo>>,
-    val rootRepos: Result<List<RecentRepo>>,
+    val rootDiscovery: Result<RootRepoDiscovery>,
     val permissions: Result<PermissionsView?>,
     val activeSessions: Result<List<ActiveChatSession>>,
     val discovery: Result<List<ProviderDiscovery>>,

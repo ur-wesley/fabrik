@@ -99,6 +99,7 @@ data class NewChatRequest(
  */
 @Immutable
 data class ChatWorkspaceActions(
+    val onOpenHome: () -> Unit = {},
     val onSelectSession: (String) -> Unit = {},
     val onToggleProject: (String) -> Unit = {},
     val onLoadOlder: () -> Unit = {},
@@ -137,6 +138,7 @@ data class ChatWorkspaceActions(
 /** Callbacks for the sidebar drawer. */
 @Immutable
 data class ChatSidebarActions(
+    val onOpenHome: () -> Unit = {},
     val onSelectSession: (ACPSession) -> Unit = {},
     val onToggleProject: (String) -> Unit = {},
     val onNewChat: (String) -> Unit = {},

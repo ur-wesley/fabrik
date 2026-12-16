@@ -21,6 +21,16 @@ data class RecentRepo(
     val parent: String = "",
 )
 
+/**
+ * Result of shared-root repo discovery (`ServerInfoService.BrowseDirectories`). [repos] are ready
+ * for the project picker; [containerRoots] are shared roots that only hold discovered child
+ * projects and must not shadow them as parent repos.
+ */
+data class RootRepoDiscovery(
+    val repos: List<RecentRepo> = emptyList(),
+    val containerRoots: Set<String> = emptySet(),
+)
+
 /** Canvas board (Go `canvasstore.Board`). */
 @Serializable
 data class CanvasBoard(
@@ -183,6 +193,7 @@ data class ServerDirEntry(
     val path: String = "",
     val name: String = "",
     @SerialName("is_git_repo") val isGitRepo: Boolean = false,
+    @SerialName("has_fabrik") val hasFabrik: Boolean = false,
 )
 
 /** One folder listing returned by `ServerInfoService.BrowseDirectories` (Go `ServerDirBrowseResult`). */

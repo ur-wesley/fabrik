@@ -218,5 +218,118 @@ class GuiProjectSelectionTest {
         assertTrue(selected.single().title == "app")
     }
 
+    @Test
+    fun dropsSyntheticBareContainerRootWhenChildProjectIsDiscovered() {
+        val recent = listOf(RecentRepo(path = "/workspace", name = "workspace", parent = "/"))
+        val roots = listOf(
+            RecentRepo(path = "/workspace/my-project", name = "my-project", parent = "/workspace"),
+        )
+
+        val selected = selectGuiProjects(
+            canvasProjects = emptyList(),
+            recentRepos = recent,
+            rootRepos = roots,
+            permissions = workPermissions(),
+            containerRoots = setOf("/workspace"),
+        )
+
+        assertEquals(
+            listOf(GUI_ROOT_PROJECT_ID_PREFIX + "/workspace/my-project"),
+            selected.map { it.id },
+        )
+        assertEquals("my-project", selected.single().title)
+    }
+
+    @Test
+    fun keepsContainerRootWithRealCanvasRowAlongsideDiscoveredChildren() {
+        val projects = listOf(
+            CanvasProject(id = "p-workspace", title = "workspace", repoPath = "/workspace"),
+        )
+        val recent = listOf(RecentRepo(path = "/workspace", name = "workspace", parent = "/"))
+        val roots = listOf(
+            RecentRepo(path = "/workspace/my-project", name = "my-project", parent = "/workspace"),
+        )
+
+        val selected = selectGuiProjects(
+            canvasProjects = projects,
+            recentRepos = recent,
+            rootRepos = roots,
+            permissions = workPermissions(),
+            containerRoots = setOf("/workspace"),
+        )
+
+        assertEquals(
+            listOf("p-workspace", GUI_ROOT_PROJECT_ID_PREFIX + "/workspace/my-project"),
+            selected.map { it.id },
+        )
+    }
+
+    @Test
+    fun showsAllContainerChildrenAndDropsNestedSubprojectAndBareContainer() {
+        val recent = listOf(RecentRepo(path = "C:\\Arbeit", name = "Arbeit", parent = "C:\\"))
+        val roots = listOf(
+            RecentRepo(path = "C:\\Arbeit\\fabrik", name = "fabrik", parent = "C:\\Arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\easycore", name = "easycore", parent = "C:\\Arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\alpha", name = "alpha", parent = "C:\\Arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\beta", name = "beta", parent = "C:\\Arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\gamma", name = "gamma", parent = "C:\\Arbeit"),
+            RecentRepo(
+                path = "C:\\Arbeit\\fabrik\\gui-wails",
+                name = "gui-wails",
+                parent = "C:\\Arbeit\\fabrik",
+            ),
+        )
+
+        val selected = selectGuiProjects(
+            canvasProjects = emptyList(),
+            recentRepos = recent,
+            rootRepos = roots,
+            permissions = workPermissions(),
+            containerRoots = setOf("C:\\Arbeit"),
+        )
+
+        assertEquals(
+            listOf(
+                GUI_ROOT_PROJECT_ID_PREFIX + "c:/arbeit/alpha",
+                GUI_ROOT_PROJECT_ID_PREFIX + "c:/arbeit/beta",
+                GUI_ROOT_PROJECT_ID_PREFIX + "c:/arbeit/easycore",
+                GUI_ROOT_PROJECT_ID_PREFIX + "c:/arbeit/fabrik",
+                GUI_ROOT_PROJECT_ID_PREFIX + "c:/arbeit/gamma",
+            ),
+            selected.map { it.id },
+        )
+    }
+
+    @Test
+    fun keepsMultiRootGitRepoRootsAndDropsTheirNestedSubprojects() {
+        val projects = listOf(
+            CanvasProject(
+                id = "p-gui-wails",
+                title = "gui-wails",
+                repoPath = "C:\\Arbeit\\fabrik\\gui-wails",
+            ),
+        )
+        val roots = listOf(
+            RecentRepo(path = "C:\\arbeit\\fabrik", name = "fabrik", parent = "C:\\arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\easycore", name = "easycore", parent = "C:\\Arbeit"),
+        )
+
+        val selected = selectGuiProjects(
+            canvasProjects = projects,
+            recentRepos = emptyList(),
+            rootRepos = roots,
+            permissions = workPermissions(),
+            containerRoots = emptySet(),
+        )
+
+        assertEquals(
+            listOf(
+                GUI_ROOT_PROJECT_ID_PREFIX + "c:/arbeit/easycore",
+                GUI_ROOT_PROJECT_ID_PREFIX + "c:/arbeit/fabrik",
+            ),
+            selected.map { it.id },
+        )
+    }
+
     private fun workPermissions(): PermissionsView = PermissionsView(preset = "work", allProjects = true)
 }

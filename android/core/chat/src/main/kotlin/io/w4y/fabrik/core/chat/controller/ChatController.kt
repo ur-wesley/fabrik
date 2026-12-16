@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -45,6 +46,7 @@ class ChatController(
     val state: StateFlow<ChatWorkspaceState> = _state.asStateFlow()
 
     private var environmentJob: Job? = null
+    private var refreshJob: Job? = null
     private val eventBufferLock = Any()
     private var bufferGeneration: Long = -1
     private var bufferingSessionId: String? = null
@@ -52,13 +54,9 @@ class ChatController(
     private val sendMutexes = ConcurrentHashMap<String, Mutex>()
     private val queueMutexes = ConcurrentHashMap<String, Mutex>()
 
-    private val threadSync = ThreadSync(
-        gateway = gateway,
-        scope = controllerScope,
-        currentState = { state.value },
-        dispatch = ::dispatch,
-        isCurrent = ::isCurrent,
-    )
+    @Volatile
+    private var threadSync: ThreadSync? = null
+
     private val workspaceLoader = WorkspaceLoader(
         gateway = gateway,
         currentState = { state.value },
@@ -69,8 +67,11 @@ class ChatController(
     /** Binds the controller to an environment, resets state and starts loading workspace data. */
     fun bindEnvironment(environmentId: String, environmentName: String? = null) {
         environmentJob?.cancel()
-        clearBuffer(gen = -1, sessionId = null)
-        dispatch(ChatAction.SwitchEnvironment(environmentId, environmentName))
+        refreshJob?.cancel()
+        synchronized(eventBufferLock) {
+            resetSelection()
+            dispatch(ChatAction.SwitchEnvironment(environmentId, environmentName))
+        }
         val gen = state.value.connectionGeneration
         environmentJob = controllerScope.launch {
             supervisorScope {
@@ -88,33 +89,46 @@ class ChatController(
     /** Selects a thread and loads its history, active turn and queue in parallel, buffering live events. */
     fun selectSession(sessionId: String?, session: ACPSession? = null) {
         val gen = currentGeneration()
-        if (sessionId == null) {
-            clearBuffer(gen = -1, sessionId = null)
-            dispatch(ChatAction.SelectSession(null))
-            return
-        }
-        if (!isCurrent(gen)) return
-        val resolved = findSession(sessionId) ?: session
         synchronized(eventBufferLock) {
             if (!isCurrent(gen)) return
+            val resolved = sessionId?.let(::findSession) ?: session
+            resetSelection()
             dispatch(ChatAction.SelectSession(sessionId, resolved))
+            if (sessionId == null) return
             bufferingSessionId = sessionId
             bufferGeneration = gen
-            bufferedEvents.clear()
+            // A second visit to the same session owns independent reads and refresh serialization.
+            val job = SupervisorJob(controllerJob)
+            val reads = CoroutineScope(controllerScope.coroutineContext + job)
+            val sync = ThreadSync(
+                gateway = gateway,
+                scope = reads,
+                currentState = { state.value },
+                dispatch = { action ->
+                    synchronized(eventBufferLock) {
+                        if (job.isActive && isCurrent(gen) && state.value.selectedSessionId == sessionId) {
+                            dispatch(action)
+                        }
+                    }
+                },
+                isCurrent = { job.isActive && it == gen && isCurrent(gen) },
+            )
+            threadSync = sync
+            reads.launch { loadSelectedSnapshot(sync, gen, sessionId, resolved) }
         }
-        controllerScope.launch { loadSelectedSnapshot(gen, sessionId, resolved) }
     }
 
     /** Loads the next older page of history for the selected thread. */
     fun loadOlderHistory() {
         val gen = currentGeneration()
+        val sync = threadSync ?: return
         val snapshot = state.value
-        val selected = snapshot.selectedSessionId ?: return
         val thread = snapshot.thread ?: return
-        if (!isCurrent(gen) || thread.session.id != selected) return
+        val selected = thread.session.id
+        if (!isCurrent(gen) || snapshot.selectedSessionId != selected) return
         if (thread.isLoadingHistory || !thread.canLoadMore) return
         val requestedLimit = thread.historyLimit + HISTORY_PAGE_SIZE
-        controllerScope.launch { threadSync.loadOlder(gen, selected, requestedLimit) }
+        sync.scope.launch { sync.loadOlder(gen, selected, requestedLimit) }
     }
 
     /** Ensures the project board, starts a new chat session with the given options, and selects it. */
@@ -182,7 +196,7 @@ class ChatController(
                     onSuccess = {
                         dismissBusyPrompt(selected, trimmed)
                         clearDraftIfMatches(selected, trimmed)
-                        threadSync.requestRefresh(gen, selected)
+                        threadSync?.requestRefresh(gen, selected)
                     },
                     onFailure = { dispatch(ChatAction.ErrorBanner(it.message ?: "Queue failed", selected)) },
                 )
@@ -206,7 +220,7 @@ class ChatController(
                     onSuccess = {
                         dismissBusyPrompt(selected, trimmed)
                         clearDraftIfMatches(selected, trimmed)
-                        threadSync.requestRefresh(gen, selected)
+                        threadSync?.requestRefresh(gen, selected)
                     },
                     onFailure = { dispatch(ChatAction.ErrorBanner(it.message ?: "Steer failed", selected)) },
                 )
@@ -375,7 +389,7 @@ class ChatController(
                 result.fold(
                     onSuccess = {
                         dispatch(ChatAction.SessionUpdated(it))
-                        threadSync.requestRefresh(gen, sessionId)
+                        threadSync?.requestRefresh(gen, sessionId)
                     },
                     onFailure = { dispatch(ChatAction.ErrorBanner(it.message ?: "Compact failed", sessionId)) },
                 )
@@ -400,8 +414,21 @@ class ChatController(
     /** Reloads the workspace and the selected thread without sending anything. */
     fun refreshWorkspace() {
         val gen = currentGeneration()
-        if (!isCurrent(gen)) return
-        controllerScope.launch { resync(gen) }
+        if (!isCurrent(gen) || refreshJob?.isActive == true) return
+        refreshJob = controllerScope.launch {
+            setRefreshing(gen, true)
+            try {
+                resync(gen)
+            } finally {
+                setRefreshing(gen, false)
+            }
+        }
+    }
+
+    private fun setRefreshing(gen: Long, refreshing: Boolean) {
+        _state.update { current ->
+            if (current.connectionGeneration == gen) current.copy(isRefreshing = refreshing) else current
+        }
     }
 
     /** Updates the selected thread's draft. */
@@ -439,6 +466,7 @@ class ChatController(
     /** Cancels every coroutine started by this controller. */
     fun close() {
         environmentJob?.cancel()
+        refreshJob?.cancel()
         controllerJob.cancel()
     }
 
@@ -482,7 +510,7 @@ class ChatController(
         }
         if (buffered) return
         handleEventSideEffects(event, gen)
-        threadSync.maybeRefreshPending(gen)
+        threadSync?.maybeRefreshPending(gen)
     }
 
     private fun handleEventSideEffects(event: FabrikEvent, gen: Long) {
@@ -499,17 +527,13 @@ class ChatController(
 
     private fun refreshIfSelected(gen: Long, sessionId: String) {
         if (sessionId.isNotEmpty() && state.value.selectedSessionId == sessionId) {
-            threadSync.requestRefresh(gen, sessionId)
+            threadSync?.requestRefresh(gen, sessionId)
         }
     }
 
     private fun refreshArtifactsIfSelected(gen: Long, sessionId: String) {
         if (sessionId.isEmpty() || state.value.selectedSessionId != sessionId) return
-        controllerScope.launch {
-            val result = safeCall { gateway.listArtifacts(sessionId) }
-            if (!isCurrent(gen) || state.value.selectedSessionId != sessionId) return@launch
-            result.getOrNull()?.let { dispatch(ChatAction.ArtifactsLoaded(sessionId, it)) }
-        }
+        threadSync?.refreshArtifacts(gen, sessionId)
     }
 
     // ---- loading & reconciliation ----
@@ -518,15 +542,11 @@ class ChatController(
         workspaceLoader.load(gen)
         if (!isCurrent(gen)) return
         val selected = state.value.selectedSessionId ?: return
-        threadSync.requestRefresh(gen, selected)
+        threadSync?.requestRefresh(gen, selected)
     }
 
-    private suspend fun loadSelectedSnapshot(gen: Long, sessionId: String, resolved: ACPSession?) {
-        val snapshot = threadSync.fetchSnapshot(sessionId, HISTORY_PAGE_SIZE)
-        if (!isCurrent(gen)) {
-            clearBuffer(gen, sessionId)
-            return
-        }
+    private suspend fun loadSelectedSnapshot(sync: ThreadSync, gen: Long, sessionId: String, resolved: ACPSession?) {
+        val snapshot = sync.fetchSnapshot(sessionId, HISTORY_PAGE_SIZE)
         val action = ChatAction.ThreadSnapshotsLoaded(
             sessionId = sessionId,
             session = resolved,
@@ -536,42 +556,29 @@ class ChatController(
             artifacts = snapshot.artifacts.getOrNull(),
             historyLimit = HISTORY_PAGE_SIZE,
         )
-        applySnapshotAndReplay(gen, sessionId, action)
-        snapshot.history.exceptionOrNull()?.let { error ->
-            dispatch(ChatAction.ErrorBanner(error.message ?: "Failed to load history", sessionId))
-        }
-        threadSync.maybeRefreshPending(gen)
-    }
-
-    private fun applySnapshotAndReplay(gen: Long, sessionId: String, action: ChatAction.ThreadSnapshotsLoaded) {
-        var replayed: List<FabrikEvent> = emptyList()
-        synchronized(eventBufferLock) {
-            if (!isCurrent(gen) || state.value.selectedSessionId != sessionId) {
-                clearBuffer(gen, sessionId)
-                return
-            }
+        val replayed = synchronized(eventBufferLock) {
+            if (threadSync !== sync || !isCurrent(gen) || state.value.selectedSessionId != sessionId) return
             dispatch(action)
-            replayed = bufferedEvents.toList()
+            val events = bufferedEvents.toList()
             bufferedEvents.clear()
             bufferingSessionId = null
             bufferGeneration = -1
-            replayed.forEach { dispatch(ChatAction.EventReceived(it)) }
+            events.forEach { dispatch(ChatAction.EventReceived(it)) }
+            snapshot.history.exceptionOrNull()?.let { error ->
+                dispatch(ChatAction.ErrorBanner(error.message ?: "Failed to load history", sessionId))
+            }
+            events
         }
         replayed.forEach { handleEventSideEffects(it, gen) }
+        sync.maybeRefreshPending(gen)
     }
 
-    private fun clearBuffer(gen: Long, sessionId: String?) {
-        synchronized(eventBufferLock) {
-            val matches = if (gen < 0) {
-                true
-            } else {
-                bufferGeneration == gen && bufferingSessionId == sessionId
-            }
-            if (!matches) return
-            bufferingSessionId = null
-            bufferedEvents.clear()
-            bufferGeneration = -1
-        }
+    private fun resetSelection() {
+        threadSync?.scope?.cancel()
+        threadSync = null
+        bufferingSessionId = null
+        bufferedEvents.clear()
+        bufferGeneration = -1
     }
 
     // ---- send helpers ----
@@ -607,13 +614,13 @@ class ChatController(
         when {
             error == null -> {
                 dispatch(ChatAction.SendConfirmed)
-                threadSync.requestRefresh(gen, sessionId)
+                threadSync?.requestRefresh(gen, sessionId)
             }
 
             isBusyError(error) -> dispatch(ChatAction.SendRejectedBusy(text))
             else -> {
                 dispatch(ChatAction.SendUncertain(text, error.message ?: "Send failed"))
-                threadSync.requestRefresh(gen, sessionId)
+                threadSync?.requestRefresh(gen, sessionId)
             }
         }
     }
@@ -638,7 +645,7 @@ class ChatController(
                 val result = safeCall { call(sessionId) }
                 if (!isCurrent(gen)) return@launch
                 result.fold(
-                    onSuccess = { threadSync.requestRefresh(gen, sessionId) },
+                    onSuccess = { threadSync?.requestRefresh(gen, sessionId) },
                     onFailure = { dispatch(ChatAction.ErrorBanner(it.message ?: "$name failed", sessionId)) },
                 )
             }

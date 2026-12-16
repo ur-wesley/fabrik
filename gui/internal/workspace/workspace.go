@@ -107,16 +107,92 @@ func NewService(runner *clirunner.Runner) *Service {
 }
 
 // RecentRepos returns persisted recent repositories from canvas.db when present,
-// falling back to the initial working directory on a fresh workspace.
+// falling back to the initial working directory on a fresh workspace. When the
+// fallback directory is a plain container folder (neither a git nor a Fabrik
+// repo), its project subdirectories are listed instead of the bare folder.
 func (s *Service) RecentRepos() []RecentRepo {
 	if raw, ok, err := canvasapi.GetGUIState("fabrik.workspace.v1"); err == nil && ok && strings.TrimSpace(raw) != "" {
 		if out := recentReposFromGUIState(raw); len(out) > 0 {
 			return out
 		}
 	}
-	out := make([]RecentRepo, len(s.recentRepos))
-	copy(out, s.recentRepos)
+	return s.fallbackRecentRepos()
+}
+
+// nonProjectDirs are common build/cache folder names that are never offered as
+// project candidates when expanding a bare container folder.
+var nonProjectDirs = map[string]bool{
+	"node_modules": true,
+	"dist":         true,
+	"build":        true,
+	"target":       true,
+	"vendor":       true,
+	"__pycache__":  true,
+	"tmp":          true,
+}
+
+// fallbackRecentRepos returns the service's seed recent repos. If the seed is a
+// single plain directory (not a git or Fabrik repo), its immediate non-hidden
+// child folders are scanned: project children (with .git or .fabrik) win; when
+// there are none, plain child folders (minus build/cache noise) are returned;
+// the bare directory is returned only when nothing qualifies.
+func (s *Service) fallbackRecentRepos() []RecentRepo {
+	if len(s.recentRepos) != 1 {
+		out := make([]RecentRepo, len(s.recentRepos))
+		copy(out, s.recentRepos)
+		return out
+	}
+	base := s.recentRepos[0]
+	if repopath.IsGitRepo(base.Path) || repopath.IsFabrikRepo(base.Path) {
+		return []RecentRepo{base}
+	}
+	entries, err := os.ReadDir(base.Path)
+	if err != nil {
+		return []RecentRepo{base}
+	}
+	var projectChildren, plainChildren []RecentRepo
+	for _, e := range entries {
+		name := e.Name()
+		if strings.HasPrefix(name, ".") {
+			continue
+		}
+		full := repopath.CleanAbs(filepath.Join(base.Path, name))
+		if !isDirFollowingSymlink(full, e) {
+			continue
+		}
+		child := RecentRepo{Path: full, Name: name, Parent: base.Path}
+		if repopath.IsGitRepo(full) || repopath.IsFabrikRepo(full) {
+			projectChildren = append(projectChildren, child)
+			continue
+		}
+		if nonProjectDirs[strings.ToLower(name)] {
+			continue
+		}
+		plainChildren = append(plainChildren, child)
+	}
+	out := projectChildren
+	if len(out) == 0 {
+		out = plainChildren
+	}
+	if len(out) == 0 {
+		return []RecentRepo{base}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].Name < out[j].Name
+	})
 	return out
+}
+
+// isDirFollowingSymlink reports whether e under full is a directory, following symlinks.
+func isDirFollowingSymlink(full string, e os.DirEntry) bool {
+	if e.IsDir() {
+		return true
+	}
+	if e.Type()&os.ModeSymlink == 0 {
+		return false
+	}
+	fi, err := os.Stat(full)
+	return err == nil && fi.IsDir()
 }
 
 // recentReposFromGUIState parses persisted GUI workspace state: the selected tab, open tabs and

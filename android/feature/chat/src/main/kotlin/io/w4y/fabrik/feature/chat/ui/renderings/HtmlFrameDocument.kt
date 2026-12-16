@@ -183,7 +183,7 @@ fun buildMermaidHtmlDocument(mermaidCode: String, colors: FabrikColors): String 
         append(mermaidConfig)
         append(");")
         append("  const rendered = await mermaid.render('fabrik-mermaid-svg', source);")
-        append("  host.innerHTML = rendered.svg;")
+        append("  host.hidden = false; host.innerHTML = rendered.svg;")
         append("  clearTimeout(timer);")
         append("  fallback.hidden = true;")
         append("} catch (err) {")
@@ -194,7 +194,7 @@ fun buildMermaidHtmlDocument(mermaidCode: String, colors: FabrikColors): String 
     }
     val extraStyle = "<style id=\"fabrik-mermaid\">" +
         ".diagram{display:flex;justify-content:center;overflow-x:auto;padding:8px 4px}" +
-        ".diagram svg{max-width:100%;height:auto}" +
+        ".diagram[hidden]{display:none}.diagram svg{max-width:100%;height:auto}" +
         ".fallback{margin:0;white-space:pre-wrap;word-break:break-word;font-family:var(--font-mono);" +
         "font-size:12px;color:var(--foreground);background:var(--code-background);padding:12px;" +
         "border-radius:var(--radius)}" +
@@ -302,7 +302,8 @@ private fun buildBootstrap(variables: Map<String, String>, appearance: String): 
     if (!node) { return 0; }
     var rect = node.getBoundingClientRect();
     var painted = rect && typeof rect.height === 'number' ? Math.ceil(rect.height) : 0;
-    return Math.max(node.scrollHeight || 0, painted);
+    // The root scrollHeight includes the WebView viewport and prevents short cards from shrinking.
+    return node === document.documentElement ? painted : Math.max(node.scrollHeight || 0, painted);
   }
   function publishSize() {
     var scaled = Math.ceil(Math.max(boxHeight(document.documentElement), boxHeight(document.body)));

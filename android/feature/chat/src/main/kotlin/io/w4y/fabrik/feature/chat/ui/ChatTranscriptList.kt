@@ -12,21 +12,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -51,10 +49,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -64,10 +60,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -81,7 +82,6 @@ import io.w4y.fabrik.core.chat.model.ThreadState
 import io.w4y.fabrik.core.chat.model.ToolStepState
 import io.w4y.fabrik.core.designsystem.components.FabrikCollapsibleRow
 import io.w4y.fabrik.core.designsystem.components.FabrikConnectionDot
-import io.w4y.fabrik.core.designsystem.components.FabrikPillBadge
 import io.w4y.fabrik.core.designsystem.components.fabrikGlass
 import io.w4y.fabrik.core.designsystem.components.rememberFabrikHaptics
 import io.w4y.fabrik.core.designsystem.markdown.FabrikMarkdownText
@@ -117,6 +117,7 @@ fun ChatTranscriptList(
     hazeState: HazeState? = null,
     topContentPadding: Dp = 12.dp,
     chatEnabled: Boolean = true,
+    connected: Boolean = true,
 ) {
     val activeHazeState = hazeState ?: rememberHazeState()
     key(thread.session.id) {
@@ -128,6 +129,7 @@ fun ChatTranscriptList(
             hazeState = activeHazeState,
             topContentPadding = topContentPadding,
             chatEnabled = chatEnabled,
+            connected = connected,
         )
     }
 }
@@ -141,47 +143,36 @@ private fun TranscriptContent(
     hazeState: HazeState,
     topContentPadding: Dp,
     chatEnabled: Boolean,
+    connected: Boolean = true,
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val colors = LocalFabrikColors.current
-    val density = LocalDensity.current
-    val imeBottom = WindowInsets.ime.getBottom(density)
     val ui = transcriptUiState(thread)
-    val contentSignature = remember(thread) { transcriptSignature(thread) }
     var pinned by remember { mutableStateOf(true) }
-    var unseen by remember { mutableIntStateOf(0) }
     var selectedArtifact by remember { mutableStateOf<CanvasChatArtifact?>(null) }
-    val atBottomState = remember(listState) {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf true
-            last.index >= info.totalItemsCount - 1 &&
-                last.offset + last.size <= info.viewportEndOffset + 32
+
+    // Only direct drags dismiss the IME. Streaming and jump-to-latest also scroll this list.
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(listState, keyboard) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) keyboard?.hide()
         }
     }
+
+    // Follow measured layout changes, including wrapped tokens, loaded renders and IME resizing.
+    // The final spacer lets scrollToItem reach the bottom even for a viewport-tall reply.
     LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress to atBottomState.value }
-            .collect { (scrolling, bottom) ->
-                if (bottom) {
-                    pinned = true
-                } else if (scrolling) {
-                    pinned = false
+        snapshotFlow {
+            Triple(listState.isScrollInProgress, listState.canScrollForward, listState.layoutInfo.totalItemsCount)
+        }
+            .collect { (scrolling, moreBelow, count) ->
+                when {
+                    !moreBelow -> pinned = true
+                    scrolling -> pinned = false
+                    pinned && count > 0 -> listState.scrollToItem(count - 1)
                 }
             }
-    }
-    LaunchedEffect(contentSignature) {
-        if (pinned) {
-            unseen = 0
-            if (ui.itemCount > 0) listState.scrollToItem(ui.itemCount - 1)
-        } else {
-            unseen += 1
-        }
-    }
-    LaunchedEffect(imeBottom) {
-        if (pinned && ui.itemCount > 0) {
-            listState.scrollToItem(ui.itemCount - 1)
-        }
     }
     Box(modifier = modifier.fillMaxSize()) {
         LazyColumn(
@@ -191,21 +182,23 @@ private fun TranscriptContent(
                 .hazeSource(state = hazeState)
                 .background(colors.bgBase),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
+                start = 20.dp,
+                end = 20.dp,
                 top = topContentPadding,
-                bottom = 16.dp,
+                bottom = 0.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             transcriptItems(
                 thread = thread,
                 ui = ui,
                 actions = actions,
                 onOpenExternalLink = onOpenExternalLink,
-                chatEnabled = chatEnabled,
+                chatEnabled = chatEnabled && thread.canSubmitPrompt(),
+                connected = connected,
                 onOpenArtifact = { selectedArtifact = it },
             )
+            if (!ui.showEmpty) item(key = "transcript-end") { Box(Modifier.size(1.dp)) }
         }
         AnimatedVisibility(
             visible = !pinned,
@@ -214,14 +207,13 @@ private fun TranscriptContent(
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp),
         ) {
             JumpToLatestPill(
-                unseen = unseen,
-                streaming = ui.streaming,
+                streaming = ui.streaming && connected,
                 hazeState = hazeState,
                 onClick = {
                     pinned = true
-                    unseen = 0
                     scope.launch {
-                        if (ui.itemCount > 0) listState.animateScrollToItem(ui.itemCount - 1)
+                        val end = listState.layoutInfo.totalItemsCount - 1
+                        if (end >= 0) listState.scrollToItem(end)
                     }
                 },
             )
@@ -242,6 +234,7 @@ private data class TurnRenderContext(
     val sessionId: String,
     val actions: ChatWorkspaceActions,
     val chatEnabled: Boolean,
+    val connected: Boolean,
     val onOpenArtifact: (CanvasChatArtifact) -> Unit,
     val onOpenExternalLink: (String) -> Unit,
 )
@@ -252,12 +245,14 @@ private fun LazyListScope.transcriptItems(
     actions: ChatWorkspaceActions,
     onOpenExternalLink: (String) -> Unit,
     chatEnabled: Boolean,
+    connected: Boolean,
     onOpenArtifact: (CanvasChatArtifact) -> Unit,
 ) {
     val context = TurnRenderContext(
         sessionId = thread.session.id,
         actions = actions,
         chatEnabled = chatEnabled,
+        connected = connected,
         onOpenArtifact = onOpenArtifact,
         onOpenExternalLink = onOpenExternalLink,
     )
@@ -332,6 +327,7 @@ private fun LazyListScope.transcriptItems(
         item(key = "empty") {
             TranscriptEmptyHero(
                 title = deriveThreadTitle(thread.session),
+                showPrompts = chatEnabled && thread.draft.isBlank(),
                 onQuickPrompt = { prompt ->
                     actions.onDraftChange(prompt)
                     actions.onSend()
@@ -349,7 +345,6 @@ private data class TranscriptUiState(
     val showLoading: Boolean,
     val showEmpty: Boolean,
     val streaming: Boolean,
-    val itemCount: Int,
 )
 
 private fun transcriptUiState(thread: ThreadState): TranscriptUiState {
@@ -358,11 +353,6 @@ private fun transcriptUiState(thread: ThreadState): TranscriptUiState {
     val threadError = thread.errorBanner?.takeIf { it.isNotBlank() }
     val showLoading = isTranscriptLoading(thread, live, liveError, threadError)
     val showEmpty = isTranscriptEmpty(thread, live, liveError, threadError, showLoading)
-    val placeholderCount = if (showLoading || showEmpty) 1 else 0
-    val errorCount = (if (liveError != null) 1 else 0) + (if (threadError != null) 1 else 0)
-    val liveCount = if (live != null) 1 else 0
-    val olderCount = if (thread.canLoadMore) 1 else 0
-    val sessionArtifactsCount = if (thread.artifacts.any { it.messageId.isBlank() }) 1 else 0
     return TranscriptUiState(
         live = live,
         liveError = liveError,
@@ -370,8 +360,6 @@ private fun transcriptUiState(thread: ThreadState): TranscriptUiState {
         showLoading = showLoading,
         showEmpty = showEmpty,
         streaming = live != null && !live.isDone,
-        itemCount = olderCount + thread.messages.size + liveCount + errorCount +
-            placeholderCount + sessionArtifactsCount,
     )
 }
 
@@ -399,7 +387,6 @@ private fun isTranscriptEmpty(
     threadError == null &&
     thread.artifacts.none { it.messageId.isBlank() }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun UserMessageRow(
     message: ChatMessage,
@@ -410,13 +397,19 @@ private fun UserMessageRow(
     val haptics = rememberFabrikHaptics()
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
+    val copyMessage = {
+        haptics.longPress()
+        scope.launch {
+            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("fabrik-message", message.body)))
+        }
+    }
     val bubbleShape = RoundedCornerShape(
-        topStart = 18.dp,
-        topEnd = 18.dp,
-        bottomEnd = 4.dp,
-        bottomStart = 18.dp,
+        topStart = 22.dp,
+        topEnd = 22.dp,
+        bottomEnd = 8.dp,
+        bottomStart = 22.dp,
     )
-    val bubbleColor = if (colors.isDark) colors.bgElevated else colors.bgSurface
+    val bubbleColor = colors.accentSubtle
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val maxBubbleWidth = maxWidth * USER_BUBBLE_MAX_FRACTION
@@ -424,30 +417,34 @@ private fun UserMessageRow(
                 Surface(
                     modifier = Modifier
                         .widthIn(max = maxBubbleWidth)
-                        .combinedClickable(
-                            onClick = {},
-                            onLongClick = {
-                                haptics.longPress()
-                                scope.launch {
-                                    clipboard.setClipEntry(
-                                        ClipEntry(ClipData.newPlainText("fabrik-message", message.body)),
-                                    )
-                                }
-                            },
-                        ),
+                        .semantics {
+                            onLongClick("Copy message") {
+                                copyMessage()
+                                true
+                            }
+                        },
                     shape = bubbleShape,
                     color = bubbleColor,
-                    border = BorderStroke(1.dp, colors.borderLineSubtle),
+                    border = BorderStroke(1.dp, colors.accentBorder),
                     tonalElevation = 0.dp,
                     shadowElevation = 0.dp,
                 ) {
-                    SelectionContainer {
-                        Text(
-                            text = message.body,
-                            style = FabrikTextStyles.Body,
-                            color = colors.textFg,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    Box {
+                        // Only the exposed margin receives this gesture. Selection owns the text.
+                        Box(
+                            Modifier.matchParentSize().pointerInput(message.body) {
+                                detectTapGestures(onLongPress = { copyMessage() })
+                            },
                         )
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            SelectionContainer {
+                                Text(
+                                    text = message.body,
+                                    style = FabrikTextStyles.Body,
+                                    color = colors.textFg,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -517,27 +514,29 @@ private fun LiveAssistantRow(
         AssistantPartsColumn(
             parts = uiParts,
             context = context,
-            streaming = !turn.isDone,
+            streaming = !turn.isDone && context.connected,
             showSuggestedActions = true,
         )
         if (!turn.isDone) {
-            val transition = rememberInfiniteTransition(label = "fabrik-streaming-footer")
-            val pulseAlpha by transition.animateFloat(
-                initialValue = 0.55f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(
-                    animation = tween(durationMillis = 900),
-                    repeatMode = RepeatMode.Reverse,
-                ),
-                label = "fabrik-streaming-alpha",
-            )
             Row(
-                modifier = Modifier.graphicsLayer { alpha = pulseAlpha },
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    .clip(CircleShape)
+                    .background(colors.accentSubtle)
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FabrikConnectionDot(tone = StatusTone.INFO, pulsing = true, size = 8.dp)
-                Text(text = "Generating…", style = FabrikTextStyles.Meta, color = colors.textMuted)
+                FabrikConnectionDot(tone = StatusTone.INFO, pulsing = context.connected, size = 8.dp)
+                Text(
+                    text = when {
+                        !context.connected -> "Waiting for connection"
+                        turn.streamingText.isNotBlank() -> "Generating…"
+                        turn.thinkingText.isNotBlank() -> "Thinking…"
+                        else -> "Working…"
+                    },
+                    style = FabrikTextStyles.Meta,
+                    color = colors.accentText,
+                )
             }
         }
     }
@@ -579,6 +578,7 @@ private fun AssistantPartsColumn(
                 renderRef = ref,
                 loadRender = context.actions.onReadHtmlRender,
                 onOpenExternalLink = context.onOpenExternalLink,
+                chatEnabled = context.chatEnabled,
                 onDraft = context.actions.onDraftChange,
                 onSend = { prompt ->
                     context.actions.onDraftChange(prompt)
@@ -751,7 +751,6 @@ private fun LoadOlderRow(loading: Boolean, onLoadOlder: () -> Unit) {
 
 @Composable
 private fun JumpToLatestPill(
-    unseen: Int,
     streaming: Boolean,
     hazeState: HazeState,
     onClick: () -> Unit,
@@ -780,9 +779,6 @@ private fun JumpToLatestPill(
         if (streaming) {
             FabrikConnectionDot(tone = StatusTone.INFO, pulsing = true, size = 8.dp)
         }
-        if (unseen > 0) {
-            FabrikPillBadge(text = "$unseen", tone = StatusTone.INFO)
-        }
     }
 }
 
@@ -804,27 +800,6 @@ private fun isTodoDone(todo: TodoItem): Boolean =
 
 private fun messageKey(message: ChatMessage): String =
     "msg-${message.id.ifBlank { message.hashCode().toString() }}"
-
-private fun transcriptSignature(thread: ThreadState): String {
-    val live = thread.liveTurn
-    return buildString {
-        append(thread.messages.size).append(':').append(thread.messages.lastOrNull()?.body?.length ?: 0)
-        append('|').append(thread.canLoadMore).append('|').append(thread.isLoadingHistory)
-        append('|').append(thread.errorBanner.orEmpty())
-        append('|').append(thread.artifacts.hashCode())
-        if (live != null) {
-            append('|').append(live.streamingText.length).append('|').append(live.thinkingText.length)
-            append('|').append(live.toolSteps.size).append('|').append(live.toolSteps.hashCode())
-            append('|').append(live.todos.size).append('|').append(live.todos.hashCode())
-            append('|').append(live.htmlRenders.hashCode())
-            append('|').append(live.suggestedActions.hashCode())
-            append('|').append(live.compaction)
-            append('|').append(live.isDone).append('|').append(live.inlineError.orEmpty())
-        } else {
-            append("|no-live")
-        }
-    }
-}
 
 private val DONE_TODO_STATUSES = setOf("completed", "complete", "done")
 private val ACTIVE_TODO_STATUSES = setOf("in_progress", "in-progress", "active", "running")

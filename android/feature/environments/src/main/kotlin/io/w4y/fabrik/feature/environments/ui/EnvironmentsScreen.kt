@@ -1,15 +1,16 @@
 package io.w4y.fabrik.feature.environments.ui
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,7 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.DropdownMenuItem
@@ -40,7 +41,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,14 +50,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.w4y.fabrik.core.designsystem.components.FabrikCard
+import io.w4y.fabrik.core.designsystem.components.FabrikWeave
 import io.w4y.fabrik.core.designsystem.components.FabrikConnectionDot
 import io.w4y.fabrik.core.designsystem.components.FabrikGlassDropdownMenu
-import io.w4y.fabrik.core.designsystem.components.FabrikPillBadge
 import io.w4y.fabrik.core.designsystem.components.rememberFabrikHaptics
 import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
 import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
@@ -96,7 +94,9 @@ data class EnvironmentsCallbacks(
         fun from(controller: EnvironmentsController): EnvironmentsCallbacks = EnvironmentsCallbacks(
             onOpenQrScanner = controller::openQrFromPairingDialog,
             onCloseQrScanner = controller::closeQrScanner,
-            onQrCodeScanned = controller::handlePairLinkOrQr,
+            onQrCodeScanned = { raw ->
+                if (controller.state.value.showQrScanner) controller.handlePairLinkOrQr(raw)
+            },
             onManualInputChange = controller::updateManualInput,
             onConnectManual = { controller.connectManual(controller.state.value.manualInput) },
             onPairDiscovered = controller::pairDiscovered,
@@ -131,9 +131,9 @@ fun EnvironmentsScreen(
     topContentPadding: Dp = 16.dp,
 ) {
     val colors = LocalFabrikColors.current
-    LaunchedEffect(Unit) { callbacks.onStartDiscovery() }
-    DisposableEffect(Unit) {
-        onDispose { callbacks.onStopDiscovery() }
+    LifecycleStartEffect(callbacks.onStartDiscovery, callbacks.onStopDiscovery) {
+        callbacks.onStartDiscovery()
+        onStopOrDispose { callbacks.onStopDiscovery() }
     }
     val paired = state.pairingState as? PairingUiState.Paired
     LaunchedEffect(paired?.environment?.id) {
@@ -142,24 +142,8 @@ fun EnvironmentsScreen(
             callbacks.onConsumePaired()
         }
     }
-    AnimatedContent(
-        targetState = state.showQrScanner,
-        transitionSpec = {
-            if (targetState) {
-                (slideInVertically(animationSpec = tween(220)) { height -> height } + fadeIn(tween(180))) togetherWith
-                    fadeOut(tween(140))
-            } else {
-                val enter = slideInVertically(animationSpec = tween(220)) { height -> height / 3 } +
-                    fadeIn(tween(180))
-                val exit = slideOutVertically(animationSpec = tween(200)) { height -> height } +
-                    fadeOut(tween(140))
-                enter togetherWith exit
-            }.using(SizeTransform(clip = false))
-        },
-        label = "environments-qr-transition",
-        modifier = modifier.fillMaxSize().background(colors.bgBase),
-    ) { showScanner ->
-        if (showScanner) {
+    Box(modifier = modifier.fillMaxSize().background(colors.bgBase)) {
+        if (state.showQrScanner) {
             QrScannerScreen(
                 onScanned = callbacks.onQrCodeScanned,
                 onClose = callbacks.onCloseQrScanner,
@@ -191,32 +175,37 @@ private fun EnvironmentsList(
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var showTailscaleDialog by remember { mutableStateOf(false) }
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.widthIn(max = 680.dp).fillMaxSize().imePadding(),
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
                 top = statusTop + topContentPadding,
                 bottom = navBottom + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item(key = "header") { ScreenHeader() }
-            item(key = "hero") { EasySetupCard(state, callbacks, onOpenDebugMock) }
+            item(key = "header") { ScreenHeader(state.saved.isEmpty()) }
+            if (state.saved.isNotEmpty()) {
+                item(key = "saved-header") { SectionHeader("Saved hosts") }
+            }
+            val saved = state.saved.sortedByDescending { it.id == state.activeEnvironmentId }
+            items(saved, key = { "env-${it.id}" }) { environment ->
+                SavedEnvironmentRow(
+                    environment = environment,
+                    isActive = environment.id == state.activeEnvironmentId,
+                    isOnline = environment.id in state.onlineSavedIds,
+                    callbacks = callbacks,
+                    onConnected = onConnected,
+                )
+            }
+            item(key = "hero") { PairingActions(state, callbacks, onOpenDebugMock) }
             val pairing = state.pairingState
-            if (pairing is PairingUiState.Connecting) {
-                item(key = "connecting") { ConnectingCard(pairing.message) }
-            }
-            if (pairing is PairingUiState.Error) {
-                item(key = "error") { PairingErrorCard(pairing, callbacks.onDismissPairingError) }
-            }
             if (pairing is PairingUiState.Paired) {
-                item(key = "paired") { PairedCard(pairing.environment) }
+                item(key = "paired") { PairedStatus(pairing.environment) }
             }
             item(key = "nearby-header") {
                 SectionHeader(
-                    title = if (state.tailscaleActive) "NEARBY & TAILSCALE" else "NEARBY ON WI-FI",
+                    title = if (state.tailscaleActive) "Nearby & Tailscale" else "Nearby on Wi-Fi",
                     isScanning = state.isScanningLan,
                     tailscaleConfigured = state.hasTailscaleApiKey,
                     onTailscaleScanClick = { showTailscaleDialog = true },
@@ -225,8 +214,8 @@ private fun EnvironmentsList(
             if (state.tailscaleActive && !state.hasTailscaleApiKey) {
                 item(key = "tailscale-helper") {
                     Text(
-                        text = "On Tailscale? Enter a MagicDNS name (no port needed), scan QR, or tap " +
-                            "Tailscale scan to auto-discover peers.",
+                        text = "Use a MagicDNS name without a port, or scan your tailnet.",
+                        modifier = Modifier.padding(horizontal = 24.dp),
                         style = FabrikTextStyles.Meta,
                         color = LocalFabrikColors.current.textMuted,
                     )
@@ -234,33 +223,17 @@ private fun EnvironmentsList(
             }
             if (state.unpairedDiscovered.isEmpty()) {
                 item(key = "nearby-empty") {
-                    EmptyHint(
-                        if (state.isScanningLan) {
-                            "Looking for Fabrik hosts on your network…"
-                        } else {
-                            "No Fabrik hosts found yet. Make sure this phone is on the same Wi-Fi or " +
-                                "Tailscale network."
-                        },
-                    )
+                    EmptyHint("Open Fabrik on a computer on this Wi-Fi network or your tailnet.")
+                    if (!state.isScanningLan) {
+                        EnvironmentActionButton(
+                            "Scan again", callbacks.onStartDiscovery, primary = false,
+                            modifier = Modifier.padding(start = 24.dp, top = 12.dp),
+                        )
+                    }
                 }
             }
             items(state.unpairedDiscovered, key = { "server-${it.serverId}" }) { server ->
-                DiscoveredServerCard(server = server, onPair = { callbacks.onPairDiscovered(server) })
-            }
-            item(key = "saved-header") { SectionHeader("SAVED ENVIRONMENTS") }
-            if (state.saved.isEmpty()) {
-                item(key = "saved-empty") {
-                    EmptyHint("No environments yet. Scan a QR code or pair a host to get started.")
-                }
-            }
-            items(state.saved, key = { "env-${it.id}" }) { environment ->
-                SavedEnvironmentCard(
-                    environment = environment,
-                    isActive = environment.id == state.activeEnvironmentId,
-                    isOnline = environment.id in state.onlineSavedIds,
-                    callbacks = callbacks,
-                    onConnected = onConnected,
-                )
+                DiscoveredServerRow(server = server, onPair = { callbacks.onPairDiscovered(server) })
             }
         }
         if (showTailscaleDialog) {
@@ -286,6 +259,31 @@ private fun PairingDialogs(
     callbacks: EnvironmentsCallbacks,
 ) {
     when (val pairing = state.pairingState) {
+        is PairingUiState.Connecting -> EnvironmentDialog("Connecting", callbacks.onCancelPairing) {
+            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            Text(
+                pairing.message,
+                color = LocalFabrikColors.current.textFg,
+                modifier = Modifier.padding(vertical = 16.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            EnvironmentActionButton("Cancel", callbacks.onCancelPairing, primary = false)
+        }
+        is PairingUiState.Error -> EnvironmentDialog(pairing.title, callbacks.onDismissPairingError) {
+            Text(
+                pairing.detail,
+                color = LocalFabrikColors.current.textFg,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            )
+            Spacer(Modifier.height(16.dp))
+            DialogButtonRow {
+                EnvironmentActionButton("Dismiss", callbacks.onDismissPairingError, primary = false)
+                if (pairing.retryManualAddress) {
+                    EnvironmentActionButton("Try again", callbacks.onConnectManual)
+                } else {
+                    EnvironmentActionButton("Scan new QR", callbacks.onOpenQrScanner)
+                }
+            }
+        }
         is PairingUiState.AwaitingSasApproval -> SasApprovalDialog(
             state = pairing,
             onCancel = callbacks.onCancelPairing,
@@ -305,16 +303,20 @@ private fun PairingDialogs(
 }
 
 @Composable
-private fun ScreenHeader() {
+private fun ScreenHeader(firstPair: Boolean) {
     val colors = LocalFabrikColors.current
-    Column {
-        Text(text = "Environments", style = FabrikTextStyles.Heading, color = colors.textFg)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Pair with a Fabrik host to chat with agents on your computer.",
-            style = FabrikTextStyles.Body,
-            color = colors.textMuted,
-        )
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+        FabrikWeave(Modifier.fillMaxWidth().height(196.dp))
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 20.dp)) {
+            Text("ENVIRONMENTS", style = FabrikTextStyles.Eyebrow, color = colors.accentText)
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = if (firstPair) "Pair your\ncomputer" else "Your hosts",
+                style = FabrikTextStyles.Display,
+                color = colors.textFg,
+                modifier = Modifier.semantics { heading() },
+            )
+        }
     }
 }
 
@@ -326,36 +328,33 @@ private fun SectionHeader(
     onTailscaleScanClick: (() -> Unit)? = null,
 ) {
     val colors = LocalFabrikColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
             text = title.uppercase(),
-            style = FabrikTextStyles.Label.copy(fontSize = 11.sp, letterSpacing = 0.9.sp),
-            color = colors.textMuted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            style = FabrikTextStyles.Eyebrow,
+            color = colors.textFg,
+            modifier = Modifier.semantics { heading() },
         )
         if (isScanning) {
-            FabrikConnectionDot(
-                tone = StatusTone.INFO,
-                pulsing = true,
-                size = 8.dp,
-                contentDescription = "Scanning for hosts",
+            Text(
+                text = "Scanning…",
+                style = FabrikTextStyles.Meta,
+                color = colors.accentText,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
             )
-            Text(text = "Scanning…", style = FabrikTextStyles.Meta, color = colors.textMuted)
         }
         if (onTailscaleScanClick != null) {
-            TailscaleScanPill(configured = tailscaleConfigured, onClick = onTailscaleScanClick)
+            TailscaleScanAction(configured = tailscaleConfigured, onClick = onTailscaleScanClick)
         }
     }
 }
 
 @Composable
-private fun TailscaleScanPill(
+private fun TailscaleScanAction(
     configured: Boolean,
     onClick: () -> Unit,
 ) {
@@ -364,10 +363,8 @@ private fun TailscaleScanPill(
     val shape = RoundedCornerShape(percent = 50)
     Row(
         modifier = Modifier
-            .heightIn(min = 36.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
-            .background(colors.bgSunken)
-            .border(1.dp, colors.borderLineSubtle, shape)
             .clickable(role = Role.Button) {
                 haptics.tap()
                 onClick()
@@ -389,7 +386,6 @@ private fun TailscaleScanPill(
             text = "Tailscale scan",
             style = FabrikTextStyles.Meta,
             color = colors.textMuted,
-            maxLines = 1,
         )
     }
 }
@@ -397,76 +393,18 @@ private fun TailscaleScanPill(
 @Composable
 private fun EmptyHint(text: String) {
     val colors = LocalFabrikColors.current
-    val shape = RoundedCornerShape(FabrikRadius.Card)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(colors.bgSunken)
-            .border(1.dp, colors.borderLineSubtle, shape)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
-    ) {
-        Text(text = text, style = FabrikTextStyles.Body, color = colors.textMuted)
-    }
+    Text(
+        text = text,
+        modifier = Modifier.padding(horizontal = 24.dp),
+        style = FabrikTextStyles.Body,
+        color = colors.textMuted,
+    )
 }
 
 @Composable
-private fun ConnectingCard(message: String) {
+private fun PairedStatus(environment: SavedEnvironment) {
     val colors = LocalFabrikColors.current
-    FabrikCard {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            FabrikConnectionDot(
-                tone = StatusTone.INFO,
-                pulsing = true,
-                size = 10.dp,
-                contentDescription = "Connecting",
-            )
-            Text(
-                text = message,
-                style = FabrikTextStyles.Body,
-                color = colors.textFg,
-                modifier = Modifier.weight(1f),
-            )
-        }
-    }
-}
-
-@Composable
-private fun PairingErrorCard(
-    error: PairingUiState.Error,
-    onDismiss: () -> Unit,
-) {
-    val colors = LocalFabrikColors.current
-    FabrikCard {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                text = error.title,
-                style = FabrikTextStyles.Title,
-                color = colors.dangerStatus.fg,
-            )
-            Text(text = error.detail, style = FabrikTextStyles.Body, color = colors.textFg)
-            Spacer(Modifier.height(2.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                EnvironmentActionButton(
-                    text = if (error.canRetry) "Dismiss and retry" else "Dismiss",
-                    onClick = onDismiss,
-                    primary = false,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PairedCard(environment: SavedEnvironment) {
-    val colors = LocalFabrikColors.current
-    FabrikCard {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -487,8 +425,6 @@ private fun PairedCard(environment: SavedEnvironment) {
                     text = "Opening ${environment.host}:${environment.port}…",
                     style = FabrikTextStyles.Code.copy(fontSize = 12.sp),
                     color = colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
@@ -496,56 +432,44 @@ private fun PairedCard(environment: SavedEnvironment) {
 }
 
 @Composable
-private fun DiscoveredServerCard(
+private fun DiscoveredServerRow(
     server: DiscoveredServer,
     onPair: () -> Unit,
 ) {
     val colors = LocalFabrikColors.current
-    FabrikCard {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.Wifi,
-                contentDescription = null,
-                tint = if (server.conflict) colors.dangerStatus.fg else colors.textMuted,
-                modifier = Modifier.size(20.dp),
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Wifi,
+            contentDescription = null,
+            tint = if (server.conflict) colors.dangerStatus.fg else colors.textMuted,
+            modifier = Modifier.size(20.dp),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = server.name.ifBlank { server.host },
+                style = FabrikTextStyles.Title,
+                color = colors.textFg,
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = server.name.ifBlank { server.host },
-                    style = FabrikTextStyles.Title,
-                    color = colors.textFg,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "${server.host}:${server.port}",
-                    style = FabrikTextStyles.Code.copy(fontSize = 12.sp),
-                    color = colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (server.conflict) {
-                    Spacer(Modifier.height(4.dp))
-                    FabrikPillBadge(
-                        text = "Identity conflict — pairing blocked",
-                        tone = StatusTone.DANGER,
-                    )
-                }
+            Text(
+                text = "${server.host}:${server.port}",
+                style = FabrikTextStyles.Code.copy(fontSize = 12.sp),
+                color = colors.textMuted,
+            )
+            if (server.conflict) {
+                Spacer(Modifier.height(4.dp))
+                Text("Identity conflict. Pairing blocked.", color = colors.dangerStatus.fg)
             }
-            EnvironmentActionButton(
-                text = if (server.conflict) "Blocked" else "Pair",
-                onClick = onPair,
-                enabled = !server.conflict,
-            )
         }
+        if (!server.conflict) EnvironmentActionButton("Pair", onPair, primary = false)
     }
 }
 
 @Composable
-private fun SavedEnvironmentCard(
+private fun SavedEnvironmentRow(
     environment: SavedEnvironment,
     isActive: Boolean,
     isOnline: Boolean,
@@ -555,53 +479,57 @@ private fun SavedEnvironmentCard(
     val colors = LocalFabrikColors.current
     var showRename by remember { mutableStateOf(false) }
     var showRemove by remember { mutableStateOf(false) }
-    FabrikCard(
-        onClick = {
-            callbacks.onSelectEnvironment(environment.id)
-            onConnected(environment)
-        },
-    ) {
+    var showMenu by remember { mutableStateOf(false) }
+    Column(Modifier.padding(horizontal = 12.dp)) {
         Row(
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(FabrikRadius.Control))
+                .combinedClickable(
+                    role = Role.Button,
+                    onLongClickLabel = "Environment actions",
+                    onLongClick = { showMenu = true },
+                    onClick = {
+                        callbacks.onSelectEnvironment(environment.id)
+                        onConnected(environment)
+                    },
+                )
+                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Icon(
+                imageVector = Icons.Rounded.DesktopWindows,
+                contentDescription = null,
+                tint = if (isActive) colors.accentText else colors.textMuted,
+                modifier = Modifier.size(26.dp),
+            )
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+                Text(
+                    text = environment.name.ifBlank { environment.host },
+                    style = FabrikTextStyles.Title,
+                    color = colors.textFg,
+                )
+                if (isActive || isOnline) {
                     Text(
-                        text = environment.name.ifBlank { environment.host },
-                        style = FabrikTextStyles.Title,
-                        color = colors.textFg,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
+                        text = listOfNotNull(
+                            "Active".takeIf { isActive },
+                            "Online".takeIf { isOnline },
+                        ).joinToString("  ·  "),
+                        color = if (isOnline) colors.successStatus.fg else colors.accentText,
+                        style = FabrikTextStyles.Meta,
                     )
-                    if (isOnline) {
-                        FabrikPillBadge(text = "Online", tone = StatusTone.SUCCESS, showDot = true)
-                    }
-                    if (isActive) {
-                        FabrikPillBadge(text = "Active", tone = StatusTone.SUCCESS, showDot = true)
-                    }
                 }
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = "${environment.host}:${environment.port}",
                     style = FabrikTextStyles.Code.copy(fontSize = 12.sp),
                     color = colors.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(
-                imageVector = Icons.Rounded.ChevronRight,
-                contentDescription = null,
-                tint = colors.textPlaceholder,
-                modifier = Modifier.size(18.dp),
-            )
             SavedEnvironmentMenu(
                 environment = environment,
+                showMenu = showMenu,
+                onShowMenu = { showMenu = it },
                 onRename = { showRename = true },
                 onRemove = { showRemove = true },
             )
@@ -632,27 +560,28 @@ private fun SavedEnvironmentCard(
 @Composable
 private fun SavedEnvironmentMenu(
     environment: SavedEnvironment,
+    showMenu: Boolean,
+    onShowMenu: (Boolean) -> Unit,
     onRename: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val colors = LocalFabrikColors.current
-    var showMenu by remember { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { showMenu = true }, modifier = Modifier.size(48.dp)) {
+        IconButton(onClick = { onShowMenu(true) }, modifier = Modifier.size(48.dp)) {
             Icon(
                 imageVector = Icons.Rounded.MoreVert,
-                contentDescription = "Environment actions for ${environment.name}",
+                contentDescription = "Environment actions for ${environment.name.ifBlank { environment.host }}",
                 tint = colors.textMuted,
             )
         }
         FabrikGlassDropdownMenu(
             expanded = showMenu,
-            onDismissRequest = { showMenu = false },
+            onDismissRequest = { onShowMenu(false) },
         ) {
             DropdownMenuItem(
                 text = { Text("Rename", style = FabrikTextStyles.Body) },
                 onClick = {
-                    showMenu = false
+                    onShowMenu(false)
                     onRename()
                 },
             )
@@ -665,7 +594,7 @@ private fun SavedEnvironmentMenu(
                     )
                 },
                 onClick = {
-                    showMenu = false
+                    onShowMenu(false)
                     onRemove()
                 },
             )

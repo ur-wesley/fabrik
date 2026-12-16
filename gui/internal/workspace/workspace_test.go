@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/clirunner"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
 )
@@ -182,4 +183,207 @@ func TestNormalizeInitOutput(t *testing.T) {
 	if _, err := normalizeInitOutput([]byte("plain text error")); err == nil {
 		t.Fatal("expected error for non-JSON output")
 	}
+}
+
+// isolateWorkspaceCanvas points canvas.db at a fresh temp dir so RecentRepos
+// never reads or writes the real user workspace state.
+func isolateWorkspaceCanvas(t *testing.T) {
+	t.Helper()
+	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
+	canvasapi.ResetForTest()
+	t.Cleanup(canvasapi.ResetForTest)
+}
+
+// recentRepoNames returns the repo names of a RecentRepos result.
+func recentRepoNames(repos []RecentRepo) []string {
+	names := make([]string, len(repos))
+	for i, r := range repos {
+		names[i] = r.Name
+	}
+	return names
+}
+
+func assertRecentRepoKeys(t *testing.T, got []RecentRepo, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("want %d repos %v, got %d: %+v", len(want), want, len(got), got)
+	}
+	for i := range want {
+		if repopath.NormalizeKey(got[i].Path) != repopath.NormalizeKey(want[i]) {
+			t.Fatalf("repo %d: want path %q, got %q", i, want[i], got[i].Path)
+		}
+	}
+}
+
+func TestRecentReposExpandsContainerToGitChild(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	child := filepath.Join(root, "my-app")
+	mustMkdir(t, filepath.Join(child, ".git"))
+	mustMkdir(t, filepath.Join(root, ".hidden", ".git"))
+	mustMkdir(t, filepath.Join(root, "node_modules"))
+	if err := os.WriteFile(filepath.Join(root, "readme.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{child})
+	if got[0].Name != "my-app" {
+		t.Fatalf("want Name my-app, got %q", got[0].Name)
+	}
+	if repopath.NormalizeKey(got[0].Parent) != repopath.NormalizeKey(repopath.CleanAbs(root)) {
+		t.Fatalf("want Parent %q, got %q", repopath.CleanAbs(root), got[0].Parent)
+	}
+}
+
+func TestRecentReposExpandsContainerToFabrikChild(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	fabrikChild := filepath.Join(root, "fabrik-app")
+	mustMkdir(t, filepath.Join(fabrikChild, ".fabrik"))
+	mustMkdir(t, filepath.Join(root, "notes"))
+	mustMkdir(t, filepath.Join(root, "node_modules"))
+	mustMkdir(t, filepath.Join(root, ".hidden"))
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{fabrikChild})
+	if got[0].Name != "fabrik-app" {
+		t.Fatalf("want Name fabrik-app, got %q", got[0].Name)
+	}
+}
+
+func TestRecentReposExpandsContainerToPlainChildrenSorted(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	alpha := filepath.Join(root, "alpha")
+	beta := filepath.Join(root, "beta")
+	mustMkdir(t, alpha)
+	mustMkdir(t, beta)
+	for _, noise := range []string{"node_modules", "dist", "build", "target", "vendor", "__pycache__", "tmp", ".cache"} {
+		mustMkdir(t, filepath.Join(root, noise))
+	}
+	if err := os.WriteFile(filepath.Join(root, "readme.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{alpha, beta})
+	if names := recentRepoNames(got); names[0] != "alpha" || names[1] != "beta" {
+		t.Fatalf("want sorted names [alpha beta], got %v", names)
+	}
+}
+
+func TestRecentReposPrefersProjectChildrenOverPlainChildren(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	zeta := filepath.Join(root, "zeta")
+	alpha := filepath.Join(root, "alpha")
+	mustMkdir(t, filepath.Join(zeta, ".git"))
+	mustMkdir(t, filepath.Join(alpha, ".fabrik"))
+	mustMkdir(t, filepath.Join(root, "beta"))
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{alpha, zeta})
+}
+
+func TestRecentReposKeepsDirectGitRepo(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	mustMkdir(t, filepath.Join(root, ".git"))
+	mustMkdir(t, filepath.Join(root, "child", ".git"))
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{root})
+}
+
+func TestRecentReposKeepsDirectFabrikRepo(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	mustMkdir(t, filepath.Join(root, ".fabrik"))
+	mustMkdir(t, filepath.Join(root, "child", ".git"))
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{root})
+}
+
+func TestRecentReposEmptyCwdReturnsCwd(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{root})
+}
+
+func TestRecentReposContainerWithOnlyNoiseReturnsCwd(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	mustMkdir(t, filepath.Join(root, "node_modules", "pkg"))
+	mustMkdir(t, filepath.Join(root, "dist"))
+	mustMkdir(t, filepath.Join(root, ".hidden"))
+	if err := os.WriteFile(filepath.Join(root, "readme.txt"), []byte("hi"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{root})
+}
+
+func TestRecentReposExpandsContainerThroughSymlinkedChildDir(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	base := t.TempDir()
+	root := filepath.Join(base, "workspace")
+	mustMkdir(t, root)
+	target := filepath.Join(base, "real-app")
+	mustMkdir(t, filepath.Join(target, ".git"))
+	if err := os.Symlink(target, filepath.Join(root, "linked-app")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	if len(got) != 1 || got[0].Name != "linked-app" {
+		t.Fatalf("want [linked-app], got %+v", got)
+	}
+	if repopath.NormalizeKey(got[0].Path) != repopath.NormalizeKey(filepath.Join(root, "linked-app")) {
+		t.Fatalf("want linked path %q, got %q", filepath.Join(root, "linked-app"), got[0].Path)
+	}
+}
+
+func TestRecentReposPrefersGUIStateOverContainerExpansion(t *testing.T) {
+	isolateWorkspaceCanvas(t)
+	root := t.TempDir()
+	mustMkdir(t, filepath.Join(root, "child", ".git"))
+	saved := filepath.Join(root, "saved-project")
+	mustMkdir(t, saved)
+	raw, err := json.Marshal(map[string]any{
+		"context": map[string]any{"recents": []string{saved}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := canvasapi.SetGUIState("fabrik.workspace.v1", string(raw)); err != nil {
+		t.Fatalf("SetGUIState: %v", err)
+	}
+	t.Chdir(root)
+
+	svc := NewService(clirunner.New())
+	got := svc.RecentRepos()
+	assertRecentRepoKeys(t, got, []string{saved})
 }

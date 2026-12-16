@@ -32,6 +32,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.w4y.fabrik.core.designsystem.components.rememberFabrikHaptics
@@ -62,7 +64,7 @@ fun ChatActionButton(
         onClick = onClick,
         modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
-        shape = RoundedCornerShape(FabrikRadius.Control),
+        shape = RoundedCornerShape(percent = 50),
         color = palette.container,
         contentColor = palette.content,
         border = palette.border?.let { BorderStroke(1.dp, it) },
@@ -85,7 +87,7 @@ fun ChatActionButton(
             Text(
                 text = label,
                 style = FabrikTextStyles.Button,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -203,7 +205,7 @@ fun ChatChoiceChip(
     val shape = RoundedCornerShape(percent = 50)
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 48.dp).semantics { this.selected = selected },
         shape = shape,
         color = if (selected) colors.accentSubtle else colors.bgCard,
         contentColor = if (selected) colors.accentText else colors.textFg,

@@ -19,7 +19,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import io.w4y.fabrik.core.designsystem.components.rememberFabrikHaptics
 import io.w4y.fabrik.core.designsystem.theme.FabrikColors
@@ -80,8 +80,7 @@ internal fun EnvironmentActionButton(
             text = text,
             style = FabrikTextStyles.Button,
             color = palette.content,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
         )
     }
 }

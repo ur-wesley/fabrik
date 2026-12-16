@@ -154,6 +154,13 @@ class NotificationPreferencesTest {
     }
 
     @Test
+    fun bellReturnsToActiveAtTheSnoozeDeadline() {
+        val preferences = NotificationPreferences(snoozedUntilEpochMs = 10_000L)
+        assertEquals(FabrikNotificationStatus.SNOOZED, preferences.bellStatus(9_999L, osPermissionGranted = true))
+        assertEquals(FabrikNotificationStatus.ACTIVE, preferences.bellStatus(10_000L, osPermissionGranted = true))
+    }
+
+    @Test
     fun bellShowsOffWhenOsPermissionIsMissingEvenIfFabrikIsEnabled() {
         val preferences = NotificationPreferences(
             enabled = true,

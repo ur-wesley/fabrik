@@ -155,6 +155,28 @@ class RemoteChatGatewayTest {
     }
 
     @Test
+    fun listRootRepoDiscoveryForwardsContainerRoots() = runTest {
+        val session = FakeRemoteSession()
+        session.responder = { method, _ ->
+            when (method) {
+                RpcMethods.ServerInfoService.BROWSE_DIRECTORIES -> FabrikJson.parseToJsonElement(
+                    """{"current_dir":"/workspace","roots":["/workspace"],""" +
+                        """"entries":[{"path":"/workspace/my-project","name":"my-project","is_git_repo":true}]}""",
+                )
+
+                else -> defaultPayload(method)
+            }
+        }
+        val gateway = RemoteChatGateway(session)
+
+        val discovery = gateway.listRootRepoDiscovery()
+
+        assertEquals(listOf("/workspace/my-project"), discovery.repos.map { it.path })
+        assertEquals(setOf("/workspace"), discovery.containerRoots)
+        assertEquals(RpcMethods.ServerInfoService.BROWSE_DIRECTORIES, session.calls.single().method)
+    }
+
+    @Test
     fun activeTurnReturnsNullWhenServerReportsNoActiveTurn() = runTest {
         val session = FakeRemoteSession()
         session.responder = { _, _ ->

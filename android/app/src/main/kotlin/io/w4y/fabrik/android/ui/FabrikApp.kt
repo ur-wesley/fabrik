@@ -10,10 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,17 +21,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BrightnessAuto
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.DarkMode
-import androidx.compose.material.icons.rounded.LightMode
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -46,13 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -64,20 +46,17 @@ import io.w4y.fabrik.android.AppInfo
 import io.w4y.fabrik.android.di.AppContainer
 import io.w4y.fabrik.android.links.ExternalLinkPolicy
 import io.w4y.fabrik.android.notifications.NotificationsSettingsSheet
+import io.w4y.fabrik.android.notifications.rememberSnoozeTime
 import io.w4y.fabrik.core.designsystem.components.FabrikAppMark
-import io.w4y.fabrik.core.designsystem.components.FabrikGlassDropdownMenu
 import io.w4y.fabrik.core.designsystem.components.FabrikGlassOverlayHost
 import io.w4y.fabrik.core.designsystem.components.FabrikNotificationBellButton
 import io.w4y.fabrik.core.designsystem.components.FabrikNotificationStatus
 import io.w4y.fabrik.core.designsystem.components.fabrikGlass
-import io.w4y.fabrik.core.designsystem.components.rememberFabrikHaptics
 import io.w4y.fabrik.core.designsystem.theme.FabrikAccent
 import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
 import io.w4y.fabrik.core.designsystem.theme.FabrikTheme
 import io.w4y.fabrik.core.designsystem.theme.FabrikThemeMode
 import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
-import io.w4y.fabrik.core.designsystem.theme.fabrikDarkColors
-import io.w4y.fabrik.core.designsystem.theme.fabrikLightColors
 import io.w4y.fabrik.core.network.ws.ConnectionState
 import io.w4y.fabrik.feature.chat.ui.ChatWorkspaceScreen
 import io.w4y.fabrik.feature.chat.viewmodel.ChatWorkspaceActions
@@ -104,8 +83,9 @@ fun FabrikApp(
     val accent by themeStore.accent.collectAsStateWithLifecycle()
     val notificationPreferences by container.notificationPreferencesStore.preferences.collectAsStateWithLifecycle()
     val osNotificationsReady by container.notificationPermissionMonitor.ready.collectAsStateWithLifecycle()
+    val snoozeTime = rememberSnoozeTime(notificationPreferences.snoozedUntilEpochMs)
     val notificationStatus = notificationPreferences.bellStatus(
-        nowEpochMs = System.currentTimeMillis(),
+        nowEpochMs = snoozeTime,
         osPermissionGranted = osNotificationsReady,
     )
     var showNotifications by remember { mutableStateOf(false) }
@@ -141,7 +121,7 @@ fun FabrikApp(
                         container = container,
                         themeMode = themeMode,
                         accent = accent,
-                        onCycleTheme = { themeStore.setThemeMode(themeMode.next()) },
+                        onSelectTheme = themeStore::setThemeMode,
                         onSelectAccent = themeStore::setAccent,
                         onNavigate = onNavigate,
                         notificationAction = NotificationHeaderAction(
@@ -160,6 +140,8 @@ fun FabrikApp(
             }
             if (showNotifications) {
                 NotificationsSettingsSheet(
+                    preferences = notificationPreferences,
+                    nowMs = snoozeTime,
                     store = container.notificationPreferencesStore,
                     notificationManager = container.notificationManager,
                     onPermissionStateChanged = container::refreshNotificationPermissionState,
@@ -180,7 +162,7 @@ private fun EnvironmentsRoute(
     container: AppContainer,
     themeMode: FabrikThemeMode,
     accent: FabrikAccent,
-    onCycleTheme: () -> Unit,
+    onSelectTheme: (FabrikThemeMode) -> Unit,
     onSelectAccent: (FabrikAccent) -> Unit,
     onNavigate: (AppRoute) -> Unit,
     notificationAction: NotificationHeaderAction,
@@ -228,7 +210,7 @@ private fun EnvironmentsRoute(
             EnvironmentsTopBar(
                 themeMode = themeMode,
                 accent = accent,
-                onCycleTheme = onCycleTheme,
+                onSelectTheme = onSelectTheme,
                 onSelectAccent = onSelectAccent,
                 hazeState = contentHazeState,
                 notificationAction = notificationAction,
@@ -241,7 +223,7 @@ private fun EnvironmentsRoute(
 private fun EnvironmentsTopBar(
     themeMode: FabrikThemeMode,
     accent: FabrikAccent,
-    onCycleTheme: () -> Unit,
+    onSelectTheme: (FabrikThemeMode) -> Unit,
     onSelectAccent: (FabrikAccent) -> Unit,
     hazeState: HazeState,
     notificationAction: NotificationHeaderAction,
@@ -260,163 +242,25 @@ private fun EnvironmentsTopBar(
                 .heightIn(min = 56.dp)
                 .padding(horizontal = 14.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            FabrikAppMark(size = 28.dp)
+            FabrikAppMark(size = 32.dp)
             Text(
                 text = AppInfo.DISPLAY_NAME,
-                style = FabrikTextStyles.Title.copy(fontSize = 17.sp),
+                style = FabrikTextStyles.Display.copy(fontSize = 25.sp, lineHeight = 32.sp),
                 color = colors.textFg,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(1f).padding(start = 6.dp),
             )
             FabrikNotificationBellButton(
                 status = notificationAction.status,
                 onClick = notificationAction.onOpen,
             )
-            ThemeModePill(themeMode = themeMode, onCycleTheme = onCycleTheme)
-            AccentSwatchPopover(accent = accent, onSelectAccent = onSelectAccent)
+            AppearanceMenu(themeMode, accent, onSelectTheme, onSelectAccent)
         }
         HorizontalDivider(color = colors.borderLineSubtle, thickness = 1.dp)
     }
-}
-
-@Composable
-private fun ThemeModePill(themeMode: FabrikThemeMode, onCycleTheme: () -> Unit) {
-    val colors = LocalFabrikColors.current
-    val haptics = rememberFabrikHaptics()
-    Surface(
-        onClick = {
-            haptics.tap()
-            onCycleTheme()
-        },
-        shape = RoundedCornerShape(percent = 50),
-        color = colors.bgSunken.copy(alpha = 0.72f),
-        contentColor = colors.textFg,
-        border = BorderStroke(1.dp, colors.borderLineSubtle),
-        tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-    ) {
-        Row(
-            modifier = Modifier.heightIn(min = 40.dp).padding(horizontal = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = themeMode.icon(),
-                contentDescription = null,
-                tint = colors.textMuted,
-                modifier = Modifier.size(16.dp),
-            )
-            Text(
-                text = themeMode.label(),
-                style = FabrikTextStyles.BodyStrong.copy(fontSize = 12.sp, lineHeight = 16.sp),
-                color = colors.textFg,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AccentSwatchPopover(
-    accent: FabrikAccent,
-    onSelectAccent: (FabrikAccent) -> Unit,
-) {
-    val colors = LocalFabrikColors.current
-    val haptics = rememberFabrikHaptics()
-    var menuOpen by remember { mutableStateOf(false) }
-    Box {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .clickable(role = Role.Button) {
-                    haptics.tap()
-                    menuOpen = true
-                }
-                .semantics { contentDescription = "Accent color" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(colors.accent)
-                    .border(1.5.dp, colors.borderLine, CircleShape),
-            )
-        }
-        FabrikGlassDropdownMenu(
-            expanded = menuOpen,
-            onDismissRequest = { menuOpen = false },
-        ) {
-            FabrikAccent.entries.forEach { option ->
-                AccentMenuItem(
-                    option = option,
-                    selected = option == accent,
-                    isDark = colors.isDark,
-                    onClick = {
-                        haptics.confirm()
-                        onSelectAccent(option)
-                        menuOpen = false
-                    },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AccentMenuItem(
-    option: FabrikAccent,
-    selected: Boolean,
-    isDark: Boolean,
-    onClick: () -> Unit,
-) {
-    val colors = LocalFabrikColors.current
-    val swatch = remember(option, isDark) {
-        val palette = if (isDark) fabrikDarkColors(option) else fabrikLightColors(option)
-        palette.accent
-    }
-    DropdownMenuItem(
-        text = {
-            Text(
-                text = accentLabel(option),
-                style = FabrikTextStyles.Body,
-                color = colors.textFg,
-            )
-        },
-        onClick = onClick,
-        modifier = Modifier.heightIn(min = 48.dp),
-        leadingIcon = {
-            AccentSwatch(color = swatch)
-        },
-        trailingIcon = if (selected) {
-            {
-                Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = "Selected",
-                    tint = colors.accentText,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        } else {
-            null
-        },
-    )
-}
-
-@Composable
-private fun AccentSwatch(color: Color) {
-    val colors = LocalFabrikColors.current
-    Box(
-        modifier = Modifier
-            .size(18.dp)
-            .clip(CircleShape)
-            .background(color)
-            .border(1.dp, colors.borderLine, CircleShape),
-    )
 }
 
 @Composable
@@ -461,23 +305,3 @@ private fun ChatRoute(
         notificationStatus = notificationStatus,
     )
 }
-
-private fun FabrikThemeMode.next(): FabrikThemeMode {
-    val modes = FabrikThemeMode.entries
-    return modes[(modes.indexOf(this) + 1) % modes.size]
-}
-
-private fun FabrikThemeMode.label(): String = when (this) {
-    FabrikThemeMode.SYSTEM -> "System"
-    FabrikThemeMode.LIGHT -> "Light"
-    FabrikThemeMode.DARK -> "Dark"
-}
-
-private fun FabrikThemeMode.icon(): ImageVector = when (this) {
-    FabrikThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
-    FabrikThemeMode.LIGHT -> Icons.Rounded.LightMode
-    FabrikThemeMode.DARK -> Icons.Rounded.DarkMode
-}
-
-private fun accentLabel(accent: FabrikAccent): String =
-    accent.name.lowercase().replaceFirstChar { char -> char.uppercase() }

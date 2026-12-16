@@ -6,7 +6,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,9 +20,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.QrCodeScanner
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,73 +37,62 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import io.w4y.fabrik.core.designsystem.components.FabrikCard
 import io.w4y.fabrik.core.designsystem.components.rememberFabrikHaptics
 import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
 import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
 import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
 import io.w4y.fabrik.feature.environments.viewmodel.EnvironmentsUiState
 
-/** Hero setup card: primary QR scan CTA, quiet manual address row and optional demo pill. */
 @Composable
-internal fun EasySetupCard(
+internal fun PairingActions(
     state: EnvironmentsUiState,
     callbacks: EnvironmentsCallbacks,
     onOpenDebugMock: (() -> Unit)?,
 ) {
     val colors = LocalFabrikColors.current
-    FabrikCard(contentPadding = PaddingValues(16.dp)) {
-        Text(text = "Connect to Fabrik", style = FabrikTextStyles.Title, color = colors.textFg)
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "Scan the QR code from Fabrik on your computer. Works over Wi-Fi and Tailscale.",
-            style = FabrikTextStyles.Body,
-            color = colors.textMuted,
-        )
-        Spacer(Modifier.height(14.dp))
-        EnvironmentActionButton(
-            text = "Scan QR code",
-            onClick = callbacks.onOpenQrScanner,
-            leadingIcon = Icons.Rounded.QrCodeScanner,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(14.dp))
-        AddressDivider()
-        Spacer(Modifier.height(12.dp))
+    val haptics = rememberFabrikHaptics()
+    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp)) {
+        if (state.saved.isEmpty()) {
+            Text(
+                text = "On your computer, open Pair a device in Fabrik or run fabrik-server pair.",
+                style = FabrikTextStyles.Body,
+                color = colors.textMuted,
+            )
+        } else {
+            Text("ADD ANOTHER HOST", style = FabrikTextStyles.Eyebrow, color = colors.textMuted)
+        }
+        Spacer(Modifier.height(18.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth()
+                .clip(RoundedCornerShape(FabrikRadius.Control))
+                .background(colors.btnPrimary)
+                .clickable(role = Role.Button) {
+                    haptics.confirm()
+                    callbacks.onOpenQrScanner()
+                }
+                .padding(horizontal = 18.dp, vertical = 17.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Icon(Icons.Rounded.QrCodeScanner, null, Modifier.size(26.dp), tint = colors.btnPrimaryFg)
+            Text(
+                text = "Scan QR code",
+                style = FabrikTextStyles.BodyStrong,
+                color = colors.btnPrimaryFg,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, null, Modifier.size(20.dp), tint = colors.btnPrimaryFg)
+        }
+        Spacer(Modifier.height(26.dp))
+        Text("HOST ADDRESS OR PAIR LINK", style = FabrikTextStyles.Eyebrow, color = colors.textMuted)
+        Spacer(Modifier.height(10.dp))
         ManualAddressField(state = state, callbacks = callbacks)
         if (onOpenDebugMock != null) {
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                DemoEnvironmentPill(onClick = onOpenDebugMock)
+                DemoAction(onClick = onOpenDebugMock)
             }
         }
-    }
-}
-
-@Composable
-private fun AddressDivider() {
-    val colors = LocalFabrikColors.current
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        HorizontalDivider(
-            modifier = Modifier.weight(1f),
-            color = colors.borderLineSubtle,
-            thickness = 1.dp,
-        )
-        Text(
-            text = "or connect by address",
-            style = FabrikTextStyles.Meta,
-            color = colors.textMuted,
-            maxLines = 1,
-        )
-        HorizontalDivider(
-            modifier = Modifier.weight(1f),
-            color = colors.borderLineSubtle,
-            thickness = 1.dp,
-        )
     }
 }
 
@@ -119,7 +106,7 @@ private fun ManualAddressField(
     BasicTextField(
         value = state.manualInput,
         onValueChange = callbacks.onManualInputChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Host address or pair link" },
         singleLine = true,
         textStyle = FabrikTextStyles.Body.copy(color = colors.textFg),
         cursorBrush = SolidColor(colors.accent),
@@ -127,7 +114,7 @@ private fun ManualAddressField(
             keyboardType = KeyboardType.Uri,
             imeAction = ImeAction.Go,
         ),
-        keyboardActions = KeyboardActions(onGo = { callbacks.onConnectManual() }),
+        keyboardActions = KeyboardActions(onGo = { if (state.manualInput.isNotBlank()) callbacks.onConnectManual() }),
         decorationBox = { innerTextField ->
             Row(
                 modifier = Modifier
@@ -143,7 +130,7 @@ private fun ManualAddressField(
                 Box(modifier = Modifier.weight(1f)) {
                     if (state.manualInput.isEmpty()) {
                         Text(
-                            text = "MagicDNS name, IP:port, or fabrik://pair…",
+                            text = "my-host or 192.168.1.5:7420",
                             style = FabrikTextStyles.Body,
                             color = colors.textPlaceholder,
                             maxLines = 1,
@@ -199,12 +186,12 @@ private fun ConnectArrowButton(
 }
 
 @Composable
-private fun DemoEnvironmentPill(onClick: () -> Unit) {
+private fun DemoAction(onClick: () -> Unit) {
     val colors = LocalFabrikColors.current
     val haptics = rememberFabrikHaptics()
     Row(
         modifier = Modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(percent = 50))
             .clickable(role = Role.Button) {
                 haptics.tap()
@@ -215,13 +202,13 @@ private fun DemoEnvironmentPill(onClick: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Icon(
-            imageVector = Icons.Rounded.AutoAwesome,
+            imageVector = Icons.Rounded.PlayCircleOutline,
             contentDescription = null,
             tint = colors.textMuted,
             modifier = Modifier.size(14.dp),
         )
         Text(
-            text = "Try Demo Environment",
+            text = "Try the demo",
             style = FabrikTextStyles.BodyStrong.copy(fontSize = 12.5.sp),
             color = colors.textMuted,
         )

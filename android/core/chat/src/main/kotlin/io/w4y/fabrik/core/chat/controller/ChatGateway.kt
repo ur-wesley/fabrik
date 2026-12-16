@@ -16,6 +16,7 @@ import io.w4y.fabrik.core.protocol.ProviderModel
 import io.w4y.fabrik.core.protocol.RecentRepo
 import io.w4y.fabrik.core.protocol.RepoBinaryContent
 import io.w4y.fabrik.core.protocol.RepoFileContent
+import io.w4y.fabrik.core.protocol.RootRepoDiscovery
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -48,6 +49,13 @@ interface ChatGateway {
      * (`ServerInfoService.BrowseDirectories`), including projects with no chats yet.
      */
     suspend fun listRootRepos(): List<RecentRepo> = emptyList()
+
+    /**
+     * Root repo discovery including the shared roots that only contain discovered child projects.
+     * Gateways without container-aware discovery keep the plain [listRootRepos] behavior.
+     */
+    suspend fun listRootRepoDiscovery(): RootRepoDiscovery =
+        RootRepoDiscovery(repos = listRootRepos())
 
     suspend fun listProjectSessions(repoPath: String): List<ACPSession>
 

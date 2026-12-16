@@ -5,7 +5,10 @@ import android.annotation.SuppressLint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -34,12 +37,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import io.w4y.fabrik.core.designsystem.FabrikDesignTokens.TouchTarget
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import io.w4y.fabrik.core.designsystem.components.FabrikGlassBottomSheet
 import io.w4y.fabrik.core.designsystem.components.FabrikHaptics
 import io.w4y.fabrik.core.designsystem.components.rememberFabrikHaptics
@@ -59,6 +67,8 @@ import kotlinx.coroutines.delay
 @Composable
 fun NotificationsSettingsSheet(
     store: NotificationPreferencesStore,
+    preferences: NotificationPreferences,
+    nowMs: Long,
     notificationManager: FabrikNotificationManager,
     onDismissRequest: () -> Unit,
     onPermissionStateChanged: () -> Unit = {},
@@ -66,12 +76,9 @@ fun NotificationsSettingsSheet(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val haptics = rememberFabrikHaptics()
-    val preferences by store.preferences.collectAsStateWithLifecycle()
-    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var permissionSnapshot by remember { mutableStateOf(readNotificationPermissionSnapshot(context)) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         permissionSnapshot = readNotificationPermissionSnapshot(context)
-        nowMs = System.currentTimeMillis()
         if (granted) store.setEnabled(true)
         onPermissionStateChanged()
     }
@@ -79,19 +86,10 @@ fun NotificationsSettingsSheet(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 permissionSnapshot = readNotificationPermissionSnapshot(context)
-                nowMs = System.currentTimeMillis()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-    LaunchedEffect(preferences.snoozedUntilEpochMs) {
-        val until = preferences.snoozedUntilEpochMs
-        nowMs = System.currentTimeMillis()
-        if (until != null && until > nowMs) {
-            delay(until - nowMs)
-            nowMs = System.currentTimeMillis()
-        }
     }
     val permissionAction = notificationPermissionAction(
         snapshot = permissionSnapshot,
@@ -124,7 +122,7 @@ fun NotificationsSettingsSheet(
             NotificationPermissionAction.NONE -> Unit
         }
     }
-    val snoozeActions = notificationSnoozeActions(store) { nowMs = it }
+    val snoozeActions = notificationSnoozeActions(store)
     val kindActions = notificationKindActions(store, haptics)
     FabrikGlassBottomSheet(onDismissRequest = onDismissRequest) {
         NotificationsSheetContent(
@@ -176,22 +174,16 @@ private class NotificationKindActions(
 
 private fun notificationSnoozeActions(
     store: NotificationPreferencesStore,
-    onNowChanged: (Long) -> Unit,
 ): NotificationSnoozeActions = NotificationSnoozeActions(
     onSnoozeFor = { durationMs ->
         val now = System.currentTimeMillis()
         store.snoozeFor(durationMs, now)
-        onNowChanged(now)
     },
     onSnoozeUntilMorning = {
         val now = System.currentTimeMillis()
         store.snoozeUntil(computeUntilTomorrowMorningEpochMs(now, ZoneId.systemDefault()))
-        onNowChanged(now)
     },
-    onResumeNow = {
-        store.clearSnooze()
-        onNowChanged(System.currentTimeMillis())
-    },
+    onResumeNow = store::clearSnooze,
 )
 
 private fun notificationKindActions(
@@ -229,7 +221,8 @@ private fun NotificationsSheetContent(
     ) {
         Text(
             text = "Notifications",
-            style = FabrikTextStyles.Heading,
+            modifier = Modifier.semantics { heading() },
+            style = FabrikTextStyles.Display.copy(fontSize = 30.sp, lineHeight = 38.sp),
             color = colors.textFg,
         )
         if (ui.permissionAction != NotificationPermissionAction.NONE) {
@@ -333,7 +326,7 @@ private fun TestNotificationCard(
             Text(text = "Test notifications", style = FabrikTextStyles.BodyStrong, color = colors.textFg)
             Text(
                 text = if (enabled) {
-                    "Post a sample alert to check sound, heads-up banner, Snooze and Turn off."
+                    "Check the sound, banner and actions with a sample alert."
                 } else {
                     "Allow notifications first, then send a sample alert."
                 },
@@ -351,6 +344,17 @@ private fun TestNotificationCard(
 }
 
 @Composable
+private fun SettingsHeading(label: String) {
+    Text(
+        text = label.uppercase(),
+        style = FabrikTextStyles.Eyebrow,
+        color = LocalFabrikColors.current.textFg,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun SnoozeSection(
     preferences: NotificationPreferences,
     nowMs: Long,
@@ -358,15 +362,15 @@ private fun SnoozeSection(
     onSnoozeUntilMorning: () -> Unit,
     onResumeNow: () -> Unit,
 ) {
-    val colors = LocalFabrikColors.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text = "SNOOZE", style = FabrikTextStyles.Label, color = colors.textMuted)
+        SettingsHeading("Snooze")
         val snoozedUntil = preferences.snoozedUntilEpochMs
         if (snoozedUntil != null && nowMs < snoozedUntil) {
             SnoozedBanner(snoozedUntil = snoozedUntil, onResumeNow = onResumeNow)
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             NotificationPillChip(label = "30m", onClick = { onSnoozeFor(MINUTE_MS * 30L) })
@@ -391,25 +395,26 @@ private fun SnoozedBanner(
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Icon(
-                imageVector = Icons.Rounded.NotificationsPaused,
-                contentDescription = null,
-                tint = colors.warningStatus.fg,
-                modifier = Modifier.size(20.dp),
-            )
-            Text(
-                text = "Snoozed until ${formatSnoozeTime(snoozedUntil)}",
-                style = FabrikTextStyles.CodeTabular,
-                color = colors.textFg,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.NotificationsPaused,
+                    contentDescription = null,
+                    tint = colors.warningStatus.fg,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = "Snoozed until ${formatSnoozeTime(snoozedUntil)}",
+                    style = FabrikTextStyles.BodyStrong,
+                    color = colors.textFg,
+                )
+            }
             NotificationPillChip(
                 label = "Resume now",
                 onClick = onResumeNow,
@@ -426,18 +431,17 @@ private fun NotifyAboutSection(
     onToggleNeedsAttention: (Boolean) -> Unit,
     onToggleTurnError: (Boolean) -> Unit,
 ) {
-    val colors = LocalFabrikColors.current
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = "NOTIFY ME ABOUT", style = FabrikTextStyles.Label, color = colors.textMuted)
+        SettingsHeading("Notify me about")
         NotificationToggleRow(
             title = "Reply finished",
-            subtitle = "The agent finished replying",
+            subtitle = "An agent has finished replying",
             checked = preferences.notifyReplyDone,
             onCheckedChange = onToggleReplyDone,
         )
         NotificationToggleRow(
-            title = "Needs approval or question",
-            subtitle = "A permission or question is waiting",
+            title = "Approval or question",
+            subtitle = "An agent needs your input",
             checked = preferences.notifyNeedsAttention,
             onCheckedChange = onToggleNeedsAttention,
         )
@@ -460,7 +464,12 @@ private fun NotificationToggleRow(
 ) {
     val colors = LocalFabrikColors.current
     Row(
-        modifier = modifier.fillMaxWidth().heightIn(min = 52.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(FabrikRadius.Control))
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange)
+            .heightIn(min = 60.dp)
+            .padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -470,14 +479,14 @@ private fun NotificationToggleRow(
         }
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = colors.onAccent,
                 checkedTrackColor = colors.accent,
                 checkedBorderColor = colors.accentBorder,
                 uncheckedThumbColor = colors.textMuted,
                 uncheckedTrackColor = colors.bgSunken,
-                uncheckedBorderColor = colors.borderLine,
+                uncheckedBorderColor = colors.textMuted,
             ),
         )
     }
@@ -493,7 +502,7 @@ private fun NotificationPillChip(
 ) {
     val colors = LocalFabrikColors.current
     val haptics = rememberFabrikHaptics()
-    val shape = RoundedCornerShape(percent = 50)
+    val shape = RoundedCornerShape(FabrikRadius.Control)
     val containerColor = when {
         !enabled -> colors.bgSunken.copy(alpha = 0.6f)
         emphasized -> colors.accentSubtle
@@ -515,7 +524,7 @@ private fun NotificationPillChip(
             onClick()
         },
         enabled = enabled,
-        modifier = modifier.heightIn(min = 40.dp),
+        modifier = modifier.sizeIn(minWidth = TouchTarget, minHeight = TouchTarget),
         shape = shape,
         color = containerColor,
         contentColor = contentColor,
@@ -526,13 +535,11 @@ private fun NotificationPillChip(
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = label,
-                style = FabrikTextStyles.BodyStrong,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                style = FabrikTextStyles.Button,
             )
         }
     }
@@ -543,3 +550,20 @@ internal fun formatSnoozeTime(epochMs: Long, zoneId: ZoneId = ZoneId.systemDefau
     DateTimeFormatter.ofPattern("HH:mm").withZone(zoneId).format(Instant.ofEpochMilli(epochMs))
 
 private const val MINUTE_MS = 60_000L
+
+@Composable
+internal fun rememberSnoozeTime(untilEpochMs: Long?): Long {
+    var nowMs by remember(untilEpochMs) { mutableLongStateOf(System.currentTimeMillis()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, untilEpochMs) {
+        if (untilEpochMs == null) return@LaunchedEffect
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            nowMs = System.currentTimeMillis()
+            while (nowMs < untilEpochMs) {
+                delay(untilEpochMs - nowMs)
+                nowMs = System.currentTimeMillis()
+            }
+        }
+    }
+    return nowMs
+}

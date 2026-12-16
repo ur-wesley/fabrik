@@ -241,4 +241,113 @@ class ChatControllerGuiProjectsTest {
         assertNull(state.errorBanner)
         controller.close()
     }
+
+    @Test
+    fun dropsSyntheticWorkspaceContainerWhenChildProjectIsDiscovered() = runTest {
+        val gateway = FakeChatGateway()
+        gateway.projects = emptyList()
+        gateway.recentRepos = listOf(RecentRepo(path = "/workspace", name = "workspace", parent = "/"))
+        gateway.rootRepos = listOf(
+            RecentRepo(path = "/workspace/my-project", name = "my-project", parent = "/workspace"),
+        )
+        gateway.containerRoots = setOf("/workspace")
+        val controller = ChatController(gateway, this)
+        controller.bindEnvironment("env-1", "Env One")
+        advanceUntilIdle()
+
+        val groups = controller.state.value.projects
+        assertEquals(
+            listOf(GUI_ROOT_PROJECT_ID_PREFIX + "/workspace/my-project"),
+            groups.map { it.project.id },
+        )
+        assertEquals("my-project", groups.single().project.title)
+        controller.close()
+    }
+
+    @Test
+    fun keepsWorkspaceCanvasRowAndItsSessionsAlongsideDiscoveredChild() = runTest {
+        val gateway = FakeChatGateway()
+        gateway.projects = listOf(
+            CanvasProject(id = "p-workspace", title = "workspace", repoPath = "/workspace"),
+        )
+        gateway.recentRepos = listOf(RecentRepo(path = "/workspace", name = "workspace", parent = "/"))
+        gateway.rootRepos = listOf(
+            RecentRepo(path = "/workspace/my-project", name = "my-project", parent = "/workspace"),
+        )
+        gateway.containerRoots = setOf("/workspace")
+        gateway.projectSessionsHandler = { repoPath ->
+            if (normalizeRepoPathKey(repoPath) == "/workspace") {
+                listOf(ACPSession(id = "sess-workspace", boardId = "b-workspace"))
+            } else {
+                emptyList()
+            }
+        }
+        val controller = ChatController(gateway, this)
+        controller.bindEnvironment("env-1", "Env One")
+        advanceUntilIdle()
+
+        val groups = controller.state.value.projects
+        assertEquals(
+            listOf("p-workspace", GUI_ROOT_PROJECT_ID_PREFIX + "/workspace/my-project"),
+            groups.map { it.project.id },
+        )
+        assertEquals(listOf("sess-workspace"), groups[0].sessions.map { it.id })
+        assertTrue(groups[1].sessions.isEmpty())
+        controller.close()
+    }
+
+    @Test
+    fun discoversNonGitChildFolderOnContainerRootThroughController() = runTest {
+        val gateway = FakeChatGateway()
+        gateway.projects = emptyList()
+        gateway.recentRepos = emptyList()
+        gateway.rootRepos = listOf(
+            RecentRepo(path = "/workspace/my-app", name = "my-app", parent = "/workspace"),
+        )
+        gateway.containerRoots = setOf("/workspace")
+        val controller = ChatController(gateway, this)
+        controller.bindEnvironment("env-1", "Env One")
+        advanceUntilIdle()
+
+        val groups = controller.state.value.projects
+        assertEquals(
+            listOf(GUI_ROOT_PROJECT_ID_PREFIX + "/workspace/my-app"),
+            groups.map { it.project.id },
+        )
+        assertEquals("my-app", groups.single().project.title)
+        controller.close()
+    }
+
+    @Test
+    fun showsAllChildrenOfWindowsContainerRootThroughControllerAndDropsNestedSubproject() = runTest {
+        val gateway = FakeChatGateway()
+        gateway.projects = listOf(
+            CanvasProject(id = "p-gui-wails", title = "gui-wails", repoPath = "C:\\Arbeit\\fabrik\\gui-wails"),
+        )
+        gateway.recentRepos = emptyList()
+        gateway.rootRepos = listOf(
+            RecentRepo(path = "C:\\Arbeit\\alpha", name = "alpha", parent = "C:\\Arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\beta", name = "beta", parent = "C:\\Arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\gamma", name = "gamma", parent = "C:\\Arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\delta", name = "delta", parent = "C:\\Arbeit"),
+            RecentRepo(path = "C:\\Arbeit\\fabrik", name = "fabrik", parent = "C:\\Arbeit"),
+            RecentRepo(
+                path = "C:\\Arbeit\\fabrik\\gui-wails",
+                name = "gui-wails",
+                parent = "C:\\Arbeit\\fabrik",
+            ),
+        )
+        gateway.containerRoots = setOf("C:\\Arbeit")
+        val controller = ChatController(gateway, this)
+        controller.bindEnvironment("env-1", "Env One")
+        advanceUntilIdle()
+
+        val groups = controller.state.value.projects
+        assertEquals(
+            listOf("alpha", "beta", "delta", "fabrik", "gamma"),
+            groups.map { it.project.title },
+        )
+        assertTrue(groups.none { it.project.repoPath == "C:\\Arbeit\\fabrik\\gui-wails" })
+        controller.close()
+    }
 }

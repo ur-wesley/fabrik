@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.w4y.fabrik.core.designsystem.FabrikDesignTokens.TouchTarget
 import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
 
 /** Presentation state of the notification bell shown in Fabrik headers. */
@@ -27,7 +28,7 @@ enum class FabrikNotificationStatus {
     OFF,
 }
 
-/** Compact 44dp bell button tinted to communicate whether alerts are active, snoozed or off. */
+/** Compact bell button tinted to communicate whether alerts are active, snoozed or off. */
 @Composable
 fun FabrikNotificationBellButton(
     status: FabrikNotificationStatus,
@@ -53,7 +54,7 @@ fun FabrikNotificationBellButton(
     }
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(TouchTarget)
             .clip(CircleShape)
             .clickable(role = Role.Button) {
                 haptics.tap()

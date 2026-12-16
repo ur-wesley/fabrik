@@ -11,6 +11,8 @@ import io.w4y.fabrik.core.protocol.FabrikEvent
 import io.w4y.fabrik.core.protocol.PatchEvent
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -24,6 +26,80 @@ import kotlin.test.assertTrue
 @OptIn(ExperimentalCoroutinesApi::class)
 @Suppress("TooManyFunctions")
 class ChatControllerReconcileTest {
+    @Test
+    fun reselectingThreadKeepsNewSnapshotBufferAndCancelsOldRead() = runTest {
+        val gateway = FakeChatGateway()
+        val controller = bootController(gateway)
+        val old = CompletableDeferred<List<ChatMessage>>()
+        val fresh = CompletableDeferred<List<ChatMessage>>()
+        val stopped = CompletableDeferred<Unit>()
+        gateway.historyHandler = { _, _ ->
+            try {
+                old.await()
+            } finally {
+                stopped.complete(Unit)
+            }
+        }
+        openSession(controller)
+        controller.updateDraft("keep")
+        gateway.historyHandler = { _, _ -> emptyList() }
+        openSession(controller, "sess-2")
+        gateway.historyHandler = { _, _ -> fresh.await() }
+        openSession(controller)
+        gateway.eventsFlow.emit(textPatch(reply = "live", turnId = "turn-1", index = 0))
+        advanceUntilIdle()
+        val cancelled = stopped.isCompleted
+        old.complete(emptyList())
+        advanceUntilIdle()
+        val loading = assertNotNull(controller.state.value.thread)
+        fresh.complete(listOf(ChatMessage(id = "new", sessionId = "sess-1", role = "user", body = "hi")))
+        advanceUntilIdle()
+        controller.close()
+        assertTrue(cancelled)
+        assertTrue(loading.isLoadingHistory)
+        assertNull(loading.liveTurn)
+        val thread = assertNotNull(controller.state.value.thread)
+        assertEquals("new", thread.messages.single().id)
+        assertEquals("live", thread.liveTurn?.streamingText)
+        assertEquals("keep", thread.draft)
+    }
+
+    @Test
+    fun previousSelectionHistoryErrorDoesNotBecomeWorkspaceError() = runTest {
+        val gateway = FakeChatGateway()
+        val controller = bootController(gateway)
+        val old = CompletableDeferred<List<ChatMessage>>()
+        gateway.historyHandler = { _, _ -> withContext(NonCancellable) { old.await() } }
+        openSession(controller)
+        gateway.historyHandler = { _, _ -> emptyList() }
+        openSession(controller, "sess-2")
+        old.completeExceptionally(IllegalStateException("old history failed"))
+        advanceUntilIdle()
+        controller.close()
+        assertNull(controller.state.value.errorBanner)
+        assertNull(controller.state.value.thread?.errorBanner)
+    }
+
+    @Test
+    fun previousRefreshCannotOverwriteReselectedThread() = runTest {
+        val gateway = FakeChatGateway()
+        val controller = bootController(gateway)
+        openSession(controller)
+        val old = CompletableDeferred<List<ChatMessage>>()
+        gateway.historyHandler = { _, _ -> withContext(NonCancellable) { old.await() } }
+        gateway.resyncFlow.emit(Unit)
+        advanceUntilIdle()
+        gateway.historyHandler = { id, _ ->
+            listOf(ChatMessage(id = "new", sessionId = id, role = "user", body = "hi"))
+        }
+        openSession(controller, "sess-2")
+        openSession(controller)
+        old.complete(emptyList())
+        advanceUntilIdle()
+        controller.close()
+        assertEquals(listOf("new"), controller.state.value.thread?.messages?.map { it.id })
+    }
+
     @Test
     fun environmentSwitchDropsDelayedHistoryFromPreviousHost() = runTest {
         val historyGate = CompletableDeferred<List<ChatMessage>>()
@@ -58,6 +134,36 @@ class ChatControllerReconcileTest {
         assertNull(state.thread)
         assertEquals(listOf("p-b"), state.projects.map { it.project.id })
         assertTrue(state.projects.first().sessions.none { it.id == "sess-a" })
+        controller.close()
+    }
+
+    @Test
+    fun refreshCoalescesGesturesAndReleasesTheLoaderOnEnvironmentChange() = runTest {
+        val gateway = FakeChatGateway()
+        val controller = ChatController(gateway, this)
+        controller.bindEnvironment("a")
+        advanceUntilIdle()
+        val delayed = CompletableDeferred<List<CanvasProject>>()
+        var requests = 0
+        gateway.recentRepos = emptyList()
+        gateway.projectsHandler = {
+            requests++
+            if (requests == 1) delayed.await() else emptyList()
+        }
+        controller.refreshWorkspace()
+        controller.refreshWorkspace()
+        advanceUntilIdle()
+        assertTrue(controller.state.value.isRefreshing)
+        assertEquals(1, requests)
+        controller.bindEnvironment("b")
+        advanceUntilIdle()
+        assertEquals(2, requests)
+        assertFalse(controller.state.value.isRefreshing)
+        assertFalse(controller.state.value.isLoadingWorkspace)
+        controller.refreshWorkspace()
+        advanceUntilIdle()
+        assertEquals(3, requests)
+        assertFalse(controller.state.value.isRefreshing)
         controller.close()
     }
 
@@ -375,6 +481,9 @@ class ChatControllerReconcileTest {
 
         openSession(controller, "sess-1")
         controller.updateDraft("draft one")
+        controller.selectSession(null)
+        assertNull(controller.state.value.thread)
+        assertEquals("draft one", controller.state.value.draftsBySession["sess-1"])
         openSession(controller, "sess-2")
         assertEquals("", controller.state.value.thread?.draft)
         controller.updateDraft("draft two")

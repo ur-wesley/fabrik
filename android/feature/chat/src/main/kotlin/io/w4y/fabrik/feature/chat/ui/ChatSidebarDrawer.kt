@@ -34,11 +34,13 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -55,10 +57,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import io.w4y.fabrik.core.chat.model.ChatWorkspaceState
 import io.w4y.fabrik.core.chat.model.ProjectThreadsGroup
 import io.w4y.fabrik.core.designsystem.components.FabrikCard
@@ -91,10 +94,16 @@ fun ChatSidebarDrawer(
     modifier: Modifier = Modifier,
 ) {
     val colors = LocalFabrikColors.current
-    val activeSessions = state.activeSessions
-    val filteredProjects = remember(state.projects, searchQuery) {
-        filterProjectsByQuery(state.projects, searchQuery)
+    val activeSessions = if (state.isConnected && searchQuery.isBlank()) state.activeSessions else emptyList()
+    var collapsed by remember(searchQuery, state.environmentId) { mutableStateOf(emptySet<String>()) }
+    val filteredProjects = remember(state.projects, searchQuery, collapsed) {
+        filterProjectsByQuery(state.projects, searchQuery).map { group ->
+            if (group.project.id in collapsed) group.copy(isExpanded = false) else group
+        }
     }
+    val projectActions = if (searchQuery.isBlank()) actions else actions.copy(
+        onToggleProject = { id -> collapsed = if (id in collapsed) collapsed - id else collapsed + id },
+    )
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -126,18 +135,11 @@ fun ChatSidebarDrawer(
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
-            if (activeSessions.isNotEmpty()) {
-                item(key = "active-header") { ChatSectionLabel("ACTIVE NOW") }
-                items(activeSessions, key = { "active-${it.id}" }) { session ->
-                    ActiveSessionRow(
-                        session = session,
-                        selected = state.selectedSessionId == session.id,
-                        onClick = { actions.onSelectSession(session) },
-                        modifier = Modifier.animateItem(),
-                    )
-                }
+            workspaceShortcut(state.selectedSessionId, searchQuery, actions.onOpenHome)
+            activeRows(activeSessions, state.selectedSessionId, actions)
+            item(key = "projects-header") {
+                DrawerHeading(if (searchQuery.isBlank()) "PROJECTS" else "SEARCH RESULTS")
             }
-            item(key = "projects-header") { ChatSectionLabel("PROJECTS") }
             when {
                 state.isLoadingWorkspace && state.projects.isEmpty() -> item(key = "loading") {
                     DrawerLoadingState()
@@ -162,11 +164,59 @@ fun ChatSidebarDrawer(
                 else -> projectGroups(
                     groups = filteredProjects,
                     selectedSessionId = state.selectedSessionId,
-                    activeSessionIds = state.activeSessionIds,
-                    actions = actions,
+                    activeSessionIds = if (state.isConnected) state.activeSessionIds else emptySet(),
+                    canEdit = state.isConnected && state.canChat,
+                    actions = projectActions,
                 )
             }
         }
+    }
+}
+
+private fun LazyListScope.workspaceShortcut(sessionId: String?, query: String, onHome: () -> Unit) {
+    if (sessionId == null || query.isNotBlank()) return
+    item(key = "workspace") {
+        val colors = LocalFabrikColors.current
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(FabrikRadius.Control))
+                .clickable(role = Role.Button, onClick = onHome).padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(Icons.Rounded.Home, null, Modifier.size(20.dp), tint = colors.accent)
+            Text("Workspace", style = FabrikTextStyles.BodyStrong, color = colors.textFg)
+        }
+    }
+}
+
+private fun LazyListScope.activeRows(
+    activeSessions: List<ACPSession>,
+    selectedSessionId: String?,
+    actions: ChatSidebarActions,
+) {
+    if (activeSessions.isNotEmpty()) {
+        item(key = "active-header") { DrawerHeading("ACTIVE NOW") }
+        items(activeSessions, key = { "active-${it.id}" }) { session ->
+            ActiveSessionRow(
+                session = session,
+                selected = selectedSessionId == session.id,
+                onClick = { actions.onSelectSession(session) },
+                modifier = Modifier.animateItem(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun DrawerHeading(label: String) {
+    val colors = LocalFabrikColors.current
+    Row(
+        Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 14.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(label, Modifier.semantics { heading() }, style = FabrikTextStyles.Eyebrow, color = colors.textMuted)
+        HorizontalDivider(Modifier.weight(1f), color = colors.borderLineSubtle)
     }
 }
 
@@ -174,11 +224,12 @@ private fun LazyListScope.projectGroups(
     groups: List<ProjectThreadsGroup>,
     selectedSessionId: String?,
     activeSessionIds: Set<String>,
+    canEdit: Boolean,
     actions: ChatSidebarActions,
 ) {
     groups.forEach { group ->
         item(key = "project-${group.project.id}") {
-            ProjectRow(group = group, actions = actions, modifier = Modifier.animateItem())
+            ProjectRow(group = group, actions = actions, canEdit = canEdit, modifier = Modifier.animateItem())
         }
         if (!group.isExpanded) return@forEach
         when {
@@ -203,6 +254,7 @@ private fun LazyListScope.projectGroups(
                     session = session,
                     selected = selectedSessionId == session.id,
                     active = session.id in activeSessionIds,
+                    canEdit = canEdit,
                     actions = actions,
                     modifier = Modifier.animateItem(),
                 )
@@ -265,7 +317,7 @@ private fun DrawerSearchField(searchQuery: String, onSearchQueryChange: (String)
     BasicTextField(
         value = searchQuery,
         onValueChange = onSearchQueryChange,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search chats" },
         singleLine = true,
         textStyle = FabrikTextStyles.Body.copy(color = colors.textFg),
         cursorBrush = SolidColor(colors.accent),
@@ -273,9 +325,9 @@ private fun DrawerSearchField(searchQuery: String, onSearchQueryChange: (String)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(40.dp)
+                    .heightIn(min = 48.dp)
                     .clip(shape)
-                    .background(colors.bgSunken)
+                    .background(colors.bgCard)
                     .border(1.dp, colors.borderLineSubtle, shape)
                     .padding(start = 10.dp, end = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -302,7 +354,7 @@ private fun DrawerSearchField(searchQuery: String, onSearchQueryChange: (String)
                 if (searchQuery.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(36.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .clickable(role = Role.Button) { onSearchQueryChange("") }
                             .semantics { contentDescription = "Clear search" },
@@ -348,7 +400,8 @@ private fun ActiveSessionRow(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(shape)
-            .background(if (selected) colors.accentSubtle.copy(alpha = 0.75f) else Color.Transparent)
+            .semantics { this.selected = selected }
+            .background(if (selected) colors.accentSubtle else Color.Transparent)
             .clickable(role = Role.Button) {
                 haptics.tap()
                 onClick()
@@ -368,8 +421,8 @@ private fun ActiveSessionRow(
             Text(
                 text = deriveThreadTitle(session),
                 style = if (selected) FabrikTextStyles.BodyStrong else FabrikTextStyles.Body,
-                color = colors.textFg,
-                maxLines = 1,
+                color = if (selected) colors.accentText else colors.textFg,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             if (session.provider.isNotBlank()) {
@@ -387,6 +440,7 @@ private fun ActiveSessionRow(
 @Composable
 private fun ProjectRow(
     group: ProjectThreadsGroup,
+    canEdit: Boolean,
     actions: ChatSidebarActions,
     modifier: Modifier = Modifier,
 ) {
@@ -417,6 +471,7 @@ private fun ProjectRow(
                 tint = colors.textMuted,
                 modifier = Modifier.size(20.dp),
             )
+            ProjectMonogram(projectDisplayName(project), compact = true)
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = projectDisplayName(project),
@@ -434,9 +489,10 @@ private fun ProjectRow(
                 )
             }
         }
-        if (repoPath != null) {
+        if (canEdit && !repoPath.isNullOrBlank()) {
             ChatIconButton(
                 icon = Icons.Rounded.Add,
+                tint = colors.accentText,
                 contentDescription = "New chat in ${projectDisplayName(project)}",
                 onClick = { actions.onNewChat(repoPath) },
             )
@@ -447,6 +503,7 @@ private fun ProjectRow(
 @Composable
 private fun ThreadRow(
     session: ACPSession,
+    canEdit: Boolean,
     selected: Boolean,
     active: Boolean,
     actions: ChatSidebarActions,
@@ -454,19 +511,24 @@ private fun ThreadRow(
 ) {
     val colors = LocalFabrikColors.current
     val haptics = rememberFabrikHaptics()
-    var menuOpen by remember { mutableStateOf(false) }
+    var menuOpen by remember(session.id, canEdit) { mutableStateOf(false) }
     val shape = RoundedCornerShape(FabrikRadius.Card)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .clip(shape)
-            .background(if (selected) colors.accentSubtle.copy(alpha = 0.75f) else Color.Transparent)
+            .threadActionSwipe(enabled = canEdit && !menuOpen) {
+                haptics.tap()
+                menuOpen = true
+            }
+            .semantics { this.selected = selected }
+            .background(if (selected) colors.accentSubtle else Color.Transparent)
             .clickable(role = Role.Button) {
                 haptics.tap()
                 actions.onSelectSession(session)
             }
-            .padding(start = 4.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
+            .padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -485,8 +547,8 @@ private fun ThreadRow(
             Text(
                 text = deriveThreadTitle(session),
                 style = if (selected) FabrikTextStyles.BodyStrong else FabrikTextStyles.Body,
-                color = colors.textFg,
-                maxLines = 1,
+                color = if (selected) colors.accentText else colors.textFg,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Row(
@@ -500,7 +562,7 @@ private fun ThreadRow(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val relative = formatRelativeTime(sessionActivityTimestamp(session))
+                val relative = formatRelativeTime(sessionActivityTimestamp(session), LocalWorkspaceTime.current)
                 if (relative.isNotEmpty()) {
                     Text(
                         text = "·",
@@ -510,17 +572,17 @@ private fun ThreadRow(
                     )
                     Text(
                         text = relative,
-                        style = FabrikTextStyles.CodeTabular.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                        style = FabrikTextStyles.Meta,
                         color = colors.textMuted,
                         maxLines = 1,
                     )
                 }
             }
         }
-        Box {
+        if (canEdit) Box {
             ChatIconButton(
                 icon = Icons.Rounded.MoreVert,
-                contentDescription = "Chat actions",
+                contentDescription = "Actions for ${deriveThreadTitle(session)}",
                 onClick = { menuOpen = true },
             )
             ThreadOverflowMenu(

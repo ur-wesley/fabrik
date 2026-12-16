@@ -3,6 +3,8 @@ package io.w4y.fabrik.feature.chat.ui.renderings
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -71,7 +73,7 @@ private fun ArtifactPillRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 44.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
             .clickable(role = Role.Button) {
                 haptics.tap()
@@ -84,15 +86,15 @@ private fun ArtifactPillRow(
         Icon(
             imageVector = artifactKindIcon(artifact.kind),
             contentDescription = null,
-            tint = colors.textMuted,
+            tint = colors.accent,
             modifier = Modifier.size(18.dp),
         )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = artifactDisplayTitle(artifact),
                 style = FabrikTextStyles.BodyStrong,
                 color = colors.textFg,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             val subtitle = artifactDisplaySubtitle(artifact)
@@ -105,13 +107,7 @@ private fun ArtifactPillRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        FabrikPillBadge(text = artifactKindLabel(artifact.kind), tone = artifactKindTone(artifact.kind))
-        if (artifact.revision > 0) {
-            FabrikPillBadge(text = "v${artifact.revision}", tone = StatusTone.NEUTRAL)
-        }
-        if (artifact.requestFeedback) {
-            FabrikPillBadge(text = "Review", tone = StatusTone.WARNING)
+            ArtifactLabels(artifact)
         }
         Icon(
             imageVector = Icons.Rounded.ChevronRight,
@@ -119,5 +115,25 @@ private fun ArtifactPillRow(
             tint = colors.textMuted,
             modifier = Modifier.size(18.dp),
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ArtifactLabels(artifact: CanvasChatArtifact) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        val revision = if (artifact.revision > 0) "  ·  v${artifact.revision}" else ""
+        Text(
+            text = artifactKindLabel(artifact.kind) + revision,
+            style = FabrikTextStyles.Label,
+            color = LocalFabrikColors.current.accentText,
+        )
+        if (artifact.requestFeedback) {
+            FabrikPillBadge(text = "Review", tone = StatusTone.WARNING)
+        }
     }
 }

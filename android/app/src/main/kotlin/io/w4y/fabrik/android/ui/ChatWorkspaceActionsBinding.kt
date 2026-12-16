@@ -10,6 +10,7 @@ import io.w4y.fabrik.feature.chat.viewmodel.ChatWorkspaceActions
  * a non-selected thread never switches the active selection or races a snapshot load.
  */
 fun buildChatWorkspaceActions(controller: ChatController): ChatWorkspaceActions = ChatWorkspaceActions(
+    onOpenHome = { controller.selectSession(null) },
     onSelectSession = { sessionId -> controller.selectSession(sessionId) },
     onToggleProject = controller::toggleProjectExpanded,
     onLoadOlder = controller::loadOlderHistory,

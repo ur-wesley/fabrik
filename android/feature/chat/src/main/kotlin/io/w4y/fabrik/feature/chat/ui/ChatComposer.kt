@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
@@ -114,27 +113,36 @@ fun ChatComposer(
             .padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
     ) {
         if (!canChat) {
-            ReadOnlyAccessPill()
+            AccessPill(connected = state.isConnected)
             return@Column
         }
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(30.dp),
             color = cardColor,
             border = BorderStroke(1.dp, borderColor),
             tonalElevation = 0.dp,
-            shadowElevation = if (colors.isDark) 4.dp else 2.dp,
+            shadowElevation = if (isFocused) 10.dp else 6.dp,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(colors.accent.copy(alpha = if (isFocused) 0.065f else 0.025f), cardColor),
+                        ),
+                    )
+                    .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 ComposerInput(
                     draft = draft,
                     onDraftChange = actions.onDraftChange,
-                    placeholder = composerPlaceholder(thread.session),
+                    placeholder = when {
+                        !state.isConnected -> "Draft while offline…"
+                        thread.liveTurn?.isDone == false -> "Queue a follow-up…"
+                        else -> composerPlaceholder(thread.session)
+                    },
                     onFocusChanged = { isFocused = it },
                 )
                 ComposerControlBar(
@@ -151,7 +159,7 @@ fun ChatComposer(
 }
 
 @Composable
-private fun ReadOnlyAccessPill() {
+private fun AccessPill(connected: Boolean) {
     val colors = LocalFabrikColors.current
     Surface(
         shape = RoundedCornerShape(percent = 50),
@@ -172,10 +180,10 @@ private fun ReadOnlyAccessPill() {
                 modifier = Modifier.size(16.dp),
             )
             Text(
-                text = "Read-only access on this environment",
+                text = if (connected) "Read-only access" else "Waiting for connection",
                 style = FabrikTextStyles.Meta.copy(fontWeight = FontWeight.Medium),
                 color = colors.textMuted,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
@@ -195,8 +203,9 @@ private fun ComposerInput(
         onValueChange = onDraftChange,
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 24.dp)
-            .padding(end = 4.dp)
+            .heightIn(min = 48.dp, max = 144.dp)
+            .semantics { contentDescription = "Message" }
+            .padding(horizontal = 10.dp)
             .onFocusChanged { onFocusChanged(it.isFocused) },
         textStyle = FabrikTextStyles.Composer.copy(color = colors.textFg),
         cursorBrush = SolidColor(colors.accent),
@@ -207,12 +216,12 @@ private fun ComposerInput(
             imeAction = ImeAction.Default,
         ),
         decorationBox = { innerTextField ->
-            Box(modifier = Modifier.fillMaxWidth()) {
+            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                 if (draft.isEmpty()) {
                     Text(
                         text = placeholder,
                         style = FabrikTextStyles.Composer,
-                        color = colors.textPlaceholder,
+                        color = colors.textMuted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -234,13 +243,10 @@ private fun ComposerControlBar(
 ) {
     val colors = LocalFabrikColors.current
     val session = thread.session
-    val canChat = state.canChat
+    val canChat = state.canChat && state.isConnected
     val draft = thread.draft
-    val live = thread.liveTurn
-    val streaming = live != null && !live.isDone
-    val sending = thread.sendState is SendState.Sending
-    val canSend = canChat && draft.isNotBlank() && !sending && !streaming
-    val canQueue = canChat && draft.isNotBlank()
+    val canSend = canChat && draft.isNotBlank() && thread.canSubmitPrompt()
+    val canQueue = canChat && draft.isNotBlank() && thread.canQueueDraft()
     val haptics = rememberFabrikHaptics()
 
     Row(
@@ -258,8 +264,8 @@ private fun ComposerControlBar(
             modifier = Modifier.weight(1f),
         )
         ComposerActions(
-            streaming = streaming,
-            sending = sending,
+            thread = thread,
+            canStop = canChat,
             canSend = canSend,
             canQueue = canQueue,
             onSend = {
@@ -306,6 +312,8 @@ private fun ComposerMetaChips(
         ComposerMetaChip(
             label = formatShortModelLabel(session.model),
             leadingIcon = Icons.Rounded.AutoAwesome,
+            leadingTint = colors.accentText,
+            description = "Model",
             trailingIcon = Icons.Rounded.ExpandMore,
             enabled = canChat,
             onClick = {
@@ -317,6 +325,7 @@ private fun ComposerMetaChips(
         ComposerMetaChip(
             label = thinkingLevelLabel(session.thinkingLevel),
             leadingIcon = Icons.Rounded.Psychology,
+            description = "Thinking level",
             enabled = canChat,
             onClick = {
                 haptics.tap()
@@ -326,6 +335,7 @@ private fun ComposerMetaChips(
         ComposerMetaChip(
             label = accessModeLabel(session.accessMode),
             leadingIcon = Icons.Rounded.Shield,
+            description = "Access mode",
             leadingTint = accessModeTint(colors, session.accessMode),
             enabled = canChat,
             onClick = {
@@ -340,6 +350,7 @@ private fun ComposerMetaChips(
 private fun ComposerMetaChip(
     label: String,
     leadingIcon: ImageVector,
+    description: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     labelModifier: Modifier = Modifier,
@@ -353,17 +364,19 @@ private fun ComposerMetaChip(
     val iconTint = leadingTint ?: if (enabled) colors.textMuted else colors.textPlaceholder
     Row(
         modifier = modifier
-            .height(32.dp)
+            .heightIn(min = 48.dp)
             .clip(shape)
-            .background(colors.bgSunken.copy(alpha = 0.75f))
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .padding(horizontal = 8.dp),
+            .padding(vertical = 5.dp)
+            .clip(shape)
+            .background(if (trailingIcon != null) colors.accentSubtle else Color.Transparent)
+            .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Icon(
             imageVector = leadingIcon,
-            contentDescription = null,
+            contentDescription = description,
             tint = iconTint,
             modifier = Modifier.size(14.dp),
         )
@@ -388,8 +401,8 @@ private fun ComposerMetaChip(
 
 @Composable
 private fun ComposerActions(
-    streaming: Boolean,
-    sending: Boolean,
+    thread: ThreadState,
+    canStop: Boolean,
     canSend: Boolean,
     canQueue: Boolean,
     onSend: () -> Unit,
@@ -401,12 +414,13 @@ private fun ComposerActions(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (streaming) {
+        if (thread.liveTurn?.isDone == false) {
             AnimatedVisibility(visible = canQueue) {
                 CircleActionButton(
                     icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
                     contentDescription = "Queue message",
                     onClick = onQueue,
+                    enabled = canQueue,
                     containerColor = colors.btnPrimary,
                     contentColor = colors.btnPrimaryFg,
                     iconSize = 18.dp,
@@ -416,12 +430,13 @@ private fun ComposerActions(
                 icon = Icons.Rounded.Stop,
                 contentDescription = "Stop generating",
                 onClick = onStop,
+                enabled = canStop,
                 containerColor = colors.dangerStatus.bg,
                 contentColor = colors.dangerStatus.fg,
                 border = BorderStroke(1.dp, colors.dangerStatus.border),
                 iconSize = 18.dp,
             )
-        } else if (sending) {
+        } else if (thread.sendState is SendState.Sending) {
             SendingIndicator()
         } else {
             CircleActionButton(
@@ -431,7 +446,7 @@ private fun ComposerActions(
                 containerColor = if (canSend) colors.btnPrimary else colors.bgSunken,
                 contentColor = if (canSend) colors.btnPrimaryFg else colors.textPlaceholder,
                 enabled = canSend,
-                iconSize = 20.dp,
+                iconSize = 23.dp,
             )
         }
     }
@@ -442,13 +457,13 @@ private fun SendingIndicator() {
     val colors = LocalFabrikColors.current
     Box(
         modifier = Modifier
-            .size(44.dp)
+            .size(48.dp)
             .semantics { this.contentDescription = "Sending message" },
         contentAlignment = Alignment.Center,
     ) {
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(44.dp)
                 .clip(CircleShape)
                 .background(colors.bgSunken),
             contentAlignment = Alignment.Center,
@@ -477,14 +492,14 @@ private fun CircleActionButton(
 ) {
     Box(
         modifier = modifier
-            .size(44.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .semantics { this.contentDescription = contentDescription },
         contentAlignment = Alignment.Center,
     ) {
         val circleModifier = Modifier
-            .size(36.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .background(containerColor)
             .then(if (border != null) Modifier.border(border, CircleShape) else Modifier)
@@ -524,3 +539,9 @@ private fun DrawScope.drawRightEdgeFade(color: Color) {
         size = Size(fadeWidth, size.height),
     )
 }
+
+internal fun ThreadState.canSubmitPrompt(): Boolean =
+    sendState == SendState.Idle && liveTurn?.isDone != false
+
+internal fun ThreadState.canQueueDraft(): Boolean =
+    liveTurn?.isDone == false && (sendState == SendState.Idle || sendState is SendState.Sending)

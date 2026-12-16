@@ -23,6 +23,7 @@ import io.w4y.fabrik.core.protocol.ProviderModel
 import io.w4y.fabrik.core.protocol.RecentRepo
 import io.w4y.fabrik.core.protocol.RepoBinaryContent
 import io.w4y.fabrik.core.protocol.RepoFileContent
+import io.w4y.fabrik.core.protocol.RootRepoDiscovery
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -56,6 +57,9 @@ class RemoteChatGateway(
     override suspend fun listRecentRepos(): List<RecentRepo> = api.listRecentRepos()
 
     override suspend fun listRootRepos(): List<RecentRepo> = api.discoverRootRepos()
+
+    override suspend fun listRootRepoDiscovery(): RootRepoDiscovery =
+        api.discoverRootReposWithContainers()
 
     override suspend fun listProjectSessions(repoPath: String): List<ACPSession> =
         api.listProjectSessions(repoPath)

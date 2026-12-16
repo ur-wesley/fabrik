@@ -2,8 +2,7 @@ package io.w4y.fabrik.feature.environments.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -18,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import io.w4y.fabrik.core.designsystem.components.FabrikGlassDialog
 import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
 import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
@@ -32,7 +32,11 @@ internal fun EnvironmentDialog(
 ) {
     val colors = LocalFabrikColors.current
     FabrikGlassDialog(onDismissRequest = onDismiss) {
-        Text(text = title, style = FabrikTextStyles.Heading, color = colors.textFg)
+        Text(
+            text = title,
+            style = FabrikTextStyles.Display.copy(fontSize = 29.sp, lineHeight = 34.sp),
+            color = colors.textFg,
+        )
         Spacer(Modifier.height(12.dp))
         content()
     }
@@ -40,11 +44,12 @@ internal fun EnvironmentDialog(
 
 /** Right-aligned row of dialog actions with 48dp touch targets. */
 @Composable
-internal fun DialogButtonRow(content: @Composable RowScope.() -> Unit) {
-    Row(
+internal fun DialogButtonRow(content: @Composable () -> Unit) {
+    FlowRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp, androidx.compose.ui.Alignment.End),
-        content = content,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        content = { content() },
     )
 }
 

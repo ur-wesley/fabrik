@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,14 +48,14 @@ fun ChatQueueStrip(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         when (send) {
-            is SendState.BusyPromptQueue -> BusyQueuePrompt(send.submittedText, actions)
+            is SendState.BusyPromptQueue -> BusyQueuePrompt(send.submittedText, thread.canSteer, actions)
             is SendState.DeliveryUnknown -> DeliveryUnknownBanner(send, actions)
             else -> Unit
         }
         if (thread.queuePaused) {
             ChatBanner(
                 title = "Queue paused",
-                message = "Queued messages are waiting. Resume the queue to keep sending.",
+                message = "Resume to send waiting messages.",
                 tone = StatusTone.WARNING,
                 actionLabel = "Resume queue",
                 onAction = actions.onResumeQueue,
@@ -68,11 +69,10 @@ fun ChatQueueStrip(
 }
 
 @Composable
-private fun BusyQueuePrompt(submittedText: String, actions: ChatWorkspaceActions) {
+private fun BusyQueuePrompt(submittedText: String, canSteer: Boolean, actions: ChatWorkspaceActions) {
     PromptCard(
         title = "Session is busy",
-        message = "Another turn is still running. Queue your message for the next turn " +
-            "or steer it into the active turn.",
+        message = if (canSteer) "Queue this message or add it to the current turn." else "Queue for the next turn?",
         tone = StatusTone.INFO,
     ) {
         if (submittedText.isNotBlank()) {
@@ -85,7 +85,7 @@ private fun BusyQueuePrompt(submittedText: String, actions: ChatWorkspaceActions
                 modifier = Modifier.weight(1f),
                 style = ChatButtonStyle.PRIMARY,
             )
-            ChatActionButton(
+            if (canSteer) ChatActionButton(
                 label = "Steer now",
                 onClick = { actions.onSteer(submittedText) },
                 modifier = Modifier.weight(1f),
@@ -186,22 +186,34 @@ private fun QuoteBlock(text: String) {
 @Composable
 private fun QueuedItemsList(items: List<ChatQueueItem>, onRemove: (String) -> Unit) {
     val colors = LocalFabrikColors.current
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        ChatSectionLabel("Queued (${items.size})")
-        items.forEach { item ->
-            key(item.id) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(FabrikRadius.Card),
-                    color = colors.bgCard,
-                    border = BorderStroke(1.dp, colors.borderLine),
-                    tonalElevation = 0.dp,
-                ) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(22.dp),
+        color = colors.bgCard,
+        border = BorderStroke(1.dp, colors.borderLineSubtle),
+    ) {
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 4.dp)) {
+            Text(
+                text = "QUEUED  ·  ${items.size}",
+                style = FabrikTextStyles.Eyebrow,
+                color = colors.textMuted,
+            )
+            items.forEachIndexed { index, item ->
+                key(item.id) {
+                    if (index > 0) HorizontalDivider(
+                        modifier = Modifier.padding(end = 12.dp),
+                        color = colors.borderLineSubtle,
+                    )
                     Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        Text(
+                            text = (index + 1).toString().padStart(2, '0'),
+                            style = FabrikTextStyles.CodeTabular,
+                            color = colors.accentText,
+                        )
                         Text(
                             text = item.body,
                             style = FabrikTextStyles.Body,
@@ -212,7 +224,7 @@ private fun QueuedItemsList(items: List<ChatQueueItem>, onRemove: (String) -> Un
                         )
                         ChatIconButton(
                             icon = Icons.Rounded.Close,
-                            contentDescription = "Remove queued message",
+                            contentDescription = "Remove queued message ${index + 1}",
                             onClick = { onRemove(item.id) },
                         )
                     }

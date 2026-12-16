@@ -178,6 +178,119 @@ class FabrikChatApiTest {
     }
 
     @Test
+    fun discoverRootReposMarksSingleRootContainerAndPrefersGitOrFabrikChildren(): Unit = runBlocking {
+        val fake = FakeRemoteSession()
+        fake.on(RpcMethods.ServerInfoService.BROWSE_DIRECTORIES) {
+            json(
+                """{"current_dir":"/workspace","roots":["/workspace"],"entries":[""" +
+                    """{"path":"/workspace/my-project","name":"my-project","is_git_repo":true},""" +
+                    """{"path":"/workspace/notes","name":"notes","is_git_repo":false,"has_fabrik":true},""" +
+                    """{"path":"/workspace/plain","name":"plain","is_git_repo":false}]}""",
+            )
+        }
+        val discovery = FabrikChatApi(fake).discoverRootReposWithContainers()
+
+        assertEquals(
+            listOf("/workspace/my-project", "/workspace/notes"),
+            discovery.repos.map { it.path },
+        )
+        assertEquals(setOf("/workspace"), discovery.containerRoots)
+        assertEquals(discovery.repos, FabrikChatApi(fake).discoverRootRepos())
+    }
+
+    @Test
+    fun discoverRootReposDiscoversNonGitChildFoldersOnContainerRoot(): Unit = runBlocking {
+        val fake = FakeRemoteSession()
+        fake.on(RpcMethods.ServerInfoService.BROWSE_DIRECTORIES) {
+            json(
+                """{"current_dir":"/workspace","roots":["/workspace"],"entries":[""" +
+                    """{"path":"/workspace/my-app","name":"my-app","is_git_repo":false},""" +
+                    """{"path":"/workspace/node_modules","name":"node_modules","is_git_repo":false},""" +
+                    """{"path":"/workspace/dist","name":"dist","is_git_repo":false},""" +
+                    """{"path":"/workspace/.hidden","name":".hidden","is_git_repo":false}]}""",
+            )
+        }
+        val discovery = FabrikChatApi(fake).discoverRootReposWithContainers()
+
+        assertEquals(listOf("/workspace/my-app"), discovery.repos.map { it.path })
+        assertEquals("my-app", discovery.repos.single().name)
+        assertEquals(setOf("/workspace"), discovery.containerRoots)
+    }
+
+    @Test
+    fun discoverRootReposFallsBackToRootItselfWhenNoProjectChildren(): Unit = runBlocking {
+        val noiseOnly = FakeRemoteSession()
+        noiseOnly.on(RpcMethods.ServerInfoService.BROWSE_DIRECTORIES) {
+            json(
+                """{"current_dir":"/workspace","roots":["/workspace"],"entries":[""" +
+                    """{"path":"/workspace/node_modules","name":"node_modules","is_git_repo":false},""" +
+                    """{"path":"/workspace/build","name":"build","is_git_repo":false}]}""",
+            )
+        }
+        val noiseDiscovery = FabrikChatApi(noiseOnly).discoverRootReposWithContainers()
+        assertEquals(listOf("/workspace"), noiseDiscovery.repos.map { it.path })
+        assertTrue(noiseDiscovery.containerRoots.isEmpty())
+
+        val emptyRoot = FakeRemoteSession()
+        emptyRoot.on(RpcMethods.ServerInfoService.BROWSE_DIRECTORIES) {
+            json("""{"current_dir":"/repo","roots":["/repo"],"entries":[]}""")
+        }
+        val rootDiscovery = FabrikChatApi(emptyRoot).discoverRootReposWithContainers()
+        assertEquals(listOf("/repo"), rootDiscovery.repos.map { it.path })
+        assertTrue(rootDiscovery.containerRoots.isEmpty())
+    }
+
+    @Test
+    fun discoverRootReposKeepsMultiRootGitRepoRootsWithoutProbingChildren(): Unit = runBlocking {
+        val fake = FakeRemoteSession()
+        val dirs = mutableListOf<String>()
+        fake.on(RpcMethods.ServerInfoService.BROWSE_DIRECTORIES) { args ->
+            val dir = args[0].jsonPrimitive.content
+            dirs += dir
+            assertEquals("", dir)
+            json(
+                """{"current_dir":"","parent_dir":"","roots":["C:/arbeit/fabrik","C:/Arbeit/easycore"],""" +
+                    """"entries":[{"path":"C:\\arbeit\\fabrik","name":"fabrik","is_git_repo":true},""" +
+                    """{"path":"C:\\Arbeit\\easycore","name":"easycore","is_git_repo":true}]}""",
+            )
+        }
+        val discovery = FabrikChatApi(fake).discoverRootReposWithContainers()
+
+        assertEquals(listOf("C:\\arbeit\\fabrik", "C:\\Arbeit\\easycore"), discovery.repos.map { it.path })
+        assertEquals(listOf(""), dirs)
+        assertTrue(discovery.containerRoots.isEmpty())
+    }
+
+    @Test
+    fun discoverRootReposMarksMultiRootContainerAndProbesItsChildren(): Unit = runBlocking {
+        val fake = FakeRemoteSession()
+        fake.on(RpcMethods.ServerInfoService.BROWSE_DIRECTORIES) { args ->
+            val dir = args[0].jsonPrimitive.content
+            when (dir) {
+                "" -> json(
+                    """{"current_dir":"","roots":["C:/Arbeit","C:/repos"],"entries":[""" +
+                        """{"path":"C:\\Arbeit","name":"Arbeit","is_git_repo":false},""" +
+                        """{"path":"C:\\repos","name":"repos","is_git_repo":true}]}""",
+                )
+                "C:\\Arbeit" -> json(
+                    """{"current_dir":"C:\\Arbeit","roots":["C:/Arbeit","C:/repos"],"entries":[""" +
+                        """{"path":"C:\\Arbeit\\fabrik","name":"fabrik","is_git_repo":true},""" +
+                        """{"path":"C:\\Arbeit\\easycore","name":"easycore","is_git_repo":true},""" +
+                        """{"path":"C:\\Arbeit\\app","name":"app","is_git_repo":false,"has_fabrik":true}]}""",
+                )
+                else -> error("unexpected browse dir: $dir")
+            }
+        }
+        val discovery = FabrikChatApi(fake).discoverRootReposWithContainers()
+
+        assertEquals(
+            listOf("C:\\Arbeit\\fabrik", "C:\\Arbeit\\easycore", "C:\\Arbeit\\app", "C:\\repos"),
+            discovery.repos.map { it.path },
+        )
+        assertEquals(setOf("C:/Arbeit"), discovery.containerRoots)
+    }
+
+    @Test
     fun startSessionSendsAllOptionsAndDefaults(): Unit = runBlocking {
         val fake = FakeRemoteSession()
         fake.on(RpcMethods.ChatService.START_WITH_OPTIONS) { args ->
