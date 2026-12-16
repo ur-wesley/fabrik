@@ -90,6 +90,7 @@
 //   ChatService.DismissCompactionPrompt | chat | resource | chat_session#0
 //   ChatService.EditQueued | chat | resource | chat_session#0
 //   ChatService.Enqueue | chat | resource | chat_session#0
+//   ChatService.EnsureProjectBoard | chat | resource | path#0
 //   ChatService.FlowEvaluateGate | chat | resource | board#0.board_id, thought#0.root_id
 //   ChatService.Fork | chat | resource | chat_session#0
 //   ChatService.GenerateTitle | chat | resource | chat_session#0
@@ -107,6 +108,7 @@
 //   ChatService.ListDelegates | view | resource | board#0, chat_session#1
 //   ChatService.ListForwardedPrompts | view | resource | board#0, chat_session#1
 //   ChatService.ListModels | view | global | -
+//   ChatService.ListProjectSessions | view | resource | path#0
 //   ChatService.ListQueue | view | resource | chat_session#0
 //   ChatService.ListSessions | view | resource | board#0
 //   ChatService.LogoutProvider | machine_setup | global | -
@@ -519,6 +521,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.DismissCompactionPrompt":   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.EditQueued":                {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Enqueue":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.EnsureProjectBoard":        {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"ChatService.FlowEvaluateGate":          {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResThought, Field: "root_id"}}},
 	"ChatService.Fork":                      {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.GenerateTitle":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
@@ -536,6 +539,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.ListDelegates":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListForwardedPrompts":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListModels":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"ChatService.ListProjectSessions":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	"ChatService.ListQueue":                 {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListSessions":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.LogoutProvider":            {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},

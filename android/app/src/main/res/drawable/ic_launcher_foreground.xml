@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- 3D steel I-beam F assembly + cable + amber-gold crane hook from gui/build/appicon.svg.
+         Scaled 0.62 around the canvas centre so it stays inside the 66dp adaptive safe zone. -->
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.62"
+        android:scaleY="0.62">
+        <!-- Part 1: floating middle steel I-beam -->
+        <path
+            android:fillColor="#D6E7FF"
+            android:pathData="M214.5,306.4L237.4,301.0L247.7,309.5L224.8,314.8Z" />
+        <path
+            android:fillColor="#8EB7EB"
+            android:pathData="M235.1,323.3L372.5,291.3L372.5,259.8L235.1,291.8Z" />
+        <path
+            android:fillColor="#EFF6FF"
+            android:pathData="M245.4,331.8L382.8,299.8L372.5,291.3L235.1,323.3Z" />
+        <path
+            android:fillColor="#DCEBFF"
+            android:pathData="M245.4,348.3L382.8,316.3L382.8,299.8L245.4,331.8Z" />
+        <path
+            android:fillColor="#DCEBFF"
+            android:pathData="M245.4,300.3L382.8,268.3L382.8,251.8L245.4,283.8Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M245.4,283.8L382.8,251.8L351.9,226.3L214.5,258.3Z" />
+        <path
+            android:fillColor="#AFCBF2"
+            android:pathData="M245.4,283.8L214.5,258.3L214.5,274.8L224.8,283.3L224.8,314.8L214.5,306.4L214.5,322.9L245.4,348.3L245.4,331.8L235.1,323.3L235.1,291.8L245.4,300.3Z" />
+
+        <!-- Part 2: vertical cable and minimal geometric crane hook -->
+        <path
+            android:fillColor="#6F9AD6"
+            android:pathData="M293.1,247.5H304.1A3.5,3.5 0 0 1 307.6,251V255A3.5,3.5 0 0 1 304.1,258.5H293.1A3.5,3.5 0 0 1 289.6,255V251A3.5,3.5 0 0 1 293.1,247.5Z" />
+        <path
+            android:fillColor="#E0F2FE"
+            android:pathData="M294.1,176H303.1V224H294.1Z" />
+        <path android:pathData="M291.6,220H305.6A5,5 0 0 1 310.6,225V230A5,5 0 0 1 305.6,235H291.6A5,5 0 0 1 286.6,230V225A5,5 0 0 1 291.6,220Z">
+            <aapt:attr name="android:fillColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="286"
+                    android:startY="220"
+                    android:endX="311"
+                    android:endY="262">
+                    <item android:offset="0.0" android:color="#FFFDE047" />
+                    <item android:offset="1.0" android:color="#FFF59E0B" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path
+            android:pathData="M298.6,233V238A9.5,9.5 0 1 1 289.1,247.5"
+            android:strokeWidth="8"
+            android:strokeLineCap="round">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:type="linear"
+                    android:startX="286"
+                    android:startY="220"
+                    android:endX="311"
+                    android:endY="262">
+                    <item android:offset="0.0" android:color="#FFFDE047" />
+                    <item android:offset="1.0" android:color="#FFF59E0B" />
+                </gradient>
+            </aapt:attr>
+        </path>
+
+        <!-- Part 3: vertical spine and top crossbar -->
+        <path
+            android:fillColor="#AFCBF2"
+            android:pathData="M92.6,417.6L123.5,443.1L123.5,163.4L92.6,137.9Z" />
+        <path
+            android:fillColor="#8EB7EB"
+            android:pathData="M131.5,430.3L174.1,420.4L174.1,193.4L409.1,138.6L409.1,103.1L131.5,167.8Z" />
+        <path
+            android:fillColor="#6F9AD6"
+            android:pathData="M174.1,420.4L184.4,428.9L184.4,201.9L174.1,193.4Z" />
+        <path
+            android:fillColor="#EFF6FF"
+            android:pathData="M184.4,201.9L419.4,147.1L409.1,138.6L174.1,193.4Z" />
+        <path
+            android:fillColor="#DCEBFF"
+            android:pathData="M123.5,443.1L141.8,438.8L141.8,176.3L419.4,111.6L419.4,94.4L123.5,163.4Z" />
+        <path
+            android:fillColor="#DCEBFF"
+            android:pathData="M184.4,428.9L202.8,424.6L202.8,214.8L419.4,164.3L419.4,147.1L184.4,201.9Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M123.5,163.4L419.4,94.4L388.5,68.9L92.6,137.9Z" />
+    </group>
+</vector>

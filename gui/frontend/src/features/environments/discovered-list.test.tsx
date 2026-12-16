@@ -166,7 +166,7 @@ describe('DiscoveredList', () => {
       if (code === null) {
         throw new Error('pair code input missing');
       }
-      expect(code.placeholder).toBe('Pair code (fbk-…)');
+      expect(code.placeholder).toBe('Pair code (fbk-… or 739-418)');
       expect(code.getAttribute('inputmode')).toBeNull();
       code.value = 'fbk-abcdefghijklmnopqrstuvwxyz';
       code.dispatchEvent(new Event('input', { bubbles: true }));

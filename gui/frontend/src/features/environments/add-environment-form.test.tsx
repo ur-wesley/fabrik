@@ -156,7 +156,7 @@ describe('AddEnvironmentForm connect by address', () => {
     button('Connect')?.click();
     await flush();
     const code = input('Pair code');
-    expect(code.placeholder).toBe('Pair code (fbk-…)');
+    expect(code.placeholder).toBe('Pair code (fbk-… or 739-418)');
     expect(code.getAttribute('inputmode')).toBeNull();
     setValue(code, 'fbk-abcdefghijklmnopqrstuvwxyz');
     button('Add environment')?.click();
@@ -185,7 +185,7 @@ describe('AddEnvironmentForm connect by address', () => {
     expect(document.body.querySelector('[role="alert"]')).toBeNull();
     expect(document.body.textContent).not.toContain('Waiting for approval');
     const code = input('Pair code');
-    expect(code.placeholder).toBe('Pair code (fbk-…)');
+    expect(code.placeholder).toBe('Pair code (fbk-… or 739-418)');
     expect(code.getAttribute('inputmode')).toBeNull();
     setValue(code, 'fbk-abcdefghijklmnopqrstuvwxyz');
     code.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));

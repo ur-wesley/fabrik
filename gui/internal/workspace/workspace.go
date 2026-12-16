@@ -119,27 +119,53 @@ func (s *Service) RecentRepos() []RecentRepo {
 	return out
 }
 
-// recentReposFromGUIState parses persisted recents from a GUI state payload.
+// recentReposFromGUIState parses persisted GUI workspace state: the selected tab, open tabs and
+// recents, deduped by normalized path so open GUI tabs and projects beyond the recents cap survive.
 func recentReposFromGUIState(raw string) []RecentRepo {
 	var env struct {
-		Recents []string `json:"recents"`
-		Context struct {
-			Recents []string `json:"recents"`
+		Recents     []string `json:"recents"`
+		OpenTabs    []string `json:"openTabs"`
+		SelectedTab string   `json:"selectedTab"`
+		Context     struct {
+			Recents     []string `json:"recents"`
+			OpenTabs    []string `json:"openTabs"`
+			SelectedTab string   `json:"selectedTab"`
 		} `json:"context"`
 	}
 	if json.Unmarshal([]byte(raw), &env) != nil {
 		return nil
 	}
-	paths := env.Context.Recents
-	if len(paths) == 0 {
-		paths = env.Recents
+	openTabs := env.Context.OpenTabs
+	if len(openTabs) == 0 {
+		openTabs = env.OpenTabs
 	}
+	selected := strings.TrimSpace(env.Context.SelectedTab)
+	if selected == "" {
+		selected = strings.TrimSpace(env.SelectedTab)
+	}
+	recents := env.Context.Recents
+	if len(recents) == 0 {
+		recents = env.Recents
+	}
+	paths := make([]string, 0, len(openTabs)+len(recents)+1)
+	if selected != "" {
+		paths = append(paths, selected)
+	}
+	paths = append(paths, openTabs...)
+	paths = append(paths, recents...)
+
+	seen := make(map[string]bool, len(paths))
 	var out []RecentRepo
 	for _, p := range paths {
 		clean := repopath.CleanAbs(p)
 		if clean == "" {
 			continue
 		}
+		key := repopath.NormalizeKey(clean)
+		if key == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
 		out = append(out, RecentRepo{
 			Path:   clean,
 			Name:   filepath.Base(clean),

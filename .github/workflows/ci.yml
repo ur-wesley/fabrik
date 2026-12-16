@@ -228,6 +228,32 @@ jobs:
           go build -tags headless -trimpath -buildvcs=false -ldflags="-s -w" -o /dev/null .
           go test -tags headless -run TestServerCLI .
 
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+          cache-dependency-path: |
+            android/gradle/wrapper/gradle-wrapper.properties
+            android/gradle/libs.versions.toml
+            android/**/*.gradle.kts
+
+      - name: make Gradle wrapper executable
+        run: chmod +x gradlew
+
+      - name: test, detekt, lint, assemble
+        run: ./gradlew :core:protocol:test :core:network:test :core:chat:test testDebugUnitTest detekt lintDebug assembleDebug
+
   race:
     needs: gui-frontend
     runs-on: ubuntu-latest

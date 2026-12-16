@@ -1,0 +1,65 @@
+{
+  "protocol_version": 1,
+  "code_proof": [
+    {
+      "name": "canonical",
+      "code": "fbk-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+      "proof": "23276985f44f1749456610481ad4ef4a57f79b33cf3068aba4dd54d1fd0db850"
+    },
+    {
+      "name": "mixed_case_and_whitespace_code",
+      "code": "  FBK-AAAAAAAAAAAAAAAAAAAAAAAAAA  ",
+      "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+      "proof": "23276985f44f1749456610481ad4ef4a57f79b33cf3068aba4dd54d1fd0db850"
+    },
+    {
+      "name": "second_code",
+      "code": "fbk-bbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+      "proof": "fc25b8430457e0f1d4ebc818028de85d72ec248c2a4f8b9c956389d4da55fc5f"
+    }
+  ],
+  "sas": [
+    {
+      "name": "fixed_nonces",
+      "client_nonce_hex": "000102030405060708090a0b0c0d0e0f",
+      "server_nonce_hex": "101112131415161718191a1b1c1d1e1f",
+      "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+      "sas": "893 209"
+    },
+    {
+      "name": "second_nonces",
+      "client_nonce_hex": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+      "server_nonce_hex": "e0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+      "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+      "sas": "744 036"
+    }
+  ],
+  "pair_links": [
+    {
+      "name": "ipv4_wss",
+      "wss_url": "wss://100.64.0.7:7420",
+      "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+      "code": "fbk-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "link": "fabrik://pair?u=wss%3A%2F%2F100.64.0.7%3A7420&fp=3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40&c=fbk-aaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "parsed": {
+        "url": "wss://100.64.0.7:7420",
+        "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+        "code": "fbk-aaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    {
+      "name": "hostname_wss",
+      "wss_url": "wss://fabrik.example:7420",
+      "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+      "code": "fbk-bbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "link": "fabrik://pair?u=wss%3A%2F%2Ffabrik.example%3A7420&fp=3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40&c=fbk-bbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "parsed": {
+        "url": "wss://fabrik.example:7420",
+        "fingerprint": "3fa85f64e5717ce2ad7f7a1c0f2ba54a3e2c7f5d6b4e3a2c1d0f9e8d7c6b5a40",
+        "code": "fbk-bbbbbbbbbbbbbbbbbbbbbbbbbb"
+      }
+    }
+  ]
+}

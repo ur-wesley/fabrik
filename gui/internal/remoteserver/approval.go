@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -63,6 +64,12 @@ type PairApprovalRequest struct {
 	Code           string
 	ExpiresAt      time.Time
 	ReplacesDevice string
+	// ShortCode, PairCode and PairLink are set when the server runs with
+	// Deps.HeadlessPairWithCode: the companion 6-digit PAKE code, the companion
+	// fbk- pair code and the fabrik://pair link for that code.
+	ShortCode string
+	PairCode  string
+	PairLink  string
 }
 
 // Approver is told about each pair request that waits for a decision, and when that request ends. Calls run on
@@ -91,6 +98,8 @@ type pairApproval struct {
 	status string
 	// deciding is set while DecidePairRequest creates the device. The request cannot expire meanwhile.
 	deciding bool
+	// bundleLink links the companion pair code and short code that must be removed when the request ends.
+	bundleLink string
 	// done is closed when status leaves pending.
 	done   chan struct{}
 	token  string
@@ -114,8 +123,10 @@ type pairRequestBody struct {
 }
 
 type pairRequestReply struct {
-	RequestID   string `json:"request_id"`
-	ServerNonce string `json:"server_nonce"`
+	RequestID          string `json:"request_id"`
+	ServerNonce        string `json:"server_nonce"`
+	ShortCodeAvailable bool   `json:"short_code_available,omitempty"`
+	CodeLogged         bool   `json:"code_logged,omitempty"`
 }
 
 type pairPollReply struct {
@@ -224,10 +235,26 @@ func (s *Server) handlePairRequest(w http.ResponseWriter, r *http.Request) {
 		s.failPair(w, ip, http.StatusTooManyRequests)
 		return
 	}
+	reply := pairRequestReply{RequestID: reqID, ServerNonce: hex.EncodeToString(serverNonce)}
+	if s.deps.HeadlessPairWithCode {
+		bundle, berr := s.pairs.CreatePairBundle(now, s.consolePairPermissions(), body.DeviceID)
+		if berr != nil {
+			s.dropPendingApproval(reqID)
+			log.Printf("remoteserver: pair bundle: %v", berr)
+			s.failPair(w, ip, http.StatusInternalServerError)
+			return
+		}
+		ap.req.ShortCode = bundle.ShortCode
+		ap.req.PairCode = bundle.PairCode
+		ap.req.PairLink = s.PairLink(bundle.PairCode)
+		ap.bundleLink = bundle.link
+		reply.ShortCodeAvailable = true
+		reply.CodeLogged = true
+	}
 	s.auditApproval("pair_request", reqID, body.DeviceID, ip)
 	go s.watchApproval(ap, approver)
 
-	writeJSON(w, http.StatusOK, pairRequestReply{RequestID: reqID, ServerNonce: hex.EncodeToString(serverNonce)})
+	writeJSON(w, http.StatusOK, reply)
 }
 
 // handleConsolePairRequest answers a headless server's POST /v1/pair/request: it validates and rate-limits the
@@ -271,12 +298,7 @@ func (s *Server) handleConsolePairRequest(
 		s.refuseMalformed(w, ip, pairErrorStatus(err))
 		return
 	}
-	perms := defaultPairPermissions()
-	if preset := s.deps.ConsolePairPreset; preset != "" {
-		if p, perr := PresetPermissions(preset); perr == nil {
-			perms = p
-		}
-	}
+	perms := s.consolePairPermissions()
 	code, expires, err := s.pairs.Create(now, perms)
 	if err != nil {
 		s.failPair(w, ip, http.StatusInternalServerError)
@@ -303,6 +325,17 @@ func (s *Server) allowApprovalRequest(ip string, now time.Time) bool {
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	return st.admitRequestLocked(ip, now)
+}
+
+// consolePairPermissions returns the preset used for headless issued codes:
+// Deps.ConsolePairPreset when valid, otherwise the work preset.
+func (s *Server) consolePairPermissions() Permissions {
+	if preset := s.deps.ConsolePairPreset; preset != "" {
+		if p, err := PresetPermissions(preset); err == nil {
+			return p
+		}
+	}
+	return defaultPairPermissions()
 }
 
 // handlePairPoll long-polls GET /v1/pair/request/{id}. It answers as soon as the request is decided, expires or
@@ -337,7 +370,9 @@ func (s *Server) handlePairPoll(w http.ResponseWriter, r *http.Request) {
 				reply.ServerID = s.serverID
 			}
 			delete(st.pending, id)
+			link := ap.bundleLink
 			st.mu.Unlock()
+			s.cleanupBundle(link, s.now())
 			writeJSON(w, http.StatusOK, reply)
 			return
 		}
@@ -374,14 +409,18 @@ func (s *Server) DecidePairRequest(id string, allow bool, perms Permissions) err
 	}
 	s.settleLocked(ap, now)
 	if ap.status != approvalPending {
+		link := ap.bundleLink
 		st.mu.Unlock()
+		s.cleanupBundle(link, now)
 		return ErrApprovalNotPending
 	}
 	if !allow {
 		st.denied[ap.req.DeviceID] = now.Add(deniedDeviceIgnore)
 		s.finishLocked(ap, approvalDenied)
 		s.auditApproval("pair_denied", id, ap.req.DeviceID, ap.req.IP)
+		link := ap.bundleLink
 		st.mu.Unlock()
+		s.cleanupBundle(link, now)
 		return nil
 	}
 	norm, err := perms.Normalize()
@@ -396,9 +435,9 @@ func (s *Server) DecidePairRequest(id string, allow bool, perms Permissions) err
 	token, dev, err := s.devices.addWith(ap.req.DeviceName, ap.req.DeviceID, norm)
 
 	st.mu.Lock()
-	defer st.mu.Unlock()
 	ap.deciding = false
 	if err != nil {
+		st.mu.Unlock()
 		return err
 	}
 	ap.status = approvalApproved
@@ -406,7 +445,180 @@ func (s *Server) DecidePairRequest(id string, allow bool, perms Permissions) err
 	ap.device = publicDevice(dev)
 	close(ap.done)
 	s.auditApproval("pair_approved", id, dev.ID, ap.req.IP)
+	link := ap.bundleLink
+	st.mu.Unlock()
+	s.cleanupBundle(link, now)
 	return nil
+}
+
+// ListPendingApprovals returns the pair requests still waiting for a decision,
+// sorted by expiry then ID. Expired requests are settled first.
+func (s *Server) ListPendingApprovals() []PairApprovalRequest {
+	st := &s.approvals
+	now := s.now()
+	st.mu.Lock()
+	out := make([]PairApprovalRequest, 0)
+	var links []string
+	for id, ap := range st.pending {
+		s.settleLocked(ap, now)
+		if ap.status == approvalPending {
+			out = append(out, ap.req)
+			continue
+		}
+		links = append(links, ap.bundleLink)
+		if now.After(ap.req.ExpiresAt.Add(approvalRecordKeep)) {
+			delete(st.pending, id)
+		}
+	}
+	st.mu.Unlock()
+	for _, link := range links {
+		s.cleanupBundle(link, now)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].ExpiresAt.Equal(out[j].ExpiresAt) {
+			return out[i].ExpiresAt.Before(out[j].ExpiresAt)
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// DecidePairRequestBySAS decides a pending request by its 6-digit SAS code
+// (spaces, dashes and middle dots are ignored). When sas is empty and exactly
+// one request is pending, that request is chosen; with several pending requests
+// it returns an error asking for the code.
+func (s *Server) DecidePairRequestBySAS(sas string, allow bool, perms Permissions) (PairApprovalRequest, error) {
+	st := &s.approvals
+	now := s.now()
+
+	normSAS := ""
+	if strings.TrimSpace(sas) != "" {
+		code, err := NormalizeShortCode(sas)
+		if err != nil {
+			return PairApprovalRequest{}, err
+		}
+		normSAS = code
+	}
+
+	st.mu.Lock()
+	var candidates []*pairApproval
+	var links []string
+	for id, ap := range st.pending {
+		s.settleLocked(ap, now)
+		if ap.status == approvalPending {
+			candidates = append(candidates, ap)
+			continue
+		}
+		links = append(links, ap.bundleLink)
+		if now.After(ap.req.ExpiresAt.Add(approvalRecordKeep)) {
+			delete(st.pending, id)
+		}
+	}
+	var chosen *pairApproval
+	if normSAS == "" {
+		switch len(candidates) {
+		case 0:
+			st.mu.Unlock()
+			for _, link := range links {
+				s.cleanupBundle(link, now)
+			}
+			return PairApprovalRequest{}, ErrApprovalUnknown
+		case 1:
+			chosen = candidates[0]
+		default:
+			st.mu.Unlock()
+			for _, link := range links {
+				s.cleanupBundle(link, now)
+			}
+			return PairApprovalRequest{}, fmt.Errorf("%d pending pair requests; specify the 6-digit SAS code", len(candidates))
+		}
+	} else {
+		for _, ap := range candidates {
+			code, err := NormalizeShortCode(ap.req.Code)
+			if err == nil && code == normSAS {
+				chosen = ap
+			}
+		}
+		if chosen == nil {
+			st.mu.Unlock()
+			for _, link := range links {
+				s.cleanupBundle(link, now)
+			}
+			return PairApprovalRequest{}, ErrApprovalUnknown
+		}
+	}
+	req := chosen.req
+	st.mu.Unlock()
+	for _, link := range links {
+		s.cleanupBundle(link, now)
+	}
+	if err := s.DecidePairRequest(req.ID, allow, perms); err != nil {
+		return PairApprovalRequest{}, err
+	}
+	return req, nil
+}
+
+// pendingApprovalSnapshot returns the request with id when it is still pending.
+func (s *Server) pendingApprovalSnapshot(id string) (PairApprovalRequest, bool) {
+	st := &s.approvals
+	now := s.now()
+	st.mu.Lock()
+	ap, ok := st.pending[id]
+	if !ok {
+		st.mu.Unlock()
+		return PairApprovalRequest{}, false
+	}
+	s.settleLocked(ap, now)
+	if ap.status != approvalPending {
+		link := ap.bundleLink
+		st.mu.Unlock()
+		s.cleanupBundle(link, now)
+		return PairApprovalRequest{}, false
+	}
+	req := ap.req
+	st.mu.Unlock()
+	return req, true
+}
+
+// cancelPendingApprovalForDevice ends any pending SAS approval for deviceID. It
+// is called when the device pairs through a companion code instead, so the
+// operator's approval prompt closes cleanly.
+func (s *Server) cancelPendingApprovalForDevice(deviceID string) {
+	st := &s.approvals
+	now := s.now()
+	st.mu.Lock()
+	var links []string
+	for _, ap := range st.pending {
+		if ap.status == approvalPending && ap.req.DeviceID == deviceID && !ap.deciding {
+			if s.finishLocked(ap, approvalExpired) {
+				s.auditApproval("pair_cancelled", ap.req.ID, ap.req.DeviceID, ap.req.IP)
+				links = append(links, ap.bundleLink)
+			}
+		}
+	}
+	st.mu.Unlock()
+	for _, link := range links {
+		s.cleanupBundle(link, now)
+	}
+}
+
+// cleanupBundle removes the companion pair code and short code linked by link.
+func (s *Server) cleanupBundle(link string, now time.Time) {
+	if link == "" {
+		return
+	}
+	if err := s.pairs.RemoveLink(link, now); err != nil {
+		log.Printf("remoteserver: cleanup pair bundle: %v", err)
+	}
+}
+
+// dropPendingApproval removes a just-admitted approval that was never reported
+// to the approver (its watch goroutine has not started yet).
+func (s *Server) dropPendingApproval(id string) {
+	st := &s.approvals
+	st.mu.Lock()
+	delete(st.pending, id)
+	st.mu.Unlock()
 }
 
 // admitApproval adds a pending request. It refuses the request when its IP has opened maxApprovalRequestsPerIP
@@ -503,21 +715,40 @@ func (s *Server) watchApproval(ap *pairApproval, approver Approver) {
 	for {
 		select {
 		case <-ap.done:
+			s.approvals.mu.Lock()
+			expired := ap.status == approvalExpired
+			link := ap.bundleLink
+			s.approvals.mu.Unlock()
+			if expired {
+				s.cleanupBundle(link, s.now())
+			}
 			approver.PairRequestClosed(ap.req.ID)
 			return
 		case <-tick.C:
+			now := s.now()
 			s.approvals.mu.Lock()
-			s.settleLocked(ap, s.now())
+			s.settleLocked(ap, now)
+			expired := ap.status == approvalExpired
+			link := ap.bundleLink
 			s.approvals.mu.Unlock()
+			if expired {
+				s.cleanupBundle(link, now)
+			}
 		case <-stop:
 			// The server is closing. A request being decided is left to finish, and the ticker then
 			// expires it at its deadline, so stop is taken once.
 			stop = nil
+			now := s.now()
 			s.approvals.mu.Lock()
-			if s.finishLocked(ap, approvalExpired) {
+			expired := s.finishLocked(ap, approvalExpired)
+			if expired {
 				s.auditApproval("pair_expired", ap.req.ID, ap.req.DeviceID, ap.req.IP)
 			}
+			link := ap.bundleLink
 			s.approvals.mu.Unlock()
+			if expired {
+				s.cleanupBundle(link, now)
+			}
 		}
 	}
 }

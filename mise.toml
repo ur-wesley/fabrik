@@ -126,3 +126,25 @@ depends = ["cli:check", "gui:check"]
 [tasks."release:check"]
 description = "Run pre-release gate (versions:check + scripts:test + check)"
 depends = ["versions:check", "scripts:test", "check"]
+
+# --- Android ---
+
+[tasks."android:test"]
+description = "Run Android unit tests across all modules"
+run = "node scripts/android-gradle.mjs :core:protocol:test :core:network:test :core:chat:test testDebugUnitTest"
+
+[tasks."android:lint"]
+description = "Run Detekt and Android Lint (debug) on the Android project"
+run = "node scripts/android-gradle.mjs detekt lintDebug"
+
+[tasks."android:apk"]
+description = "Assemble the debug Android APK"
+run = "node scripts/android-gradle.mjs assembleDebug"
+
+[tasks."android:install"]
+description = "Install the debug APK on the connected device or emulator"
+run = "node scripts/android-gradle.mjs installDebug"
+
+[tasks."android:check"]
+description = "Run full Android gate (unit tests, Detekt, lint, debug APK)"
+run = "node scripts/android-gradle.mjs :core:protocol:test :core:network:test :core:chat:test testDebugUnitTest detekt lintDebug assembleDebug"

@@ -241,7 +241,7 @@ export function AddEnvironmentForm(props: AddEnvironmentFormProps): JSX.Element 
         <p class="text-meta text-muted">{codeMessage()}</p>
         <Input
           aria-label="Pair code"
-          placeholder="Pair code (fbk-…)"
+          placeholder="Pair code (fbk-… or 739-418)"
           autocomplete="off"
           spellcheck={false}
           value={pairCode()}

@@ -1,0 +1,86 @@
+{
+  "protocol_version": 1,
+  "frames": {
+    "mobile_hello": {
+      "type": "hello",
+      "protocol": 1,
+      "app_version": "1.4.0",
+      "client_kind": "mobile",
+      "server_id": ""
+    },
+    "server_hello": {
+      "type": "hello",
+      "protocol": 1,
+      "app_version": "2.4.0",
+      "server_id": "srv-7f3a2c1d",
+      "boot_id": "0123456789abcdef0123456789abcdef"
+    },
+    "call": {
+      "type": "call",
+      "id": "c-1",
+      "method": "ChatService.ListProjectSessions",
+      "args": [
+        "/home/user/fabrik"
+      ]
+    },
+    "result_ok": {
+      "type": "result",
+      "id": "c-1",
+      "ok": true,
+      "value": {
+        "sessions": []
+      }
+    },
+    "result_error": {
+      "type": "result",
+      "id": "c-2",
+      "ok": false,
+      "error": "permission_denied: capability chat"
+    },
+    "cancel": {
+      "type": "cancel",
+      "id": "c-1"
+    },
+    "event": {
+      "type": "event",
+      "seq": 42,
+      "name": "canvas-chat-patch",
+      "data": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1"
+      }
+    },
+    "resync": {
+      "type": "resync",
+      "last_seq": 100
+    },
+    "bye": {
+      "type": "bye",
+      "reason": "version-mismatch",
+      "app_version": "2.4.0"
+    },
+    "permissions": {
+      "preset": "full",
+      "all_projects": true,
+      "caps": [
+        "view",
+        "chat",
+        "run",
+        "edit",
+        "git_write",
+        "terminal",
+        "add_projects",
+        "machine_setup",
+        "port_forward"
+      ],
+      "roots": [
+        "/home/user/fabrik",
+        "/home/user/work"
+      ],
+      "terminal": true,
+      "port_forward": true,
+      "device_id": "device-1",
+      "device_name": "Pixel 9"
+    }
+  }
+}

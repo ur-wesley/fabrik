@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <!-- Monochrome silhouette from gui/build/appicon.icon/Assets/wails_icon_vector.svg
+         plus the crane hook, scaled 0.62 around the canvas centre for Material You themed icons. -->
+    <group
+        android:pivotX="256"
+        android:pivotY="256"
+        android:scaleX="0.62"
+        android:scaleY="0.62">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M92.6,417.6L123.5,443.1L202.8,424.6L202.8,214.8L419.4,164.3L419.4,94.4L388.5,68.9L92.6,137.9Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M214.5,258.3L351.9,226.3L382.8,251.8L382.8,316.3L245.4,348.3L214.5,322.9L214.5,306.4L224.8,314.8L224.8,283.3L214.5,274.8Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M294.1,176H303.1V224H294.1Z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M291.6,220H305.6A5,5 0 0 1 310.6,225V232A5,5 0 0 1 305.6,237H291.6A5,5 0 0 1 286.6,232V225A5,5 0 0 1 291.6,220Z" />
+        <path
+            android:pathData="M298.6,233V238A9.5,9.5 0 1 1 289.1,247.5"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeWidth="8"
+            android:strokeLineCap="round" />
+    </group>
+</vector>

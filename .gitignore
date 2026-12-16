@@ -43,3 +43,14 @@ npm/*/bin/*.dll
 .fabrik/wiki/wiki.db-wal
 .fabrik/wiki/wiki.db-shm
 .fabrik/wiki/site/
+
+# Android
+android/local.properties
+android/.gradle/
+android/.kotlin/
+android/build/
+android/**/build/
+*.apk
+*.aab
+*.jks
+*.keystore

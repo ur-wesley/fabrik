@@ -45,7 +45,7 @@ export function PairCodeEntry(props: PairCodeEntryProps): JSX.Element {
       <p class="text-meta text-muted">{props.message}</p>
       <Input
         aria-label="Pair code"
-        placeholder="Pair code (fbk-…)"
+        placeholder="Pair code (fbk-… or 739-418)"
         autocomplete="off"
         spellcheck={false}
         value={code()}

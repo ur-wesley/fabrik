@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -33,13 +35,26 @@ const (
 		"10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7"
 )
 
-// cliOut and cliErr receive CLI output. Tests replace them.
+// cliOut and cliErr receive CLI output. Tests replace them. cliIn is the
+// terminal input the headless server reads approval lines from;
+// isInteractiveStdin reports whether stdin is a character device (a TTY).
 //
 //nolint:gochecknoglobals // process-wide CLI streams, swapped by tests.
 var (
 	cliOut io.Writer = os.Stdout
 	cliErr io.Writer = os.Stderr
+	cliIn  io.Reader = os.Stdin
 )
+
+//nolint:gochecknoglobals // test hook for TTY detection.
+var isInteractiveStdin = stdinIsTerminal
+
+// stdinIsTerminal reports whether os.Stdin is a character device (a terminal),
+// without pulling in a platform-specific dependency.
+func stdinIsTerminal() bool {
+	fi, err := os.Stdin.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+}
 
 // Provider commands and the address-detection seams are variables so tests can substitute them.
 //
@@ -73,13 +88,19 @@ const serverUsage = `usage: fabrik-server <command> [flags]
 
 commands:
   start [--addr ip[:port]|auto] [--advertise-addr ip[:port]] [--root dir]...
-        [--default-root dir]... [--no-terminal] [--no-ports]
+        [--default-root dir]... [--no-terminal] [--no-ports] [--no-qr]
         run the remote server in the foreground; without a port, a random
         free port is chosen at first start and saved (see status). --addr auto
         picks the Tailscale address, then the primary private IPv4.
   pair [--preset full|work|view]
-        create a pair code and print the link and QR; the default preset is
-        work, or full inside a sandbox container
+        create a pair code and a linked 6-digit short code, printing the link,
+        short code and QR; the default preset is work, or full inside a
+        sandbox container
+  approve [--list] [--preset full|work|view] [sas-code]
+        allow a pending pair request by its 6-digit SAS code (or the only
+        pending request); --list shows pending requests
+  deny [sas-code]
+        refuse a pending pair request by its 6-digit SAS code
   devices list         list paired devices
   devices permissions <id|name> [--preset full|work|view] [--allow cap,...]
         [--deny cap,...] [--projects all|<abs path>,...]
@@ -111,6 +132,10 @@ func runServerCLI(args []string) int {
 		return runStart(context.Background(), rest)
 	case "pair":
 		return cmdPair(rest)
+	case "approve":
+		return cmdApprove(rest)
+	case "deny":
+		return cmdDeny(rest)
 	case "devices":
 		return cmdDevices(rest)
 	case "cert":
@@ -158,6 +183,7 @@ func runStart(parent context.Context, args []string) int {
 	terminal := fs.Bool("terminal", false, "enable the terminal service for remote clients (overrides config)")
 	noPorts := fs.Bool("no-ports", false, "disable the port-forwarding service for remote clients")
 	ports := fs.Bool("ports", false, "enable the port-forwarding service for remote clients (overrides config)")
+	noQR := fs.Bool("no-qr", false, "do not print a QR code for pair requests")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
@@ -298,8 +324,11 @@ func runStart(parent context.Context, args []string) int {
 		log.Printf("flow trigger manager: %v", err)
 	}
 
-	srv, cleanup, err := startRemoteServer(ctx, core, fan, GetAppVersion(), dir, nil, cfg,
-		consolePairOption(cliOut, consolePairPreset()))
+	preset := consolePairPreset()
+	approver := newHeadlessConsoleApprover(cliOut, preset, !*noQR && !qrDisabledByEnv())
+	srv, cleanup, err := startRemoteServer(ctx, core, fan, GetAppVersion(), dir, approver, cfg,
+		consolePairOption(cliOut, preset),
+		headlessPairOption(preset))
 	if err != nil {
 		shutdownEngine(core, release)
 		return fail(fmt.Errorf("start remote server: %w", err))
@@ -315,7 +344,13 @@ func runStart(parent context.Context, args []string) int {
 	}
 	fmt.Fprintf(cliOut, "Fabrik server listening on %s\n", srv.URL())
 	fmt.Fprintf(cliOut, "Fingerprint: %s\n", srv.Fingerprint())
-	fmt.Fprintln(cliOut, "Pair requests from discovered machines print a one-time code here; `fabrik-server pair` also works.")
+	fmt.Fprintln(cliOut, "Pair requests print an SAS code here: press y to approve or n to deny "+
+		"(or run `fabrik-server approve <sas>`); on the phone enter the 6-digit short code or scan the QR, "+
+		"and `fabrik-server pair` also works.")
+
+	if isInteractiveStdin() {
+		go runApprovalLoop(ctx, cliIn, cliOut, dir, preset)
+	}
 
 	var initDone chan struct{}
 	if shouldInitProvidersFirstStart(dir) {
@@ -478,6 +513,141 @@ func consolePairOption(out io.Writer, preset string) remoteServerOption {
 	}
 }
 
+// headlessPairOption turns on the headless pairing features: SAS approval requests that
+// carry a linked fbk- pair code and 6-digit PAKE short code, and the loopback control
+// IPC used by `fabrik-server approve`/`deny`.
+func headlessPairOption(preset string) remoteServerOption {
+	return func(deps *remoteserver.Deps) {
+		deps.HeadlessPairWithCode = true
+		deps.EnableControlIPC = true
+		deps.ConsolePairPreset = preset
+	}
+}
+
+// headlessConsoleApprover prints each pair request to the console: the SAS code to
+// approve interactively, the 6-digit short code, the pair link and (unless disabled) a
+// terminal QR code. It implements remoteserver.Approver.
+type headlessConsoleApprover struct {
+	out    io.Writer
+	preset string
+	showQR bool
+	mu     sync.Mutex
+}
+
+// newHeadlessConsoleApprover returns an approver that writes to out.
+func newHeadlessConsoleApprover(out io.Writer, preset string, showQR bool) *headlessConsoleApprover {
+	return &headlessConsoleApprover{out: out, preset: preset, showQR: showQR}
+}
+
+// PairRequested prints the approval prompt for req.
+func (a *headlessConsoleApprover) PairRequested(req remoteserver.PairApprovalRequest) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	fmt.Fprintf(a.out, "[pair] %s (%s) requested pairing\n", req.DeviceName, req.IP)
+	fmt.Fprintf(a.out, "[pair] SAS code:   %s  (press y to allow, n to deny, or run: fabrik-server approve %s)\n",
+		req.Code, strings.ReplaceAll(req.Code, " ", ""))
+	fmt.Fprintf(a.out, "[pair] Short code: %s  (enter on phone if console is read-only)\n", req.ShortCode)
+	fmt.Fprintf(a.out, "[pair] Pair link:  %s\n", req.PairLink)
+	fmt.Fprintf(a.out, "[pair] Expires:    %s (preset: %s)\n",
+		req.ExpiresAt.Local().Format(time.DateTime), a.preset)
+	if a.showQR && req.PairLink != "" {
+		qrterminal.GenerateHalfBlock(req.PairLink, qrterminal.L, a.out)
+	}
+}
+
+// PairRequestClosed is called when a request is decided or expires. Nothing is printed.
+func (a *headlessConsoleApprover) PairRequestClosed(string) {}
+
+// qrDisabledByEnv reports whether FABRIK_SERVER_NO_QR=1/true disables terminal QR output.
+func qrDisabledByEnv() bool {
+	v := strings.TrimSpace(os.Getenv("FABRIK_SERVER_NO_QR"))
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// runApprovalLoop reads approval lines from in until ctx ends or in reaches EOF. Each
+// line is handled by handleApprovalLine. A line consumed while no request is pending
+// is ignored.
+func runApprovalLoop(ctx context.Context, in io.Reader, out io.Writer, dir, preset string) {
+	lines := make(chan string)
+	go func() {
+		defer close(lines)
+		scanner := bufio.NewScanner(in)
+		for scanner.Scan() {
+			select {
+			case lines <- scanner.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case line, ok := <-lines:
+			if !ok {
+				return
+			}
+			handleApprovalLine(ctx, line, out, dir, preset)
+		}
+	}
+}
+
+// handleApprovalLine applies one interactive approval line:
+//
+//	y|yes [digits]        approve the pending request
+//	approve [digits]      approve the pending request
+//	n|no [digits]         deny the pending request
+//	deny [digits]         deny the pending request
+//
+// With digits (a 6-digit SAS code) the matching request is decided. Without digits
+// the only pending request is decided; with several pending the server asks for the
+// code. Lines that are not one of these, or arrive while nothing is pending, are
+// ignored.
+func handleApprovalLine(ctx context.Context, line string, out io.Writer, dir, preset string) {
+	fields := strings.Fields(strings.TrimSpace(line))
+	if len(fields) == 0 {
+		return
+	}
+	var allow bool
+	switch strings.ToLower(fields[0]) {
+	case "y", "yes", "approve":
+		allow = true
+	case "n", "no", "deny":
+		allow = false
+	default:
+		return
+	}
+	target := ""
+	if len(fields) > 1 {
+		target = strings.Join(fields[1:], " ")
+	}
+	pending, err := remoteserver.ListPendingViaControl(ctx, dir)
+	if err != nil {
+		fmt.Fprintf(out, "[pair] cannot list pending pair requests: %v\n", err)
+		return
+	}
+	if len(pending) == 0 {
+		return
+	}
+	if target == "" {
+		// Prefer the latest pending request; ListPendingViaControl sorts by expiry,
+		// so the last entry was admitted most recently.
+		target = pending[len(pending)-1].ID
+	}
+	decided, err := remoteserver.DecideViaControl(ctx, dir, target, allow, preset)
+	if err != nil {
+		fmt.Fprintf(out, "[pair] decision failed: %v\n", err)
+		return
+	}
+	if decided.Allow {
+		fmt.Fprintf(out, "[pair] Approved %s (%s) with preset %s\n",
+			decided.DeviceName, decided.Code, decided.Preset)
+	} else {
+		fmt.Fprintf(out, "[pair] Denied %s (%s)\n", decided.DeviceName, decided.Code)
+	}
+}
+
 // shutdownEngine stops the core services, flow triggers and scheduler, then releases the engine lock.
 func shutdownEngine(core *coreServices, release func()) {
 	core.shutdown()
@@ -533,24 +703,91 @@ func cmdPair(args []string) int {
 	if err != nil {
 		return fail(err)
 	}
-	code, expires, err := remoteserver.OpenPairCodes(dir).Create(time.Now(), perms)
+	bundle, err := remoteserver.OpenPairCodes(dir).CreatePairBundle(time.Now(), perms, "")
 	if err != nil {
 		return fail(err)
 	}
 	wssURL := "wss://" + wssAddr
-	link := remoteserver.BuildPairLink(wssURL, fp, code)
+	link := remoteserver.BuildPairLink(wssURL, fp, bundle.PairCode)
 
 	if release, _, err := remoteserver.AcquireEngineLock(dir, "server"); err == nil {
 		release()
 		fmt.Fprintln(cliErr, "warning: fabrik-server is not running; the code works once you start it")
 	}
 
+	fmt.Fprintf(cliOut, "Short code:  %s\n", bundle.ShortCode)
 	fmt.Fprintf(cliOut, "Pair link:   %s\n\n", link)
 	fmt.Fprintf(cliOut, "URL:         %s\n", wssURL)
 	fmt.Fprintf(cliOut, "Fingerprint: %s\n", fp)
-	fmt.Fprintf(cliOut, "Code:        %s\n", code)
-	fmt.Fprintf(cliOut, "Expires:     %s (single use)\n\n", expires.Local().Format(time.DateTime))
+	fmt.Fprintf(cliOut, "Code:        %s\n", bundle.PairCode)
+	fmt.Fprintf(cliOut, "Expires:     %s (single use)\n\n", bundle.ExpiresAt.Local().Format(time.DateTime))
 	qrterminal.GenerateHalfBlock(link, qrterminal.L, cliOut)
+	return 0
+}
+
+// cmdApprove lists pending pair requests or approves one through the running server's
+// loopback control IPC. With no sas-code argument it approves the only pending request.
+func cmdApprove(args []string) int {
+	fs := flag.NewFlagSet("approve", flag.ContinueOnError)
+	fs.SetOutput(cliErr)
+	list := fs.Bool("list", false, "list pending pair requests")
+	preset := fs.String("preset", consolePairPreset(), "permissions the approved device gets: full, work or view")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	dir, err := serverDir()
+	if err != nil {
+		return fail(err)
+	}
+	ctx := context.Background()
+	if *list {
+		pending, err := remoteserver.ListPendingViaControl(ctx, dir)
+		if err != nil {
+			return fail(err)
+		}
+		if len(pending) == 0 {
+			fmt.Fprintln(cliOut, "no pending pair requests")
+			return 0
+		}
+		tw := tabwriter.NewWriter(cliOut, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(tw, "SAS\tDEVICE\tIP\tEXPIRES")
+		for _, p := range pending {
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", p.Code, p.DeviceName, p.IP,
+				p.ExpiresAt.Local().Format(time.DateTime))
+		}
+		_ = tw.Flush()
+		return 0
+	}
+	if _, err := remoteserver.PresetPermissions(*preset); err != nil {
+		return fail(err)
+	}
+	sas := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	decided, err := remoteserver.DecideViaControl(ctx, dir, sas, true, *preset)
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(cliOut, "[pair] Approved %s (%s) with preset %s\n",
+		decided.DeviceName, decided.Code, decided.Preset)
+	return 0
+}
+
+// cmdDeny denies a pending pair request through the running server's control IPC.
+func cmdDeny(args []string) int {
+	fs := flag.NewFlagSet("deny", flag.ContinueOnError)
+	fs.SetOutput(cliErr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	dir, err := serverDir()
+	if err != nil {
+		return fail(err)
+	}
+	sas := strings.TrimSpace(strings.Join(fs.Args(), " "))
+	decided, err := remoteserver.DecideViaControl(context.Background(), dir, sas, false, "")
+	if err != nil {
+		return fail(err)
+	}
+	fmt.Fprintf(cliOut, "[pair] Denied %s (%s)\n", decided.DeviceName, decided.Code)
 	return 0
 }
 

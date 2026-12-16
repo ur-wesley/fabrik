@@ -149,6 +149,9 @@ func learnFingerprint(ctx context.Context, p *tofuPin, hostport string) error {
 // fingerprint on a first connection, binds the code proof to it, and pins every later request to it. It
 // returns the fingerprint it saw, which the caller stores with the environment.
 func PairWithCode(ctx context.Context, baseURL, code, deviceName, deviceID string) (PairResult, string, error) {
+	if _, err := remoteserver.NormalizeShortCode(code); err == nil {
+		return PairWithShortCode(ctx, baseURL, code, deviceName, deviceID)
+	}
 	base, err := NormalizeServerURL(baseURL)
 	if err != nil {
 		return PairResult{}, "", err

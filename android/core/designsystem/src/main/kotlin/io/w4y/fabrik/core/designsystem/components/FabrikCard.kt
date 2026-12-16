@@ -1,0 +1,54 @@
+package io.w4y.fabrik.core.designsystem.components
+
+import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
+import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+
+/**
+ * Flat Fabrik card: card surface with a single 1dp hairline and 10dp corners.
+ * Never nest bordered cards inside cards.
+ */
+@Composable
+fun FabrikCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    contentPadding: PaddingValues = PaddingValues(12.dp),
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = LocalFabrikColors.current
+    val haptics = rememberFabrikHaptics()
+    val shape = RoundedCornerShape(FabrikRadius.Card)
+    val clickModifier = if (onClick != null) {
+        Modifier.clickable(role = Role.Button) {
+            haptics.tap()
+            onClick()
+        }
+    } else {
+        Modifier
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.bgCard)
+            .border(BorderStroke(1.dp, colors.borderLine), shape)
+            .then(clickModifier)
+            .padding(contentPadding),
+        content = content,
+    )
+}

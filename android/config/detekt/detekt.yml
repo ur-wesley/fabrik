@@ -1,0 +1,53 @@
+# Detekt configuration tuned for a Jetpack Compose Android codebase.
+# Built on top of the default rule set (buildUponDefaultConfig = true).
+
+build:
+  maxIssues: 0
+
+config:
+  validation: true
+  warningsAsErrors: false
+
+complexity:
+  LongMethod:
+    threshold: 100
+  LongParameterList:
+    functionThreshold: 8
+    constructorThreshold: 8
+    ignoreDefaultParameters: true
+  CyclomaticComplexMethod:
+    threshold: 15
+  CognitiveComplexMethod:
+    threshold: 20
+  TooManyFunctions:
+    thresholdInFiles: 25
+    thresholdInClasses: 20
+    thresholdInInterfaces: 20
+    thresholdInObjects: 25
+    ignorePrivate: true
+    ignoreOverridden: true
+
+naming:
+  FunctionNaming:
+    active: true
+    ignoreAnnotated:
+      - "Composable"
+      - "androidx.compose.runtime.Composable"
+  MatchingDeclarationName:
+    active: false
+
+style:
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    maxLineLength: 120
+    excludeCommentStatements: true
+  ReturnCount:
+    max: 4
+    excludeGuardClauses: true
+  UnusedPrivateMember:
+    ignoreAnnotated:
+      - "Preview"
+      - "androidx.compose.ui.tooling.preview.Preview"
+  ForbiddenComment:
+    active: false

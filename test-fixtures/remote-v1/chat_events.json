@@ -1,0 +1,245 @@
+{
+  "protocol_version": 1,
+  "events": {
+    "canvas-chat-patch": {
+      "text": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1",
+        "board_id": "board-1",
+        "repo_path": "/home/user/fabrik",
+        "title": "Fix login",
+        "event": {
+          "kind": "text",
+          "reply": "Hello from the agent"
+        },
+        "index": 0
+      },
+      "thinking": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1",
+        "board_id": "board-1",
+        "repo_path": "/home/user/fabrik",
+        "title": "Fix login",
+        "event": {
+          "kind": "thinking",
+          "reply": "Inspecting the project files"
+        },
+        "index": 1
+      },
+      "tool_start": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1",
+        "board_id": "board-1",
+        "repo_path": "/home/user/fabrik",
+        "title": "Fix login",
+        "event": {
+          "kind": "tool_start",
+          "task_id": "tool-1",
+          "tool": "read",
+          "tool_kind": "read",
+          "title": "Read README.md",
+          "status": "running",
+          "locations": [
+            {
+              "path": "README.md",
+              "start_line": 1,
+              "end_line": 20
+            }
+          ]
+        },
+        "index": 2
+      },
+      "tool_end": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1",
+        "board_id": "board-1",
+        "repo_path": "/home/user/fabrik",
+        "title": "Fix login",
+        "event": {
+          "edit": {
+            "path": "README.md",
+            "operation": "update",
+            "diff": "@@ -1 +1 @@\n-old\n+new",
+            "adds": 1,
+            "dels": 1
+          },
+          "kind": "tool_end",
+          "task_id": "tool-1",
+          "tool": "read",
+          "tool_kind": "read",
+          "title": "Read README.md",
+          "status": "completed",
+          "duration_ms": 42
+        },
+        "index": 3
+      },
+      "permission": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1",
+        "board_id": "board-1",
+        "repo_path": "/home/user/fabrik",
+        "title": "Fix login",
+        "event": {
+          "permission": {
+            "id": "perm-1",
+            "session_id": "sess-1",
+            "action": "execute",
+            "command": "go test ./...",
+            "resources": [
+              "main.go"
+            ],
+            "message": "Run the test suite?"
+          },
+          "kind": "permission",
+          "task_id": "perm-1",
+          "title": "Allow command?",
+          "status": "pending"
+        },
+        "index": 4
+      },
+      "question": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1",
+        "board_id": "board-1",
+        "repo_path": "/home/user/fabrik",
+        "title": "Fix login",
+        "event": {
+          "question": {
+            "id": "q-1",
+            "session_id": "sess-1",
+            "title": "Where should I deploy?",
+            "fields": [
+              {
+                "key": "env",
+                "title": "Environment",
+                "type": "select",
+                "options": [
+                  {
+                    "value": "staging",
+                    "label": "Staging"
+                  },
+                  {
+                    "value": "prod",
+                    "label": "Production"
+                  }
+                ],
+                "required": true
+              }
+            ]
+          },
+          "kind": "question",
+          "task_id": "q-1",
+          "title": "Choose environment",
+          "status": "pending"
+        },
+        "index": 5
+      },
+      "todos": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1",
+        "board_id": "board-1",
+        "repo_path": "/home/user/fabrik",
+        "title": "Fix login",
+        "event": {
+          "kind": "todos",
+          "todos": [
+            {
+              "id": "t1",
+              "content": "Add mobile endpoint",
+              "active_form": "Adding mobile endpoint",
+              "status": "in_progress"
+            },
+            {
+              "id": "t2",
+              "content": "Run tests",
+              "status": "pending"
+            }
+          ]
+        },
+        "index": 6
+      },
+      "error": {
+        "session_id": "sess-1",
+        "turn_id": "turn-1",
+        "board_id": "board-1",
+        "repo_path": "/home/user/fabrik",
+        "title": "Fix login",
+        "event": {
+          "kind": "error",
+          "title": "Provider failed",
+          "status": "failed",
+          "detail": "upstream timeout"
+        },
+        "index": 7
+      }
+    },
+    "canvas-chat-done": {
+      "session_id": "sess-1",
+      "turn_id": "turn-1",
+      "board_id": "board-1",
+      "repo_path": "/home/user/fabrik",
+      "title": "Fix login",
+      "replies": [
+        "Done.",
+        "All tests pass."
+      ]
+    },
+    "canvas-chat-error": {
+      "session_id": "sess-1",
+      "turn_id": "turn-1",
+      "board_id": "board-1",
+      "repo_path": "/home/user/fabrik",
+      "title": "Fix login",
+      "error": "provider failed: upstream timeout",
+      "rejected": false
+    },
+    "canvas-chat-queue": {
+      "session_id": "sess-1",
+      "items": [
+        {
+          "id": "q-1",
+          "session_id": "sess-1",
+          "body": "Follow-up question",
+          "attachments_json": "[]",
+          "source": "user",
+          "created_at": "2026-12-16T10:00:00.000000000Z",
+          "position": 0
+        }
+      ],
+      "paused": false,
+      "started_id": "q-0",
+      "can_steer": true
+    },
+    "canvas-chat-session-created": {
+      "session_id": "sess-1",
+      "board_id": "board-1",
+      "repo_path": "/home/user/fabrik",
+      "title": "Fix login",
+      "provider": "opencode"
+    },
+    "canvas-chat-history-changed": {
+      "session_id": "sess-1",
+      "board_id": "board-1",
+      "reason": "rewind"
+    },
+    "active_chat_turn": {
+      "turn_id": "turn-1",
+      "started_at": "2026-12-16T10:00:00.000000000Z",
+      "events": [
+        {
+          "kind": "text",
+          "reply": "Hello from the agent"
+        }
+      ],
+      "last_index": 0,
+      "active": true
+    },
+    "chat_message": {
+      "id": "msg-1",
+      "session_id": "sess-1",
+      "role": "user",
+      "body": "Fix the login flow",
+      "created_at": "2026-12-16T09:59:00.000000000Z"
+    }
+  }
+}

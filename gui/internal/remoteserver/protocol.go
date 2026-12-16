@@ -30,14 +30,28 @@ const (
 	ByeProtocolError   = "protocol-error"
 )
 
+// Client kinds a hello frame may declare. An empty client kind is treated as
+// desktop, so existing desktop clients keep the strict version rule.
+const (
+	ClientKindDesktop = "desktop"
+	ClientKindMobile  = "mobile"
+)
+
 // Hello is exchanged once at the start of a connection. The client sends its
 // protocol, app version and, optionally, SinceSeq: the server replays events
 // after that sequence (or sends resync) before any other frame. 0 means live
 // events only. The server's reply leaves SinceSeq unset.
+//
+// ClientKind is sent only by clients that opt in (currently "mobile"). An
+// empty or "desktop" value keeps the strict major.minor version check. A
+// "mobile" client speaking protocol 1 with a non-empty AppVersion may connect
+// across desktop minor/dev version differences; the server still reports its
+// own AppVersion in the hello reply.
 type Hello struct {
 	Type       string `json:"type"`
 	Protocol   int    `json:"protocol"`
 	AppVersion string `json:"app_version"`
+	ClientKind string `json:"client_kind,omitempty"`
 	ServerID   string `json:"server_id"`
 	// BootID is random per server instance. A client that sees it change knows
 	// the sequence numbers restarted and must resync.
@@ -107,6 +121,22 @@ func CompatibleVersions(a, b string) bool {
 		return false
 	}
 	return pa[0] == pb[0] && pa[1] == pb[1]
+}
+
+// HelloAcceptable reports whether a client's hello may proceed on this server.
+// Protocol must match exactly. Desktop clients (empty ClientKind or "desktop")
+// keep the strict CompatibleVersions rule. Mobile clients speaking the current
+// protocol with a non-empty AppVersion are accepted across minor and dev
+// version differences, so an Android app release can talk to any protocol-1
+// host.
+func HelloAcceptable(h Hello, serverVersion string) bool {
+	if h.Protocol != ProtocolVersion {
+		return false
+	}
+	if CompatibleVersions(h.AppVersion, serverVersion) {
+		return true
+	}
+	return h.ClientKind == ClientKindMobile && strings.TrimSpace(h.AppVersion) != ""
 }
 
 // PermissionsMethod is the builtin call that returns the caller's effective permissions (PermissionsView).

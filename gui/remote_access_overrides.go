@@ -106,6 +106,10 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	"ChatService.ResizeProviderAuthSession": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.CloseProviderAuthSession":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ListActiveSessions":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
+	// Board-free mobile chat bootstrap: resolves/creates the project and default Main board for the repo.
+	"ChatService.EnsureProjectBoard": {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	// Lists non-archived sessions across every board of the repo's project; read-only.
+	"ChatService.ListProjectSessions": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
 	// Fixed tool version/status probe; no user-controlled command.
 	"ChatService.ListModels": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	// A rewind restores agent-written files and cuts the transcript: it writes, so it needs edit.

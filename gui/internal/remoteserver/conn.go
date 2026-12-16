@@ -136,7 +136,7 @@ func (c *conn) run() {
 		c.closeWS(websocket.StatusPolicyViolation, "hello required")
 		return
 	}
-	if hello.Protocol != ProtocolVersion || !CompatibleVersions(hello.AppVersion, c.s.deps.AppVersion) {
+	if !HelloAcceptable(hello, c.s.deps.AppVersion) {
 		c.terminateWithBye(Bye{Type: FrameBye, Reason: ByeVersionMismatch, AppVersion: c.s.deps.AppVersion}, websocket.StatusPolicyViolation)
 		return
 	}

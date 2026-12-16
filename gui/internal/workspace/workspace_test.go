@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -125,6 +126,37 @@ func TestInitProjectValidatesDirectory(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "does-not-exist")
 	if _, err := svc.InitProject(missing, []string{"cursor"}); err == nil {
 		t.Fatalf("expected error for missing directory %q", missing)
+	}
+}
+
+func TestRecentReposFromGUIStateMergesSelectedTabOpenTabsAndRecents(t *testing.T) {
+	base := t.TempDir()
+	fabrik := filepath.Join(base, "fabrik")
+	calplan := filepath.Join(base, "calplan")
+	notes := filepath.Join(base, "notes")
+	raw, err := json.Marshal(map[string]any{
+		"context": map[string]any{
+			"selectedTab": fabrik,
+			"openTabs":    []string{fabrik, calplan},
+			"recents":     []string{calplan, notes, fabrik},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := recentReposFromGUIState(string(raw))
+	want := []string{
+		repopath.NormalizeKey(fabrik),
+		repopath.NormalizeKey(calplan),
+		repopath.NormalizeKey(notes),
+	}
+	if len(got) != len(want) {
+		t.Fatalf("want %d repos, got %d: %+v", len(want), len(got), got)
+	}
+	for i := range want {
+		if repopath.NormalizeKey(got[i].Path) != want[i] {
+			t.Fatalf("repo %d: want %q, got %q", i, want[i], got[i].Path)
+		}
 	}
 }
 

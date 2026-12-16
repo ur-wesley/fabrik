@@ -60,6 +60,17 @@ type Deps struct {
 	// never returned over HTTP and never written to audit.log.
 	ConsolePair       func(req ConsolePairNotice)
 	ConsolePairPreset string // optional: "full", "work", or "view"; empty => defaultPairPermissions()
+	// HeadlessPairWithCode makes POST /v1/pair/request issue a linked fbk- pair
+	// code and 6-digit PAKE short code (using ConsolePairPreset, default work)
+	// bound to the device ID, hand them to Approver with the SAS, and answer
+	// with short_code_available and code_logged true. It has no effect without
+	// an Approver (the ConsolePair path applies instead).
+	HeadlessPairWithCode bool
+	// EnableControlIPC starts a loopback-only HTTP control server on
+	// 127.0.0.1:0 and writes <dir>/control.json (0600) with its address and
+	// bearer secret, so a CLI or container operator can list and decide pair
+	// requests locally.
+	EnableControlIPC bool
 }
 
 // now is the server's clock.
@@ -114,6 +125,7 @@ type Server struct {
 	devices     *DeviceStore
 	pairs       *PairCodes
 	approvals   approvalState
+	pake        pakeState
 	audit       *Audit
 	guard       *PathGuard
 
@@ -126,6 +138,13 @@ type Server struct {
 	listener net.Listener
 	httpSrv  *http.Server
 	stop     chan struct{}
+
+	// Local control IPC (Deps.EnableControlIPC). Nil/empty while disabled.
+	controlSrv    *http.Server
+	controlLn     net.Listener
+	controlSecret string
+	controlAddr   string
+
 	// conns indexes live connections by device ID for revocation.
 	conns map[string]map[*conn]struct{}
 	// tunnels indexes live port-forward tunnels by device ID for revocation and Close.
@@ -215,6 +234,7 @@ func New(dir string, cfg Config, deps Deps) (*Server, error) {
 		devices:     devices,
 		pairs:       pairs,
 		approvals:   approvalState{pending: make(map[string]*pairApproval), denied: make(map[string]time.Time)},
+		pake:        pakeState{sessions: make(map[string]*pakeSession)},
 		audit:       audit,
 		guard:       guard,
 		stop:        make(chan struct{}),
@@ -292,6 +312,12 @@ func (s *Server) serveLocked(ctx context.Context, ln net.Listener) error {
 	filtered := newFilterListener(ln, AllowedPeer, func(addr string) {
 		s.audit.Log("peer_refused", map[string]any{"ip": peerIP(addr)})
 	})
+	if s.deps.EnableControlIPC {
+		if err := s.startControlLocked(); err != nil {
+			_ = filtered.Close()
+			return err
+		}
+	}
 	srv := &http.Server{
 		Handler:           s.routes(),
 		TLSConfig:         s.tlsConf,
@@ -324,6 +350,8 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/v1/pair", s.handlePair)
 	mux.HandleFunc("/v1/pair/request", s.handlePairRequest)
 	mux.HandleFunc("/v1/pair/request/", s.handlePairPoll)
+	mux.HandleFunc("/v1/pair/pake/start", s.handlePakeStart)
+	mux.HandleFunc("/v1/pair/pake/finish", s.handlePakeFinish)
 	mux.HandleFunc("/v1/ws", s.handleWS)
 	mux.HandleFunc("/v1/tunnel", s.handleTunnel)
 	return mux
@@ -367,6 +395,7 @@ func (s *Server) handlePair(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.audit.Log("pair_ok", map[string]any{"ip": ip, "device_id": dev.ID})
+	s.cancelPendingApprovalForDevice(dev.ID)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(pairResponse{
 		Token:    token,
@@ -657,6 +686,12 @@ func (s *Server) Close() error {
 	watcher := s.portWatcher
 	s.portWatcher = nil
 	httpSrv := s.httpSrv
+	controlSrv := s.controlSrv
+	controlLn := s.controlLn
+	controlSecret := s.controlSecret
+	s.controlSrv = nil
+	s.controlLn = nil
+	s.controlSecret = ""
 	live := make([]*conn, 0)
 	for _, set := range s.conns {
 		for c := range set {
@@ -686,6 +721,22 @@ func (s *Server) Close() error {
 			_ = httpSrv.Close()
 		}
 		cancel()
+	}
+	if controlSrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+		if err := controlSrv.Shutdown(ctx); err != nil {
+			_ = controlSrv.Close()
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+		cancel()
+	}
+	if controlLn != nil {
+		_ = controlLn.Close()
+	}
+	if controlSecret != "" {
+		removeControlFile(filepath.Join(s.dir, controlFileName), controlSecret)
 	}
 
 	var wg sync.WaitGroup

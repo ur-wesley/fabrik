@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -573,6 +575,138 @@ func (s *ChatService) DismissCompactionPrompt(sessionID string, dismissed bool) 
 
 func (s *ChatService) ListSessions(boardID string) ([]CanvasACPSession, error) {
 	return sliceResult(canvasapi.ListACPSessions(boardID))
+}
+
+// EnsureProjectBoard resolves the project linked to repoPath, creating the
+// project and its default "Main" board when missing. It is idempotent and is
+// the board-free entry point mobile clients use before starting a chat.
+func (s *ChatService) EnsureProjectBoard(repoPath string) (*canvasapi.Board, error) {
+	_, board, err := canvasapi.EnsureProjectBoardForRepo(s.bgCtx(), repoPath)
+	if err != nil {
+		return nil, err
+	}
+	return &board, nil
+}
+
+// ListProjectSessions returns every non-archived chat session across all
+// boards of the project linked to repoPath, newest activity first. The
+// returned slice is non-nil even when the project has no boards or sessions.
+// ACPSession carries no UpdatedAt column; the ordering key is the newest of
+// LastTurnAt, LastMessageAt and CreatedAt, matching the chat sidebar.
+func (s *ChatService) ListProjectSessions(repoPath string) ([]canvasapi.ACPSession, error) {
+	out := []canvasapi.ACPSession{}
+	want := projectRepoKey(repoPath)
+	if want == "" {
+		return out, nil
+	}
+	projects, err := canvasapi.ListProjects()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range projects {
+		if p.RepoPath == nil || projectRepoKey(*p.RepoPath) != want {
+			continue
+		}
+		boards, err := canvasapi.ListBoards(p.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, b := range boards {
+			sessions, err := canvasapi.ListACPSessions(b.ID)
+			if err != nil {
+				return nil, err
+			}
+			for _, sess := range sessions {
+				if strings.TrimSpace(sess.ArchivedAt) != "" {
+					continue
+				}
+				out = append(out, sess)
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return projectSessionNewer(out[i], out[j]) })
+	return out, nil
+}
+
+// projectRepoKey normalizes a repository path for project matching, resolving
+// symlinks and comparing Windows paths case-insensitively like canvasapi does.
+func projectRepoKey(p string) string {
+	clean := strings.TrimSpace(p)
+	if clean == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(clean); err == nil {
+		clean = abs
+	}
+	clean = filepath.Clean(clean)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil && strings.TrimSpace(resolved) != "" {
+		clean = filepath.Clean(resolved)
+	}
+	key := filepath.ToSlash(clean)
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	return key
+}
+
+// projectParseSessionTime parses the timestamp formats canvasstore writes.
+func projectParseSessionTime(raw string) (time.Time, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return time.Time{}, false
+	}
+	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05.000000000Z"} {
+		if t, err := time.Parse(layout, raw); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// projectSessionUpdatedAt returns the newest activity timestamp of s: the
+// latest parsable value among LastTurnAt, LastMessageAt and CreatedAt.
+func projectSessionUpdatedAt(s canvasapi.ACPSession) string {
+	best := ""
+	var bestTime time.Time
+	have := false
+	for _, candidate := range []string{s.LastTurnAt, s.LastMessageAt, s.CreatedAt} {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		t, ok := projectParseSessionTime(candidate)
+		if !ok {
+			if best == "" {
+				best = candidate
+			}
+			continue
+		}
+		if !have || t.After(bestTime) {
+			best = candidate
+			bestTime = t
+			have = true
+		}
+	}
+	return best
+}
+
+// projectSessionNewer orders sessions newest updated first, with creation time
+// and then session id as deterministic tie-breakers.
+func projectSessionNewer(a, b canvasapi.ACPSession) bool {
+	at, okA := projectParseSessionTime(projectSessionUpdatedAt(a))
+	bt, okB := projectParseSessionTime(projectSessionUpdatedAt(b))
+	if okA && okB && !at.Equal(bt) {
+		return at.After(bt)
+	}
+	ac, okAC := projectParseSessionTime(a.CreatedAt)
+	bc, okBC := projectParseSessionTime(b.CreatedAt)
+	if okAC && okBC && !ac.Equal(bc) {
+		return ac.After(bc)
+	}
+	if a.CreatedAt != b.CreatedAt {
+		return a.CreatedAt > b.CreatedAt
+	}
+	return a.ID > b.ID
 }
 
 func (s *ChatService) GetSession(id string) (*CanvasACPSession, error) {
