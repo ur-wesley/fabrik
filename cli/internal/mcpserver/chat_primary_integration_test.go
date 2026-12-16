@@ -469,5 +469,32 @@ func TestPrimaryIntegrationChatGitGroupsThenFeasibilityQuestion(t *testing.T) {
 		"checkout changed since it was inspected")
 
 	require.Equal(t, 3, primaryCommitCount(t, repo), "a stale snapshot must not create a commit")
+
+	// The stale refusal did not burn turn 4's commit slot: re-inspecting in the
+	// same live turn and committing with the real snapshot id still succeeds.
+	cfg4 := cfg
+	cfg4.TurnID = turn4
+	cs4 := connectTestClient(t, NewServerWithConfig(cfg4))
+	freshRaw := callSessionTool(t, cs4, "fabrik_call", map[string]any{
+		"tool": "git_inspect", "arguments": map[string]any{},
+	})
+	fresh := primaryParseSnapshot(t, freshRaw)
+	freshIDs := make([]string, 0, len(fresh.Changes))
+	for _, change := range fresh.Changes {
+		freshIDs = append(freshIDs, primaryChangeID(t, change, freshRaw))
+	}
+	require.NotEmpty(t, freshIDs)
+	turn4CommitRaw := callSessionTool(t, cs4, "fabrik_call", map[string]any{
+		"tool": "git_commit",
+		"arguments": map[string]any{
+			"snapshot_id": fresh.ID,
+			"groups":      []map[string]any{{"subject": "feat: add gamma and delta modules", "ids": freshIDs}},
+			"evidence":    primaryGitRequest,
+		},
+	})
+	require.NotContains(t, turn4CommitRaw, `"ok":false`, "turn 4 commit after re-inspect failed: %s", turn4CommitRaw)
+	require.Equal(t, 4, primaryCommitCount(t, repo), "re-inspected commit in the same turn must succeed")
+	committed := strings.Fields(primaryGit(t, repo, "show", "--pretty=format:", "--name-only", "HEAD"))
+	require.ElementsMatch(t, []string{"gamma.go", "delta.go"}, committed)
 	require.NoError(t, canvasstore.EndChatPolicy(ctx, sess.ID, turn4))
 }

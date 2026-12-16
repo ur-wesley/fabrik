@@ -327,7 +327,9 @@ func requireChatActionSnapshot(ctx context.Context, caller chatActionCaller, req
 		return refuseChatAction(http.StatusBadRequest, "fabrik: inspect %s: %w", caller.Dir, err)
 	}
 	if snap.ID != req.SnapshotID {
-		return nil
+		return refuseChatAction(http.StatusConflict,
+			"fabrik: the checkout changed since it was inspected (snapshot %s, now %s); inspect it again before committing",
+			req.SnapshotID, snap.ID)
 	}
 	return requireChatActionCoverage(caller, req, snap)
 }
@@ -667,11 +669,24 @@ func handleHostChatAction(
 	if req.Operation == chatActionGitInspect {
 		return executeChatAction(ctx, caller, req, "")
 	}
-	// The proposal must describe the inspected changes: invented ids and, for an
-	// explicit "everything" request, unexplained omissions stop before anything
-	// is claimed or committed.
-	if err := requireChatActionSnapshot(ctx, caller, req); err != nil {
-		return chatActionFailure(err)
+	// The proposal must describe the inspected changes: invented ids, a wrong or
+	// stale snapshot and, for an explicit "everything" request, unexplained
+	// omissions stop before anything is claimed or committed, so a bad first
+	// attempt never burns the turn's single action slot. Once this turn has
+	// already claimed the operation, skip the pre-claim snapshot check: an exact
+	// retry must reach ClaimAgentAction and replay its recorded result even if
+	// the commit already moved the checkout, and a competing request must still
+	// answer "already bound to a different request".
+	if req.Operation == chatActionGitCommit {
+		_, _, _, found, lerr := canvasstore.LookupAgentAction(ctx, caller.Sess.ID, req.TurnID, req.Operation)
+		if lerr != nil {
+			return hostErr(http.StatusConflict, fmt.Errorf("fabrik: %w", lerr))
+		}
+		if !found {
+			if err := requireChatActionSnapshot(ctx, caller, req); err != nil {
+				return chatActionFailure(err)
+			}
+		}
 	}
 	key := chatActionKey(req)
 	won, prior, err := canvasstore.ClaimAgentAction(ctx, caller.Sess.ID, req.TurnID, req.Operation, key)
@@ -851,6 +866,6 @@ func runChatActionInspect(
 	}
 	return http.StatusOK, map[string]any{
 		"ok": true, "action": req.Operation, "dir": caller.Dir,
-		"message_id": caller.MessageID, "snapshot": json.RawMessage(raw),
+		"message_id": caller.MessageID, "snapshot_id": snap.ID, "snapshot": json.RawMessage(raw),
 	}
 }

@@ -484,6 +484,50 @@ func TestHostShipChatActionCommitReplaysWithoutDuplicate(t *testing.T) {
 	assert.Contains(t, errorField(t, conflict), "different request")
 }
 
+// TestHostShipChatActionStaleSnapshotDoesNotBurnSlot checks that a wrong or
+// stale snapshot_id is refused before the action is claimed, so the same turn
+// can re-inspect and still commit with the real snapshot id.
+func TestHostShipChatActionStaleSnapshotDoesNotBurnSlot(t *testing.T) {
+	boardID, sessionID := setupChatActionRepo(t, "full")
+	srv, c := startHostDispatchServer(t, nil)
+	token := srv.MintSession(sessionID, boardID)
+	beginChatActionTurn(t, sessionID, "turn-1", commitEverythingMessage, true)
+
+	status, decoded := postHostAction(t, c, token, "/v1/ship", "chat_action", map[string]any{
+		"turn_id": "turn-1", "operation": "git_inspect",
+	})
+	require.Equal(t, http.StatusOK, status, "decoded: %v", decoded)
+	snap, ok := decoded["snapshot"].(map[string]any)
+	require.True(t, ok, "expected a snapshot object, got %v", decoded["snapshot"])
+	snapshotID, _ := snap["id"].(string)
+	require.NotEmpty(t, snapshotID)
+	assert.Equal(t, snapshotID, decoded["snapshot_id"], "git_inspect exposes the snapshot id at the top level")
+	ids := chatActionSnapshotIDs(t, snap)
+
+	groups := []map[string]any{
+		{"subject": "feat: change a", "ids": []string{ids["a.txt"]}},
+		{"subject": "feat: change b", "ids": []string{ids["b.txt"]}},
+	}
+	status, decoded = postHostAction(t, c, token, "/v1/ship", "chat_action", map[string]any{
+		"turn_id": "turn-1", "operation": "git_commit", "snapshot_id": "stale-snapshot",
+		"evidence": commitEverythingMessage, "groups": groups,
+	})
+	require.Equal(t, http.StatusConflict, status, "decoded: %v", decoded)
+	assert.Contains(t, errorField(t, decoded), "checkout changed since it was inspected")
+
+	// The refused attempt did not consume the turn's commit slot: committing
+	// with the real snapshot id still succeeds.
+	status, decoded = postHostAction(t, c, token, "/v1/ship", "chat_action", map[string]any{
+		"turn_id": "turn-1", "operation": "git_commit", "snapshot_id": snapshotID,
+		"evidence": commitEverythingMessage, "groups": groups,
+	})
+	require.Equal(t, http.StatusOK, status, "decoded: %v", decoded)
+	assert.Equal(t, true, decoded["ok"], "commit should succeed after re-inspecting: %v", decoded)
+	commits, ok := decoded["commits"].([]any)
+	require.True(t, ok, "expected commits, got %v", decoded["commits"])
+	assert.Len(t, commits, 2)
+}
+
 // TestHostShipChatActionRefusesBadProposalBeforeAnyCommit checks the host gates
 // that a wrong grouping cannot pass: an explicit "commit everything" may not
 // drop an observed change, and a Conventional Commit request may not land a
@@ -652,6 +696,16 @@ func TestHostShipChatActionAskApprovalRejection(t *testing.T) {
 	SetPromptBridge(bridge)
 	t.Cleanup(func() { SetPromptBridge(prev) })
 
+	status, inspected := postHostAction(t, c, token, "/v1/ship", "chat_action", map[string]any{
+		"turn_id": "turn-1", "operation": "git_inspect",
+	})
+	require.Equal(t, http.StatusOK, status, "decoded: %v", inspected)
+	snap, ok := inspected["snapshot"].(map[string]any)
+	require.True(t, ok, "expected a snapshot object, got %v", inspected["snapshot"])
+	snapshotID, _ := snap["id"].(string)
+	require.NotEmpty(t, snapshotID)
+	ids := chatActionSnapshotIDs(t, snap)
+
 	type result struct {
 		decoded map[string]any
 		err     error
@@ -659,11 +713,11 @@ func TestHostShipChatActionAskApprovalRejection(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	payload, err := json.Marshal(map[string]any{
-		"action": "chat_action", "turn_id": "turn-1", "operation": "git_commit", "snapshot_id": "s1",
+		"action": "chat_action", "turn_id": "turn-1", "operation": "git_commit", "snapshot_id": snapshotID,
 		"evidence": commitEverythingMessage,
 		"groups": []map[string]any{
-			{"subject": "feat: change a", "ids": []string{"a.txt"}},
-			{"subject": "feat: change b", "ids": []string{"b.txt"}},
+			{"subject": "feat: change a", "ids": []string{ids["a.txt"]}},
+			{"subject": "feat: change b", "ids": []string{ids["b.txt"]}},
 		},
 	})
 	require.NoError(t, err)
@@ -690,7 +744,7 @@ func TestHostShipChatActionAskApprovalRejection(t *testing.T) {
 	require.NotNil(t, pending.Permission)
 	assert.Equal(t, "git_commit", pending.Permission.Action)
 	assert.Contains(t, pending.Permission.Message, "feat: change a")
-	assert.Contains(t, pending.Permission.Message, "b.txt")
+	assert.Contains(t, pending.Permission.Message, ids["b.txt"])
 
 	require.NoError(t, ReplyForwardedPermissionByOrigin(boardID, sessionID, pending.RequestID, "reject"))
 	res := <-done

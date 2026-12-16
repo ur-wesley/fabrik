@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/chatintent"
 	"github.com/ur-wesley/fabrik/cli/internal/hostipc"
 )
 
@@ -413,6 +415,132 @@ func TestChatActionRefusalKeepsPlainError(t *testing.T) {
 	text := toolResultJSON(t, res)
 	assert.Contains(t, text, "does not authorize")
 	assert.NotContains(t, text, "decoy99", "a refusal carries no structured result")
+}
+
+// TestChatGitCommitRequiresSnapshotID: the git_commit schema and payload
+// validation both require the snapshot id git_inspect returned.
+func TestChatGitCommitRequiresSnapshotID(t *testing.T) {
+	var commitSchema *chatActionSchema
+	for i := range chatActionTools {
+		if chatActionTools[i].Name == chatintent.OperationGitCommit {
+			commitSchema = &chatActionTools[i]
+			break
+		}
+	}
+	require.NotNil(t, commitSchema, "git_commit schema must be catalogued")
+	required, ok := commitSchema.Schema["required"].([]string)
+	require.True(t, ok, "required: %v", commitSchema.Schema["required"])
+	assert.Contains(t, required, "snapshot_id")
+
+	repo := initSessionRepo(t, "Existing ticket")
+	sess, board := chatFixture(t, repo, `{}`)
+	beginAgentChatTurn(t, sess.ID, "turn1", "git commit everything", true)
+	token := chatActionHost(t, sess.ID, board.ID, nil)
+	cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+		RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+		TurnID: "turn1", HostToken: token,
+	}))
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "fabrik_call", Arguments: map[string]any{
+		"tool": "git_commit",
+		"arguments": map[string]any{
+			"evidence": "git commit everything",
+			"groups":   []map[string]any{{"subject": "feat: grouped", "ids": []string{"file:main.go"}}},
+		},
+	}})
+	require.NoError(t, err)
+	require.True(t, res.IsError, "git_commit without snapshot_id must fail")
+	assert.Contains(t, toolResultJSON(t, res), "snapshot_id is required")
+}
+
+// TestChatGitInspectResultOrderAndPreviewElision covers the git_inspect tool
+// result shape: handle fields first, indented JSON, and hunk previews elided
+// when a large snapshot would otherwise exceed the result budget.
+func TestChatGitInspectResultOrderAndPreviewElision(t *testing.T) {
+	t.Run("field order", func(t *testing.T) {
+		repo := initSessionRepo(t, "Existing ticket")
+		sess, board := chatFixture(t, repo, `{}`)
+		beginReadChatTurn(t, sess.ID, "turn1", "Show me what is staged.")
+		token := chatStatusHost(t, sess.ID, board.ID, 200, map[string]any{
+			"ok": true, "action": "git_inspect", "dir": repo, "message_id": "msg-1",
+			"snapshot_id": "snap-order",
+			"snapshot": map[string]any{
+				"id": "snap-order", "root": repo, "branch": "main", "head": "abc123", "clean": false,
+				"changes": []map[string]any{{
+					"id": "file:alpha.go", "source": "unstaged", "kind": "modified",
+					"path": "alpha.go", "additions": 1, "deletions": 0,
+					"hunks": []map[string]any{{
+						"index": 0, "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1,
+						"additions": 1, "deletions": 0, "preview": "+alpha",
+					}},
+				}},
+			},
+		})
+		cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+			RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+			TurnID: "turn1", HostToken: token,
+		}))
+		text := callSessionTool(t, cs, "fabrik_call", map[string]any{
+			"tool": "git_inspect", "arguments": map[string]any{},
+		})
+		assert.Contains(t, text, "\n", "git_inspect must be indented, not single-line")
+		idxSnapshotID := strings.Index(text, `"snapshot_id"`)
+		idxID := strings.Index(text, `"id"`)
+		idxChanges := strings.Index(text, `"changes"`)
+		require.GreaterOrEqual(t, idxSnapshotID, 0, text)
+		require.GreaterOrEqual(t, idxID, 0, text)
+		require.GreaterOrEqual(t, idxChanges, 0, text)
+		assert.Less(t, idxSnapshotID, idxChanges, "snapshot_id must precede changes: %s", text)
+		assert.Less(t, idxID, idxChanges, "snapshot id must precede changes: %s", text)
+	})
+
+	t.Run("large snapshot elides previews", func(t *testing.T) {
+		repo := initSessionRepo(t, "Existing ticket")
+		sess, board := chatFixture(t, repo, `{}`)
+		beginReadChatTurn(t, sess.ID, "turn1", "Show me what is staged.")
+		bigPreview := "PREVIEW_MARKER" + strings.Repeat("+ a long preview line\n", 4000)
+		token := chatStatusHost(t, sess.ID, board.ID, 200, map[string]any{
+			"ok": true, "action": "git_inspect", "dir": repo, "message_id": "msg-1",
+			"snapshot": map[string]any{
+				"id": "big-snap", "root": repo, "branch": "main", "head": "abc123", "clean": false,
+				"changes": []map[string]any{
+					{
+						"id": "hunk:one", "source": "unstaged", "kind": "modified",
+						"path": "one.go", "additions": 7, "deletions": 0,
+						"hunk": map[string]any{
+							"context": "ctx-one", "index": 0, "oldStart": 1, "oldLines": 1,
+							"newStart": 1, "newLines": 1, "additions": 7, "deletions": 0,
+							"preview": bigPreview,
+						},
+					},
+					{
+						"id": "hunk:two", "source": "unstaged", "kind": "modified",
+						"path": "two.go", "additions": 3, "deletions": 0,
+						"hunks": []map[string]any{{
+							"context": "ctx-two", "index": 0, "oldStart": 1, "oldLines": 1,
+							"newStart": 1, "newLines": 1, "additions": 3, "deletions": 0,
+							"preview": bigPreview,
+						}},
+					},
+				},
+			},
+		})
+		cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+			RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+			TurnID: "turn1", HostToken: token,
+		}))
+		text := callSessionTool(t, cs, "fabrik_call", map[string]any{
+			"tool": "git_inspect", "arguments": map[string]any{},
+		})
+		assert.Less(t, len(text), 24*1024, "large git_inspect result must fit the tool budget")
+		assert.NotContains(t, text, "PREVIEW_MARKER", "hunk previews must be elided")
+		assert.Contains(t, text, `"snapshot_id": "big-snap"`)
+		for _, id := range []string{"hunk:one", "hunk:two"} {
+			assert.Contains(t, text, id, "change id must survive size elision")
+		}
+		assert.Contains(t, text, "one.go")
+		assert.Contains(t, text, "two.go")
+		assert.Contains(t, text, "ctx-one", "hunk context must survive size elision")
+	})
 }
 
 // TestHostCallChatActionTimeoutBudget: the chat action RPC uses the host's 15m

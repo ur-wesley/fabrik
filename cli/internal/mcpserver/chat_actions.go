@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ur-wesley/fabrik/cli/internal/chatgit"
 	"github.com/ur-wesley/fabrik/cli/internal/chatintent"
 )
 
@@ -73,7 +74,7 @@ var chatActionTools = []chatActionSchema{
 					},
 				},
 			},
-			"required":             []string{"evidence", "groups"},
+			"required":             []string{"evidence", "snapshot_id", "groups"},
 			"additionalProperties": false,
 		},
 	},
@@ -220,6 +221,9 @@ func (p chatPolicy) buildChatActionPayload(
 		if in.Evidence == "" {
 			return nil, fmt.Errorf("fabrik: git_commit needs evidence from the current message")
 		}
+		if in.SnapshotID == "" {
+			return nil, fmt.Errorf("fabrik: snapshot_id is required for git_commit (inspect the checkout first)")
+		}
 		if len(in.Groups) == 0 {
 			return nil, fmt.Errorf("fabrik: git_commit needs at least one group")
 		}
@@ -280,11 +284,81 @@ func (p chatPolicy) runChatAction(
 // inspect, grouped commit or build may legitimately run for 15 minutes.
 const chatActionHostTimeout = 15 * time.Minute
 
+// chatActionInspectMaxBytes is the tool-result budget for one git_inspect
+// snapshot. Larger snapshots lose only their hunk previews, never the ids,
+// paths, or counts the commit step needs.
+const chatActionInspectMaxBytes = 24 * 1024
+
+// gitInspectResult is the ordered tool result for git_inspect: the snapshot id
+// and the snapshot's own id come before the change list so a truncated result
+// still carries the handles a git_commit call needs.
+type gitInspectResult struct {
+	OK         bool              `json:"ok"`
+	Action     string            `json:"action"`
+	SnapshotID string            `json:"snapshot_id,omitempty"`
+	Dir        string            `json:"dir,omitempty"`
+	MessageID  string            `json:"message_id,omitempty"`
+	Snapshot   *chatgit.Snapshot `json:"snapshot,omitempty"`
+}
+
 // chatActionToolResult encodes one successful host answer as the tool result.
 func chatActionToolResult(out map[string]any) (*mcp.CallToolResult, any, error) {
+	if action, _ := out["action"].(string); action == chatintent.OperationGitInspect {
+		return chatInspectToolResult(out)
+	}
 	encoded, err := json.Marshal(out)
 	if err != nil {
 		return nil, nil, err
+	}
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}, nil, nil
+}
+
+// chatInspectToolResult renders one git_inspect answer as indented JSON with a
+// stable field order, eliding hunk previews when the snapshot would exceed the
+// tool result budget.
+func chatInspectToolResult(out map[string]any) (*mcp.CallToolResult, any, error) {
+	resp := gitInspectResult{
+		OK:         boolField(out, "ok"),
+		Action:     stringField(out, "action"),
+		SnapshotID: stringField(out, "snapshot_id"),
+		Dir:        stringField(out, "dir"),
+		MessageID:  stringField(out, "message_id"),
+	}
+	if raw, ok := out["snapshot"]; ok && raw != nil {
+		if buf, err := json.Marshal(raw); err == nil {
+			var snap chatgit.Snapshot
+			if err := json.Unmarshal(buf, &snap); err == nil {
+				resp.Snapshot = &snap
+			}
+		}
+	}
+	if resp.SnapshotID == "" && resp.Snapshot != nil {
+		resp.SnapshotID = resp.Snapshot.ID
+	}
+	encoded, err := json.MarshalIndent(resp, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(encoded) > chatActionInspectMaxBytes && resp.Snapshot != nil {
+		for i := range resp.Snapshot.Changes {
+			change := &resp.Snapshot.Changes[i]
+			if change.Hunk != nil {
+				change.Hunk.Preview = ""
+			}
+			for j := range change.Hunks {
+				change.Hunks[j].Preview = ""
+			}
+		}
+		encoded, err = json.MarshalIndent(resp, "", "  ")
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(encoded) > chatActionInspectMaxBytes {
+			encoded, err = json.Marshal(resp)
+			if err != nil {
+				return nil, nil, err
+			}
+		}
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}, nil, nil
 }

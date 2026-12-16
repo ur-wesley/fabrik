@@ -141,6 +141,46 @@ func AgentTurn(ctx context.Context, sid, tid string) (bool, bool, error) {
 	return state.active, state.gitWrite, nil
 }
 
+// LookupAgentAction reads one claimed host side effect for sid/tid without
+// writing to the store. It resolves the live turn's current user message exactly
+// like ClaimAgentAction, so callers can tell an in-progress retry from a first
+// attempt before deciding whether pre-claim validation still applies. A missing
+// row reports found=false with no error; a stale turn reports an error.
+func LookupAgentAction(ctx context.Context, sid, tid, operation string) (string, string, string, bool, error) {
+	sid = strings.TrimSpace(sid)
+	tid = strings.TrimSpace(tid)
+	operation = strings.TrimSpace(operation)
+	if sid == "" || tid == "" || operation == "" {
+		return "", "", "", false, fmt.Errorf("fabrik: missing agent action identity")
+	}
+	db, err := ensureDB(ctx)
+	if err != nil {
+		return "", "", "", false, err
+	}
+	defer releaseDB(db)
+
+	state, err := readAgentTurn(ctx, db, sid, tid)
+	if err != nil {
+		return "", "", "", false, err
+	}
+	if !state.active {
+		return "", "", "", false, fmt.Errorf("fabrik: agent turn is no longer active")
+	}
+
+	var storedKey, status, result string
+	err = db.QueryRowContext(ctx, `
+		SELECT action_key,status,result FROM canvas_agent_actions
+		WHERE session_id=? AND message_id=? AND operation=?`,
+		sid, state.messageID, operation).Scan(&storedKey, &status, &result)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", "", false, nil
+	}
+	if err != nil {
+		return "", "", "", false, err
+	}
+	return storedKey, status, result, true, nil
+}
+
 // ClaimAgentAction records one host side effect for the live agent turn. It is
 // scoped to the managed session, the turn's current user message and the
 // operation, and binds the concrete action key. A replay with the same key is
