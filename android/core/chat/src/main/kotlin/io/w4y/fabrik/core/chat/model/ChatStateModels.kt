@@ -5,6 +5,7 @@ import io.w4y.fabrik.core.protocol.ACPSession
 import io.w4y.fabrik.core.protocol.CanvasChatArtifact
 import io.w4y.fabrik.core.protocol.CanvasProject
 import io.w4y.fabrik.core.protocol.Capability
+import io.w4y.fabrik.core.protocol.ChatAttachment
 import io.w4y.fabrik.core.protocol.ChatMessage
 import io.w4y.fabrik.core.protocol.ChatQueueItem
 import io.w4y.fabrik.core.protocol.HTMLRenderRef
@@ -123,6 +124,10 @@ data class ChatWorkspaceState(
     val selectedSessionId: String? = null,
     val thread: ThreadState? = null,
     val draftsBySession: Map<String, String> = emptyMap(),
+    val attachmentsBySession: Map<String, List<ChatAttachment>> = emptyMap(),
+    val editingQueuedBySession: Map<String, ChatQueueItem> = emptyMap(),
+    val stashedDraftBySession: Map<String, String> = emptyMap(),
+    val pendingWorktreeBySession: Set<String> = emptySet(),
     val providers: List<ProviderDiscovery> = emptyList(),
     val modelsByProvider: Map<String, List<ProviderModel>> = emptyMap(),
     val isLoadingWorkspace: Boolean = false,
@@ -146,4 +151,28 @@ data class ChatWorkspaceState(
                 .filter { it.id in activeSessionIds }
                 .distinctBy { it.id }
         }
+
+    /** Staged composer attachments for the selected session. */
+    val selectedAttachments: List<ChatAttachment>
+        get() = attachmentsFor(selectedSessionId)
+
+    /** Queued item currently being edited in the composer for the selected session, if any. */
+    val selectedEditingQueued: ChatQueueItem?
+        get() = editingQueuedFor(selectedSessionId)
+
+    /** True when the selected thread creates a new git worktree before its first turn. */
+    val selectedPendingWorktree: Boolean
+        get() = hasPendingWorktree(selectedSessionId)
+
+    /** Staged composer attachments for [sessionId]. */
+    fun attachmentsFor(sessionId: String?): List<ChatAttachment> =
+        if (sessionId == null) emptyList() else attachmentsBySession[sessionId].orEmpty()
+
+    /** Queued item being edited for [sessionId], if any. */
+    fun editingQueuedFor(sessionId: String?): ChatQueueItem? =
+        if (sessionId == null) null else editingQueuedBySession[sessionId]
+
+    /** True when [sessionId] should create a git worktree before its first turn. */
+    fun hasPendingWorktree(sessionId: String?): Boolean =
+        sessionId != null && sessionId in pendingWorktreeBySession
 }

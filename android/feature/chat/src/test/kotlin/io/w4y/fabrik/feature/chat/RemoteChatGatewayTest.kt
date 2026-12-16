@@ -303,6 +303,113 @@ class RemoteChatGatewayTest {
         val steerCall = session.calls.first { it.method == RpcMethods.ChatService.STEER_DIRECT }
         assertEquals(JsonPrimitive("[]"), steerCall.args[2])
     }
+
+    @Test
+    fun sendStreamWithAttachmentsTranslatesBusyErrors() = runTest {
+        val session = FakeRemoteSession()
+        val busyText = "[turn_in_flight] fabrik: session already has an active turn"
+        session.responder = { _, _ ->
+            throw RpcException(RpcMethods.ChatService.SEND_STREAM_WITH_ATTACHMENTS, busyText)
+        }
+        val gateway = RemoteChatGateway(session)
+
+        val error = assertFailsWith<ChatBusyException> {
+            gateway.sendStreamWithAttachments("s1", "look", "[{\"id\":\"a1\"}]")
+        }
+        assertEquals(busyText, error.message)
+    }
+
+    @Test
+    fun forwardsComposerAttachmentQueueToolsAndWorktreeCalls() = runTest {
+        val session = FakeRemoteSession()
+        session.responder = { method, _ ->
+            when (method) {
+                RpcMethods.CanvasService.LIST_PROJECT_FILES -> JsonArray(
+                    listOf(
+                        buildJsonObject {
+                            put("path", "src/Main.kt")
+                            put("dir", "src")
+                            put("name", "Main.kt")
+                        },
+                    ),
+                )
+
+                RpcMethods.ChatService.GET_SESSION_TOOLS -> buildJsonObject {
+                    put("session_id", "s1")
+                    put("skills", JsonArray(emptyList()))
+                    put("mcp", JsonArray(emptyList()))
+                    put("discovery_warnings", JsonArray(emptyList()))
+                    put("has_overrides", false)
+                }
+
+                RpcMethods.ChatService.EDIT_QUEUED -> buildJsonObject {
+                    put("id", "q1")
+                    put("session_id", "s1")
+                    put("body", "edited")
+                }
+
+                RpcMethods.ChatService.COMPACT_WITH_INSTRUCTIONS -> buildJsonObject { put("id", "s1") }
+                RpcMethods.ChatService.CREATE_WORKTREE -> buildJsonObject {
+                    put("path", "/wt")
+                    put("branch", "feat/x")
+                    put("base_branch", "main")
+                }
+
+                else -> defaultPayload(method)
+            }
+        }
+        val gateway = RemoteChatGateway(session)
+
+        gateway.sendStreamWithAttachments("s1", "look", "[{\"id\":\"a1\"}]")
+        val files = gateway.listProjectFiles("b1", "/repo", "Main", 10)
+        val tools = gateway.getSessionTools("s1", "/repo")
+        val edited = gateway.editQueued("s1", "q1", "edited")
+        gateway.reorderQueued("s1", "q2", "q1")
+        gateway.steerQueued("s1", "q1")
+        val compacted = gateway.compactWithInstructions("s1", "focus")
+        val worktree = gateway.createWorktree("b1", "s1", "slug")
+
+        assertEquals(listOf("src/Main.kt"), files.map { it.path })
+        assertEquals("s1", tools?.sessionId)
+        assertEquals("edited", edited?.body)
+        assertEquals("s1", compacted?.id)
+        assertEquals("/wt", worktree?.path)
+        assertEquals("feat/x", worktree?.branch)
+        assertEquals("main", worktree?.baseBranch)
+        assertEquals(
+            listOf(
+                RpcMethods.ChatService.SEND_STREAM_WITH_ATTACHMENTS,
+                RpcMethods.CanvasService.LIST_PROJECT_FILES,
+                RpcMethods.ChatService.GET_SESSION_TOOLS,
+                RpcMethods.ChatService.EDIT_QUEUED,
+                RpcMethods.ChatService.REORDER_QUEUED,
+                RpcMethods.ChatService.STEER,
+                RpcMethods.ChatService.COMPACT_WITH_INSTRUCTIONS,
+                RpcMethods.ChatService.CREATE_WORKTREE,
+            ),
+            session.calls.map { it.method },
+        )
+        val sendCall = session.calls.first { it.method == RpcMethods.ChatService.SEND_STREAM_WITH_ATTACHMENTS }
+        assertEquals(
+            listOf("s1", "look", "[{\"id\":\"a1\"}]"),
+            sendCall.args.map { it.jsonPrimitive.content },
+        )
+        val filesCall = session.calls.first { it.method == RpcMethods.CanvasService.LIST_PROJECT_FILES }
+        assertEquals(
+            listOf("b1", "/repo", "Main", "10"),
+            filesCall.args.map { it.jsonPrimitive.content },
+        )
+        val reorderCall = session.calls.first { it.method == RpcMethods.ChatService.REORDER_QUEUED }
+        assertEquals(
+            listOf("s1", "q2", "q1"),
+            reorderCall.args.map { it.jsonPrimitive.content },
+        )
+        val worktreeCall = session.calls.first { it.method == RpcMethods.ChatService.CREATE_WORKTREE }
+        assertEquals(
+            listOf("b1", "s1", "slug"),
+            worktreeCall.args.map { it.jsonPrimitive.content },
+        )
+    }
 }
 
 private data class RecordedCall(val method: String, val args: JsonArray)

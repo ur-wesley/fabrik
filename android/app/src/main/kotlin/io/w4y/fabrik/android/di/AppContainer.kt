@@ -12,6 +12,7 @@ import io.w4y.fabrik.android.session.RemoteSessionFactory
 import io.w4y.fabrik.android.session.defaultRemoteSessionFactory
 import io.w4y.fabrik.android.theme.SharedPrefsThemePreferencesStore
 import io.w4y.fabrik.android.theme.ThemePreferencesStore
+import io.w4y.fabrik.android.ui.SharedPrefsModelFavoritesStore
 import io.w4y.fabrik.core.network.pairing.FabrikPairingClient
 import io.w4y.fabrik.feature.environments.discovery.AndroidLanDiscoverySource
 import io.w4y.fabrik.feature.environments.discovery.EnvironmentDiscoverySource
@@ -72,6 +73,9 @@ class AppContainer(
 
     val notificationPreferencesStore: NotificationPreferencesStore =
         SharedPrefsNotificationPreferencesStore(appContext)
+
+    val modelFavoritesStore: io.w4y.fabrik.feature.chat.viewmodel.ModelFavoritesStore =
+        SharedPrefsModelFavoritesStore(appContext)
 
     val notificationManager: FabrikNotificationManager = FabrikNotificationManager(appContext)
 

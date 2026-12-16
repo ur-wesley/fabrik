@@ -6,7 +6,9 @@ import io.w4y.fabrik.core.protocol.ActiveChatTurn
 import io.w4y.fabrik.core.protocol.CanvasChatArtifact
 import io.w4y.fabrik.core.protocol.CanvasChatQueueEvent
 import io.w4y.fabrik.core.protocol.CanvasProject
+import io.w4y.fabrik.core.protocol.ChatAttachment
 import io.w4y.fabrik.core.protocol.ChatMessage
+import io.w4y.fabrik.core.protocol.ChatQueueItem
 import io.w4y.fabrik.core.protocol.FabrikEvent
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
@@ -84,6 +86,27 @@ sealed interface ChatAction {
 
     /** The composer draft changed. */
     data class DraftChanged(val text: String) : ChatAction
+
+    /** One attachment was staged in the composer for [sessionId]. */
+    data class AddAttachment(val sessionId: String, val attachment: ChatAttachment) : ChatAction
+
+    /** One staged attachment was removed from the composer for [sessionId]. */
+    data class RemoveAttachment(val sessionId: String, val attachmentId: String) : ChatAction
+
+    /** Every staged attachment was dropped for [sessionId]. */
+    data class ClearAttachments(val sessionId: String) : ChatAction
+
+    /** The composer started editing queued item [item]; the current draft is stashed. */
+    data class StartEditingQueued(val sessionId: String, val item: ChatQueueItem) : ChatAction
+
+    /** Editing a queued item was abandoned; the stashed draft is restored. */
+    data class CancelEditingQueued(val sessionId: String) : ChatAction
+
+    /** Editing a queued item was saved; the stashed draft is restored. */
+    data class FinishEditingQueued(val sessionId: String) : ChatAction
+
+    /** Toggles creating a git worktree before the thread's first turn. */
+    data class SetPendingWorktree(val sessionId: String, val enabled: Boolean) : ChatAction
 
     /** The user submitted the current draft. */
     data class SendStarted(val submittedText: String) : ChatAction

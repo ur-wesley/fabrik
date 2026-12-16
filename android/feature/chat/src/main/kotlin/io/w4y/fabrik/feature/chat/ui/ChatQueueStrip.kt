@@ -1,27 +1,41 @@
 package io.w4y.fabrik.feature.chat.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.w4y.fabrik.core.chat.model.SendState
 import io.w4y.fabrik.core.chat.model.ThreadState
+import io.w4y.fabrik.core.designsystem.components.rememberFabrikHaptics
 import io.w4y.fabrik.core.designsystem.theme.FabrikRadius
 import io.w4y.fabrik.core.designsystem.theme.FabrikTextStyles
 import io.w4y.fabrik.core.designsystem.theme.LocalFabrikColors
@@ -29,6 +43,7 @@ import io.w4y.fabrik.core.designsystem.theme.StatusTone
 import io.w4y.fabrik.core.designsystem.theme.status
 import io.w4y.fabrik.core.protocol.ChatQueueItem
 import io.w4y.fabrik.feature.chat.viewmodel.ChatWorkspaceActions
+import io.w4y.fabrik.feature.chat.viewmodel.reorderBeforeIdForDirection
 
 /** Busy-send, uncertain-delivery and queued-message controls shown above the composer. */
 @Composable
@@ -63,7 +78,11 @@ fun ChatQueueStrip(
             )
         }
         if (thread.queue.isNotEmpty()) {
-            QueuedItemsList(items = thread.queue, onRemove = actions.onRemoveQueued)
+            QueuedItemsList(
+                items = thread.queue,
+                canSteer = thread.canSteer,
+                actions = actions,
+            )
         }
     }
 }
@@ -141,7 +160,7 @@ private fun PromptCard(
     title: String,
     message: String,
     tone: StatusTone,
-    content: @Composable ColumnScope.() -> Unit,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     val colors = LocalFabrikColors.current
     val toneColors = colors.status(tone)
@@ -184,7 +203,11 @@ private fun QuoteBlock(text: String) {
 }
 
 @Composable
-private fun QueuedItemsList(items: List<ChatQueueItem>, onRemove: (String) -> Unit) {
+private fun QueuedItemsList(
+    items: List<ChatQueueItem>,
+    canSteer: Boolean,
+    actions: ChatWorkspaceActions,
+) {
     val colors = LocalFabrikColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -192,7 +215,7 @@ private fun QueuedItemsList(items: List<ChatQueueItem>, onRemove: (String) -> Un
         color = colors.bgCard,
         border = BorderStroke(1.dp, colors.borderLineSubtle),
     ) {
-        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 4.dp)) {
+        Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 12.dp, bottom = 6.dp)) {
             Text(
                 text = "QUEUED  ·  ${items.size}",
                 style = FabrikTextStyles.Eyebrow,
@@ -204,32 +227,115 @@ private fun QueuedItemsList(items: List<ChatQueueItem>, onRemove: (String) -> Un
                         modifier = Modifier.padding(end = 12.dp),
                         color = colors.borderLineSubtle,
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = (index + 1).toString().padStart(2, '0'),
-                            style = FabrikTextStyles.CodeTabular,
-                            color = colors.accentText,
-                        )
-                        Text(
-                            text = item.body,
-                            style = FabrikTextStyles.Body,
-                            color = colors.textFg,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        ChatIconButton(
-                            icon = Icons.Rounded.Close,
-                            contentDescription = "Remove queued message ${index + 1}",
-                            onClick = { onRemove(item.id) },
-                        )
-                    }
+                    QueuedItemRow(
+                        item = item,
+                        index = index,
+                        items = items,
+                        canSteer = canSteer,
+                        actions = actions,
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun QueuedItemRow(
+    item: ChatQueueItem,
+    index: Int,
+    items: List<ChatQueueItem>,
+    canSteer: Boolean,
+    actions: ChatWorkspaceActions,
+) {
+    val colors = LocalFabrikColors.current
+    val upBeforeId = reorderBeforeIdForDirection(items, item.id, -1)
+    val downBeforeId = reorderBeforeIdForDirection(items, item.id, 1)
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = (index + 1).toString().padStart(2, '0'),
+                style = FabrikTextStyles.CodeTabular,
+                color = colors.accentText,
+            )
+            Text(
+                text = item.body,
+                style = FabrikTextStyles.Body,
+                color = colors.textFg,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            QueueIconAction(
+                icon = Icons.Rounded.Close,
+                description = "Remove queued message ${index + 1}",
+                onClick = { actions.onRemoveQueued(item.id) },
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.End),
+        ) {
+            QueueIconAction(
+                icon = Icons.Rounded.Edit,
+                description = "Edit queued message ${index + 1}",
+                onClick = { actions.onStartEditingQueued(item) },
+            )
+            if (canSteer) {
+                QueueIconAction(
+                    icon = Icons.Rounded.Bolt,
+                    description = "Steer queued message ${index + 1} now",
+                    onClick = { actions.onSteerQueued(item.id) },
+                )
+            }
+            if (items.size > 1) {
+                QueueIconAction(
+                    icon = Icons.Rounded.ArrowUpward,
+                    description = "Move queued message ${index + 1} up",
+                    enabled = upBeforeId != null,
+                    onClick = { upBeforeId?.let { actions.onReorderQueued(item.id, it) } },
+                )
+                QueueIconAction(
+                    icon = Icons.Rounded.ArrowDownward,
+                    description = "Move queued message ${index + 1} down",
+                    enabled = downBeforeId != null,
+                    onClick = { downBeforeId?.let { actions.onReorderQueued(item.id, it) } },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QueueIconAction(
+    icon: ImageVector,
+    description: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val colors = LocalFabrikColors.current
+    val haptics = rememberFabrikHaptics()
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .clickable(enabled = enabled, role = Role.Button) {
+                haptics.tap()
+                onClick()
+            }
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = if (enabled) colors.textMuted else colors.textPlaceholder,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }

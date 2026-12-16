@@ -275,8 +275,17 @@ private fun ChatRoute(
     val connection by manager.connectionState.collectAsStateWithLifecycle()
     val controller = manager.activeController
     val context = LocalContext.current
-    val actions = remember(controller) {
-        if (controller != null) buildChatWorkspaceActions(controller) else ChatWorkspaceActions()
+    val favoriteModels by container.modelFavoritesStore.favorites.collectAsStateWithLifecycle()
+    val actions = remember(controller, favoriteModels) {
+        if (controller != null) {
+            buildChatWorkspaceActions(
+                controller = controller,
+                favoriteModelKeys = favoriteModels,
+                onToggleFavoriteModel = container.modelFavoritesStore::toggle,
+            )
+        } else {
+            ChatWorkspaceActions()
+        }
     }
     if (controller == null) {
         LaunchedEffect(Unit) { onNavigate(AppRoute.ENVIRONMENTS) }

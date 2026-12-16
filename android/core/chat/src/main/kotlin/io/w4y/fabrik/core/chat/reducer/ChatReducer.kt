@@ -9,6 +9,7 @@ object ChatReducer {
         action is ChatAction.EventReceived -> EventReducer.reduce(state, action.event)
         isWorkspaceAction(action) -> WorkspaceReducer.reduce(state, action)
         isSendAction(action) -> SendReducer.reduce(state, action)
+        isComposerAction(action) -> ComposerReducer.reduce(state, action)
         else -> ThreadReducer.reduce(state, action)
     }
 
@@ -32,4 +33,13 @@ object ChatReducer {
             action is ChatAction.SendRejectedBusy ||
             action is ChatAction.SendUncertain ||
             action is ChatAction.DismissSendState
+
+    private fun isComposerAction(action: ChatAction): Boolean =
+        action is ChatAction.AddAttachment ||
+            action is ChatAction.RemoveAttachment ||
+            action is ChatAction.ClearAttachments ||
+            action is ChatAction.StartEditingQueued ||
+            action is ChatAction.CancelEditingQueued ||
+            action is ChatAction.FinishEditingQueued ||
+            action is ChatAction.SetPendingWorktree
 }

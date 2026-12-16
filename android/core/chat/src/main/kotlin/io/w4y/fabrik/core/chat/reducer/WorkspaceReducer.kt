@@ -147,6 +147,10 @@ internal object WorkspaceReducer {
             selectedSessionId = if (state.selectedSessionId == sessionId) null else state.selectedSessionId,
             thread = if (clearsThread) null else state.thread,
             draftsBySession = state.draftsBySession - sessionId,
+            attachmentsBySession = state.attachmentsBySession - sessionId,
+            editingQueuedBySession = state.editingQueuedBySession - sessionId,
+            stashedDraftBySession = state.stashedDraftBySession - sessionId,
+            pendingWorktreeBySession = state.pendingWorktreeBySession - sessionId,
         )
     }
 

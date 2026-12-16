@@ -8,7 +8,10 @@ import io.w4y.fabrik.core.protocol.CanvasChatArtifact
 import io.w4y.fabrik.core.protocol.CanvasChatHTMLRender
 import io.w4y.fabrik.core.protocol.CanvasChatQueueEvent
 import io.w4y.fabrik.core.protocol.CanvasProject
+import io.w4y.fabrik.core.protocol.CanvasProjectFile
 import io.w4y.fabrik.core.protocol.ChatMessage
+import io.w4y.fabrik.core.protocol.ChatQueueItem
+import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.FabrikEvent
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
@@ -17,6 +20,7 @@ import io.w4y.fabrik.core.protocol.RecentRepo
 import io.w4y.fabrik.core.protocol.RepoBinaryContent
 import io.w4y.fabrik.core.protocol.RepoFileContent
 import io.w4y.fabrik.core.protocol.RootRepoDiscovery
+import io.w4y.fabrik.core.protocol.ThreadWorktreeInfo
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -135,6 +139,39 @@ interface ChatGateway {
     suspend fun readArtifact(sessionId: String, artifactId: String): RepoFileContent? = null
 
     suspend fun readArtifactBinary(sessionId: String, artifactId: String): RepoBinaryContent? = null
+
+    // ---- Composer attachments, queue editing, project files, tools and worktrees ----
+
+    /**
+     * Streams one turn with attachments encoded as a JSON array. Gateways that do not support
+     * attachments fall back to plain [sendStream] so the message text still reaches the backend.
+     */
+    suspend fun sendStreamWithAttachments(sessionId: String, message: String, attachmentsJson: String) {
+        sendStream(sessionId, message)
+    }
+
+    suspend fun listProjectFiles(
+        boardId: String,
+        repoPath: String,
+        query: String = "",
+        limit: Int = 24,
+    ): List<CanvasProjectFile> = emptyList()
+
+    suspend fun getSessionTools(sessionId: String, repoPath: String): ChatSessionToolsState? = null
+
+    suspend fun editQueued(sessionId: String, queueId: String, body: String): ChatQueueItem? = null
+
+    suspend fun reorderQueued(sessionId: String, queueId: String, beforeQueueId: String = ""): Unit = Unit
+
+    suspend fun steerQueued(sessionId: String, queueId: String): Unit = Unit
+
+    suspend fun compactWithInstructions(sessionId: String, instructions: String): ACPSession? = null
+
+    suspend fun createWorktree(
+        boardId: String,
+        sessionId: String,
+        slug: String = "",
+    ): ThreadWorktreeInfo? = null
 }
 
 /** Thrown by a [ChatGateway] when the server refuses a send because the session already runs a turn. */

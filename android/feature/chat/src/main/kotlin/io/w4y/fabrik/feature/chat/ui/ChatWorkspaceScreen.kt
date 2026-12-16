@@ -54,6 +54,7 @@ import io.w4y.fabrik.feature.chat.viewmodel.ChatSidebarActions
 import io.w4y.fabrik.feature.chat.viewmodel.ChatTopBarActions
 import io.w4y.fabrik.feature.chat.viewmodel.ChatUiCoordinator
 import io.w4y.fabrik.feature.chat.viewmodel.ChatWorkspaceActions
+import io.w4y.fabrik.feature.chat.viewmodel.selectedThreadRepoPath
 import java.time.Instant
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -195,7 +196,7 @@ private fun ChatWorkspaceScaffold(
     val topBarActions = ChatTopBarActions(
         onOpenDrawer = onOpenDrawer,
         onNewChat = {
-            val repo = selectedProjectRepo(state)
+            val repo = selectedThreadRepoPath(state).takeIf { it.isNotBlank() }
             when {
                 !canCreate -> onOpenDrawer()
                 thread != null && repo != null -> coordinator.openNewChat(repo)
@@ -225,7 +226,8 @@ private fun ChatWorkspaceScaffold(
                         actions = actions,
                         onOpenModelPicker = coordinator::openModelPicker,
                         onOpenThinkingPicker = coordinator::openThinkingPicker,
-                        onOpenAccessModePicker = coordinator::openAccessModePicker,
+                        onOpenComposerOptions = coordinator::openComposerOptions,
+                        onOpenAgentPicker = coordinator::openAgentPicker,
                     )
                 }
             }
@@ -330,12 +332,6 @@ private fun WorkspaceBody(
             }
         }
     }
-}
-
-private fun selectedProjectRepo(state: ChatWorkspaceState): String? {
-    val selectedId = state.selectedSessionId ?: return null
-    val group = state.projects.firstOrNull { item -> item.sessions.any { it.id == selectedId } }
-    return group?.project?.repoPath?.takeIf { it.isNotBlank() }
 }
 
 internal val ChatWorkspaceState.canCreateChat: Boolean

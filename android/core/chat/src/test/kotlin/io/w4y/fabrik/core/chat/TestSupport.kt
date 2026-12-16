@@ -12,8 +12,11 @@ import io.w4y.fabrik.core.protocol.CanvasBoard
 import io.w4y.fabrik.core.protocol.CanvasChatPatchEvent
 import io.w4y.fabrik.core.protocol.CanvasChatQueueEvent
 import io.w4y.fabrik.core.protocol.CanvasProject
+import io.w4y.fabrik.core.protocol.CanvasProjectFile
 import io.w4y.fabrik.core.protocol.Capability
 import io.w4y.fabrik.core.protocol.ChatMessage
+import io.w4y.fabrik.core.protocol.ChatQueueItem
+import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.FabrikEvent
 import io.w4y.fabrik.core.protocol.FabrikJson
 import io.w4y.fabrik.core.protocol.PatchEvent
@@ -22,6 +25,7 @@ import io.w4y.fabrik.core.protocol.ProviderDiscovery
 import io.w4y.fabrik.core.protocol.ProviderModel
 import io.w4y.fabrik.core.protocol.RecentRepo
 import io.w4y.fabrik.core.protocol.RootRepoDiscovery
+import io.w4y.fabrik.core.protocol.ThreadWorktreeInfo
 import java.io.File
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -148,6 +152,21 @@ internal class FakeChatGateway : ChatGateway {
         CanvasChatQueueEvent(sessionId = sessionId)
     }
     var sendHandler: suspend (String, String) -> Unit = { _, _ -> Unit }
+    var sendWithAttachmentsHandler: suspend (String, String, String) -> Unit = { _, _, _ -> Unit }
+    var editQueuedHandler: suspend (String, String, String) -> ChatQueueItem = { sessionId, queueId, body ->
+        ChatQueueItem(id = queueId, sessionId = sessionId, body = body)
+    }
+    var compactWithInstructionsHandler: suspend (String, String) -> ACPSession = { sessionId, _ ->
+        ACPSession(id = sessionId)
+    }
+    var createWorktreeHandler: suspend (String, String, String) -> ThreadWorktreeInfo = { _, _, _ ->
+        ThreadWorktreeInfo()
+    }
+    var listProjectFilesHandler: suspend (String, String, String, Int) -> List<CanvasProjectFile> =
+        { _, _, _, _ -> emptyList() }
+    var sessionToolsHandler: suspend (String, String) -> ChatSessionToolsState = { sessionId, _ ->
+        ChatSessionToolsState(sessionId = sessionId)
+    }
     var ensureBoardHandler: suspend (String) -> CanvasBoard = { repo -> CanvasBoard(id = "board-for-$repo") }
     var startHandler: suspend (String, String, String) -> ACPSession = { boardId, provider, model ->
         ACPSession(id = "new-session", boardId = boardId, provider = provider, model = model)
@@ -157,9 +176,19 @@ internal class FakeChatGateway : ChatGateway {
 
     val calls = mutableListOf<String>()
     val sent = mutableListOf<Pair<String, String>>()
+    val sentWithAttachments = mutableListOf<Triple<String, String, String>>()
     val historyCalls = mutableListOf<Pair<String, Int>>()
     val enqueued = mutableListOf<Pair<String, String>>()
+    val enqueuedAttachments = mutableListOf<String>()
     val steered = mutableListOf<Pair<String, String>>()
+    val steeredAttachments = mutableListOf<String>()
+    val editedQueued = mutableListOf<Triple<String, String, String>>()
+    val reorderedQueued = mutableListOf<Triple<String, String, String>>()
+    val steeredQueued = mutableListOf<Pair<String, String>>()
+    val compactInstructions = mutableListOf<Pair<String, String>>()
+    val worktreeCalls = mutableListOf<Triple<String, String, String>>()
+    val projectFileQueries = mutableListOf<Triple<String, String, String>>()
+    val sessionToolsCalls = mutableListOf<Pair<String, String>>()
 
     override suspend fun listProjects(): List<CanvasProject> {
         calls += "listProjects"
@@ -244,11 +273,64 @@ internal class FakeChatGateway : ChatGateway {
     override suspend fun enqueue(sessionId: String, message: String, attachmentsJson: String) {
         calls += "enqueue:$sessionId:$message"
         enqueued += sessionId to message
+        enqueuedAttachments += attachmentsJson
     }
 
     override suspend fun steerDirect(sessionId: String, message: String, attachmentsJson: String) {
         calls += "steerDirect:$sessionId:$message"
         steered += sessionId to message
+        steeredAttachments += attachmentsJson
+    }
+
+    override suspend fun sendStreamWithAttachments(sessionId: String, message: String, attachmentsJson: String) {
+        calls += "sendStreamWithAttachments:$sessionId:$message"
+        sentWithAttachments += Triple(sessionId, message, attachmentsJson)
+        sendWithAttachmentsHandler(sessionId, message, attachmentsJson)
+    }
+
+    override suspend fun listProjectFiles(
+        boardId: String,
+        repoPath: String,
+        query: String,
+        limit: Int,
+    ): List<CanvasProjectFile> {
+        calls += "listProjectFiles:$boardId:$repoPath:$query:$limit"
+        projectFileQueries += Triple(boardId, repoPath, query)
+        return listProjectFilesHandler(boardId, repoPath, query, limit)
+    }
+
+    override suspend fun getSessionTools(sessionId: String, repoPath: String): ChatSessionToolsState {
+        calls += "getSessionTools:$sessionId:$repoPath"
+        sessionToolsCalls += sessionId to repoPath
+        return sessionToolsHandler(sessionId, repoPath)
+    }
+
+    override suspend fun editQueued(sessionId: String, queueId: String, body: String): ChatQueueItem {
+        calls += "editQueued:$sessionId:$queueId:$body"
+        editedQueued += Triple(sessionId, queueId, body)
+        return editQueuedHandler(sessionId, queueId, body)
+    }
+
+    override suspend fun reorderQueued(sessionId: String, queueId: String, beforeQueueId: String) {
+        calls += "reorderQueued:$sessionId:$queueId:$beforeQueueId"
+        reorderedQueued += Triple(sessionId, queueId, beforeQueueId)
+    }
+
+    override suspend fun steerQueued(sessionId: String, queueId: String) {
+        calls += "steerQueued:$sessionId:$queueId"
+        steeredQueued += sessionId to queueId
+    }
+
+    override suspend fun compactWithInstructions(sessionId: String, instructions: String): ACPSession {
+        calls += "compactWithInstructions:$sessionId:$instructions"
+        compactInstructions += sessionId to instructions
+        return compactWithInstructionsHandler(sessionId, instructions)
+    }
+
+    override suspend fun createWorktree(boardId: String, sessionId: String, slug: String): ThreadWorktreeInfo {
+        calls += "createWorktree:$boardId:$sessionId:$slug"
+        worktreeCalls += Triple(boardId, sessionId, slug)
+        return createWorktreeHandler(boardId, sessionId, slug)
     }
 
     override suspend fun removeQueued(sessionId: String, queueId: String) {

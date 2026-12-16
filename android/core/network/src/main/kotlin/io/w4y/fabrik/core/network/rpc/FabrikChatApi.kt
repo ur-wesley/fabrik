@@ -10,8 +10,10 @@ import io.w4y.fabrik.core.protocol.CanvasChatArtifact
 import io.w4y.fabrik.core.protocol.CanvasChatHTMLRender
 import io.w4y.fabrik.core.protocol.CanvasChatQueueEvent
 import io.w4y.fabrik.core.protocol.CanvasProject
+import io.w4y.fabrik.core.protocol.CanvasProjectFile
 import io.w4y.fabrik.core.protocol.ChatMessage
 import io.w4y.fabrik.core.protocol.ChatQueueItem
+import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
 import io.w4y.fabrik.core.protocol.ProviderModel
@@ -23,6 +25,7 @@ import io.w4y.fabrik.core.protocol.RpcMethods
 import io.w4y.fabrik.core.protocol.ServerDirBrowseResult
 import io.w4y.fabrik.core.protocol.ServerDirEntry
 import io.w4y.fabrik.core.protocol.ServerInfo
+import io.w4y.fabrik.core.protocol.ThreadWorktreeInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -247,6 +250,21 @@ class FabrikChatApi(private val session: FabrikRemoteSession) {
     )
 
     /**
+     * Lists project files matching a composer `@` query
+     * (`CanvasService.ListProjectFiles(boardID, repoPath, query, limit)`).
+     */
+    suspend fun listProjectFiles(
+        boardId: String,
+        repoPath: String,
+        query: String = "",
+        limit: Int = 24,
+    ): List<CanvasProjectFile> = session.call(
+        RpcMethods.CanvasService.LIST_PROJECT_FILES,
+        jsonArgs(boardId, repoPath, query, limit),
+        listSerializer(CanvasProjectFile.serializer()),
+    )
+
+    /**
      * Resolves the project linked to [repoPath] and returns its board, creating the default
      * `Main` board when the project has none. Falls back to `ListProjects` + `ListBoards` +
      * `CreateBoard("Main")` when the server does not know `ChatService.EnsureProjectBoard`.
@@ -346,6 +364,31 @@ class FabrikChatApi(private val session: FabrikRemoteSession) {
         ACPSession.serializer(),
     )
 
+    /** Compacts [sessionId] with the user's focus instructions (`CompactWithInstructions`). */
+    suspend fun compactWithInstructions(sessionId: String, instructions: String): ACPSession = session.call(
+        RpcMethods.ChatService.COMPACT_WITH_INSTRUCTIONS,
+        jsonArgs(sessionId, instructions),
+        ACPSession.serializer(),
+    )
+
+    /** Creates an isolated git worktree for the thread (`CreateWorktree(boardID, sessionID, slug)`). */
+    suspend fun createWorktree(
+        boardId: String,
+        sessionId: String,
+        slug: String = "",
+    ): ThreadWorktreeInfo = session.call(
+        RpcMethods.ChatService.CREATE_WORKTREE,
+        jsonArgs(boardId, sessionId, slug),
+        ThreadWorktreeInfo.serializer(),
+    )
+
+    /** Resolves the session's skills and MCP state (`GetSessionTools(sessionID, repoPath)`). */
+    suspend fun getSessionTools(sessionId: String, repoPath: String): ChatSessionToolsState = session.call(
+        RpcMethods.ChatService.GET_SESSION_TOOLS,
+        jsonArgs(sessionId, repoPath),
+        ChatSessionToolsState.serializer(),
+    )
+
     // ---- Chat stream and queue ----
 
     suspend fun history(sessionId: String, limit: Int = 50): List<ChatMessage> = session.call(
@@ -392,6 +435,20 @@ class FabrikChatApi(private val session: FabrikRemoteSession) {
         ChatSendResult.serializer(),
     )
 
+    /**
+     * Streams a turn with attachments (`SendStreamWithAttachments(sessionID, message, attachmentsJSON)`).
+     * [attachmentsJson] is the JSON array from `ChatAttachments.encodeJson`.
+     */
+    suspend fun sendStreamWithAttachments(
+        sessionId: String,
+        message: String,
+        attachmentsJson: String,
+    ): ChatSendResult = session.call(
+        RpcMethods.ChatService.SEND_STREAM_WITH_ATTACHMENTS,
+        jsonArgs(sessionId, message, attachmentsJson),
+        ChatSendResult.serializer(),
+    )
+
     suspend fun interrupt(sessionId: String) {
         callUnit(RpcMethods.ChatService.INTERRUPT, jsonArgs(sessionId))
     }
@@ -418,6 +475,26 @@ class FabrikChatApi(private val session: FabrikRemoteSession) {
 
     suspend fun removeQueued(sessionId: String, queueId: String) {
         callUnit(RpcMethods.ChatService.REMOVE_QUEUED, jsonArgs(sessionId, queueId))
+    }
+
+    /** Rewrites a queued message body, keeping its queue position (`EditQueued`). */
+    suspend fun editQueued(sessionId: String, queueId: String, body: String): ChatQueueItem = session.call(
+        RpcMethods.ChatService.EDIT_QUEUED,
+        jsonArgs(sessionId, queueId, body),
+        ChatQueueItem.serializer(),
+    )
+
+    /**
+     * Moves [queueId] before [beforeQueueId], or to the end when [beforeQueueId] is empty
+     * (Go `ReorderQueued(sessionID, queueID, beforeQueueID)`).
+     */
+    suspend fun reorderQueued(sessionId: String, queueId: String, beforeQueueId: String = "") {
+        callUnit(RpcMethods.ChatService.REORDER_QUEUED, jsonArgs(sessionId, queueId, beforeQueueId))
+    }
+
+    /** Moves a queued message to the head and interrupts the running turn (Go `Steer(sessionID, queueID)`). */
+    suspend fun steerQueued(sessionId: String, queueId: String) {
+        callUnit(RpcMethods.ChatService.STEER, jsonArgs(sessionId, queueId))
     }
 
     suspend fun steerDirect(

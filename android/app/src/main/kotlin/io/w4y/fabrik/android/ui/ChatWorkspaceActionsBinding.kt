@@ -9,7 +9,11 @@ import io.w4y.fabrik.feature.chat.viewmodel.ChatWorkspaceActions
  * Session-targeted rename/archive/delete pass the target session id straight through, so acting on
  * a non-selected thread never switches the active selection or races a snapshot load.
  */
-fun buildChatWorkspaceActions(controller: ChatController): ChatWorkspaceActions = ChatWorkspaceActions(
+fun buildChatWorkspaceActions(
+    controller: ChatController,
+    favoriteModelKeys: Set<String> = emptySet(),
+    onToggleFavoriteModel: (String) -> Unit = {},
+): ChatWorkspaceActions = ChatWorkspaceActions(
     onOpenHome = { controller.selectSession(null) },
     onSelectSession = { sessionId -> controller.selectSession(sessionId) },
     onToggleProject = controller::toggleProjectExpanded,
@@ -36,7 +40,20 @@ fun buildChatWorkspaceActions(controller: ChatController): ChatWorkspaceActions 
     onSetProvider = { provider, model -> controller.setProvider(provider, model) },
     onLoadModels = controller::loadModels,
     onSetThinking = controller::setThinking,
+    onSetAgent = controller::setAgent,
     onSetAccessMode = controller::setAccessMode,
+    onSetPendingWorktree = controller::setPendingWorktree,
+    onCompactWithInstructions = controller::compactWithInstructions,
+    onAddAttachment = controller::addAttachment,
+    onRemoveAttachment = controller::removeAttachment,
+    onStartEditingQueued = controller::startEditingQueued,
+    onCancelEditingQueued = controller::cancelEditingQueued,
+    onReorderQueued = { queueId, beforeQueueId -> controller.reorderQueued(queueId, beforeQueueId) },
+    onSteerQueued = controller::steerQueued,
+    onListProjectFiles = { query -> controller.listProjectFiles(query) },
+    onGetSessionTools = { controller.getSessionTools() },
+    favoriteModelKeys = favoriteModelKeys,
+    onToggleFavoriteModel = onToggleFavoriteModel,
     onRenameSession = { sessionId, title -> controller.renameSession(title, sessionId) },
     onArchiveSession = { sessionId, archived -> controller.archiveSession(archived, sessionId) },
     onDeleteSession = { sessionId -> controller.deleteSession(sessionId) },
@@ -47,7 +64,7 @@ fun buildChatWorkspaceActions(controller: ChatController): ChatWorkspaceActions 
             repoPath = request.repoPath,
             provider = request.provider,
             model = request.model,
-            agent = "",
+            agent = request.agent,
             thinkingLevel = request.thinkingLevel,
             accessMode = request.accessMode,
         )

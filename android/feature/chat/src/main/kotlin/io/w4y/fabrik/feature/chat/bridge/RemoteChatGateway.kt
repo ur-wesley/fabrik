@@ -15,7 +15,10 @@ import io.w4y.fabrik.core.protocol.CanvasChatArtifact
 import io.w4y.fabrik.core.protocol.CanvasChatHTMLRender
 import io.w4y.fabrik.core.protocol.CanvasChatQueueEvent
 import io.w4y.fabrik.core.protocol.CanvasProject
+import io.w4y.fabrik.core.protocol.CanvasProjectFile
 import io.w4y.fabrik.core.protocol.ChatMessage
+import io.w4y.fabrik.core.protocol.ChatQueueItem
+import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.FabrikEvent
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
@@ -24,6 +27,7 @@ import io.w4y.fabrik.core.protocol.RecentRepo
 import io.w4y.fabrik.core.protocol.RepoBinaryContent
 import io.w4y.fabrik.core.protocol.RepoFileContent
 import io.w4y.fabrik.core.protocol.RootRepoDiscovery
+import io.w4y.fabrik.core.protocol.ThreadWorktreeInfo
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -53,6 +57,13 @@ class RemoteChatGateway(
         .distinctUntilChanged()
 
     override suspend fun listProjects(): List<CanvasProject> = api.listProjects()
+
+    override suspend fun listProjectFiles(
+        boardId: String,
+        repoPath: String,
+        query: String,
+        limit: Int,
+    ): List<CanvasProjectFile> = api.listProjectFiles(boardId, repoPath, query, limit)
 
     override suspend fun listRecentRepos(): List<RecentRepo> = api.listRecentRepos()
 
@@ -105,6 +116,10 @@ class RemoteChatGateway(
         translateBusy { api.sendStream(sessionId, message) }
     }
 
+    override suspend fun sendStreamWithAttachments(sessionId: String, message: String, attachmentsJson: String) {
+        translateBusy { api.sendStreamWithAttachments(sessionId, message, attachmentsJson) }
+    }
+
     override suspend fun enqueue(sessionId: String, message: String, attachmentsJson: String) {
         translateBusy { api.enqueue(sessionId, message, attachmentsJson.ifBlank { DEFAULT_ATTACHMENTS_JSON }) }
     }
@@ -115,6 +130,17 @@ class RemoteChatGateway(
 
     override suspend fun removeQueued(sessionId: String, queueId: String) {
         api.removeQueued(sessionId, queueId)
+    }
+
+    override suspend fun editQueued(sessionId: String, queueId: String, body: String): ChatQueueItem =
+        api.editQueued(sessionId, queueId, body)
+
+    override suspend fun reorderQueued(sessionId: String, queueId: String, beforeQueueId: String) {
+        api.reorderQueued(sessionId, queueId, beforeQueueId)
+    }
+
+    override suspend fun steerQueued(sessionId: String, queueId: String) {
+        api.steerQueued(sessionId, queueId)
     }
 
     override suspend fun resumeQueue(sessionId: String) {
@@ -165,6 +191,15 @@ class RemoteChatGateway(
         api.forkSession(sessionId, messageId)
 
     override suspend fun compact(sessionId: String): ACPSession = api.compactSession(sessionId)
+
+    override suspend fun compactWithInstructions(sessionId: String, instructions: String): ACPSession =
+        api.compactWithInstructions(sessionId, instructions)
+
+    override suspend fun createWorktree(boardId: String, sessionId: String, slug: String): ThreadWorktreeInfo =
+        api.createWorktree(boardId, sessionId, slug)
+
+    override suspend fun getSessionTools(sessionId: String, repoPath: String): ChatSessionToolsState =
+        api.getSessionTools(sessionId, repoPath)
 
     override suspend fun readHtmlRender(sessionId: String, renderId: String): CanvasChatHTMLRender =
         api.readHtmlRender(sessionId, renderId)

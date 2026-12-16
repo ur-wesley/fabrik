@@ -1,5 +1,6 @@
 package io.w4y.fabrik.feature.chat.viewmodel
 
+import io.w4y.fabrik.core.chat.model.ChatWorkspaceState
 import io.w4y.fabrik.core.chat.model.ProjectThreadsGroup
 import io.w4y.fabrik.core.designsystem.theme.StatusTone
 import io.w4y.fabrik.core.network.ws.ConnectionState
@@ -80,7 +81,15 @@ fun thinkingLevelDescription(level: String): String = when (normalizeToken(level
     "low" -> "Brief reasoning for simple tasks."
     "medium" -> "Balanced reasoning depth."
     "high" -> "Deep reasoning for complex work."
+    "max" -> "Maximum reasoning depth."
     else -> "Let the agent pick the reasoning depth."
+}
+
+/** Repository path of the selected thread's project, or an empty string when unknown. */
+fun selectedThreadRepoPath(state: ChatWorkspaceState): String {
+    val selectedId = state.selectedSessionId ?: return ""
+    val group = state.projects.firstOrNull { item -> item.sessions.any { it.id == selectedId } }
+    return group?.project?.repoPath.orEmpty()
 }
 
 /** Display label for a session's access mode. */

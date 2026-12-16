@@ -2,15 +2,17 @@ package io.w4y.fabrik.core.chat.controller
 
 import io.w4y.fabrik.core.chat.model.ChatWorkspaceState
 import io.w4y.fabrik.core.chat.model.HISTORY_PAGE_SIZE
-import io.w4y.fabrik.core.chat.model.SendState
 import io.w4y.fabrik.core.chat.reducer.ChatAction
 import io.w4y.fabrik.core.chat.reducer.ChatReducer
 import io.w4y.fabrik.core.protocol.ACPSession
 import io.w4y.fabrik.core.protocol.CanvasChatHTMLRender
+import io.w4y.fabrik.core.protocol.CanvasProjectFile
+import io.w4y.fabrik.core.protocol.ChatAttachment
+import io.w4y.fabrik.core.protocol.ChatQueueItem
+import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.FabrikEvent
 import io.w4y.fabrik.core.protocol.RepoBinaryContent
 import io.w4y.fabrik.core.protocol.RepoFileContent
-import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -22,8 +24,6 @@ import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /**
  * Imperative shell around [ChatReducer]: owns subscriptions, RPC side effects, per-thread send/queue
@@ -51,8 +51,6 @@ class ChatController(
     private var bufferGeneration: Long = -1
     private var bufferingSessionId: String? = null
     private val bufferedEvents = mutableListOf<FabrikEvent>()
-    private val sendMutexes = ConcurrentHashMap<String, Mutex>()
-    private val queueMutexes = ConcurrentHashMap<String, Mutex>()
 
     @Volatile
     private var threadSync: ThreadSync? = null
@@ -62,6 +60,20 @@ class ChatController(
         currentState = { state.value },
         dispatch = ::dispatch,
         isCurrent = ::isCurrent,
+    )
+
+    private val composer = ComposerController(
+        gateway = gateway,
+        scope = controllerScope,
+        currentState = { state.value },
+        dispatch = ::dispatch,
+        isCurrent = ::isCurrent,
+        callbacks = ComposerCallbacks(
+            refreshThread = { gen, sessionId -> threadSync?.requestRefresh(gen, sessionId) },
+            rename = { title, sessionId -> renameSession(title, sessionId) },
+            fork = { forkSession("") },
+            compactPlain = { compactSession() },
+        ),
     )
 
     /** Binds the controller to an environment, resets state and starts loading workspace data. */
@@ -172,60 +184,17 @@ class ChatController(
 
     /** Submits the current draft. Serialized per thread and never auto-retried on reconnect. */
     fun sendMessage() {
-        val gen = currentGeneration()
-        if (!isCurrent(gen)) return
-        val snapshot = state.value
-        if (!canSendNow(snapshot)) return
-        val selected = snapshot.selectedSessionId ?: return
-        controllerScope.launch { sendSerialized(gen, selected) }
+        composer.sendMessage()
     }
 
     /** Queues [text] behind the running turn (or starts it when idle). */
     fun queueMessage(text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        val gen = currentGeneration()
-        if (!isCurrent(gen) || !state.value.canChat) return
-        val selected = state.value.selectedSessionId ?: return
-        controllerScope.launch {
-            mutexFor(queueMutexes, "$gen:$selected").withLock {
-                if (!isCurrent(gen) || state.value.selectedSessionId != selected) return@withLock
-                val result = safeCall { gateway.enqueue(selected, trimmed) }
-                if (!isCurrent(gen)) return@withLock
-                result.fold(
-                    onSuccess = {
-                        dismissBusyPrompt(selected, trimmed)
-                        clearDraftIfMatches(selected, trimmed)
-                        threadSync?.requestRefresh(gen, selected)
-                    },
-                    onFailure = { dispatch(ChatAction.ErrorBanner(it.message ?: "Queue failed", selected)) },
-                )
-            }
-        }
+        composer.queueMessage(text)
     }
 
     /** Steers [text] into the running turn, queueing it when live injection is unavailable. */
     fun steerMessage(text: String) {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return
-        val gen = currentGeneration()
-        if (!isCurrent(gen) || !state.value.canChat) return
-        val selected = state.value.selectedSessionId ?: return
-        controllerScope.launch {
-            mutexFor(queueMutexes, "$gen:$selected").withLock {
-                if (!isCurrent(gen) || state.value.selectedSessionId != selected) return@withLock
-                val result = safeCall { gateway.steerDirect(selected, trimmed) }
-                if (!isCurrent(gen)) return@withLock
-                result.fold(
-                    onSuccess = {
-                        dismissBusyPrompt(selected, trimmed)
-                        clearDraftIfMatches(selected, trimmed)
-                        threadSync?.requestRefresh(gen, selected)
-                    },
-                    onFailure = { dispatch(ChatAction.ErrorBanner(it.message ?: "Steer failed", selected)) },
-                )
-            }
-        }
+        composer.steerMessage(text)
     }
 
     /** Removes one queued message from the selected session's queue. */
@@ -396,6 +365,60 @@ class ChatController(
             }
         }
     }
+
+    /** Compacts the selected session with focus [instructions]; a blank value uses plain compaction. */
+    fun compactWithInstructions(instructions: String) {
+        composer.compactWithInstructions(instructions)
+    }
+
+    /** Stages [attachment] on the selected session; returns an error string when over the limits. */
+    fun addAttachment(attachment: ChatAttachment): String? = composer.addAttachment(attachment)
+
+    /** Removes one staged attachment from the selected session. */
+    fun removeAttachment(attachmentId: String) {
+        composer.removeAttachment(attachmentId)
+    }
+
+    /** Drops every staged attachment of the selected session. */
+    fun clearAttachments() {
+        composer.clearAttachments()
+    }
+
+    /** Loads a queued item into the composer for editing, stashing the current draft. */
+    fun startEditingQueued(item: ChatQueueItem) {
+        composer.startEditingQueued(item)
+    }
+
+    /** Abandons queued-item editing and restores the stashed draft. */
+    fun cancelEditingQueued() {
+        composer.cancelEditingQueued()
+    }
+
+    /** Moves [queueId] before [beforeQueueId] (or to the end when blank) and refreshes the queue. */
+    fun reorderQueued(queueId: String, beforeQueueId: String = "") {
+        composer.reorderQueued(queueId, beforeQueueId)
+    }
+
+    /** Promotes [queueId] to the head of the queue, interrupting the running turn. */
+    fun steerQueued(queueId: String) {
+        composer.steerQueued(queueId)
+    }
+
+    /** Enables or clears the turn-0 git worktree preference for the selected thread. */
+    fun setPendingWorktree(enabled: Boolean) {
+        composer.setPendingWorktree(enabled)
+    }
+
+    /** Creates an isolated git worktree for the selected thread and records it on the session. */
+    fun createWorktreeForCurrent(slug: String = "") {
+        composer.createWorktreeForCurrent(slug)
+    }
+
+    /** Lists project files matching [query] for the selected thread's board and repo. */
+    suspend fun listProjectFiles(query: String = ""): List<CanvasProjectFile> = composer.listProjectFiles(query)
+
+    /** Loads skills and MCP state for the selected thread's session and repo. */
+    suspend fun getSessionTools(): ChatSessionToolsState? = composer.getSessionTools()
 
     /** Loads the model list for [provider]. */
     fun loadModels(provider: String) {
@@ -581,50 +604,6 @@ class ChatController(
         bufferGeneration = -1
     }
 
-    // ---- send helpers ----
-
-    private fun canSendNow(snapshot: ChatWorkspaceState): Boolean {
-        if (!snapshot.canChat) {
-            dispatch(ChatAction.ErrorBanner("Chat permission is required", snapshot.selectedSessionId))
-            return false
-        }
-        val thread = snapshot.thread ?: return false
-        if (snapshot.selectedSessionId == null || thread.session.id != snapshot.selectedSessionId) return false
-        if (thread.sendState is SendState.Sending) return false
-        return thread.draft.trim().isNotEmpty()
-    }
-
-    private suspend fun sendSerialized(gen: Long, selected: String) {
-        mutexFor(sendMutexes, "$gen:$selected").withLock {
-            val current = state.value
-            if (!isCurrent(gen) || current.selectedSessionId != selected) return@withLock
-            val thread = current.thread ?: return@withLock
-            if (thread.sendState is SendState.Sending) return@withLock
-            val text = thread.draft.trim()
-            if (text.isEmpty()) return@withLock
-            dispatch(ChatAction.SendStarted(text))
-            val result = safeCall { gateway.sendStream(selected, text) }
-            if (!isCurrent(gen) || state.value.selectedSessionId != selected) return@withLock
-            handleSendResult(gen, selected, text, result)
-        }
-    }
-
-    private fun handleSendResult(gen: Long, sessionId: String, text: String, result: Result<Unit>) {
-        val error = result.exceptionOrNull()
-        when {
-            error == null -> {
-                dispatch(ChatAction.SendConfirmed)
-                threadSync?.requestRefresh(gen, sessionId)
-            }
-
-            isBusyError(error) -> dispatch(ChatAction.SendRejectedBusy(text))
-            else -> {
-                dispatch(ChatAction.SendUncertain(text, error.message ?: "Send failed"))
-                threadSync?.requestRefresh(gen, sessionId)
-            }
-        }
-    }
-
     // ---- command helpers ----
 
     private fun withSelectedSession(block: (Long, String) -> Unit) {
@@ -665,22 +644,6 @@ class ChatController(
                 onSuccess = { dispatch(ChatAction.SessionUpdated(it)) },
                 onFailure = { dispatch(ChatAction.ErrorBanner(it.message ?: failureMessage, sessionId)) },
             )
-        }
-    }
-
-    private fun dismissBusyPrompt(sessionId: String, text: String) {
-        val thread = state.value.thread ?: return
-        if (thread.session.id != sessionId) return
-        val send = thread.sendState
-        if (send is SendState.BusyPromptQueue && send.submittedText == text) {
-            dispatch(ChatAction.DismissSendState)
-        }
-    }
-
-    private fun clearDraftIfMatches(sessionId: String, text: String) {
-        val thread = state.value.thread ?: return
-        if (thread.session.id == sessionId && thread.draft.trim() == text) {
-            dispatch(ChatAction.DraftChanged(""))
         }
     }
 

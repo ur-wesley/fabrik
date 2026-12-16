@@ -7,6 +7,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.w4y.fabrik.core.protocol.ACPSession
 import io.w4y.fabrik.core.protocol.CanvasChatHTMLRender
+import io.w4y.fabrik.core.protocol.CanvasProjectFile
+import io.w4y.fabrik.core.protocol.ChatAttachment
+import io.w4y.fabrik.core.protocol.ChatQueueItem
+import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.RepoBinaryContent
 import io.w4y.fabrik.core.protocol.RepoFileContent
 
@@ -16,7 +20,8 @@ data class ChatUiExtras(
     val drawerSearchQuery: String = "",
     val showModelPicker: Boolean = false,
     val showThinkingPicker: Boolean = false,
-    val showAccessModePicker: Boolean = false,
+    val showAgentPicker: Boolean = false,
+    val showComposerOptions: Boolean = false,
     val renameDialogSession: ACPSession? = null,
     val deleteDialogSession: ACPSession? = null,
     val newChatProjectRepo: String? = null,
@@ -48,12 +53,20 @@ class ChatUiCoordinator(initial: ChatUiExtras = ChatUiExtras()) {
         extras = extras.copy(showThinkingPicker = false)
     }
 
-    fun openAccessModePicker() {
-        extras = extras.copy(showAccessModePicker = true)
+    fun openAgentPicker() {
+        extras = extras.copy(showAgentPicker = true)
     }
 
-    fun closeAccessModePicker() {
-        extras = extras.copy(showAccessModePicker = false)
+    fun closeAgentPicker() {
+        extras = extras.copy(showAgentPicker = false)
+    }
+
+    fun openComposerOptions() {
+        extras = extras.copy(showComposerOptions = true)
+    }
+
+    fun closeComposerOptions() {
+        extras = extras.copy(showComposerOptions = false)
     }
 
     fun openRename(session: ACPSession) {
@@ -87,6 +100,7 @@ data class NewChatRequest(
     val repoPath: String,
     val provider: String,
     val model: String,
+    val agent: String = "",
     val thinkingLevel: String = "",
     val accessMode: String = "",
 )
@@ -119,7 +133,20 @@ data class ChatWorkspaceActions(
     val onSetProvider: (provider: String, model: String) -> Unit = { _, _ -> },
     val onLoadModels: (String) -> Unit = {},
     val onSetThinking: (String) -> Unit = {},
+    val onSetAgent: (String) -> Unit = {},
     val onSetAccessMode: (String) -> Unit = {},
+    val onSetPendingWorktree: (Boolean) -> Unit = {},
+    val onCompactWithInstructions: (String) -> Unit = {},
+    val onAddAttachment: (ChatAttachment) -> String? = { null },
+    val onRemoveAttachment: (String) -> Unit = {},
+    val onStartEditingQueued: (ChatQueueItem) -> Unit = {},
+    val onCancelEditingQueued: () -> Unit = {},
+    val onReorderQueued: (queueId: String, beforeQueueId: String) -> Unit = { _, _ -> },
+    val onSteerQueued: (String) -> Unit = {},
+    val onListProjectFiles: suspend (String) -> List<CanvasProjectFile> = { emptyList() },
+    val onGetSessionTools: suspend () -> ChatSessionToolsState? = { null },
+    val favoriteModelKeys: Set<String> = emptySet(),
+    val onToggleFavoriteModel: (String) -> Unit = {},
     val onRenameSession: (sessionId: String, title: String) -> Unit = { _, _ -> },
     val onArchiveSession: (sessionId: String, archived: Boolean) -> Unit = { _, _ -> },
     val onDeleteSession: (sessionId: String) -> Unit = {},
