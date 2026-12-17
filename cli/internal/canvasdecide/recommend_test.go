@@ -79,6 +79,73 @@ func TestRecommendQuestionWithJev(t *testing.T) {
 	assert.InDelta(t, 0.82, rec.Fields["auto"].Confidence, 0.001)
 }
 
+func TestRecommendQuestionWithGeminiDecision2(t *testing.T) {
+	var gotBody map[string]any
+	var gotKey string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotKey = r.Header.Get("x-goog-api-key")
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&gotBody))
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{
+			"answers": {
+				"loc": {
+					"selected_option": "docs_wiki",
+					"confidence": 0.91
+				},
+				"auto": {
+					"value": 0.0
+				}
+			}
+		}`))
+		assert.NoError(t, err)
+	}))
+	defer srv.Close()
+
+	cfg := canvasstore.DefaultCanvasConfig()
+	for k, mc := range cfg.Decision.Models {
+		mc.Enabled = k == canvasstore.DecisionModelGemini
+		cfg.Decision.Models[k] = mc
+	}
+	gm := cfg.Decision.Models[canvasstore.DecisionModelGemini]
+	gm.ModelID = "gemini-decision-2"
+	gm.Endpoint = srv.URL
+	gm.APIKey = "gkey"
+	gm.Enabled = true
+	cfg.Decision.Models[canvasstore.DecisionModelGemini] = gm
+
+	q := canvasacp.QuestionRequest{
+		ID:    "form-g2",
+		Title: "Wiki Setup",
+		Fields: []canvasacp.QuestionField{
+			{
+				Key:   "loc",
+				Title: "Wiki location",
+				Type:  "string",
+				Options: []canvasacp.QuestionOption{
+					{Value: "fabrik_wiki", Label: ".fabrik/wiki/"},
+					{Value: "docs_wiki", Label: "docs/wiki/"},
+				},
+			},
+			{
+				Key:   "auto",
+				Title: "Auto regenerate?",
+				Type:  "boolean",
+			},
+		},
+	}
+
+	rec, err := RecommendQuestion(context.Background(), cfg, "Board: Auto Wiki", q)
+	require.NoError(t, err)
+	assert.Equal(t, "gkey", gotKey)
+	assert.Equal(t, "gemini-decision-2", gotBody["model"])
+	assert.Contains(t, gotBody, "input")
+	assert.Equal(t, canvasstore.DecisionModelGemini, rec.ModelKey)
+	assert.Equal(t, "docs_wiki", rec.Fields["loc"].RecommendedValue)
+	assert.InDelta(t, 0.91, rec.Fields["loc"].Confidence, 0.001)
+	assert.Equal(t, "false", rec.Fields["auto"].RecommendedValue)
+	assert.InDelta(t, 1.0, rec.Fields["auto"].Confidence, 0.001)
+}
+
 func TestRecommendQuestionNoHostedModelSilent(t *testing.T) {
 	cfg := canvasstore.DefaultCanvasConfig()
 	for k, mc := range cfg.Decision.Models {

@@ -377,7 +377,7 @@ export interface DecisionInput {
 }
 
 /**
- * DecisionModelConfig is one decision evaluator (local, jev, gemini-decision-1).
+ * DecisionModelConfig is one decision evaluator (local, jev, gemini-decision-2).
  */
 export interface DecisionModelConfig {
     "model_id": string;

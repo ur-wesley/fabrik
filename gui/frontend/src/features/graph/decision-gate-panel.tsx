@@ -39,7 +39,7 @@ const MODEL_OVERRIDE_OPTIONS: readonly { readonly value: string; readonly label:
   { value: '', label: 'Default model' },
   { value: 'local', label: 'local' },
   { value: 'jev', label: 'jev' },
-  { value: 'gemini-decision-1', label: 'gemini-decision-1' },
+  { value: 'gemini-decision-2', label: 'gemini-decision-2' },
 ] as const;
 
 const REVERSIBILITY_OPTIONS: readonly { readonly value: string; readonly label: string }[] = [

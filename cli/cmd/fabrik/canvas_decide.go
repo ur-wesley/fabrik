@@ -176,7 +176,7 @@ func newCanvasDecideClassifyCmd() *cobra.Command {
 			if strings.TrimSpace(thought) == "" {
 				return canvasErr(cmd, clierr.Usage(
 					"fabrik: usage: fabrik canvas decide classify "+
-						"--thought TID [--model local|jev|gemini-decision-1]"))
+						"--thought TID [--model local|jev|gemini-decision-2]"))
 			}
 			th, repo, err := decideRepoPath(cmd, thought)
 			if err != nil {
@@ -206,7 +206,7 @@ func newCanvasDecideClassifyCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&thought, "thought", "", "decision thought id")
-	cmd.Flags().StringVar(&model, "model", "", "decision model override (local|jev|gemini-decision-1)")
+	cmd.Flags().StringVar(&model, "model", "", "decision model override (local|jev|gemini-decision-2)")
 	return cmd
 }
 
@@ -219,7 +219,7 @@ func newCanvasDecideScoreCmd() *cobra.Command {
 			if strings.TrimSpace(thought) == "" {
 				return canvasErr(cmd, clierr.Usage(
 					"fabrik: usage: fabrik canvas decide score "+
-						"--thought TID [--model jev|gemini-decision-1] [--options JSON]"))
+						"--thought TID [--model jev|gemini-decision-2] [--options JSON]"))
 			}
 			th, repo, err := decideRepoPath(cmd, thought)
 			if err != nil {
@@ -266,7 +266,7 @@ func newCanvasDecideScoreCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&thought, "thought", "", "decision thought id")
-	cmd.Flags().StringVar(&model, "model", "", "hosted decision model (jev|gemini-decision-1)")
+	cmd.Flags().StringVar(&model, "model", "", "hosted decision model (jev|gemini-decision-2)")
 	cmd.Flags().StringVar(&optionsJSON, "options", "",
 		`optional JSON array [{"branch_id":"cbr-..","label":"A"}] (defaults to active board branches)`)
 	return cmd

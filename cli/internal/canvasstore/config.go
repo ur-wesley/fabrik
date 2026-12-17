@@ -8,10 +8,21 @@ import (
 const configKeyDefault = "default"
 
 const (
-	DecisionModelLocal  = "local"
-	DecisionModelJev    = "jev"
-	DecisionModelGemini = "gemini-decision-1"
+	DecisionModelLocal        = "local"
+	DecisionModelJev          = "jev"
+	DecisionModelGemini       = "gemini-decision-2"
+	DecisionModelGeminiLegacy = "gemini-decision-1"
 )
+
+// NormalizeDecisionModelKey trims whitespace and migrates the legacy
+// gemini-decision-1 key (case-insensitive) to DecisionModelGemini.
+func NormalizeDecisionModelKey(key string) string {
+	k := strings.TrimSpace(key)
+	if strings.EqualFold(k, DecisionModelGeminiLegacy) {
+		return DecisionModelGemini
+	}
+	return k
+}
 
 const (
 	defaultJevEndpoint    = "https://api.typesafe.ai/v1/systemone"
@@ -307,7 +318,7 @@ type DecisionConfig struct {
 	AutoFallbackToLocal bool                           `json:"auto_fallback_to_local"`
 }
 
-// DecisionModelConfig is one decision evaluator (local, jev, gemini-decision-1).
+// DecisionModelConfig is one decision evaluator (local, jev, gemini-decision-2).
 type DecisionModelConfig struct {
 	ModelID            string  `json:"model_id"`
 	Endpoint           string  `json:"endpoint"`
@@ -477,7 +488,7 @@ func DefaultCanvasConfig() CanvasConfig {
 					ConfidenceFloor: 0.70, TimeoutMS: 15000,
 				},
 				DecisionModelGemini: { //nolint:gosec // G101: env var names for hosted decision API keys, not credentials.
-					Enabled: true, ModelID: "gemini-decision-1", Endpoint: defaultGeminiEndpoint,
+					Enabled: true, ModelID: "gemini-decision-2", Endpoint: defaultGeminiEndpoint,
 					//nolint:gosec // G101: env var name for the hosted decision API key, not a credential.
 					APIKeyEnv: "GEMINI_API_KEY", NoulType1Threshold: 0.65,
 					ConfidenceFloor: 0.70, TimeoutMS: 20000,

@@ -92,9 +92,9 @@ const MOCK_CONFIG = () => ({
         confidence_floor: 0.7,
         timeout_ms: 15000,
       },
-      'gemini-decision-1': {
+      'gemini-decision-2': {
         enabled: true,
-        model_id: 'gemini-decision-1',
+        model_id: 'gemini-decision-2',
         endpoint: 'https://generativelanguage.googleapis.com/v1beta/decisions',
         api_key_env: 'GEMINI_API_KEY',
         api_key_set: false,

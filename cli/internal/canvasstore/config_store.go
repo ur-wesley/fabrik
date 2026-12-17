@@ -160,12 +160,14 @@ func normalizeBuildConfig(b *BuildOrchestrationConfig, def BuildOrchestrationCon
 }
 
 func normalizeDecisionConfig(d *DecisionConfig, def DecisionConfig) {
-	if strings.TrimSpace(d.DefaultModel) == "" {
+	d.DefaultModel = NormalizeDecisionModelKey(d.DefaultModel)
+	if d.DefaultModel == "" {
 		d.DefaultModel = def.DefaultModel
 	}
 	if d.Models == nil {
 		d.Models = map[string]DecisionModelConfig{}
 	}
+	migrateLegacyGeminiDecisionModel(d, def)
 	for _, k := range []string{DecisionModelLocal, DecisionModelJev, DecisionModelGemini} {
 		cur, ok := d.Models[k]
 		if !ok {
@@ -176,8 +178,38 @@ func normalizeDecisionConfig(d *DecisionConfig, def DecisionConfig) {
 			continue
 		}
 		normalizeHostedDecisionModel(&cur, def.Models[k])
+		if k == DecisionModelGemini &&
+			strings.EqualFold(strings.TrimSpace(cur.ModelID), DecisionModelGeminiLegacy) {
+			cur.ModelID = def.Models[DecisionModelGemini].ModelID
+		}
 		d.Models[k] = cur
 	}
+}
+
+// migrateLegacyGeminiDecisionModel moves a persisted "gemini-decision-1" map
+// entry onto DecisionModelGemini, upgrading the old default ModelID while
+// preserving custom ModelIDs, API keys and other settings.
+func migrateLegacyGeminiDecisionModel(d *DecisionConfig, def DecisionConfig) {
+	legacy, hasLegacy := d.Models[DecisionModelGeminiLegacy]
+	if !hasLegacy {
+		return
+	}
+	if cur, hasCur := d.Models[DecisionModelGemini]; !hasCur {
+		if strings.TrimSpace(legacy.ModelID) == "" ||
+			strings.EqualFold(strings.TrimSpace(legacy.ModelID), DecisionModelGeminiLegacy) {
+			legacy.ModelID = def.Models[DecisionModelGemini].ModelID
+		}
+		d.Models[DecisionModelGemini] = legacy
+	} else {
+		if strings.TrimSpace(cur.APIKey) == "" && strings.TrimSpace(legacy.APIKey) != "" {
+			cur.APIKey = legacy.APIKey
+		}
+		if strings.EqualFold(strings.TrimSpace(cur.ModelID), DecisionModelGeminiLegacy) {
+			cur.ModelID = def.Models[DecisionModelGemini].ModelID
+		}
+		d.Models[DecisionModelGemini] = cur
+	}
+	delete(d.Models, DecisionModelGeminiLegacy)
 }
 
 func normalizeHostedDecisionModel(cur *DecisionModelConfig, def DecisionModelConfig) {
@@ -452,18 +484,18 @@ func SaveCanvasConfig(ctx context.Context, in SaveCanvasConfigInput) (CanvasConf
 	if cerr != nil {
 		return CanvasConfig{}, cerr
 	}
+	clearKeys := normalizeDecisionBoolMap(in.ClearAPIKey)
+	updateKeys := normalizeDecisionStringMap(in.APIKeyUpdates)
 	for modelKey, m := range in.Config.Decision.Models {
-		if in.ClearAPIKey != nil && in.ClearAPIKey[modelKey] {
+		if clearKeys[modelKey] {
 			m.APIKey = ""
 			in.Config.Decision.Models[modelKey] = m
 			continue
 		}
-		if in.APIKeyUpdates != nil {
-			if upd, ok := in.APIKeyUpdates[modelKey]; ok && strings.TrimSpace(upd) != "" {
-				m.APIKey = strings.TrimSpace(upd)
-				in.Config.Decision.Models[modelKey] = m
-				continue
-			}
+		if upd, ok := updateKeys[modelKey]; ok && strings.TrimSpace(upd) != "" {
+			m.APIKey = strings.TrimSpace(upd)
+			in.Config.Decision.Models[modelKey] = m
+			continue
 		}
 		if strings.TrimSpace(m.APIKey) == "" {
 			if prev, ok := existing.Decision.Models[modelKey]; ok {
@@ -489,6 +521,38 @@ ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = ex
 		return CanvasConfig{}, err
 	}
 	return in.Config, nil
+}
+
+func normalizeDecisionBoolMap(in map[string]bool) map[string]bool {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]bool, len(in))
+	for k, v := range in {
+		nk := NormalizeDecisionModelKey(k)
+		if nk == k {
+			out[nk] = v
+		} else if _, exists := out[nk]; !exists {
+			out[nk] = v
+		}
+	}
+	return out
+}
+
+func normalizeDecisionStringMap(in map[string]string) map[string]string {
+	if in == nil {
+		return nil
+	}
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		nk := NormalizeDecisionModelKey(k)
+		if nk == k {
+			out[nk] = v
+		} else if _, exists := out[nk]; !exists {
+			out[nk] = v
+		}
+	}
+	return out
 }
 
 // ResetCanvasConfig deletes stored config and returns defaults.

@@ -261,13 +261,13 @@ type AgentProvider interface {
 - **TanStack AI & Pi Adapter:** Ermöglicht einheitliches Streaming, Tool-Calling und Multi-Provider-Routing (OpenAI, Anthropic, Gemini, Ollama) direkt über `@tanstack/ai` sowie lokale CLI-Agenten wie Pi.
 
 ### 6.2 Decision Models & Gate-Orchestrierung (`cli/internal/canvasdecide`)
-Neben den konversationalen ACP-Providern (`canvasacp`) nutzt Fabrik Canvas strukturierte **Decision Models** (`local`, `jev`, `gemini-decision-1`) zur Reversibilitäts-Klassifikation (Type-1 One-Way-Door vs. Type-2 Two-Way-Door), zur automatisierten Bewertung von Branch-Optionen (Trade-off-Matrix) und für interaktive Chat-Rückfragen:
+Neben den konversationalen ACP-Providern (`canvasacp`) nutzt Fabrik Canvas strukturierte **Decision Models** (`local`, `jev`, `gemini-decision-2`) zur Reversibilitäts-Klassifikation (Type-1 One-Way-Door vs. Type-2 Two-Way-Door), zur automatisierten Bewertung von Branch-Optionen (Trade-off-Matrix) und für interaktive Chat-Rückfragen:
 
 | Modell-Key | Modus / API | Default-Endpoint & Auth | Einsatzbereich im Loop |
 | --- | --- | --- | --- |
 | **`local`** | Deterministischer Graph- & Keyword-Klassifikator (`classifier.go`) | Lokal über `.fabrik/graph.db` (God-Nodes, Communities, Routes, Migrations) + Heuristiken | Schneller, offline-fähiger Baseline-Check & automatischer Fallback (`auto_fallback_to_local`) |
 | **`jev`** | Hosted Typesafe SystemOne (`noul`, `choice`, `score`) | `https://api.typesafe.ai/v1/systemone` (`Bearer`, `TYPESAFE_API_KEY`) | Typ-1/Typ-2-Klassifikation, Option-Scoring auf Rubric-Kriterien & Empfehlungen für interaktive Chat-Fragen (`RecommendQuestion`) |
-| **`gemini-decision-1`** | Hosted Gemini Decision API (`noul`, `choice`, `score`) | `https://generativelanguage.googleapis.com/v1beta/decisions` (`x-goog-api-key`, `GEMINI_API_KEY`) | Alternative bzw. Fallback-Decision-Engine für Klassifikation, Trade-off-Scoring und Frage-Empfehlungen |
+| **`gemini-decision-2`** | Hosted Gemini Decision API (`noul`, `choice`, `score`) | `https://generativelanguage.googleapis.com/v1beta/decisions` (`x-goog-api-key`, `GEMINI_API_KEY`) | Alternative bzw. Fallback-Decision-Engine für Klassifikation, Trade-off-Scoring und Frage-Empfehlungen |
 
 - **Integration im Produkt-Flow:**
   - **Settings (`Providers`):** Konfiguration von `decision.default_model`, `auto_fallback_to_local`, `rubric.auto_score_options_with_model`, API-Keys (gespeichert in `~/.fabrik/canvas.db` oder Env-Vars) sowie Connectivity-Test (`CanvasTestDecisionModel`).
@@ -326,7 +326,7 @@ fabrik/
 │   │   └── decide.go                           # Decision-Classifier, Trade-off-Matrix & Commit-API
 │   └── internal/
 │       ├── canvasstore/                        # SQLite-Store (~/.fabrik/canvas.db: Boards, Nodes, Edges, Drop, Chats, Queue)
-│       ├── canvasdecide/                       # Decision Models (local, jev, gemini-decision-1), Scoring, Working Backwards & Chat-Recommendations
+│       ├── canvasdecide/                       # Decision Models (local, jev, gemini-decision-2), Scoring, Working Backwards & Chat-Recommendations
 │       ├── canvasthink/                        # Kontext-Isolation, Outcome-Roll-up & KI-Drop-Triage
 │       ├── canvaslink/                         # Verknüpfung zu .fabrik/graph.db & Issue-Dependencies
 │       ├── canvaspromote/                      # Materialisierung von Task Cards in native Fabrik-Issues

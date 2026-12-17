@@ -1,12 +1,12 @@
 import type { CanvasConfigPublic } from '../../types/canvas';
 
-export type HostedDecisionModelKey = 'jev' | 'gemini-decision-1';
+export type HostedDecisionModelKey = 'jev' | 'gemini-decision-2';
 
 export const DECISION_MODEL_OPTIONS: readonly { readonly value: string; readonly label: string }[] =
   [
     { value: 'local', label: 'local — Graph & heuristic classifier' },
     { value: 'jev', label: 'jev — Typesafe SystemOne' },
-    { value: 'gemini-decision-1', label: 'gemini-decision-1 — Gemini Decision' },
+    { value: 'gemini-decision-2', label: 'gemini-decision-2 — Gemini Decision 2' },
   ] as const;
 
 export const JEV_MODEL_META = {
@@ -18,9 +18,9 @@ export const JEV_MODEL_META = {
 } as const;
 
 export const GEMINI_MODEL_META = {
-  key: 'gemini-decision-1',
-  title: 'Gemini Decision',
-  defaultModelId: 'gemini-decision-1',
+  key: 'gemini-decision-2',
+  title: 'Gemini Decision 2',
+  defaultModelId: 'gemini-decision-2',
   defaultEndpoint: 'https://generativelanguage.googleapis.com/v1beta/decisions',
   defaultEnv: 'GEMINI_API_KEY',
 } as const;
@@ -66,11 +66,22 @@ export function modelDraftOf(
   config: CanvasConfigPublic,
   meta: HostedModelMeta,
 ): DecisionModelDraft {
-  const raw = config.decision?.models?.[meta.key];
+  const models = config.decision?.models;
+  const direct = models?.[meta.key];
+  const legacy = meta.key === 'gemini-decision-2' ? models?.['gemini-decision-1'] : undefined;
+  const raw = direct ?? legacy;
+  const rawModelId =
+    typeof raw?.model_id === 'string' && raw.model_id !== '' ? raw.model_id : undefined;
+  let modelId: string = meta.defaultModelId;
+  if (rawModelId !== undefined) {
+    modelId =
+      meta.key === 'gemini-decision-2' && rawModelId === 'gemini-decision-1'
+        ? meta.defaultModelId
+        : rawModelId;
+  }
   return {
     enabled: raw?.enabled ?? true,
-    model_id:
-      typeof raw?.model_id === 'string' && raw.model_id !== '' ? raw.model_id : meta.defaultModelId,
+    model_id: modelId,
     endpoint:
       typeof raw?.endpoint === 'string' && raw.endpoint !== ''
         ? raw.endpoint

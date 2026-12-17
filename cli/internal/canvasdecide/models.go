@@ -144,7 +144,7 @@ func callGeminiDecision(
 ) (hostedAnswers, error) {
 	key := canvasstore.ResolveDecisionAPIKey(cfg)
 	if key == "" {
-		return hostedAnswers{}, fmt.Errorf("gemini-decision-1: missing API key (%s)", cfg.APIKeyEnv)
+		return hostedAnswers{}, fmt.Errorf("gemini-decision-2: missing API key (%s)", cfg.APIKeyEnv)
 	}
 	questions := map[string]any{
 		"is_type1": map[string]any{
@@ -234,8 +234,15 @@ func postHostedDecision(ctx context.Context, post DecisionPostRequest) (hostedAn
 		out.IsType1Prob = floatVal(a["noul"], a["probability"], a["value"])
 	}
 	if a, ok := answersRaw["door_type"].(map[string]any); ok {
-		if s, ok := a["choice"].(string); ok {
-			out.DoorChoice = strings.ToLower(strings.TrimSpace(s))
+		choice, _ := a["choice"].(string)
+		if strings.TrimSpace(choice) == "" {
+			choice, _ = a["selected_option"].(string)
+		}
+		if strings.TrimSpace(choice) == "" {
+			choice, _ = a["value"].(string)
+		}
+		if s := strings.ToLower(strings.TrimSpace(choice)); s != "" {
+			out.DoorChoice = s
 		}
 		out.Confidence = floatVal(a["confidence"])
 	}
@@ -318,10 +325,11 @@ func EvaluateThought(ctx context.Context, input EvaluateInput) (Classification, 
 	if modelKey == "" {
 		modelKey = input.Config.Decision.DefaultModel
 	}
+	modelKey = canvasstore.NormalizeDecisionModelKey(modelKey)
 	if modelKey == canvasstore.DecisionModelLocal {
 		return local, nil
 	}
-	mc, ok := input.Config.Decision.Models[modelKey]
+	mc, ok := lookupDecisionModel(input.Config.Decision.Models, modelKey)
 	if !ok || !mc.Enabled {
 		if input.Config.Decision.AutoFallbackToLocal {
 			local.Signals["fallback_used"] = true
@@ -360,6 +368,7 @@ func invokeDecisionModel(
 	options []OptionInput,
 	criteria []Criterion,
 ) (hostedAnswers, bool, error) {
+	modelKey = canvasstore.NormalizeDecisionModelKey(modelKey)
 	switch modelKey {
 	case canvasstore.DecisionModelJev:
 		res, err := callJev(ctx, mc, state, options, criteria)
@@ -370,6 +379,21 @@ func invokeDecisionModel(
 	default:
 		return hostedAnswers{}, false, nil
 	}
+}
+
+// lookupDecisionModel resolves a normalized model key, falling back to the
+// legacy gemini-decision-1 map entry for configs not yet migrated by the store.
+func lookupDecisionModel(
+	models map[string]canvasstore.DecisionModelConfig, modelKey string,
+) (canvasstore.DecisionModelConfig, bool) {
+	if mc, ok := models[modelKey]; ok {
+		return mc, true
+	}
+	if modelKey == canvasstore.DecisionModelGemini {
+		mc, ok := models[canvasstore.DecisionModelGeminiLegacy]
+		return mc, ok
+	}
+	return canvasstore.DecisionModelConfig{}, false
 }
 
 func rubricFromConfig(r canvasstore.RubricConfig) []Criterion {
@@ -389,10 +413,11 @@ func ScoreOptionsWithModel(ctx context.Context, input ScoreOptionsInput) ([]Opti
 	if modelKey == "" {
 		modelKey = input.Config.Decision.DefaultModel
 	}
+	modelKey = canvasstore.NormalizeDecisionModelKey(modelKey)
 	if modelKey == canvasstore.DecisionModelLocal || len(input.Options) == 0 {
 		return nil, fmt.Errorf("fabrik: scoring requires a hosted decision model and options")
 	}
-	mc, ok := input.Config.Decision.Models[modelKey]
+	mc, ok := lookupDecisionModel(input.Config.Decision.Models, modelKey)
 	if !ok || !mc.Enabled {
 		return nil, fmt.Errorf("fabrik: decision model %q is disabled", modelKey)
 	}
@@ -419,7 +444,7 @@ func ScoreOptionsWithModel(ctx context.Context, input ScoreOptionsInput) ([]Opti
 		probs := hosted.OptionScores[fmt.Sprintf("score_%d", i)]
 		scores := map[string]float64{}
 		for _, c := range criteria {
-			if p, ok := probs[c.Name]; ok && p > 0 {
+			if p, ok := probs[c.Name]; ok && p >= 0 {
 				scores[c.Name] = float64(minS) + span*p
 			} else {
 				scores[c.Name] = float64(minS + (maxS-minS)/2)
@@ -432,7 +457,7 @@ func ScoreOptionsWithModel(ctx context.Context, input ScoreOptionsInput) ([]Opti
 
 // TestDecisionModel pings a hosted model with a minimal noul question.
 func TestDecisionModel(ctx context.Context, full canvasstore.CanvasConfig, modelKey string) (ModelTestResult, error) {
-	modelKey = strings.TrimSpace(modelKey)
+	modelKey = canvasstore.NormalizeDecisionModelKey(modelKey)
 	start := time.Now()
 	res := ModelTestResult{ModelKey: modelKey}
 	if modelKey == canvasstore.DecisionModelLocal {
@@ -441,7 +466,7 @@ func TestDecisionModel(ctx context.Context, full canvasstore.CanvasConfig, model
 		res.LatencyMS = int(time.Since(start).Milliseconds())
 		return res, nil
 	}
-	mc, ok := full.Decision.Models[modelKey]
+	mc, ok := lookupDecisionModel(full.Decision.Models, modelKey)
 	if !ok {
 		return res, fmt.Errorf("fabrik: unknown decision model %q", modelKey)
 	}

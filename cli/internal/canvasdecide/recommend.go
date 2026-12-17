@@ -103,7 +103,7 @@ func RecommendQuestion(
 func selectRecommendationModel(full canvasstore.CanvasConfig) (string, canvasstore.DecisionModelConfig, string, bool) {
 	candidates := recommendationCandidates(full)
 	for _, key := range candidates {
-		mc, ok := full.Decision.Models[key]
+		mc, ok := lookupDecisionModel(full.Decision.Models, key)
 		if !ok || !mc.Enabled || strings.TrimSpace(mc.Endpoint) == "" {
 			continue
 		}
@@ -189,7 +189,7 @@ func choiceCriteria(field canvasacp.QuestionField) map[string]string {
 // recommendationCandidates prefers Jev, then a custom configured default,
 // then Gemini. A bare local/empty default keeps the standard order.
 func recommendationCandidates(full canvasstore.CanvasConfig) []string {
-	def := strings.TrimSpace(full.Decision.DefaultModel)
+	def := canvasstore.NormalizeDecisionModelKey(full.Decision.DefaultModel)
 	if def != "" && def != canvasstore.DecisionModelLocal && def != canvasstore.DecisionModelJev {
 		return []string{canvasstore.DecisionModelJev, def, canvasstore.DecisionModelGemini}
 	}
@@ -203,16 +203,25 @@ func parseFieldRecommendation(key, kind string, raw map[string]any) FieldRecomme
 		if p >= 0.5 {
 			rec.RecommendedValue = "true"
 			rec.Confidence = p
-		} else if p > 0 || raw["noul"] != nil || raw["probability"] != nil {
+		} else if p > 0 || raw["noul"] != nil || raw["probability"] != nil ||
+			raw["value"] != nil {
 			rec.RecommendedValue = "false"
 			rec.Confidence = 1 - p
 		}
 		return rec
 	}
 
-	choice, ok := raw["choice"].(string)
-	if ok {
-		choice = strings.TrimSpace(choice)
+	choice, _ := raw["choice"].(string)
+	choice = strings.TrimSpace(choice)
+	if choice == "" {
+		if s, ok := raw["selected_option"].(string); ok {
+			choice = strings.TrimSpace(s)
+		}
+	}
+	if choice == "" {
+		if s, ok := raw["value"].(string); ok {
+			choice = strings.TrimSpace(s)
+		}
 	}
 	conf := floatVal(raw["confidence"])
 	probs := map[string]float64{}

@@ -83,7 +83,7 @@ func ResetCanvasConfig() (CanvasConfigPublic, error) {
 	return cfg.ToPublic(), nil
 }
 
-// TestDecisionModel checks connectivity for jev or gemini-decision-1.
+// TestDecisionModel checks connectivity for jev or gemini-decision-2.
 func TestDecisionModel(modelKey string) (DecisionModelTestResult, error) {
 	cfg, err := canvasstore.GetCanvasConfig(background())
 	if err != nil {
@@ -113,9 +113,9 @@ func DecideScoreOptions(thoughtID, modelKey, optionsJSON string) (DecideScoreSug
 	if uerr := json.Unmarshal([]byte(optionsJSON), &options); uerr != nil {
 		return DecideScoreSuggestions{}, fmt.Errorf("fabrik: invalid options JSON: %w", uerr)
 	}
-	modelKey = strings.TrimSpace(modelKey)
+	modelKey = canvasstore.NormalizeDecisionModelKey(modelKey)
 	if modelKey == "" {
-		modelKey = cfg.Decision.DefaultModel
+		modelKey = canvasstore.NormalizeDecisionModelKey(cfg.Decision.DefaultModel)
 	}
 	scored, err := canvasdecide.ScoreOptionsWithModel(background(), canvasdecide.ScoreOptionsInput{
 		Thought:  th,

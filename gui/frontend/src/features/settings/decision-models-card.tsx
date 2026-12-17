@@ -71,7 +71,7 @@ export function DecisionModelsCard(props: {
   const testResult = (): CanvasDecisionModelTest | null => testMachine.context().data;
 
   const activeMeta = (): HostedModelMeta =>
-    activeKey() === 'gemini-decision-1' ? GEMINI_MODEL_META : JEV_MODEL_META;
+    activeKey() === 'gemini-decision-2' ? GEMINI_MODEL_META : JEV_MODEL_META;
 
   const activeModel = (): DecisionModelDraft => modelDraftOf(local.config, activeMeta());
 

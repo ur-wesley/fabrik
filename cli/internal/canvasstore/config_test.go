@@ -24,6 +24,126 @@ const legacyNoProvidersJSON = `{"acp":{"default_provider":"opencode","timeout_se
 	`"providers":{}},"decision":{"default_model":"local","auto_fallback_to_local":true,` +
 	`"models":{}}` + legacyClassifierJSON
 
+func TestDefaultCanvasConfigUsesGeminiDecision2(t *testing.T) {
+	cfg := DefaultCanvasConfig()
+	gm, ok := cfg.Decision.Models[DecisionModelGemini]
+	require.True(t, ok)
+	assert.Equal(t, "gemini-decision-2", DecisionModelGemini)
+	assert.Equal(t, "gemini-decision-2", gm.ModelID)
+	assert.Equal(t, defaultGeminiEndpoint, gm.Endpoint)
+	assert.Equal(t, "GEMINI_API_KEY", gm.APIKeyEnv)
+	assert.InDelta(t, 0.65, gm.NoulType1Threshold, 0.0001)
+	assert.InDelta(t, 0.70, gm.ConfidenceFloor, 0.0001)
+	assert.Equal(t, 20000, gm.TimeoutMS)
+	assert.NotContains(t, cfg.Decision.Models, DecisionModelGeminiLegacy)
+}
+
+func TestNormalizeDecisionModelKey(t *testing.T) {
+	assert.Equal(t, DecisionModelGemini, NormalizeDecisionModelKey("gemini-decision-1"))
+	assert.Equal(t, DecisionModelGemini, NormalizeDecisionModelKey("  GEMINI-DECISION-1 "))
+	assert.Equal(t, DecisionModelGemini, NormalizeDecisionModelKey("gemini-decision-2"))
+	assert.Equal(t, "local", NormalizeDecisionModelKey(" local "))
+	assert.Equal(t, "jev", NormalizeDecisionModelKey("jev"))
+	assert.Equal(t, "", NormalizeDecisionModelKey("   "))
+}
+
+func TestGeminiDecisionLegacyConfigMigration(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	raw := `{"acp":{"default_provider":"opencode","timeout_seconds":120,"providers":{}},` +
+		`"decision":{"default_model":"gemini-decision-1","auto_fallback_to_local":true,"models":{` +
+		`"gemini-decision-1":{"model_id":"gemini-decision-1","endpoint":"https://example.test/decisions",` +
+		`"api_key_env":"GEMINI_API_KEY","api_key":"legacy-secret","noul_type1_threshold":0.65,` +
+		`"confidence_floor":0.7,"timeout_ms":12345,"enabled":false}}}` + legacyClassifierJSON
+	db, err := ensureDB(ctx)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+	releaseDB(db)
+	require.NoError(t, err)
+
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, DecisionModelGemini, loaded.Decision.DefaultModel, "default_model is rewritten to gemini-decision-2")
+	_, hasLegacy := loaded.Decision.Models[DecisionModelGeminiLegacy]
+	assert.False(t, hasLegacy, "legacy map key must be removed")
+	gm, ok := loaded.Decision.Models[DecisionModelGemini]
+	require.True(t, ok)
+	assert.Equal(t, "gemini-decision-2", gm.ModelID, "old default model_id is upgraded")
+	assert.Equal(t, "legacy-secret", gm.APIKey, "stored API key is preserved")
+	assert.False(t, gm.Enabled, "enabled flag is preserved")
+	assert.Equal(t, 12345, gm.TimeoutMS, "timeout is preserved")
+	assert.Equal(t, "https://example.test/decisions", gm.Endpoint)
+
+	saved, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{Config: loaded})
+	require.NoError(t, err)
+	assert.Equal(t, "legacy-secret", saved.Decision.Models[DecisionModelGemini].APIKey)
+
+	reloaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "legacy-secret", reloaded.Decision.Models[DecisionModelGemini].APIKey)
+	_, hasLegacy = reloaded.Decision.Models[DecisionModelGeminiLegacy]
+	assert.False(t, hasLegacy, "migrated legacy key must not reappear")
+}
+
+func TestGeminiDecisionLegacyMigrationPreservesCustomModelID(t *testing.T) {
+	def := DefaultCanvasConfig().Decision
+	d := DecisionConfig{
+		DefaultModel: "gemini-decision-1",
+		Models: map[string]DecisionModelConfig{
+			DecisionModelGeminiLegacy: {
+				ModelID: "gemini-custom", APIKey: "custom-key", Enabled: true, TimeoutMS: 9000,
+			},
+		},
+	}
+	normalizeDecisionConfig(&d, def)
+	assert.Equal(t, DecisionModelGemini, d.DefaultModel)
+	assert.NotContains(t, d.Models, DecisionModelGeminiLegacy)
+	gm := d.Models[DecisionModelGemini]
+	assert.Equal(t, "gemini-custom", gm.ModelID)
+	assert.Equal(t, "custom-key", gm.APIKey)
+	assert.Equal(t, 9000, gm.TimeoutMS)
+}
+
+func TestGeminiDecisionBothKeysPreserveLegacyAPIKey(t *testing.T) {
+	def := DefaultCanvasConfig().Decision
+	d := DecisionConfig{
+		DefaultModel: "gemini-decision-2",
+		Models: map[string]DecisionModelConfig{
+			DecisionModelGeminiLegacy: {APIKey: "legacy-key", ModelID: "gemini-decision-2"},
+			DecisionModelGemini:       {ModelID: "gemini-decision-1"},
+		},
+	}
+	normalizeDecisionConfig(&d, def)
+	assert.NotContains(t, d.Models, DecisionModelGeminiLegacy)
+	gm := d.Models[DecisionModelGemini]
+	assert.Equal(t, "gemini-decision-2", gm.ModelID, "legacy default model_id is upgraded")
+	assert.Equal(t, "legacy-key", gm.APIKey, "legacy API key is carried over when the new key is empty")
+}
+
+func TestSaveCanvasConfigLegacyKeyAPIKeyUpdateAndClear(t *testing.T) {
+	useTempCanvas(t)
+	ctx := context.Background()
+	cfg := DefaultCanvasConfig()
+
+	updates := map[string]string{"gemini-decision-1": "new-key"}
+	saved, err := SaveCanvasConfig(ctx, SaveCanvasConfigInput{
+		Config:        cfg,
+		APIKeyUpdates: updates,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "new-key", saved.Decision.Models[DecisionModelGemini].APIKey)
+	assert.Equal(t, map[string]string{"gemini-decision-1": "new-key"}, updates, "caller map is not mutated")
+
+	clears := map[string]bool{"gemini-decision-1": true}
+	saved, err = SaveCanvasConfig(ctx, SaveCanvasConfigInput{
+		Config:      DefaultCanvasConfig(),
+		ClearAPIKey: clears,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "", saved.Decision.Models[DecisionModelGemini].APIKey)
+	assert.Equal(t, map[string]bool{"gemini-decision-1": true}, clears, "caller map is not mutated")
+}
+
 func TestCanvasConfigRoundtripAndMasking(t *testing.T) {
 	useTempCanvas(t)
 	ctx := context.Background()
@@ -524,6 +644,18 @@ func TestNormalizeCanvasConfigCompactionFields(t *testing.T) {
 	assert.Equal(t, IdleCompactionBeforeCacheExpires, cfg.ACP.IdleCompaction)
 	assert.Equal(t, "", cfg.ACP.Providers[ACPProviderOpenCode].IdleCompaction)
 	assert.Equal(t, 12000, cfg.ACP.Providers[ACPProviderOpenCode].AutoCompactWindow)
+}
+
+func writeRawCanvasConfig(t *testing.T, ctx context.Context, raw string) CanvasConfig {
+	t.Helper()
+	db, err := ensureDB(ctx)
+	require.NoError(t, err)
+	_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
+	releaseDB(db)
+	require.NoError(t, err)
+	loaded, err := GetCanvasConfig(ctx)
+	require.NoError(t, err)
+	return loaded
 }
 
 func TestRTKConfigLegacyDefaultsAndExplicitFalse(t *testing.T) {
