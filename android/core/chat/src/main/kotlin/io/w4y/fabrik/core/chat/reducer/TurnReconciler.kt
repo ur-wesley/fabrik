@@ -62,7 +62,7 @@ internal object TurnReconciler {
         val snapshotLast = activeTurn?.lastIndex ?: -1
         return base.copy(
             liveTurn = null,
-            pendingPermissions = emptyList(),
+            pendingPermissions = base.pendingPermissions.filter { it.id in base.forwardedPermissionIds },
             pendingQuestions = emptyList(),
             turnGuard = base.turnGuard.adoptSnapshot(turnId, active = false, lastIndex = snapshotLast),
         )
@@ -101,9 +101,12 @@ internal object TurnReconciler {
         } else {
             thread.latestTodos
         }
+        val forwardedPermissions = thread.pendingPermissions.filter {
+            it.id in thread.forwardedPermissionIds && replayed.permissions.none { pending -> pending.id == it.id }
+        }
         return thread.copy(
             liveTurn = replayed.liveTurn.copy(hasPendingRefresh = false),
-            pendingPermissions = replayed.permissions,
+            pendingPermissions = replayed.permissions + forwardedPermissions,
             pendingQuestions = replayed.questions,
             latestTodos = latestTodos,
             turnGuard = thread.turnGuard.adoptSnapshot(turn.turnId, active = true, lastIndex = turn.lastIndex),

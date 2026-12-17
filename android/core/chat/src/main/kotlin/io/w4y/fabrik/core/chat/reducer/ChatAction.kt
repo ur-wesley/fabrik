@@ -10,6 +10,7 @@ import io.w4y.fabrik.core.protocol.ChatAttachment
 import io.w4y.fabrik.core.protocol.ChatMessage
 import io.w4y.fabrik.core.protocol.ChatQueueItem
 import io.w4y.fabrik.core.protocol.FabrikEvent
+import io.w4y.fabrik.core.protocol.ForwardedPromptDto
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
 import io.w4y.fabrik.core.protocol.ProviderModel
@@ -82,6 +83,12 @@ sealed interface ChatAction {
     data class ArtifactsLoaded(
         val sessionId: String,
         val artifacts: List<CanvasChatArtifact>,
+    ) : ChatAction
+
+    /** Pending forwarded prompts for [sessionId] were fetched from the host. */
+    data class ForwardedPromptsLoaded(
+        val sessionId: String,
+        val prompts: List<ForwardedPromptDto> = emptyList(),
     ) : ChatAction
 
     /** The composer draft changed. */

@@ -14,6 +14,7 @@ import io.w4y.fabrik.core.protocol.CanvasProjectFile
 import io.w4y.fabrik.core.protocol.ChatMessage
 import io.w4y.fabrik.core.protocol.ChatQueueItem
 import io.w4y.fabrik.core.protocol.ChatSessionToolsState
+import io.w4y.fabrik.core.protocol.ForwardedPromptDto
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
 import io.w4y.fabrik.core.protocol.ProviderModel
@@ -589,6 +590,26 @@ class FabrikChatApi(private val session: FabrikRemoteSession) {
 
     suspend fun rejectQuestion(sessionId: String, formId: String) {
         callUnit(RpcMethods.ChatService.REJECT_QUESTION, jsonArgs(sessionId, formId))
+    }
+
+    /** Lists pending prompts forwarded into [sessionId] (`ChatService.ListForwardedPrompts`). */
+    suspend fun listForwardedPrompts(boardId: String, sessionId: String): List<ForwardedPromptDto> = session.call(
+        RpcMethods.ChatService.LIST_FORWARDED_PROMPTS,
+        jsonArgs(boardId, sessionId),
+        listSerializer(ForwardedPromptDto.serializer()),
+    )
+
+    /** Replies to a forwarded permission prompt with `once`, `always` or `reject`. */
+    suspend fun replyForwardedPermission(
+        boardId: String,
+        sessionId: String,
+        requestId: String,
+        outcome: String,
+    ) {
+        callUnit(
+            RpcMethods.ChatService.REPLY_FORWARDED_PERMISSION,
+            jsonArgs(boardId, sessionId, requestId, outcome),
+        )
     }
 
     // ---- Server ----

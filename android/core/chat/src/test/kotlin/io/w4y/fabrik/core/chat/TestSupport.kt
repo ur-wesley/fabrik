@@ -19,6 +19,7 @@ import io.w4y.fabrik.core.protocol.ChatQueueItem
 import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.FabrikEvent
 import io.w4y.fabrik.core.protocol.FabrikJson
+import io.w4y.fabrik.core.protocol.ForwardedPromptDto
 import io.w4y.fabrik.core.protocol.PatchEvent
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
@@ -173,6 +174,8 @@ internal class FakeChatGateway : ChatGateway {
     }
     var updateHandler: suspend (String) -> ACPSession = { sessionId -> ACPSession(id = sessionId) }
     var forkHandler: suspend (String, String) -> ACPSession = { _, _ -> ACPSession(id = "forked-session") }
+    var listForwardedPromptsHandler: suspend (String, String) -> List<ForwardedPromptDto> = { _, _ -> emptyList() }
+    var replyForwardedPermissionHandler: suspend (String, String, String, String) -> Unit = { _, _, _, _ -> Unit }
 
     val calls = mutableListOf<String>()
     val sent = mutableListOf<Pair<String, String>>()
@@ -359,6 +362,21 @@ internal class FakeChatGateway : ChatGateway {
 
     override suspend fun rejectQuestion(sessionId: String, formId: String) {
         calls += "rejectQuestion:$sessionId:$formId"
+    }
+
+    override suspend fun listForwardedPrompts(boardId: String, sessionId: String): List<ForwardedPromptDto> {
+        calls += "listForwardedPrompts:$boardId:$sessionId"
+        return listForwardedPromptsHandler(boardId, sessionId)
+    }
+
+    override suspend fun replyForwardedPermission(
+        boardId: String,
+        sessionId: String,
+        requestId: String,
+        outcome: String,
+    ) {
+        calls += "replyForwardedPermission:$boardId:$sessionId:$requestId:$outcome"
+        replyForwardedPermissionHandler(boardId, sessionId, requestId, outcome)
     }
 
     override suspend fun setProvider(sessionId: String, provider: String, model: String): ACPSession {

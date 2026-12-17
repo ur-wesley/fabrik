@@ -529,6 +529,39 @@ class FabrikChatApiTest {
     }
 
     @Test
+    fun forwardedPromptCallsEncodeBoardSessionAndOutcome(): Unit = runBlocking {
+        val fake = FakeRemoteSession()
+        fake.on(RpcMethods.ChatService.LIST_FORWARDED_PROMPTS) { args ->
+            assertEquals("b1", args[0].jsonPrimitive.content)
+            assertEquals("s1", args[1].jsonPrimitive.content)
+            json(
+                """[{"board_id":"b1","origin_session_id":"s1","source_kind":"chat_action",""" +
+                    """"source_id":"turn-1","kind":"permission","request_id":"chat-action-1",""" +
+                    """"permission":{"id":"chat-action-1","session_id":"s1","action":"git_pull",""" +
+                    """"command":"git pull --ff-only","message":"git pull --ff-only"},""" +
+                    """"created_at":"2026-12-17T10:00:00Z"}]""",
+            )
+        }
+        fake.onNull(RpcMethods.ChatService.REPLY_FORWARDED_PERMISSION)
+        val api = FabrikChatApi(fake)
+
+        val prompts = api.listForwardedPrompts("b1", "s1")
+        assertEquals("chat-action-1", prompts.single().requestId)
+        assertEquals("git_pull", prompts.single().permission?.action)
+        api.replyForwardedPermission("b1", "s1", "chat-action-1", "once")
+
+        assertCall(fake, RpcMethods.ChatService.LIST_FORWARDED_PROMPTS, "b1", "s1")
+        assertCall(
+            fake,
+            RpcMethods.ChatService.REPLY_FORWARDED_PERMISSION,
+            "b1",
+            "s1",
+            "chat-action-1",
+            "once",
+        )
+    }
+
+    @Test
     fun steerDirectFallsBackToEnqueueAndSteerOnUnknownMethod(): Unit = runBlocking {
         val fake = FakeRemoteSession()
         fake.onUnknown(RpcMethods.ChatService.STEER_DIRECT)

@@ -58,6 +58,13 @@ sealed interface FabrikEvent {
         override val name: String get() = EventNames.CANVAS_CHAT_ARTIFACTS_CHANGED
     }
 
+    data class ChatPromptForwarded(
+        override val seq: Long,
+        val payload: CanvasChatPromptForwardedEvent,
+    ) : FabrikEvent {
+        override val name: String get() = EventNames.CANVAS_CHAT_PROMPT_FORWARDED
+    }
+
     /** Unfamiliar or non-chat event; never thrown away. */
     data class Unknown(
         override val seq: Long,
@@ -104,6 +111,11 @@ object FabrikEventParser {
             frame,
             CanvasChatArtifactsChangedEvent.serializer(),
         ) { FabrikEvent.ChatArtifactsChanged(frame.seq, it) }
+
+        EventNames.CANVAS_CHAT_PROMPT_FORWARDED -> decodeKnown(
+            frame,
+            CanvasChatPromptForwardedEvent.serializer(),
+        ) { FabrikEvent.ChatPromptForwarded(frame.seq, it) }
 
         else -> FabrikEvent.Unknown(frame.seq, frame.name, frame.data)
     }

@@ -196,6 +196,105 @@ class ChatEventsFixtureTest {
     }
 
     @Test
+    fun chatPromptForwardedPendingPermissionParses() {
+        val data = JsonObject(
+            mapOf(
+                "board_id" to JsonPrimitive("b-1"),
+                "session_id" to JsonPrimitive("s-1"),
+                "request_id" to JsonPrimitive("chat-action-1"),
+                "source_kind" to JsonPrimitive("chat_action"),
+                "source_id" to JsonPrimitive("turn-1"),
+                "kind" to JsonPrimitive("permission"),
+                "permission" to JsonObject(
+                    mapOf(
+                        "id" to JsonPrimitive("chat-action-1"),
+                        "session_id" to JsonPrimitive("s-1"),
+                        "action" to JsonPrimitive("git_pull"),
+                        "command" to JsonPrimitive("git pull --ff-only"),
+                        "message" to JsonPrimitive("git pull --ff-only"),
+                    ),
+                ),
+                "resolved" to JsonPrimitive(false),
+                "decision" to JsonPrimitive(""),
+            ),
+        )
+        val parsed = parse(EventNames.CANVAS_CHAT_PROMPT_FORWARDED, data)
+        val forwarded = assertIs<FabrikEvent.ChatPromptForwarded>(parsed)
+        assertEquals(EventNames.CANVAS_CHAT_PROMPT_FORWARDED, forwarded.name)
+        assertEquals(11L, forwarded.seq)
+        val payload = forwarded.payload
+        assertEquals("b-1", payload.boardId)
+        assertEquals("s-1", payload.sessionId)
+        assertEquals("chat-action-1", payload.requestId)
+        assertEquals("chat_action", payload.sourceKind)
+        assertEquals("turn-1", payload.sourceId)
+        assertEquals("permission", payload.kind)
+        assertEquals(false, payload.resolved)
+        assertEquals("", payload.decision)
+        val permission = payload.permission
+        assertEquals("chat-action-1", permission?.id)
+        assertEquals("s-1", permission?.sessionId)
+        assertEquals("git_pull", permission?.action)
+        assertEquals("git pull --ff-only", permission?.command)
+        assertEquals("git pull --ff-only", permission?.message)
+    }
+
+    @Test
+    fun chatPromptForwardedResolvedPayloadParses() {
+        val data = JsonObject(
+            mapOf(
+                "board_id" to JsonPrimitive("b-1"),
+                "session_id" to JsonPrimitive("s-1"),
+                "request_id" to JsonPrimitive("chat-action-1"),
+                "source_kind" to JsonPrimitive("chat_action"),
+                "source_id" to JsonPrimitive("turn-1"),
+                "kind" to JsonPrimitive("permission"),
+                "resolved" to JsonPrimitive(true),
+                "decision" to JsonPrimitive("always"),
+            ),
+        )
+        val parsed = parse(EventNames.CANVAS_CHAT_PROMPT_FORWARDED, data)
+        val forwarded = assertIs<FabrikEvent.ChatPromptForwarded>(parsed)
+        assertEquals(true, forwarded.payload.resolved)
+        assertEquals("always", forwarded.payload.decision)
+        assertEquals("chat-action-1", forwarded.payload.requestId)
+        assertNull(forwarded.payload.permission)
+    }
+
+    @Test
+    fun forwardedPromptDtoParses() {
+        val data = JsonObject(
+            mapOf(
+                "board_id" to JsonPrimitive("b-1"),
+                "origin_session_id" to JsonPrimitive("s-1"),
+                "source_kind" to JsonPrimitive("chat_action"),
+                "source_id" to JsonPrimitive("turn-1"),
+                "kind" to JsonPrimitive("permission"),
+                "request_id" to JsonPrimitive("chat-action-1"),
+                "permission" to JsonObject(
+                    mapOf(
+                        "id" to JsonPrimitive("chat-action-1"),
+                        "session_id" to JsonPrimitive("s-1"),
+                        "action" to JsonPrimitive("git_push"),
+                        "command" to JsonPrimitive("git push"),
+                        "message" to JsonPrimitive("git push"),
+                    ),
+                ),
+                "created_at" to JsonPrimitive("2026-12-17T10:00:00Z"),
+            ),
+        )
+        val dto = FabrikJson.decodeFromString(ForwardedPromptDto.serializer(), data.toString())
+        assertEquals("b-1", dto.boardId)
+        assertEquals("s-1", dto.originSessionId)
+        assertEquals("chat_action", dto.sourceKind)
+        assertEquals("turn-1", dto.sourceId)
+        assertEquals("permission", dto.kind)
+        assertEquals("chat-action-1", dto.requestId)
+        assertEquals("git_push", dto.permission?.action)
+        assertEquals("2026-12-17T10:00:00Z", dto.createdAt)
+    }
+
+    @Test
     fun unknownEventNameReturnsUnknownWithoutThrowing() {
         val data = JsonObject(mapOf("anything" to JsonPrimitive("value")))
         val event = FabrikEventParser.parse(EventFrame(seq = 77, name = "wiki-updated", data = data))

@@ -305,6 +305,30 @@ class RemoteChatGatewayTest {
     }
 
     @Test
+    fun forwardsForwardedPromptCalls() = runTest {
+        val session = FakeRemoteSession()
+        session.responder = { method, _ -> defaultPayload(method) }
+        val gateway = RemoteChatGateway(session)
+
+        val prompts = gateway.listForwardedPrompts("b1", "s1")
+        gateway.replyForwardedPermission("b1", "s1", "chat-action-1", "always")
+
+        assertTrue(prompts.isEmpty())
+        assertEquals(
+            listOf(
+                RpcMethods.ChatService.LIST_FORWARDED_PROMPTS,
+                RpcMethods.ChatService.REPLY_FORWARDED_PERMISSION,
+            ),
+            session.calls.map { it.method },
+        )
+        assertEquals(listOf("b1", "s1"), session.calls[0].args.map { it.jsonPrimitive.content })
+        assertEquals(
+            listOf("b1", "s1", "chat-action-1", "always"),
+            session.calls[1].args.map { it.jsonPrimitive.content },
+        )
+    }
+
+    @Test
     fun sendStreamWithAttachmentsTranslatesBusyErrors() = runTest {
         val session = FakeRemoteSession()
         val busyText = "[turn_in_flight] fabrik: session already has an active turn"
@@ -448,6 +472,7 @@ private val EMPTY_LIST_METHODS = setOf(
     RpcMethods.ChatService.ACP_DISCOVERY,
     RpcMethods.ChatService.LIST_MODELS,
     RpcMethods.ChatService.HISTORY,
+    RpcMethods.ChatService.LIST_FORWARDED_PROMPTS,
 )
 
 private fun defaultPayload(method: String): JsonElement = when {

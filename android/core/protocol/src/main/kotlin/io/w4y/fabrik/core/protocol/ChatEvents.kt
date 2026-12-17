@@ -12,6 +12,7 @@ object EventNames {
     const val CANVAS_CHAT_SESSION_CREATED = "canvas-chat-session-created"
     const val CANVAS_CHAT_HISTORY_CHANGED = "canvas-chat-history-changed"
     const val CANVAS_CHAT_ARTIFACTS_CHANGED = "canvas-chat-artifacts-changed"
+    const val CANVAS_CHAT_PROMPT_FORWARDED = "canvas-chat-prompt-forwarded"
 }
 
 /** One streamed step of an in-flight chat send. */
@@ -81,4 +82,33 @@ data class CanvasChatHistoryChangedEvent(
 @Serializable
 data class CanvasChatArtifactsChangedEvent(
     @SerialName("session_id") val sessionId: String = "",
+)
+
+/** Announces or resolves a prompt forwarded into a chat session (job, delegate or chat action). */
+@Serializable
+data class CanvasChatPromptForwardedEvent(
+    @SerialName("board_id") val boardId: String = "",
+    @SerialName("session_id") val sessionId: String = "",
+    @SerialName("request_id") val requestId: String = "",
+    @SerialName("source_kind") val sourceKind: String = "",
+    @SerialName("source_id") val sourceId: String = "",
+    val kind: String = "",
+    val permission: PermissionRequest? = null,
+    val question: QuestionRequest? = null,
+    val resolved: Boolean = false,
+    val decision: String = "",
+)
+
+/** One pending forwarded prompt returned by `ChatService.ListForwardedPrompts`. */
+@Serializable
+data class ForwardedPromptDto(
+    @SerialName("board_id") val boardId: String = "",
+    @SerialName("origin_session_id") val originSessionId: String = "",
+    @SerialName("source_kind") val sourceKind: String = "",
+    @SerialName("source_id") val sourceId: String = "",
+    val kind: String = "",
+    @SerialName("request_id") val requestId: String = "",
+    val permission: PermissionRequest? = null,
+    val question: QuestionRequest? = null,
+    @SerialName("created_at") val createdAt: String = "",
 )

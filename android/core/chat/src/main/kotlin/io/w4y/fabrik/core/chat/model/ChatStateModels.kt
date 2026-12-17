@@ -102,6 +102,7 @@ data class ThreadState(
     val draft: String = "",
     val sendState: SendState = SendState.Idle,
     val pendingPermissions: List<PermissionRequest> = emptyList(),
+    val forwardedPermissionIds: Set<String> = emptySet(),
     val pendingQuestions: List<QuestionRequest> = emptyList(),
     val artifacts: List<CanvasChatArtifact> = emptyList(),
     val latestTodos: List<TodoItem> = emptyList(),

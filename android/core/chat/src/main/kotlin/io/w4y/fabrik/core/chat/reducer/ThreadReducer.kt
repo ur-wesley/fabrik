@@ -4,6 +4,8 @@ import io.w4y.fabrik.core.chat.model.ChatWorkspaceState
 import io.w4y.fabrik.core.chat.model.HISTORY_PAGE_SIZE
 import io.w4y.fabrik.core.chat.model.ThreadState
 import io.w4y.fabrik.core.protocol.ACPSession
+import io.w4y.fabrik.core.protocol.ForwardedPromptDto
+import io.w4y.fabrik.core.protocol.PermissionRequest
 
 /** Reducer for selecting threads, loading snapshots and editing drafts/pending prompts. */
 internal object ThreadReducer {
@@ -12,6 +14,7 @@ internal object ThreadReducer {
         is ChatAction.ThreadSnapshotsLoaded -> threadSnapshotsLoaded(state, action)
         is ChatAction.HistoryRefreshed -> historyRefreshed(state, action)
         is ChatAction.ArtifactsLoaded -> artifactsLoaded(state, action)
+        is ChatAction.ForwardedPromptsLoaded -> forwardedPromptsLoaded(state, action)
         is ChatAction.DraftChanged -> draftChanged(state, action)
         is ChatAction.PermissionAnswered -> permissionAnswered(state, action)
         is ChatAction.QuestionAnswered -> questionAnswered(state, action)
@@ -99,6 +102,33 @@ internal object ThreadReducer {
         return state.copy(thread = thread.copy(artifacts = action.artifacts))
     }
 
+    private fun forwardedPromptsLoaded(
+        state: ChatWorkspaceState,
+        action: ChatAction.ForwardedPromptsLoaded,
+    ): ChatWorkspaceState {
+        val thread = state.thread ?: return state
+        if (!TurnReconciler.isSelected(state, thread, action.sessionId)) return state
+        var pending = thread.pendingPermissions
+        var forwardedIds = thread.forwardedPermissionIds
+        for (prompt in action.prompts) {
+            val merged = forwardedPermissionOf(prompt) ?: continue
+            pending = pending.filterNot { it.id == merged.first } + merged.second
+            forwardedIds = forwardedIds + merged.first
+        }
+        if (pending == thread.pendingPermissions && forwardedIds == thread.forwardedPermissionIds) return state
+        return state.copy(
+            thread = thread.copy(pendingPermissions = pending, forwardedPermissionIds = forwardedIds),
+        )
+    }
+
+    private fun forwardedPermissionOf(prompt: ForwardedPromptDto): Pair<String, PermissionRequest>? {
+        if (prompt.kind != "permission") return null
+        val request = prompt.permission ?: return null
+        val requestId = prompt.requestId.ifEmpty { request.id }
+        if (requestId.isEmpty()) return null
+        return requestId to request.copy(id = requestId)
+    }
+
     private fun permissionAnswered(
         state: ChatWorkspaceState,
         action: ChatAction.PermissionAnswered,
@@ -107,6 +137,7 @@ internal object ThreadReducer {
         return state.copy(
             thread = thread.copy(
                 pendingPermissions = thread.pendingPermissions.filterNot { it.id == action.requestId },
+                forwardedPermissionIds = thread.forwardedPermissionIds - action.requestId,
             ),
         )
     }

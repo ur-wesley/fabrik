@@ -13,6 +13,7 @@ import io.w4y.fabrik.core.protocol.ChatMessage
 import io.w4y.fabrik.core.protocol.ChatQueueItem
 import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.FabrikEvent
+import io.w4y.fabrik.core.protocol.ForwardedPromptDto
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
 import io.w4y.fabrik.core.protocol.ProviderModel
@@ -111,6 +112,17 @@ interface ChatGateway {
     suspend fun replyQuestion(sessionId: String, formId: String, answerJson: String)
 
     suspend fun rejectQuestion(sessionId: String, formId: String)
+
+    /** Pending prompts forwarded into [sessionId]; simple fakes return none. */
+    suspend fun listForwardedPrompts(boardId: String, sessionId: String): List<ForwardedPromptDto> = emptyList()
+
+    /** Replies to a forwarded permission prompt with `once`, `always` or `reject`. */
+    suspend fun replyForwardedPermission(
+        boardId: String,
+        sessionId: String,
+        requestId: String,
+        outcome: String,
+    ): Unit = Unit
 
     suspend fun setProvider(sessionId: String, provider: String, model: String): ACPSession
 

@@ -7,6 +7,7 @@ import io.w4y.fabrik.core.chat.model.ThreadState
 import io.w4y.fabrik.core.protocol.CanvasChatDoneEvent
 import io.w4y.fabrik.core.protocol.CanvasChatErrorEvent
 import io.w4y.fabrik.core.protocol.CanvasChatPatchEvent
+import io.w4y.fabrik.core.protocol.CanvasChatPromptForwardedEvent
 import io.w4y.fabrik.core.protocol.CanvasChatQueueEvent
 import io.w4y.fabrik.core.protocol.FabrikEvent
 
@@ -20,6 +21,7 @@ internal object EventReducer {
         is FabrikEvent.ChatError -> onChatError(state, event.payload)
         is FabrikEvent.ChatQueue -> onChatQueue(state, event.payload)
         is FabrikEvent.ChatHistoryChanged -> onHistoryChanged(state, event.payload.sessionId)
+        is FabrikEvent.ChatPromptForwarded -> onPromptForwarded(state, event.payload)
         is FabrikEvent.ChatSessionCreated, is FabrikEvent.ChatArtifactsChanged, is FabrikEvent.Unknown -> state
     }
 
@@ -45,7 +47,7 @@ internal object EventReducer {
                     lastIndex = payload.index,
                     hasPendingRefresh = true,
                 ),
-                permissions = emptyList(),
+                permissions = forwardedPendingPermissions(thread),
                 questions = emptyList(),
             )
         }
@@ -137,7 +139,11 @@ internal object EventReducer {
         val updated = thread.copy(
             liveTurn = newLive,
             sendState = if (endsCurrent) clearSending(thread.sendState) else thread.sendState,
-            pendingPermissions = if (endsCurrent) emptyList() else thread.pendingPermissions,
+            pendingPermissions = if (endsCurrent) {
+                forwardedPendingPermissions(thread)
+            } else {
+                thread.pendingPermissions
+            },
             pendingQuestions = if (endsCurrent) emptyList() else thread.pendingQuestions,
             errorBanner = if (live == null && inlineError != null) inlineError else thread.errorBanner,
             turnGuard = newGuard,
@@ -166,10 +172,41 @@ internal object EventReducer {
         return state.copy(
             thread = thread.copy(
                 liveTurn = null,
-                pendingPermissions = emptyList(),
+                pendingPermissions = forwardedPendingPermissions(thread),
                 pendingQuestions = emptyList(),
                 turnGuard = thread.turnGuard.finish(live?.turnId.orEmpty()),
             ),
         )
     }
+
+    private fun onPromptForwarded(
+        state: ChatWorkspaceState,
+        payload: CanvasChatPromptForwardedEvent,
+    ): ChatWorkspaceState {
+        val thread = state.thread ?: return state
+        if (!TurnReconciler.isSelected(state, thread, payload.sessionId)) return state
+        if (payload.kind.isNotEmpty() && payload.kind != "permission") return state
+        val request = payload.permission
+        val requestId = payload.requestId.ifEmpty { request?.id.orEmpty() }
+        if (requestId.isEmpty()) return state
+        if (payload.resolved) {
+            return state.copy(
+                thread = thread.copy(
+                    pendingPermissions = thread.pendingPermissions.filterNot { it.id == requestId },
+                    forwardedPermissionIds = thread.forwardedPermissionIds - requestId,
+                ),
+            )
+        }
+        if (request == null) return state
+        val normalized = request.copy(id = requestId)
+        return state.copy(
+            thread = thread.copy(
+                pendingPermissions = thread.pendingPermissions.filterNot { it.id == requestId } + normalized,
+                forwardedPermissionIds = thread.forwardedPermissionIds + requestId,
+            ),
+        )
+    }
+
+    private fun forwardedPendingPermissions(thread: ThreadState) =
+        thread.pendingPermissions.filter { it.id in thread.forwardedPermissionIds }
 }

@@ -6,6 +6,7 @@ import io.w4y.fabrik.core.protocol.ActiveChatTurn
 import io.w4y.fabrik.core.protocol.CanvasChatArtifact
 import io.w4y.fabrik.core.protocol.CanvasChatQueueEvent
 import io.w4y.fabrik.core.protocol.ChatMessage
+import io.w4y.fabrik.core.protocol.ForwardedPromptDto
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
@@ -20,6 +21,7 @@ internal data class ThreadSnapshot(
     val activeTurn: Result<ActiveChatTurn?>,
     val queue: Result<CanvasChatQueueEvent>,
     val artifacts: Result<List<CanvasChatArtifact>>,
+    val forwardedPrompts: Result<List<ForwardedPromptDto>> = Result.success(emptyList()),
 )
 
 /**
@@ -38,16 +40,33 @@ internal class ThreadSync(
     private val pendingRefreshes = ConcurrentHashMap<String, Boolean>()
 
     suspend fun fetchSnapshot(sessionId: String, limit: Int): ThreadSnapshot = coroutineScope {
+        val boardId = boardIdFor(sessionId)
         val historyTask = async { safeCall { gateway.history(sessionId, limit) } }
         val turnTask = async { safeCall { gateway.activeTurn(sessionId) } }
         val queueTask = async { safeCall { gateway.listQueue(sessionId) } }
         val artifactsTask = async { safeCall { gateway.listArtifacts(sessionId) } }
+        val promptsTask = async { fetchForwardedPrompts(boardId, sessionId) }
         ThreadSnapshot(
             history = historyTask.await(),
             activeTurn = turnTask.await(),
             queue = queueTask.await(),
             artifacts = artifactsTask.await(),
+            forwardedPrompts = promptsTask.await(),
         )
+    }
+
+    private fun boardIdFor(sessionId: String): String {
+        val thread = currentState().thread ?: return ""
+        if (thread.session.id != sessionId) return ""
+        return thread.session.boardId
+    }
+
+    private suspend fun fetchForwardedPrompts(
+        boardId: String,
+        sessionId: String,
+    ): Result<List<ForwardedPromptDto>> {
+        if (boardId.isBlank()) return Result.success(emptyList())
+        return safeCall { gateway.listForwardedPrompts(boardId, sessionId) }
     }
 
     fun refreshArtifacts(gen: Long, sessionId: String) {
@@ -122,6 +141,9 @@ internal class ThreadSync(
                 reconcileTurn = snapshot.activeTurn.isSuccess,
             ),
         )
+        snapshot.forwardedPrompts.getOrNull()?.takeIf { it.isNotEmpty() }?.let { prompts ->
+            dispatch(ChatAction.ForwardedPromptsLoaded(sessionId = sessionId, prompts = prompts))
+        }
         return true
     }
 }

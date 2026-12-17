@@ -6,6 +6,7 @@ import io.w4y.fabrik.core.chat.reducer.ChatAction
 import io.w4y.fabrik.core.chat.reducer.ChatReducer
 import io.w4y.fabrik.core.protocol.ACPSession
 import io.w4y.fabrik.core.protocol.CanvasChatHTMLRender
+import io.w4y.fabrik.core.protocol.CanvasChatPromptForwardedEvent
 import io.w4y.fabrik.core.protocol.CanvasProjectFile
 import io.w4y.fabrik.core.protocol.ChatAttachment
 import io.w4y.fabrik.core.protocol.ChatQueueItem
@@ -217,11 +218,24 @@ class ChatController(
         runSelected("Cancel") { sessionId -> gateway.cancel(sessionId) }
     }
 
-    /** Answers a pending permission prompt. */
+    /** Answers a pending permission prompt, routed to the forwarded prompt API when needed. */
     fun replyPermission(requestId: String, decision: String, message: String = "") {
         withSelectedSession { gen, sessionId ->
+            val forwarded = state.value.thread?.let { thread ->
+                thread.session.id == sessionId && requestId in thread.forwardedPermissionIds
+            } == true
             controllerScope.launch {
-                val result = safeCall { gateway.replyPermission(sessionId, requestId, decision, message) }
+                val result = if (forwarded) {
+                    val outcome = when (decision) {
+                        "once", "always" -> decision
+                        else -> "reject"
+                    }
+                    safeCall {
+                        gateway.replyForwardedPermission(boardIdForSession(sessionId), sessionId, requestId, outcome)
+                    }
+                } else {
+                    safeCall { gateway.replyPermission(sessionId, requestId, decision, message) }
+                }
                 if (!isCurrent(gen) || state.value.selectedSessionId != sessionId) return@launch
                 result.fold(
                     onSuccess = { dispatch(ChatAction.PermissionAnswered(requestId)) },
@@ -544,8 +558,27 @@ class ChatController(
             is FabrikEvent.ChatHistoryChanged -> refreshIfSelected(gen, event.payload.sessionId)
             is FabrikEvent.ChatArtifactsChanged -> refreshArtifactsIfSelected(gen, event.payload.sessionId)
             is FabrikEvent.ChatSessionCreated -> controllerScope.launch { workspaceLoader.load(gen) }
+            is FabrikEvent.ChatPromptForwarded -> onPromptForwardedSideEffect(gen, event.payload)
             else -> Unit
         }
+    }
+
+    private fun onPromptForwardedSideEffect(gen: Long, payload: CanvasChatPromptForwardedEvent) {
+        if (!isCurrent(gen) || payload.resolved) return
+        if (payload.kind.isNotEmpty() && payload.kind != "permission") return
+        if (payload.permission != null) return
+        val selected = state.value.selectedSessionId ?: return
+        if (payload.sessionId.isNotEmpty() && payload.sessionId != selected) return
+        controllerScope.launch { refreshForwardedPrompts(gen, selected) }
+    }
+
+    private suspend fun refreshForwardedPrompts(gen: Long, sessionId: String) {
+        if (!isCurrent(gen) || state.value.selectedSessionId != sessionId) return
+        val boardId = boardIdForSession(sessionId)
+        if (boardId.isBlank()) return
+        val prompts = safeCall { gateway.listForwardedPrompts(boardId, sessionId) }.getOrNull() ?: return
+        if (!isCurrent(gen) || state.value.selectedSessionId != sessionId) return
+        if (prompts.isNotEmpty()) dispatch(ChatAction.ForwardedPromptsLoaded(sessionId, prompts))
     }
 
     private fun refreshIfSelected(gen: Long, sessionId: String) {
@@ -582,6 +615,9 @@ class ChatController(
         val replayed = synchronized(eventBufferLock) {
             if (threadSync !== sync || !isCurrent(gen) || state.value.selectedSessionId != sessionId) return
             dispatch(action)
+            snapshot.forwardedPrompts.getOrNull()?.takeIf { it.isNotEmpty() }?.let { prompts ->
+                dispatch(ChatAction.ForwardedPromptsLoaded(sessionId = sessionId, prompts = prompts))
+            }
             val events = bufferedEvents.toList()
             bufferedEvents.clear()
             bufferingSessionId = null
@@ -649,6 +685,18 @@ class ChatController(
 
     private fun findSession(sessionId: String): ACPSession? =
         state.value.projects.asSequence().flatMap { it.sessions.asSequence() }.firstOrNull { it.id == sessionId }
+
+    private fun boardIdForSession(sessionId: String): String {
+        val thread = state.value.thread
+        if (thread != null && thread.session.id == sessionId && thread.session.boardId.isNotBlank()) {
+            return thread.session.boardId
+        }
+        findSession(sessionId)?.boardId?.takeIf { it.isNotBlank() }?.let { return it }
+        return state.value.projects
+            .firstOrNull { group -> group.sessions.any { it.id == sessionId } }
+            ?.boardId
+            .orEmpty()
+    }
 
     private fun currentGeneration(): Long = state.value.connectionGeneration
 

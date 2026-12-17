@@ -24,6 +24,7 @@ internal fun eventSessionId(event: FabrikEvent): String? = when (event) {
     is FabrikEvent.ChatHistoryChanged -> event.payload.sessionId
     is FabrikEvent.ChatSessionCreated -> event.payload.sessionId
     is FabrikEvent.ChatArtifactsChanged -> event.payload.sessionId
+    is FabrikEvent.ChatPromptForwarded -> event.payload.sessionId
     is FabrikEvent.Unknown -> null
 }
 

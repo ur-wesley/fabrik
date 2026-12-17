@@ -20,6 +20,7 @@ import io.w4y.fabrik.core.protocol.ChatMessage
 import io.w4y.fabrik.core.protocol.ChatQueueItem
 import io.w4y.fabrik.core.protocol.ChatSessionToolsState
 import io.w4y.fabrik.core.protocol.FabrikEvent
+import io.w4y.fabrik.core.protocol.ForwardedPromptDto
 import io.w4y.fabrik.core.protocol.PermissionsView
 import io.w4y.fabrik.core.protocol.ProviderDiscovery
 import io.w4y.fabrik.core.protocol.ProviderModel
@@ -165,6 +166,18 @@ class RemoteChatGateway(
 
     override suspend fun rejectQuestion(sessionId: String, formId: String) {
         api.rejectQuestion(sessionId, formId)
+    }
+
+    override suspend fun listForwardedPrompts(boardId: String, sessionId: String): List<ForwardedPromptDto> =
+        api.listForwardedPrompts(boardId, sessionId)
+
+    override suspend fun replyForwardedPermission(
+        boardId: String,
+        sessionId: String,
+        requestId: String,
+        outcome: String,
+    ) {
+        api.replyForwardedPermission(boardId, sessionId, requestId, outcome)
     }
 
     override suspend fun setProvider(sessionId: String, provider: String, model: String): ACPSession =
