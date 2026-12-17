@@ -317,13 +317,17 @@ func isExistingDir(p string) bool {
 }
 
 // suggestRootMatches returns the shared folders whose path starts with the typed prefix, which is the last
-// element of the typed path when its parent folder is outside the roots. Comparison ignores case on Windows,
-// like every other path comparison of the server.
+// element of the typed path when its parent folder is outside the roots. Comparison ignores case on Windows
+// and resolves symlinks / Windows 8.3 short names on the parent folder so clean matches the resolved roots.
 func suggestRootMatches(roots []string, clean, prefix string) []string {
 	if prefix == "" {
 		return nil
 	}
-	want := repopath.NormalizeKey(clean)
+	candidate := clean
+	if resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(clean)); err == nil {
+		candidate = filepath.Join(resolvedParent, filepath.Base(clean))
+	}
+	want := repopath.NormalizeKey(candidate)
 	var out []string
 	for _, root := range roots {
 		if strings.HasPrefix(repopath.NormalizeKey(root), want) {
@@ -413,6 +417,9 @@ func (s *ServerInfoService) BrowseDirectories(dir string, showHidden bool) (Serv
 	}
 	if info, statErr := os.Stat(clean); statErr != nil || !info.IsDir() {
 		return ServerDirBrowseResult{}, fmt.Errorf("browse: not a directory: %s", clean)
+	}
+	if resolved, rerr := filepath.EvalSymlinks(clean); rerr == nil {
+		clean = filepath.Clean(resolved)
 	}
 	res.CurrentDir = clean
 	if parent := filepath.Dir(clean); parent != clean {

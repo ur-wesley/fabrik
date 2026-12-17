@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"encoding/hex"
 	"net"
-	"path/filepath"
+	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,9 +86,10 @@ func splitProcCmdline(cmdline []byte) []string {
 	return args
 }
 
-// isFabrikExecutable reports whether argv0 names the fabrik binary.
+// isFabrikExecutable reports whether argv0 names the fabrik binary, handling
+// both POSIX and Windows path separators regardless of the host OS.
 func isFabrikExecutable(argv0 string) bool {
-	name := strings.ToLower(filepath.Base(argv0))
+	name := strings.ToLower(path.Base(strings.ReplaceAll(argv0, "\\", "/")))
 	return name == "fabrik" || name == "fabrik.exe"
 }
 

@@ -275,7 +275,7 @@ func controlRequest(ctx context.Context, dir, method, path string, payload any) 
 	if err != nil {
 		return nil, fmt.Errorf("control %s: %w", path, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(resp.Body, maxControlBody))
 	if err != nil {
 		return nil, fmt.Errorf("control %s: %w", path, err)
