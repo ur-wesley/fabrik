@@ -12,11 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/export"
 	"github.com/ur-wesley/fabrik/cli/internal/issuestore"
 )
 
 func connectTestClient(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
 	t.Helper()
+	t.Cleanup(export.CancelPendingForTest)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), st, nil)
 	require.NoError(t, err)

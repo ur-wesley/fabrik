@@ -234,7 +234,9 @@ func globalPull(ctx context.Context, cfg store.GlobalSyncConfig) (bool, error) {
 	if _, err := os.Stat(filepath.Join(cfg.Dir, ".git")); err != nil {
 		return false, fmt.Errorf("fabrik: global sync repo missing at %s", cfg.Dir)
 	}
-	out, err := runGit(ctx, cfg.Dir, "pull", "--no-rebase", "origin", cfg.Branch)
+	out, err := runGit(ctx, cfg.Dir,
+		"-c", "user.name=fabrik", "-c", "user.email=fabrik@local",
+		"pull", "--no-rebase", "origin", cfg.Branch)
 	if err != nil {
 		if isMissingRemoteRef(err) {
 			return false, nil

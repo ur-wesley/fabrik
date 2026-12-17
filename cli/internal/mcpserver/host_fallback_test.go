@@ -45,6 +45,8 @@ func setupOfflineRepo(t *testing.T) (boardID, sessionID, repo string) {
 	t.Cleanup(canvasapi.ResetForTest)
 	repo = t.TempDir()
 	gitOfflineTest(t, repo, "init", "-b", "main")
+	gitOfflineTest(t, repo, "config", "user.name", "Test User")
+	gitOfflineTest(t, repo, "config", "user.email", "test@localhost")
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "README.md"), []byte("hi\n"), 0o644))
 	gitOfflineTest(t, repo, "add", "-A")
 	gitOfflineTest(t, repo, "commit", "-m", "init")

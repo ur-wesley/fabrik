@@ -147,7 +147,9 @@ func pullCurrentBranch(
 	if branch == "" || branch == "HEAD" {
 		return res, fmt.Errorf("fabrik: sync pull: detached HEAD (set [sync].branch for orphan-branch sync)")
 	}
-	out, perr := runGit(ctx, root, "pull", "--no-rebase", remote, branch)
+	out, perr := runGit(ctx, root,
+		"-c", "user.name=fabrik", "-c", "user.email=fabrik@local",
+		"pull", "--no-rebase", remote, branch)
 	if perr != nil {
 		if isMissingRemoteRef(perr) {
 			// Remote branch does not exist yet; nothing to merge.

@@ -888,6 +888,10 @@ func TestProcessBoardParallelPoolAndMultiRepoConcurrency(t *testing.T) {
 
 	var parCur, parMax atomic.Int32
 	var seqCur, seqMax atomic.Int32
+	seqTwo := make(chan struct{})
+	var seqTwoOnce sync.Once
+	parTwo := make(chan struct{})
+	var parTwoOnce sync.Once
 	q := NewSequentialQueue(nil, func(_ context.Context, job canvasstore.QueueJob) (string, string, error) {
 		c := seqCur.Add(1)
 		for {
@@ -896,7 +900,15 @@ func TestProcessBoardParallelPoolAndMultiRepoConcurrency(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(150 * time.Millisecond)
+		if c >= 2 {
+			seqTwoOnce.Do(func() { close(seqTwo) })
+		} else {
+			select {
+			case <-seqTwo:
+			case <-time.After(2 * time.Second):
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
 		seqCur.Add(-1)
 		return "seq-" + job.ID, "", nil
 	})
@@ -908,7 +920,15 @@ func TestProcessBoardParallelPoolAndMultiRepoConcurrency(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(150 * time.Millisecond)
+		if c >= 2 {
+			parTwoOnce.Do(func() { close(parTwo) })
+		} else {
+			select {
+			case <-parTwo:
+			case <-time.After(2 * time.Second):
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
 		parCur.Add(-1)
 		return "par-" + job.ID, "", nil
 	})

@@ -28,7 +28,11 @@ func TestInspectReportsEveryKindOfChange(t *testing.T) {
 	repo.write("new.txt", "fresh\n")
 
 	snapshot := repo.mustInspect()
-	assert.Equal(t, filepath.Clean(repo.dir), snapshot.Root)
+	wantRoot := filepath.Clean(repo.dir)
+	if resolved, err := filepath.EvalSymlinks(wantRoot); err == nil {
+		wantRoot = filepath.Clean(resolved)
+	}
+	assert.Equal(t, wantRoot, snapshot.Root)
 	assert.Equal(t, "main", snapshot.Branch)
 	assert.Equal(t, repo.head(), snapshot.Head)
 	assert.False(t, snapshot.Clean)

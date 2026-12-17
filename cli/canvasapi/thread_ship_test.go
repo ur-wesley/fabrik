@@ -23,6 +23,8 @@ func setupShipRepo(t *testing.T) (boardID string, sess ACPSession) {
 	t.Cleanup(ResetForTest)
 	repo := t.TempDir()
 	gitForTest(t, repo, "init", "-b", "main")
+	gitForTest(t, repo, "config", "user.name", "Test User")
+	gitForTest(t, repo, "config", "user.email", "test@localhost")
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o644))
 	gitForTest(t, repo, "add", "-A")
 	gitForTest(t, repo, "commit", "-m", "init")
