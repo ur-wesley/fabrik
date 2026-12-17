@@ -184,6 +184,10 @@ export const ChatService: typeof Bindings.ChatService = {
   ),
   EditQueued: routed('ChatService.EditQueued', () => Bindings.ChatService.EditQueued),
   Enqueue: routed('ChatService.Enqueue', () => Bindings.ChatService.Enqueue),
+  EnsureProjectBoard: routed(
+    'ChatService.EnsureProjectBoard',
+    () => Bindings.ChatService.EnsureProjectBoard,
+  ),
   FlowEvaluateGate: routed(
     'ChatService.FlowEvaluateGate',
     () => Bindings.ChatService.FlowEvaluateGate,
@@ -222,6 +226,10 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.ListForwardedPrompts,
   ),
   ListModels: routed('ChatService.ListModels', () => Bindings.ChatService.ListModels),
+  ListProjectSessions: routed(
+    'ChatService.ListProjectSessions',
+    () => Bindings.ChatService.ListProjectSessions,
+  ),
   ListQueue: routed('ChatService.ListQueue', () => Bindings.ChatService.ListQueue),
   ListSessions: routed('ChatService.ListSessions', () => Bindings.ChatService.ListSessions),
   LogoutProvider: routed('ChatService.LogoutProvider', () => Bindings.ChatService.LogoutProvider),

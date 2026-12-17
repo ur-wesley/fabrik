@@ -97,6 +97,15 @@ export function Enqueue(sessionID: string, message: string, attachmentsJSON: str
     return $Call.ByID(3020119739, sessionID, message, attachmentsJSON);
 }
 
+/**
+ * EnsureProjectBoard resolves the project linked to repoPath, creating the
+ * project and its default "Main" board when missing. It is idempotent and is
+ * the board-free entry point mobile clients use before starting a chat.
+ */
+export function EnsureProjectBoard(repoPath: string): $CancellablePromise<canvasapi$0.Board | null> {
+    return $Call.ByID(487671378, repoPath);
+}
+
 export function FlowEvaluateGate($in: canvasapi$0.FlowGateInput): $CancellablePromise<canvasapi$0.FlowVerdict | null> {
     return $Call.ByID(479989735, $in);
 }
@@ -192,6 +201,17 @@ export function ListForwardedPrompts(boardID: string, sessionID: string): $Cance
 
 export function ListModels(provider: string): $CancellablePromise<$models.CanvasModel[] | null> {
     return $Call.ByID(1421602273, provider);
+}
+
+/**
+ * ListProjectSessions returns every non-archived chat session across all
+ * boards of the project linked to repoPath, newest activity first. The
+ * returned slice is non-nil even when the project has no boards or sessions.
+ * ACPSession carries no UpdatedAt column; the ordering key is the newest of
+ * LastTurnAt, LastMessageAt and CreatedAt, matching the chat sidebar.
+ */
+export function ListProjectSessions(repoPath: string): $CancellablePromise<canvasapi$0.ACPSession[] | null> {
+    return $Call.ByID(91738933, repoPath);
 }
 
 /**
