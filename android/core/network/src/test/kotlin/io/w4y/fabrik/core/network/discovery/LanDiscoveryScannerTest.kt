@@ -172,7 +172,7 @@ class LanDiscoveryScannerTest {
     }
 
     @Test
-    fun observeServersEmitsDiscoveredServers(): Unit = runTest {
+    fun observeServersEmitsDiscoveredServers(): Unit = runBlocking {
         val nonce = fixedNonce()
         val transport = ReplyingTransport { probeNonce ->
             replyJson(nonce = HexCodec.encode(probeNonce))
