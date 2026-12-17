@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	iexec "github.com/ur-wesley/fabrik/cli/internal/exec"
 )
 
 // SpawnBuildChatInput carries create-time fields for an inline build/verify thread.
@@ -915,6 +918,42 @@ type sessionDirStat struct {
 	ok                bool
 }
 
+// lineCount is one path's added and deleted line counts.
+type lineCount struct {
+	adds, dels int
+}
+
+// sessionDiffCache memoizes per-worktree stats and per-repo shared-checkout
+// state for one ListSessionDiffStats call.
+type sessionDiffCache struct {
+	dirs  map[string]sessionDirStat
+	repos map[string]*repoDiffCache
+}
+
+// repoDiffCache memoizes the dirty path set and checkpoint tree lookups of a
+// shared repository root.
+type repoDiffCache struct {
+	dirtyLoaded bool
+	dirty       map[string]bool
+	trees       map[string]string
+}
+
+func newSessionDiffCache() *sessionDiffCache {
+	return &sessionDiffCache{
+		dirs:  make(map[string]sessionDirStat),
+		repos: make(map[string]*repoDiffCache),
+	}
+}
+
+func (c *sessionDiffCache) repo(dir string) *repoDiffCache {
+	if r, ok := c.repos[dir]; ok {
+		return r
+	}
+	r := &repoDiffCache{trees: make(map[string]string)}
+	c.repos[dir] = r
+	return r
+}
+
 // ListSessionDiffStats reports git diff stats per session workdir, deduplicating
 // git invocations per unique directory.
 func ListSessionDiffStats(ctx context.Context, boardID string) ([]SessionDiffStat, error) {
@@ -931,7 +970,7 @@ func ListSessionDiffStats(ctx context.Context, boardID string) ([]SessionDiffSta
 		return nil, err
 	}
 	repoRoot := boardRepoRoot(ctx, board)
-	cache := map[string]sessionDirStat{}
+	cache := newSessionDiffCache()
 	out := make([]SessionDiffStat, 0, len(sessions))
 	for _, sess := range sessions {
 		out = append(out, sessionDiffStatFor(ctx, sess, repoRoot, cache))
@@ -943,33 +982,327 @@ func ListSessionDiffStats(ctx context.Context, boardID string) ([]SessionDiffSta
 	return out, nil
 }
 
-// sessionDiffStatFor reports one session's diff stat, reusing the cached stat of
-// its directory. Archived sessions and directories without a repo report zeroes.
+// sessionDiffStatFor reports one session's diff stat: its own worktree's
+// working-tree diff for isolated sessions, or only its checkpoint turns' still
+// dirty paths for shared-checkout sessions.
 func sessionDiffStatFor(
 	ctx context.Context,
 	sess canvasstore.ACPSession,
 	repoRoot string,
-	cache map[string]sessionDirStat,
+	cache *sessionDiffCache,
 ) SessionDiffStat {
 	if strings.TrimSpace(sess.ArchivedAt) != "" {
 		return SessionDiffStat{SessionID: sess.ID}
 	}
-	dir := strings.TrimSpace(sess.WorktreePath)
-	if dir == "" {
-		dir = repoRoot
+	if dir := strings.TrimSpace(sess.WorktreePath); dir != "" {
+		st := cachedSessionDirStat(ctx, dir, cache.dirs)
+		if !st.ok {
+			return SessionDiffStat{SessionID: sess.ID}
+		}
+		return SessionDiffStat{
+			SessionID: sess.ID, FilesChanged: st.files, Additions: st.adds, Deletions: st.dels, Dirty: st.dirty,
+		}
 	}
-	if dir == "" {
+	repoRoot = strings.TrimSpace(repoRoot)
+	if repoRoot == "" {
 		return SessionDiffStat{SessionID: sess.ID}
 	}
-	// Only report non-zero stats for sessions with their own worktree or
-	// build/verify threads; other local-checkout sessions share the stat.
-	st := cachedSessionDirStat(ctx, dir, cache)
-	if !st.ok {
-		return SessionDiffStat{SessionID: sess.ID}
+	return sharedCheckoutDiffStat(ctx, sess, repoRoot, cache)
+}
+
+// sharedCheckoutDiffStat attributes only the changes a session's own completed
+// checkpoint turns made to a shared checkout. Pre-existing repo changes that no
+// checkpoint touched stay out of the session's stat.
+func sharedCheckoutDiffStat(
+	ctx context.Context,
+	sess canvasstore.ACPSession,
+	repoRoot string,
+	cache *sessionDiffCache,
+) SessionDiffStat {
+	zero := SessionDiffStat{SessionID: sess.ID}
+	repo := cache.repo(repoRoot)
+	dirty := repo.dirtyPaths(ctx, repoRoot)
+	if len(dirty) == 0 {
+		return zero
+	}
+	checkpoints, err := canvasstore.ListChatCheckpoints(ctx, sess.ID)
+	if err != nil || len(checkpoints) == 0 {
+		return zero
+	}
+	turns := checkpointDiffTurns(ctx, repoRoot, checkpoints, repo)
+	if len(turns) == 0 {
+		return zero
+	}
+	type pathStats struct {
+		turns                  int
+		adds, dels             int
+		firstBefore, lastAfter string
+	}
+	stats := make(map[string]*pathStats)
+	for _, turn := range turns {
+		for path, counts := range numstatBetween(ctx, repoRoot, turn.before, turn.after, nil) {
+			if !dirty[path] {
+				continue
+			}
+			ps := stats[path]
+			if ps == nil {
+				ps = &pathStats{firstBefore: turn.before}
+				stats[path] = ps
+			}
+			ps.turns++
+			ps.adds, ps.dels = counts.adds, counts.dels
+			ps.lastAfter = turn.after
+		}
+	}
+	if len(stats) == 0 {
+		return zero
+	}
+	// Paths edited across multiple turns use the net diff over their whole
+	// span, so iterative edits are not double-counted.
+	type diffSpan struct{ before, after string }
+	spans := make(map[diffSpan][]string)
+	for path, ps := range stats {
+		if ps.turns < 2 {
+			continue
+		}
+		key := diffSpan{ps.firstBefore, ps.lastAfter}
+		spans[key] = append(spans[key], path)
+	}
+	for span, paths := range spans {
+		sort.Strings(paths)
+		net := numstatBetween(ctx, repoRoot, span.before, span.after, paths)
+		for _, path := range paths {
+			ps := stats[path]
+			if counts, ok := net[path]; ok {
+				ps.adds, ps.dels = counts.adds, counts.dels
+			} else {
+				delete(stats, path)
+			}
+		}
+	}
+	if len(stats) == 0 {
+		return zero
+	}
+	adds, dels := 0, 0
+	for _, ps := range stats {
+		adds += ps.adds
+		dels += ps.dels
 	}
 	return SessionDiffStat{
-		SessionID: sess.ID, FilesChanged: st.files, Additions: st.adds, Deletions: st.dels, Dirty: st.dirty,
+		SessionID: sess.ID, FilesChanged: len(stats), Additions: adds, Deletions: dels, Dirty: true,
 	}
+}
+
+// checkpointTurn is one completed checkpoint's non-empty tree-to-tree change.
+type checkpointTurn struct {
+	before, after string
+}
+
+// checkpointDiffTurns resolves the completed checkpoints' tree OIDs and returns
+// only turns whose before and after trees differ. Read-only turns are dropped
+// before any diff is run.
+func checkpointDiffTurns(
+	ctx context.Context,
+	repoRoot string,
+	checkpoints []canvasstore.ChatCheckpoint,
+	repo *repoDiffCache,
+) []checkpointTurn {
+	resolveCheckpointTrees(ctx, repoRoot, checkpoints, repo)
+	var turns []checkpointTurn
+	for _, cp := range checkpoints {
+		before := strings.TrimSpace(cp.BeforeSHA)
+		after := strings.TrimSpace(cp.AfterSHA)
+		if before == "" || after == "" {
+			continue
+		}
+		beforeTree, okBefore := repo.trees[before]
+		afterTree, okAfter := repo.trees[after]
+		if !okBefore || !okAfter || beforeTree == "" || afterTree == "" || beforeTree == afterTree {
+			continue
+		}
+		turns = append(turns, checkpointTurn{before: beforeTree, after: afterTree})
+	}
+	return turns
+}
+
+// resolveCheckpointTrees resolves and caches every completed checkpoint's
+// before/after commit SHAs to tree OIDs, batching the missing lookups per
+// session. Unresolvable SHAs cache as empty and drop only their own turn.
+func resolveCheckpointTrees(
+	ctx context.Context,
+	repoRoot string,
+	checkpoints []canvasstore.ChatCheckpoint,
+	repo *repoDiffCache,
+) {
+	for _, cp := range checkpoints {
+		before := strings.TrimSpace(cp.BeforeSHA)
+		after := strings.TrimSpace(cp.AfterSHA)
+		if before == "" || after == "" {
+			continue
+		}
+		for _, sha := range []string{before, after} {
+			if _, seen := repo.trees[sha]; seen {
+				continue
+			}
+			out, err := gitRaw(ctx, repoRoot, "rev-parse", "--verify", sha+"^{tree}")
+			tree := ""
+			if err == nil {
+				tree = strings.TrimSpace(out)
+			}
+			repo.trees[sha] = tree
+		}
+	}
+}
+
+// dirtyPaths loads the currently changed tracked and untracked paths of
+// repoRoot, cached once per repo. A missing or non-git directory yields nil.
+func (r *repoDiffCache) dirtyPaths(ctx context.Context, repoRoot string) map[string]bool {
+	if r.dirtyLoaded {
+		return r.dirty
+	}
+	r.dirtyLoaded = true
+	if info, err := os.Stat(repoRoot); err != nil || !info.IsDir() {
+		return nil
+	}
+	if out, err := gitRun(ctx, repoRoot, "rev-parse", "--show-toplevel"); err != nil || strings.TrimSpace(out) == "" {
+		return nil
+	}
+	dirty := make(map[string]bool)
+	for path := range numstatHead(ctx, repoRoot) {
+		dirty[path] = true
+	}
+	for _, path := range untrackedPaths(ctx, repoRoot) {
+		dirty[path] = true
+	}
+	if len(dirty) > 0 {
+		r.dirty = dirty
+	}
+	return r.dirty
+}
+
+// gitRaw runs git and returns stdout verbatim, without mixing stderr or trimming
+// whitespace, so NUL-separated plumbing output stays parseable.
+func gitRaw(ctx context.Context, dir string, args ...string) (string, error) {
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	//nolint:gosec // git binary with fixed plumbing args; dir comes from session records.
+	cmd := exec.CommandContext(cctx, "git", args...)
+	//nolint:contextcheck // cmd.Cancel runs after parent ctx cancellation; cleanup requires an uncancelled timeout.
+	iexec.ConfigureProcessTree(cmd)
+	cmd.Env = iexec.MergeEnv(os.Environ(), []string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"})
+	cmd.Dir = dir
+	var stdout strings.Builder
+	cmd.Stdout = &stdout
+	if err := cmd.Run(); err != nil {
+		return "", err
+	}
+	return stdout.String(), nil
+}
+
+// numstatHead maps the tracked working-tree changes against HEAD to line counts.
+func numstatHead(ctx context.Context, dir string) map[string]lineCount {
+	out, err := gitRaw(ctx, dir,
+		"--literal-pathspecs", "diff", "--no-ext-diff", "--no-color", "--no-renames",
+		"--numstat", "-z", "HEAD")
+	if err != nil {
+		return nil
+	}
+	return parseNumstatZ(out)
+}
+
+// numstatBetween maps the changes between two commits or trees to line counts,
+// optionally limited to paths.
+func numstatBetween(ctx context.Context, dir, from, to string, paths []string) map[string]lineCount {
+	if from == "" || to == "" {
+		return nil
+	}
+	args := []string{
+		"--literal-pathspecs", "diff", "--no-ext-diff", "--no-color", "--no-renames",
+		"--numstat", "-z", from, to,
+	}
+	if len(paths) > 0 {
+		args = append(args, "--")
+		args = append(args, paths...)
+	}
+	out, err := gitRaw(ctx, dir, args...)
+	if err != nil {
+		return nil
+	}
+	return parseNumstatZ(out)
+}
+
+// untrackedPaths lists the untracked paths of dir from NUL-separated porcelain
+// output, ignoring the fabrik store.
+func untrackedPaths(ctx context.Context, dir string) []string {
+	out, err := gitRaw(ctx, dir, "status", "--porcelain", "-z")
+	if err != nil {
+		return nil
+	}
+	fields := strings.Split(out, "\x00")
+	var paths []string
+	for i := 0; i < len(fields); i++ {
+		rec := fields[i]
+		if len(rec) < 4 {
+			continue
+		}
+		code := rec[:2]
+		path := rec[3:]
+		if code[0] == 'R' || code[0] == 'C' || code[1] == 'R' || code[1] == 'C' {
+			// Rename/copy records carry the source path as the next field.
+			i++
+		}
+		if code != "??" || isFabrikStorePath(path) {
+			continue
+		}
+		paths = append(paths, path)
+	}
+	return paths
+}
+
+// parseNumstatZ maps NUL-separated `git diff --numstat -z` output to per-path
+// line counts; binary entries count as zero lines and fabrik paths are dropped.
+func parseNumstatZ(raw string) map[string]lineCount {
+	out := make(map[string]lineCount)
+	fields := strings.Split(raw, "\x00")
+	for i := 0; i < len(fields); i++ {
+		field := fields[i]
+		if field == "" {
+			continue
+		}
+		parts := strings.SplitN(field, "\t", 3)
+		if len(parts) < 3 {
+			continue
+		}
+		count := lineCount{
+			adds: atoiSafe(strings.TrimSpace(parts[0])),
+			dels: atoiSafe(strings.TrimSpace(parts[1])),
+		}
+		if path := parts[2]; path != "" {
+			recordNumstatPath(out, path, count)
+			continue
+		}
+		if i+2 >= len(fields) {
+			break
+		}
+		for _, moved := range fields[i+1 : i+3] {
+			if moved != "" {
+				recordNumstatPath(out, moved, count)
+			}
+		}
+		i += 2
+	}
+	return out
+}
+
+func recordNumstatPath(out map[string]lineCount, path string, count lineCount) {
+	if isFabrikStorePath(path) {
+		return
+	}
+	out[path] = count
+}
+
+func isFabrikStorePath(path string) bool {
+	return path == ".fabrik" || strings.HasPrefix(path, ".fabrik/")
 }
 
 // cachedSessionDirStat returns the diff stat of dir, computing it at most once.
@@ -999,53 +1332,14 @@ func computeSessionDirStat(ctx context.Context, dir string) sessionDirStat {
 	if out, gerr := gitRun(ctx, dir, "rev-parse", "--show-toplevel"); gerr != nil || strings.TrimSpace(out) == "" {
 		return sessionDirStat{}
 	}
-	files, adds, dels := numstatTotals(ctx, dir)
-	files += untrackedSessionFiles(ctx, dir)
-	return sessionDirStat{files: files, adds: adds, dels: dels, dirty: files > 0, ok: true}
-}
-
-// numstatTotals sums the tracked line changes of a worktree.
-func numstatTotals(ctx context.Context, dir string) (files, adds, dels int) {
-	out, gerr := gitRun(ctx, dir, "diff", "--numstat", "HEAD")
-	if gerr != nil {
-		return 0, 0, 0
-	}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		parts := strings.Fields(line)
-		if len(parts) < 3 {
-			continue
-		}
+	files, adds, dels := 0, 0, 0
+	for _, counts := range numstatHead(ctx, dir) {
 		files++
-		adds += atoiSafe(parts[0])
-		dels += atoiSafe(parts[1])
+		adds += counts.adds
+		dels += counts.dels
 	}
-	return files, adds, dels
-}
-
-// untrackedSessionFiles counts the untracked paths of a worktree, ignoring the
-// fabrik store, whose churn is not part of the session's work.
-func untrackedSessionFiles(ctx context.Context, dir string) int {
-	out, gerr := gitRun(ctx, dir, "status", "--porcelain")
-	if gerr != nil {
-		return 0
-	}
-	untracked := 0
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-		line = strings.TrimSpace(line)
-		if !strings.HasPrefix(line, "??") {
-			continue
-		}
-		path := strings.Trim(strings.TrimSpace(line[2:]), `"`)
-		if path == ".fabrik" || strings.HasPrefix(path, ".fabrik/") {
-			continue
-		}
-		untracked++
-	}
-	return untracked
+	files += len(untrackedPaths(ctx, dir))
+	return sessionDirStat{files: files, adds: adds, dels: dels, dirty: files > 0, ok: true}
 }
 
 func atoiSafe(s string) int {

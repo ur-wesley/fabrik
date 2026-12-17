@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
+	"github.com/ur-wesley/fabrik/cli/internal/checkpoint"
 )
 
 func setupBuildSpawnBoard(t *testing.T, repo string) (string, canvasstore.Thought, canvasstore.Thought) {
@@ -143,38 +144,206 @@ func TestSpawnBuildChatAutoStaysLocalWithoutSiblingTurn(t *testing.T) {
 	assert.Empty(t, res.Session.WorktreePath)
 }
 
-func TestListSessionDiffStatsDedupesDirs(t *testing.T) {
+func initDiffRepo(t *testing.T) string {
+	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
+	repo := t.TempDir()
+	gitForTest(t, repo, "init", "-b", "main")
+	gitForTest(t, repo, "config", "core.autocrlf", "false")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o644))
+	gitForTest(t, repo, "add", "-A")
+	gitForTest(t, repo, "commit", "-m", "init")
+	return repo
+}
+
+func setupDiffBoard(t *testing.T, repo string) (context.Context, string) {
+	t.Helper()
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
 	ResetForTest()
 	t.Cleanup(ResetForTest)
 	ctx := context.Background()
-	repo := t.TempDir()
-	gitForTest(t, repo, "init", "-b", "main")
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\n"), 0o644))
-	gitForTest(t, repo, "add", "-A")
-	gitForTest(t, repo, "commit", "-m", "init")
 	project, err := canvasstore.CreateProject(ctx, "Diff", repo)
 	require.NoError(t, err)
 	board, err := canvasstore.CreateBoard(ctx, project.ID, "B")
 	require.NoError(t, err)
-	s1, err := canvasstore.CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	return ctx, board.ID
+}
+
+func snapshotDiffCheckpoint(t *testing.T, repo, sessionID, messageID, stage string) string {
+	t.Helper()
+	sha, err := checkpoint.Snapshot(
+		context.Background(), repo, checkpointRef(sessionID, messageID, stage))
 	require.NoError(t, err)
-	s2, err := canvasstore.CreateACPSession(ctx, board.ID, "opencode", "m", `{}`)
+	return sha
+}
+
+func recordDiffCheckpoint(t *testing.T, sessionID, messageID, repo, before, after string) {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, canvasstore.PutChatCheckpointBefore(ctx, sessionID, messageID, repo, before))
+	require.NoError(t, canvasstore.SetChatCheckpointAfter(ctx, sessionID, messageID, after))
+}
+
+func diffStatsBySession(t *testing.T, ctx context.Context, boardID string) map[string]SessionDiffStat {
+	t.Helper()
+	stats, err := ListSessionDiffStats(ctx, boardID)
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(repo, "dirty.txt"), []byte("x\n"), 0o644))
-	stats, err := ListSessionDiffStats(ctx, board.ID)
-	require.NoError(t, err)
-	require.Len(t, stats, 2)
-	byID := map[string]SessionDiffStat{}
+	byID := make(map[string]SessionDiffStat, len(stats))
 	for _, st := range stats {
 		byID[st.SessionID] = st
 	}
-	assert.True(t, byID[s1.ID].Dirty)
-	assert.True(t, byID[s2.ID].Dirty)
-	assert.Equal(t, byID[s1.ID].FilesChanged, byID[s2.ID].FilesChanged)
+	return byID
+}
+
+func TestListSessionDiffStatsSharedCheckoutUntouchedIgnoresPreExisting(t *testing.T) {
+	repo := initDiffRepo(t)
+	ctx, boardID := setupDiffBoard(t, repo)
+	s1, err := canvasstore.CreateACPSession(ctx, boardID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	s2, err := canvasstore.CreateACPSession(ctx, boardID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	// Pre-existing tracked and untracked changes on the shared checkout.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("dirty\nmore\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "untracked.txt"), []byte("u\n"), 0o644))
+
+	byID := diffStatsBySession(t, ctx, boardID)
+	for _, sid := range []string{s1.ID, s2.ID} {
+		st := byID[sid]
+		assert.False(t, st.Dirty, "untouched session %s must not inherit repo dirt", sid)
+		assert.Equal(t, 0, st.FilesChanged)
+		assert.Equal(t, 0, st.Additions)
+		assert.Equal(t, 0, st.Deletions)
+	}
+}
+
+func TestListSessionDiffStatsSharedCheckoutReadOnlyCheckpoint(t *testing.T) {
+	repo := initDiffRepo(t)
+	ctx, boardID := setupDiffBoard(t, repo)
+	sess, err := canvasstore.CreateACPSession(ctx, boardID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	// Make the shared checkout dirty so the dirty-path pre-check passes; the
+	// read-only turn's snapshots still have identical trees.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("dirty\n"), 0o644))
+	before := snapshotDiffCheckpoint(t, repo, sess.ID, "u1", "before")
+	after := snapshotDiffCheckpoint(t, repo, sess.ID, "u1", "after")
+	recordDiffCheckpoint(t, sess.ID, "u1", repo, before, after)
+
+	st := diffStatsBySession(t, ctx, boardID)[sess.ID]
+	assert.False(t, st.Dirty)
+	assert.Equal(t, 0, st.FilesChanged)
+	assert.Equal(t, 0, st.Additions)
+	assert.Equal(t, 0, st.Deletions)
+}
+
+func TestListSessionDiffStatsSharedCheckoutAttributesOnlySessionEdits(t *testing.T) {
+	repo := initDiffRepo(t)
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "app.txt"), []byte("one\ntwo\n"), 0o644))
+	gitForTest(t, repo, "add", "-A")
+	gitForTest(t, repo, "commit", "-m", "app")
+	ctx, boardID := setupDiffBoard(t, repo)
+	sess, err := canvasstore.CreateACPSession(ctx, boardID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	// Unrelated pre-existing changes must stay out of this session's stat.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("dirty\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "preexisting.txt"), []byte("p\n"), 0o644))
+
+	// Turn 1: two -> three.
+	before1 := snapshotDiffCheckpoint(t, repo, sess.ID, "u1", "before")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "app.txt"), []byte("one\nthree\n"), 0o644))
+	after1 := snapshotDiffCheckpoint(t, repo, sess.ID, "u1", "after")
+	recordDiffCheckpoint(t, sess.ID, "u1", repo, before1, after1)
+
+	st1 := diffStatsBySession(t, ctx, boardID)[sess.ID]
+	assert.True(t, st1.Dirty)
+	assert.Equal(t, 1, st1.FilesChanged, "only the session's file is attributed")
+	assert.Equal(t, 1, st1.Additions)
+	assert.Equal(t, 1, st1.Deletions)
+
+	// Turn 2: three -> four (iterative edit of the same line).
+	before2 := snapshotDiffCheckpoint(t, repo, sess.ID, "u2", "before")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "app.txt"), []byte("one\nfour\n"), 0o644))
+	after2 := snapshotDiffCheckpoint(t, repo, sess.ID, "u2", "after")
+	recordDiffCheckpoint(t, sess.ID, "u2", repo, before2, after2)
+
+	st := diffStatsBySession(t, ctx, boardID)[sess.ID]
+	assert.True(t, st.Dirty)
+	assert.Equal(t, 1, st.FilesChanged)
+	assert.Equal(t, 1, st.Additions, "net two->four must not double-count turn edits")
+	assert.Equal(t, 1, st.Deletions)
+}
+
+func TestListSessionDiffStatsSharedCheckoutClearsWhenCommittedOrUndone(t *testing.T) {
+	repo := initDiffRepo(t)
+	ctx, boardID := setupDiffBoard(t, repo)
+	sess, err := canvasstore.CreateACPSession(ctx, boardID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	before := snapshotDiffCheckpoint(t, repo, sess.ID, "u1", "before")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("a\nb\n"), 0o644))
+	after := snapshotDiffCheckpoint(t, repo, sess.ID, "u1", "after")
+	recordDiffCheckpoint(t, sess.ID, "u1", repo, before, after)
+
+	st := diffStatsBySession(t, ctx, boardID)[sess.ID]
+	require.True(t, st.Dirty)
+	require.Equal(t, 1, st.FilesChanged)
+
+	gitForTest(t, repo, "add", "a.txt")
+	gitForTest(t, repo, "commit", "-m", "commit session work")
+	st = diffStatsBySession(t, ctx, boardID)[sess.ID]
+	assert.False(t, st.Dirty, "committing the edited file clears the pill")
+	assert.Equal(t, 0, st.FilesChanged)
+	assert.Equal(t, 0, st.Additions)
+	assert.Equal(t, 0, st.Deletions)
+
+	// Second session edits, then the file is restored/undone.
+	sess2, err := canvasstore.CreateACPSession(ctx, boardID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	before2 := snapshotDiffCheckpoint(t, repo, sess2.ID, "u2", "before")
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "a.txt"), []byte("undone\n"), 0o644))
+	after2 := snapshotDiffCheckpoint(t, repo, sess2.ID, "u2", "after")
+	recordDiffCheckpoint(t, sess2.ID, "u2", repo, before2, after2)
+	require.True(t, diffStatsBySession(t, ctx, boardID)[sess2.ID].Dirty)
+
+	gitForTest(t, repo, "checkout", "--", "a.txt")
+	st2 := diffStatsBySession(t, ctx, boardID)[sess2.ID]
+	assert.False(t, st2.Dirty, "restoring the edited file clears the pill")
+	assert.Equal(t, 0, st2.FilesChanged)
+	assert.Equal(t, 0, st2.Additions)
+	assert.Equal(t, 0, st2.Deletions)
+}
+
+func TestListSessionDiffStatsDedupesDirs(t *testing.T) {
+	repo := initDiffRepo(t)
+	ctx, boardID := setupDiffBoard(t, repo)
+	worktree := filepath.Join(t.TempDir(), "wt")
+	gitForTest(t, repo, "worktree", "add", "-b", "feature", worktree)
+	s1, err := canvasstore.CreateACPSession(ctx, boardID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	s2, err := canvasstore.CreateACPSession(ctx, boardID, "opencode", "m", `{}`)
+	require.NoError(t, err)
+	_, err = canvasstore.SetACPSessionWorktree(ctx, s1.ID, worktree, "feature", "main")
+	require.NoError(t, err)
+	_, err = canvasstore.SetACPSessionWorktree(ctx, s2.ID, worktree, "feature", "main")
+	require.NoError(t, err)
+	// Dirty the shared repo root too: isolated sessions report only their worktree.
+	require.NoError(t, os.WriteFile(filepath.Join(repo, "root-dirty.txt"), []byte("r\n"), 0o644))
+	// Worktree has a tracked edit plus an untracked file.
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, "a.txt"), []byte("changed\nchanged2\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(worktree, "new.txt"), []byte("x\n"), 0o644))
+
+	byID := diffStatsBySession(t, ctx, boardID)
+	for _, sid := range []string{s1.ID, s2.ID} {
+		st := byID[sid]
+		assert.True(t, st.Dirty)
+		assert.Equal(t, 2, st.FilesChanged)
+		assert.Equal(t, 2, st.Additions)
+		assert.Equal(t, 1, st.Deletions)
+	}
+	assert.Equal(t, byID[s1.ID].FilesChanged, byID[s2.ID].FilesChanged,
+		"sessions sharing a workdir reuse one stat")
+	assert.Equal(t, byID[s1.ID].Additions, byID[s2.ID].Additions)
+	assert.Equal(t, byID[s1.ID].Deletions, byID[s2.ID].Deletions)
 }
 
 func TestListSessionDiffStatsHomeBoardSafe(t *testing.T) {
