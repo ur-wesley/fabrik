@@ -1207,6 +1207,36 @@ func TestGUIStatusNotInstalled(t *testing.T) {
 	assert.Equal(t, false, status["running"])
 }
 
+func TestHasExplicitChatFlagCoversAllPromptFlags(t *testing.T) {
+	values := map[string]string{
+		"steer":               "true",
+		"cancel-on-interrupt": "true",
+		"json":                "true",
+		"timeout":             "1s",
+	}
+	for _, name := range []string{
+		"detach", "background", "no-focus", "wait", "follow", "draft",
+		"session", "continue", "provider", "model", "agent", "thinking",
+		"access", "worktree", "branch", "title", "cwd", "stdin",
+		"steer", "cancel-on-interrupt", "json", "timeout",
+	} {
+		cmd := newRootCmd()
+		value := values[name]
+		if value == "" {
+			if f := cmd.Flags().Lookup(name); f != nil && f.NoOptDefVal != "" {
+				value = f.NoOptDefVal
+			} else {
+				value = "x"
+			}
+		}
+		require.NoError(t, cmd.Flags().Set(name, value), name)
+		opts := &chatPromptOptions{}
+		assert.True(t, opts.hasExplicitChatFlag(cmd), "flag %s must count as an explicit chat flag", name)
+	}
+	assert.False(t, (&chatPromptOptions{}).hasExplicitChatFlag(nil))
+	assert.False(t, (&chatPromptOptions{}).hasExplicitChatFlag(newRootCmd()))
+}
+
 func TestResolveTargetProjectDir(t *testing.T) {
 	oldRepoDir := repoDirFlag
 	repoDirFlag = ""

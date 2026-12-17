@@ -1382,6 +1382,60 @@ func TestCLIChatStreamClosesPendingStartRace(t *testing.T) {
 	}
 }
 
+func TestCLIChatOpenEnqueuesWhileCLITurnStartIsPending(t *testing.T) {
+	rig := newCLIChatTestRig(t)
+	_, board, err := canvasapi.EnsureProjectBoardForRepo(context.Background(), rig.repo)
+	if err != nil {
+		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
+	}
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+
+	origSend := cliChatSendStream
+	t.Cleanup(func() { cliChatSendStream = origSend })
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseTurn := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(releaseTurn)
+	cliChatSendStream = func(context.Context, *ChatService, string, string) (*CanvasChatSend, error) {
+		close(started)
+		<-release
+		return &CanvasChatSend{}, nil
+	}
+
+	status, resp := rig.app.cliChatOpen(cliChatBody(t, map[string]any{
+		"repo_path":  rig.repo,
+		"session_id": sess.ID,
+		"prompt":     "first prompt",
+	}))
+	first := cliChatResult(t, status, resp)
+	if first["started"] != true {
+		t.Fatalf("first open started = %v, want true", first["started"])
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("first CLI turn did not enter SendStream")
+	}
+
+	status, resp = rig.app.cliChatOpen(cliChatBody(t, map[string]any{
+		"repo_path":  rig.repo,
+		"session_id": sess.ID,
+		"prompt":     "second prompt",
+	}))
+	second := cliChatResult(t, status, resp)
+	if second["queued"] != true || second["started"] != false {
+		t.Fatalf("second open queued/started = %v/%v, want true/false while first turn is pending",
+			second["queued"], second["started"])
+	}
+
+	releaseTurn()
+	rig.app.waitCLIChatTurns()
+}
+
 func TestCLIChatTurnReportsSendFailureAndPanic(t *testing.T) {
 	rig := newCLIChatTestRig(t)
 	origSend := cliChatSendStream

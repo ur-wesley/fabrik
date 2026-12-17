@@ -308,7 +308,7 @@ func (a *App) cliChatOpen(body []byte) (int, any) {
 		prompt := strings.TrimSpace(req.Prompt)
 		if !draft && prompt != "" {
 			hadTitle := title != ""
-			if canvasapi.GetActiveChatTurn(sess.ID).Active {
+			if canvasapi.GetActiveChatTurn(sess.ID).Active || cliChatTurnPending(sess.ID) {
 				if req.Steer {
 					out, serr := a.Chat.SteerDirect(ctx, sess.ID, req.Prompt, "")
 					if serr != nil {
@@ -1330,7 +1330,6 @@ func (a *App) cliChatWindow(body []byte) (int, any) {
 	}
 	switch action {
 	case "focus", "show":
-		a.showMainWindow()
 		if repo := strings.TrimSpace(req.RepoPath); repo != "" {
 			proj, board, err := canvasapi.EnsureProjectBoardForRepo(a.cliCtx(), repo)
 			if err != nil {
@@ -1341,6 +1340,8 @@ func (a *App) cliChatWindow(body []byte) (int, any) {
 				repoPath = strings.TrimSpace(*proj.RepoPath)
 			}
 			a.handleOpenChat(OpenChatPayload{RepoPath: repoPath, BoardID: board.ID, Focus: true})
+		} else {
+			a.showMainWindow()
 		}
 	case "hide":
 		if a != nil && a.windowHide != nil {
