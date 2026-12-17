@@ -78,7 +78,7 @@ func TestSubagentQuestionForwardedThenDefaulted(t *testing.T) {
 	require.NoError(t, replySubagentChildQuestion(
 		context.Background(), rec, canvasacp.SessionHandle{}, q, forward,
 	))
-	assert.Equal(t, map[string]any(defaultQuestionAnswer(q)), rec.answered["q-default"])
+	assert.Equal(t, defaultQuestionAnswer(q), rec.answered["q-default"])
 	assert.Empty(t, rec.rejected, "a defaulted subagent question must never be rejected")
 }
 
@@ -115,7 +115,7 @@ func TestSubagentQuestionHostOffline(t *testing.T) {
 		func(ev PatchEvent) { forwarded = append(forwarded, ev) }, forward,
 	)
 	require.NoError(t, err, "an unanswered subagent question must not fail the run")
-	assert.Equal(t, map[string]any(defaultQuestionAnswer(q)), rec.answered["q-offline"])
+	assert.Equal(t, defaultQuestionAnswer(q), rec.answered["q-offline"])
 	assert.Empty(t, rec.rejected)
 	require.Len(t, forwarded, 1, "expected the auto-answer narration, got %+v", forwarded)
 	assert.Equal(t, canvasacp.EventKindActivity, forwarded[0].Kind)

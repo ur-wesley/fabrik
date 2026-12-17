@@ -420,7 +420,7 @@ func finishProfileDir(dir string) {
 		return
 	}
 	now := time.Now()
-	//nolint:errcheck // best effort: the profile is already written.
+	//nolint:errcheck,gosec // best effort: the profile is already written.
 	os.Chtimes(dir, now, now)
 	pruneRuntimeProfiles(filepath.Dir(dir), dir)
 }

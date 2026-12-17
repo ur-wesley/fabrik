@@ -93,6 +93,7 @@ func gitMainWorktreeContext(ctx context.Context, start string) (string, error) {
 }
 
 func hasIssuesDB(dir string) bool {
+	//nolint:gosec // G703: dir is a resolved git repository root.
 	st, err := os.Stat(filepath.Join(dir, ".fabrik", "issues.db"))
 	return err == nil && !st.IsDir()
 }
@@ -187,10 +188,7 @@ func gitFileMainRoot(dir, gitPath string) (string, bool) {
 		gitDir = filepath.Join(dir, gitDir)
 	}
 	gitDir = filepath.Clean(gitDir)
-	for {
-		if filepath.Base(gitDir) == ".git" {
-			break
-		}
+	for filepath.Base(gitDir) != ".git" {
 		parent := filepath.Dir(gitDir)
 		if parent == gitDir {
 			return "", false

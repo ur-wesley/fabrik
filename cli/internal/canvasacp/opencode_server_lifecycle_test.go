@@ -51,7 +51,7 @@ func TestOpenCodeServerHelperProcess(t *testing.T) {
 // can end it.
 func spawnHelperGrandchild(t *testing.T) {
 	//nolint:gosec // G204: re-exec of this test binary with a fixed flag set.
-	gc := exec.Command(os.Args[0], "-test.run=^TestOpenCodeServerHelperProcess$")
+	gc := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOpenCodeServerHelperProcess$")
 	gc.Env = append(os.Environ(), grandchildProcessEnv+"=1")
 	gc.Stdout = io.Discard
 	gc.Stderr = io.Discard
@@ -65,7 +65,7 @@ func spawnHelperGrandchild(t *testing.T) {
 func holdHelperListener(t *testing.T) {
 	port := os.Getenv(helperPortEnv)
 	require.NotEmpty(t, port, "helper port env missing")
-	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:"+port)
 	require.NoError(t, err)
 	defer func() {
 		//nolint:errcheck,gosec // process is about to be killed; nothing to report.
@@ -89,7 +89,7 @@ func testFreePort(t *testing.T) int {
 }
 
 func testDialOK(addr string) bool {
-	conn, err := net.DialTimeout("tcp", addr, 200*time.Millisecond)
+	conn, err := (&net.Dialer{Timeout: 200 * time.Millisecond}).DialContext(context.Background(), "tcp", addr)
 	if err != nil {
 		return false
 	}

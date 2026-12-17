@@ -442,5 +442,3 @@ func TestAdminOnlyStreamEndpointAndCancel(t *testing.T) {
 	}
 	_ = resp2.Body.Close() //nolint:errcheck // test teardown.
 }
-
-

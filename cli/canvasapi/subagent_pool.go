@@ -172,7 +172,8 @@ func pickPoolTarget(
 	registry := subagentTargetRegistry(specs)
 	index := subagentSpecIndex(specs)
 	parent := strings.ToLower(strings.TrimSpace(parentProvider))
-	start := int(subagentPoolCursor.Add(1)-1) % len(pool)
+	//nolint:gosec // G115: remainder modulo len(pool) always fits in int.
+	start := int((subagentPoolCursor.Add(1) - 1) % uint64(len(pool)))
 	for offset := range pool {
 		entry := pool[(start+offset)%len(pool)]
 		spec, _, _, serr := parseSubagentTarget(registry, index, entry)

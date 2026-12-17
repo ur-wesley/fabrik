@@ -27,6 +27,8 @@ func (c TurnErrClass) Failoverable() bool {
 	switch c {
 	case TurnErrRateLimited, TurnErrQuota, TurnErrAuth, TurnErrProviderDown:
 		return true
+	case TurnErrStale, TurnErrInFlight, TurnErrUnknown:
+		return false
 	default:
 		return false
 	}

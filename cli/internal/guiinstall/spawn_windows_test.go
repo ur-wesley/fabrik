@@ -4,15 +4,14 @@ package guiinstall
 
 import (
 	"os/exec"
-	"syscall"
 	"testing"
 )
 
 func TestConfigureDetachedProcessHideWindowFollowsBackground(t *testing.T) {
 	for _, background := range []bool{true, false} {
-		cmd := exec.Command("cmd")
+		cmd := exec.CommandContext(t.Context(), "cmd")
 		configureDetachedProcess(cmd, background)
-		var attr *syscall.SysProcAttr = cmd.SysProcAttr
+		attr := cmd.SysProcAttr
 		if attr == nil {
 			t.Fatalf("background=%v: SysProcAttr = nil, want *syscall.SysProcAttr", background)
 		}

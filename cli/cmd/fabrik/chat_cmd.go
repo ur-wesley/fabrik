@@ -961,7 +961,7 @@ func printChatSessions(cmd *cobra.Command, sessions []cliChatSessionSummary) {
 		}
 		writeOutTo(w, "%s\t%s\t%s\t%s\t%s\n", s.SessionID, status, pm, formatSessionAge(s.UpdatedAt, s.CreatedAt), title)
 	}
-	//nolint:errcheck // best-effort table flush
+	//nolint:errcheck,gosec // best-effort table flush
 	w.Flush()
 }
 

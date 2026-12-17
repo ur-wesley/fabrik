@@ -545,3 +545,47 @@ type PreparedCompactionProvider interface {
 type TurnToucher interface {
 	TouchTurn(h SessionHandle)
 }
+
+// compactSlashCommand sends a provider-native slash compaction command (/compact
+// or /compress) on a resumed session and drains the resulting stream.
+func compactSlashCommand(
+	ctx context.Context,
+	handle SessionHandle,
+	psid, command, instructions, label string,
+	send func(context.Context, SessionHandle, string) (<-chan PatchEvent, error),
+) error {
+	if psid == "" {
+		return fmt.Errorf("fabrik: session %q has no provider session to compact", handle.ID)
+	}
+	prompt := command
+	if instr := strings.TrimSpace(instructions); instr != "" {
+		prompt = command + " " + instr
+	}
+	h := handle
+	h.ProviderSessionID = psid
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ch, err := send(cctx, h, prompt)
+	if err != nil {
+		return err
+	}
+	for ev := range ch {
+		if ev.Kind == EventKindError {
+			detail := strings.TrimSpace(ev.Detail)
+			if detail == "" {
+				detail = label + " compact failed"
+			}
+			cancel()
+			for range ch {
+			}
+			return fmt.Errorf("fabrik: %s compact: %s", label, detail)
+		}
+		if err := ctx.Err(); err != nil {
+			cancel()
+			for range ch {
+			}
+			return err
+		}
+	}
+	return nil
+}

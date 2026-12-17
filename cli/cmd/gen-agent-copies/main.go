@@ -16,6 +16,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 )
@@ -50,7 +51,7 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		fmt.Printf("gen-agent-copies: %s -> %s: %d copied, %d removed\n", p.src, p.dst, copied, removed)
+		log.Printf("gen-agent-copies: %s -> %s: %d copied, %d removed", p.src, p.dst, copied, removed)
 	}
 	return nil
 }
@@ -88,7 +89,7 @@ func syncAgentDir(src, dst string) (copied, removed int, err error) {
 			want[e.Name()] = e
 		}
 	}
-	if err := os.MkdirAll(dst, 0o755); err != nil {
+	if err := os.MkdirAll(dst, 0o750); err != nil {
 		return 0, 0, fmt.Errorf("fabrik: create agent dir %s: %w", dst, err)
 	}
 	dstEntries, err := os.ReadDir(dst)
@@ -107,6 +108,7 @@ func syncAgentDir(src, dst string) (copied, removed int, err error) {
 		}
 	}
 	for name, e := range want {
+		//nolint:gosec // G304: reading repo-local agent templates from canonical source dir.
 		raw, err := os.ReadFile(filepath.Join(src, name))
 		if err != nil {
 			return 0, 0, fmt.Errorf("fabrik: read agent template %s: %w", name, err)
@@ -115,6 +117,7 @@ func syncAgentDir(src, dst string) (copied, removed int, err error) {
 		if info, err := e.Info(); err == nil {
 			perm = info.Mode().Perm()
 		}
+		//nolint:gosec // G703: writing repo-local agent template copy under canonical dest dir.
 		if err := os.WriteFile(filepath.Join(dst, name), raw, perm); err != nil {
 			return 0, 0, fmt.Errorf("fabrik: write agent copy %s: %w", name, err)
 		}

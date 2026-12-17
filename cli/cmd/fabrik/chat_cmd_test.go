@@ -439,7 +439,7 @@ func chdirRepo(t *testing.T) string {
 func TestEditDistanceAndClosestSubcommand(t *testing.T) {
 	assert.Equal(t, 0, editDistance("Issue", "issue"))
 	assert.Equal(t, 1, editDistance("isssue", "issue"))
-	assert.Equal(t, 2, editDistance("verison", "version"))
+	assert.Equal(t, 2, editDistance("verison", "version")) //nolint:misspell // intentional typo fixture
 	assert.Equal(t, 3, editDistance("kitten", "sitting"))
 
 	root := newRootCmd()
@@ -1023,7 +1023,7 @@ func TestChatModels(t *testing.T) {
 	assert.Contains(t, out, "* m1")
 	assert.Contains(t, out, "m2")
 
-	out, _, err = runPromptCmd(t, "", "chat", "models", "--provider", "opencode")
+	_, _, err = runPromptCmd(t, "", "chat", "models", "--provider", "opencode")
 	require.NoError(t, err)
 	assert.Equal(t, "opencode", fg.lastModelsReq(t)["provider"])
 

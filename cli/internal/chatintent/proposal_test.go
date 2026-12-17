@@ -34,7 +34,7 @@ func TestAllowsProposalGitWording(t *testing.T) {
 		"Could you please commit the staged files?",
 		"Please commit everything but don't push.",
 		"Commit the fix and the test, do not push.",
-		"Bitte committe alle Änderungen gruppiert mit kurzen Commit-Nachrichten.",
+		"Bitte committe alle Änderungen gruppiert mit kurzen Commit-Nachrichten.", //nolint:misspell // German test fixture
 		"Kannst du die Änderungen jetzt committen?",
 	}
 	for _, message := range positives {
@@ -50,7 +50,7 @@ func TestAllowsProposalGitWording(t *testing.T) {
 		"Never commit without asking.",
 		"Suggest a commit message for these changes.",
 		"Write a commit message.",
-		"Wie committe ich die Änderungen?",
+		"Wie committe ich die Änderungen?", //nolint:misspell // German test fixture
 		"Wäre es möglich zu committen?",
 		"Thanks, perfect.",
 		"sounds good",
@@ -342,7 +342,7 @@ func TestAllowsProposalGitFetchPullPush(t *testing.T) {
 		{name: "german pull", message: "Bitte git pull", operation: OperationGitPull, evidence: "git pull"},
 		{name: "fetch origin", message: "fetch origin", operation: OperationGitFetch, evidence: "fetch origin"},
 		{name: "git push", message: "git push", operation: OperationGitPush, evidence: "git push"},
-		{name: "german push", message: "committe alles und pushe", operation: OperationGitPush, evidence: "committe alles und pushe"},
+		{name: "german push", message: "committe alles und pushe", operation: OperationGitPush, evidence: "committe alles und pushe"}, //nolint:misspell // German test fixture
 		{name: "german fetch", message: "Bitte abrufen", operation: OperationGitFetch, evidence: "abrufen"},
 		{name: "commit and push allows commit", message: "Git commit every change grouped logically and push", operation: OperationGitCommit, evidence: "Git commit every change grouped logically"},
 		{name: "commit and push allows push", message: "Git commit every change grouped logically and push", operation: OperationGitPush, evidence: "push"},

@@ -454,7 +454,7 @@ func resolveChatActionCaller(
 	if err != nil {
 		return chatActionCaller{}, fmt.Errorf("fabrik: read the chat turn state: %w", err)
 	}
-	if !active && !(req.Operation == chatActionGitInspect && mode == canvasacp.TurnPolicyRead) {
+	if !active && (req.Operation != chatActionGitInspect || mode != canvasacp.TurnPolicyRead) {
 		return chatActionCaller{}, refuseChatAction(http.StatusConflict,
 			"fabrik: only the current agent-led chat turn can request %q", req.Operation)
 	}

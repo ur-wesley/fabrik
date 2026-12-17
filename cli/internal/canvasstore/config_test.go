@@ -646,18 +646,6 @@ func TestNormalizeCanvasConfigCompactionFields(t *testing.T) {
 	assert.Equal(t, 12000, cfg.ACP.Providers[ACPProviderOpenCode].AutoCompactWindow)
 }
 
-func writeRawCanvasConfig(t *testing.T, ctx context.Context, raw string) CanvasConfig {
-	t.Helper()
-	db, err := ensureDB(ctx)
-	require.NoError(t, err)
-	_, err = db.ExecContext(ctx, upsertConfigSQL, configKeyDefault, raw, "2026-01-01T00:00:00Z")
-	releaseDB(db)
-	require.NoError(t, err)
-	loaded, err := GetCanvasConfig(ctx)
-	require.NoError(t, err)
-	return loaded
-}
-
 func TestRTKConfigLegacyDefaultsAndExplicitFalse(t *testing.T) {
 	useTempCanvas(t)
 	ctx := context.Background()

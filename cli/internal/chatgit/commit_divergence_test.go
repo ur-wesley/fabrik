@@ -119,9 +119,9 @@ func TestCommitStopsWhenRemainingChangeIsEdited(t *testing.T) {
 // TestCommitReportsCommitWithUnexpectedTree covers a hook that changes the tree
 // Git records: the commit is real, so it is reported, not rolled back.
 func TestCommitReportsCommitWithUnexpectedTree(t *testing.T) {
-	repo, snapshot := divergedRepo(t, "a.txt", "b.txt")
+	repo, _ := divergedRepo(t, "a.txt", "b.txt")
 	repo.git("add", "b.txt")
-	snapshot = repo.mustInspect()
+	snapshot := repo.mustInspect()
 	aHunk := hunkIDFor(t, snapshot, "a.txt")
 	repo.writeHook("pre-commit", "#!/bin/sh\necho extra > extra.txt\ngit add extra.txt\n")
 

@@ -291,11 +291,11 @@ func (s *borrowedStmt) Close() error { return s.stmt.Close() }
 func (s *borrowedStmt) NumInput() int { return -1 }
 
 func (s *borrowedStmt) Exec(args []driver.Value) (driver.Result, error) {
-	return s.stmt.Exec(valuesToArgs(args)...)
+	return s.stmt.ExecContext(context.Background(), valuesToArgs(args)...)
 }
 
 func (s *borrowedStmt) Query(args []driver.Value) (driver.Rows, error) {
-	rows, err := s.stmt.Query(valuesToArgs(args)...)
+	rows, err := s.stmt.QueryContext(context.Background(), valuesToArgs(args)...)
 	if err != nil {
 		return nil, err
 	}

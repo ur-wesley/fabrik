@@ -74,12 +74,6 @@ func (q *bm25Query) score(tf, df, docLen []int32) []float64 {
 	return out
 }
 
-// isBM25Byte reports whether c is a token byte: an ASCII letter, digit or '_',
-// exactly matching unicode.IsLetter/IsDigit/'_' for the ASCII range.
-func isBM25Byte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
-}
-
 // isASCII reports whether every byte of s is below 0x80, so the byte scanner
 // tokenizes exactly like the rune scanner.
 func isASCII(s string) bool {

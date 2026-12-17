@@ -186,6 +186,8 @@ func (m *forest) compact(consts []float32, isConst []bool) *compactForest {
 
 // buildTree appends the specialised form of one original subtree and returns
 // its compact node index and split depth.
+//
+//nolint:gosec // G115: forest node/leaf/feature counts are bounded before compacting.
 func (cf *compactForest) buildTree(m *forest, orig int32, consts []float32, isConst []bool) (int32, int32) {
 	if orig < 0 {
 		idx := int32(len(cf.nodes))

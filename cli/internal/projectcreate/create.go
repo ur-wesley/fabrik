@@ -159,7 +159,7 @@ func Create(ctx context.Context, opts CreateOptions) (CreateResult, error) {
 // removeCreatedProject rolls back a folder this call created after a fatal
 // initialization step. Cleanup is best-effort; the original error is returned.
 func removeCreatedProject(dest string) {
-	//nolint:errcheck // best-effort rollback of the folder created by this call.
+	//nolint:errcheck,gosec // best-effort rollback of the folder created by this call.
 	os.RemoveAll(dest)
 }
 

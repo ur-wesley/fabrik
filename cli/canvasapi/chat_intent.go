@@ -106,6 +106,8 @@ func agentLedAgent(agent string) bool {
 	switch chatAgentPolicy(agent) {
 	case canvasacp.ToolPolicyCodeEdit, canvasacp.ToolPolicyVerifyOnly:
 		return true
+	case canvasacp.ToolPolicyNonCode, canvasacp.ToolPolicyOrchestrator:
+		return false
 	default:
 		return false
 	}

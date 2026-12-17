@@ -241,7 +241,7 @@ func (p chatPolicy) allows(name string) bool {
 		return false
 	}
 	if p.turnPolicy == "read" || p.turnPolicy == "tools" {
-		if !chatReadTool(name) && !(p.turnPolicy == "tools" && (strings.HasPrefix(name, "issue_") || name == "canvas_patch" || name == "project_create" || name == "session_move_project")) {
+		if !chatReadTool(name) && (p.turnPolicy != "tools" || (!strings.HasPrefix(name, "issue_") && name != "canvas_patch" && name != "project_create" && name != "session_move_project")) {
 			return false
 		}
 		// Avoid starting external connector processes on an inspection turn.

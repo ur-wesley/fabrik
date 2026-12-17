@@ -313,7 +313,7 @@ func TestChatRoutingE2E(t *testing.T) {
 	require.Len(t, run.snapshot.Changes, 2)
 	sources := make([]string, 0, len(run.snapshot.Changes))
 	for _, change := range run.snapshot.Changes {
-		sources = append(sources, string(change.Source)+"/"+string(change.Kind))
+		sources = append(sources, change.Source+"/"+change.Kind)
 	}
 	require.ElementsMatch(t, []string{"unstaged/modified", "unstaged/modified"}, sources)
 

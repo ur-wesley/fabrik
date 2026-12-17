@@ -572,40 +572,7 @@ func (a *ClaudeAdapter) CompactWithInstructions(
 		}
 	}
 	a.mu.Unlock()
-	if psid == "" {
-		return fmt.Errorf("fabrik: session %q has no provider session to compact", handle.ID)
-	}
-	prompt := "/compact"
-	if instr := strings.TrimSpace(instructions); instr != "" {
-		prompt = "/compact " + instr
-	}
-	h := handle
-	h.ProviderSessionID = psid
-	cctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	ch, err := a.Send(cctx, h, prompt)
-	if err != nil {
-		return err
-	}
-	for ev := range ch {
-		if ev.Kind == EventKindError {
-			detail := strings.TrimSpace(ev.Detail)
-			if detail == "" {
-				detail = "claude compact failed"
-			}
-			cancel()
-			for range ch {
-			}
-			return fmt.Errorf("fabrik: claude compact: %s", detail)
-		}
-		if err := ctx.Err(); err != nil {
-			cancel()
-			for range ch {
-			}
-			return err
-		}
-	}
-	return nil
+	return compactSlashCommand(ctx, handle, psid, "/compact", instructions, "claude", a.Send)
 }
 
 // ReplyPermission answers a pending Claude Code `can_use_tool` control_request.

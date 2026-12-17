@@ -259,15 +259,6 @@ func normByteLen(s string) int {
 	return len(s) - strings.Count(s, "\r\n")
 }
 
-func refineScoresForSelection(lines []string, scores []float64, query, shape string) []float64 {
-	n := len(lines)
-	if n == 0 || len(scores) != n {
-		return scores
-	}
-	aux := buildSelectionAux(lines)
-	return refineScoresWith(lines, scores, query, shape, aux)
-}
-
 // selectionAux is the per-line blank/indent/section state both score
 // refinement and policy application need. Building it once in ScoreAndCut
 // replaces the three full line scans Compress used to run after scoring.

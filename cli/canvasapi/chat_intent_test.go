@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
 	"github.com/ur-wesley/fabrik/cli/internal/canvasacp"
 	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 )
@@ -29,7 +30,7 @@ var agentLedFixtures = []struct {
 	{"polite commit", "Can you commit the changes now?"},
 	{"how to commit", "How do I commit these changes?"},
 	{"staged", "Show me what is staged."},
-	{"german commit", "Committe alle Änderungen logisch gruppiert mit kurzen konventionellen Nachrichten."},
+	{"german commit", "Committe alle Änderungen logisch gruppiert mit kurzen konventionellen Nachrichten."}, //nolint:misspell // German test fixture
 	{"suggest message", "Suggest a commit message for these changes."},
 	{"no push", "commit but don't push"},
 	{"pasted transcript", "Here is my terminal:\n\n```\n$ git status\n$ git diff\n```\n"},

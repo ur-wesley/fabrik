@@ -269,11 +269,13 @@ func ReplyForwardedQuestionByOrigin(boardID, sessionID, requestID string, answer
 	}
 	reply := QuestionReply{}
 	if p.Question != nil && len(p.Question.Fields) > 0 {
-		for i, field := range p.Question.Fields {
-			if i >= len(answers) || len(answers[i]) == 0 {
+		for i := 0; i < len(p.Question.Fields) && i < len(answers); i++ {
+			field := p.Question.Fields[i]
+			ans := answers[i]
+			if len(ans) == 0 {
 				continue
 			}
-			vals := append([]string(nil), answers[i]...)
+			vals := append([]string(nil), ans...)
 			if len(vals) == 1 {
 				reply[field.Key] = vals[0]
 			} else {

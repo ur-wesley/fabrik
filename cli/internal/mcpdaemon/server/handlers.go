@@ -93,12 +93,6 @@ func (s *Server) authenticateRequest(r *http.Request) (requestAuth, bool) {
 	return requestAuth{}, false
 }
 
-// authorized is the daemon-admin token check, kept as a named helper for the
-// handlers that also validate directly.
-func (s *Server) authorized(r *http.Request) bool {
-	return s.adminAuthorized(r)
-}
-
 // adminAuthorized accepts the daemon's global token as a bearer credential, the
 // X-Fabrik-MCP-Token header, or a ?token= query parameter. Comparisons are
 // constant-time.

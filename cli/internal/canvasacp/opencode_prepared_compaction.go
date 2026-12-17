@@ -64,6 +64,8 @@ func (a *OpenCodeAdapter) PrepareCompaction(
 
 // ApplyPreparedCompaction switches the session to the prepared fork only when
 // the source session has not advanced past the prepared cut point.
+//
+//nolint:nilerr // applying prepared compaction is best-effort; errors fall back to live compaction.
 func (a *OpenCodeAdapter) ApplyPreparedCompaction(
 	ctx context.Context, handle SessionHandle, prepared PreparedCompaction,
 ) (string, error) {

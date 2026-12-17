@@ -453,7 +453,7 @@ func configureDetached(cmd *exec.Cmd, background bool) {
 func spawnDetached(exePath string, args []string, background bool) (func() error, error) {
 	clean := filepath.Clean(exePath)
 	//nolint:gosec // G204: exePath comes from explicit detection/record/env.
-	cmd := exec.Command(clean, args...)
+	cmd := exec.CommandContext(context.Background(), clean, args...)
 	configureDetached(cmd, background)
 	cmd.Stdin = nil
 	cmd.Stdout = nil

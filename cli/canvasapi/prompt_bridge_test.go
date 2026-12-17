@@ -149,7 +149,7 @@ func TestHeadlessQueueQuestionWithoutOriginDefaults(t *testing.T) {
 	handled, err := handleHeadlessQueueControlEvent(context.Background(), fake, handle, ev, job)
 	assert.True(t, handled)
 	require.NoError(t, err, "a headless question with no origin session must default, not fail the job")
-	assert.Equal(t, defaultQuestionAnswer(q), QuestionReply(fake.questionAnswered["q-headless"]))
+	assert.Equal(t, defaultQuestionAnswer(q), fake.questionAnswered["q-headless"])
 	assert.Empty(t, fake.questionRejected, "a defaulted question must never be rejected")
 }
 
@@ -170,7 +170,7 @@ func TestHeadlessQueueQuestionForwardErrorDefaults(t *testing.T) {
 	handled, err := handleHeadlessQueueControlEvent(context.Background(), fake, handle, ev, job)
 	assert.True(t, handled)
 	require.NoError(t, err, "a timed-out forward must default, not fail the job")
-	assert.Equal(t, defaultQuestionAnswer(q), QuestionReply(fake.questionAnswered["q-timeout"]))
+	assert.Equal(t, defaultQuestionAnswer(q), fake.questionAnswered["q-timeout"])
 	assert.Empty(t, fake.questionRejected)
 }
 
@@ -197,5 +197,5 @@ func TestHeadlessQueueQuestionDefaultEmitsActivity(t *testing.T) {
 	assert.Equal(t, "Headless question auto-answered", autoEvent.Title)
 	assert.Contains(t, autoEvent.Detail, "Pick one?", "the narration names the question: %q", autoEvent.Detail)
 	assert.Contains(t, autoEvent.Detail, "A", "the narration names the default answer: %q", autoEvent.Detail)
-	assert.Equal(t, defaultQuestionAnswer(q), QuestionReply(fake.questionAnswered["q-narrate"]))
+	assert.Equal(t, defaultQuestionAnswer(q), fake.questionAnswered["q-narrate"])
 }

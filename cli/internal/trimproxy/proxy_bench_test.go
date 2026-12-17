@@ -43,6 +43,7 @@ func multiTurnToolPayload(turns int, query string) []byte {
 	doc["messages"] = msgs
 	out, err := json.Marshal(doc)
 	if err != nil {
+		//nolint:forbidigo // benchmark payload builder fails fast if marshal breaks.
 		panic(err)
 	}
 	return out

@@ -90,7 +90,8 @@ var (
 	denyRe = regexp.MustCompile(`(?i)\b(?:not|never|no|don['’]t|do not|does not|did not|should not|shouldn['’]t|won['’]t|without|avoid|skip|stop|cannot|can['’]t|nicht|kein(?:e|en|er)?|ohne|unterlasse|vermeide)\b`)
 
 	askPhraseRe = regexp.MustCompile(`(?i)\b(?:would it be possible|is it possible|is that possible|would that be possible|is this possible|is it feasible|is that feasible|would that be feasible|would that work|would it work|is it supported|is that supported|is there a way|wäre das möglich|wäre es möglich|ist das möglich|ist es möglich|geht das|ist das unterstützt|kann man das)\b`)
-	howToRe     = regexp.MustCompile(`(?i)\b(?:how (?:to|do i|does|would i|can i|should i|would you|do you)|wie (?:funktioniert|kann man|mache ich|committe ich|baue ich|commiten|bauen))\b`)
+	//nolint:misspell // German verb "committe" in regex pattern.
+	howToRe = regexp.MustCompile(`(?i)\b(?:how (?:to|do i|does|would i|can i|should i|would you|do you)|wie (?:funktioniert|kann man|mache ich|committe ich|baue ich|commiten|bauen))\b`)
 
 	commitRe            = regexp.MustCompile(`(?i)\b(?:commit|commits|committed|committing|committ(?:e|en|est|et)|einchecken|einchecke|festschreiben)\b`)
 	commitMessageTailRe = regexp.MustCompile(`(?i)^(?:-|\s)*(?:message|msg|nachricht)\b`)
@@ -285,6 +286,7 @@ func decisiveIndex(ws []string) int {
 		switch verbGroups[w] {
 		case groupEdit, groupBuild:
 			return i
+		case groupNone, groupExecute, groupInspect, groupPlan, groupTools:
 		}
 		if codeWorkRe.MatchString(w) {
 			return i

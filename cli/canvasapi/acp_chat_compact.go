@@ -151,14 +151,6 @@ func liveEntryForCompaction(ctx context.Context, sid string, sess ACPSession) (c
 	return entry, true
 }
 
-// tryProviderCompact calls Compact on the session's live provider when it
-// implements canvasacp.CompactProvider and has a live server session.
-// It reports whether the provider compact succeeded.
-func tryProviderCompact(ctx context.Context, sid string, sess ACPSession) bool {
-	ok, _ := tryProviderCompactWithInstructions(ctx, sid, sess, "")
-	return ok
-}
-
 // tryProviderCompactWithInstructions tries the provider-native compact path.
 // Non-empty instructions require CompactWithInstructionsProvider; a provider
 // that only implements Compact must not silently drop them.

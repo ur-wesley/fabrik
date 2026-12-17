@@ -99,9 +99,9 @@ func TestClaudeCompactDrainsStreamAndInjectsAutoCompactWindow(t *testing.T) {
 	require.NoError(t, a.Compact(context.Background(), h))
 	require.Len(t, r.envs, 1)
 	assert.Contains(t, strings.Join(r.envs[0], "\n"), "CLAUDE_CODE_AUTO_COMPACT_WINDOW=500000")
-	require.NotEmpty(t, r.Fake.Calls)
-	assert.Contains(t, r.Fake.Calls[0], "-p /compact")
-	assert.Contains(t, r.Fake.Calls[0], "--resume cl-sid-99")
+	require.NotEmpty(t, r.Calls)
+	assert.Contains(t, r.Calls[0], "-p /compact")
+	assert.Contains(t, r.Calls[0], "--resume cl-sid-99")
 }
 
 func TestClaudeCompactWithInstructions(t *testing.T) {

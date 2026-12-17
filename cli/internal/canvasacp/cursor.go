@@ -336,40 +336,7 @@ func (a *CursorAdapter) CompactWithInstructions(
 		}
 	}
 	a.mu.Unlock()
-	if psid == "" {
-		return fmt.Errorf("fabrik: session %q has no provider session to compact", handle.ID)
-	}
-	prompt := "/compress"
-	if instr := strings.TrimSpace(instructions); instr != "" {
-		prompt = "/compress " + instr
-	}
-	h := handle
-	h.ProviderSessionID = psid
-	cctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	ch, err := a.Send(cctx, h, prompt)
-	if err != nil {
-		return err
-	}
-	for ev := range ch {
-		if ev.Kind == EventKindError {
-			detail := strings.TrimSpace(ev.Detail)
-			if detail == "" {
-				detail = "cursor compact failed"
-			}
-			cancel()
-			for range ch {
-			}
-			return fmt.Errorf("fabrik: cursor compact: %s", detail)
-		}
-		if err := ctx.Err(); err != nil {
-			cancel()
-			for range ch {
-			}
-			return err
-		}
-	}
-	return nil
+	return compactSlashCommand(ctx, handle, psid, "/compress", instructions, "cursor", a.Send)
 }
 
 // Interrupt aborts the in-flight turn without permanently cancelling the session.

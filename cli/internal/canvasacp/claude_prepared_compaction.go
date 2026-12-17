@@ -511,6 +511,8 @@ func claudePreparedCompactArgs(h SessionHandle, runtimeDir string) []string {
 // fork, and returns the new thread id plus token estimates. Any unsupported or
 // unrecognized transcript shape returns (nil, nil) so callers fall back to a
 // blocking /compact.
+//
+//nolint:nilerr // prepared compaction is best-effort; errors fall back to no prepared state.
 func (a *ClaudeAdapter) PrepareCompaction(
 	ctx context.Context, handle SessionHandle,
 ) (*PreparedCompaction, error) {
@@ -596,6 +598,8 @@ func (a *ClaudeAdapter) PrepareCompaction(
 // ApplyPreparedCompaction replays completed source entries that happened past
 // the cut into the forked copy and switches the session to the forked thread.
 // Any anomaly returns ("", nil) so callers fall back to a blocking /compact.
+//
+//nolint:nilerr // applying prepared compaction is best-effort; errors fall back to live compaction.
 func (a *ClaudeAdapter) ApplyPreparedCompaction(
 	ctx context.Context, handle SessionHandle, prepared PreparedCompaction,
 ) (string, error) {
@@ -722,6 +726,8 @@ func (a *ClaudeAdapter) ApplyPreparedCompaction(
 }
 
 // DiscardPreparedCompaction removes the forked copy transcript best-effort.
+//
+//nolint:nilerr // discard is best-effort cleanup.
 func (a *ClaudeAdapter) DiscardPreparedCompaction(
 	ctx context.Context, handle SessionHandle, prepared PreparedCompaction,
 ) error {
