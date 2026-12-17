@@ -55,6 +55,22 @@ describe('notification-center-store (SQLite-backed, zero localStorage)', () => {
     expect(Object.keys(localStorage).filter((k) => k.includes('notif'))).toEqual([]);
   });
 
+  test('hydrate requests the full 200-notification SQLite window', async () => {
+    const store = useNotificationCenter();
+    const limits: (number | undefined)[] = [];
+    const original = api.listNotifications.bind(api);
+    const spy = spyOn(api, 'listNotifications').mockImplementation((limit?: number) => {
+      limits.push(limit);
+      return original(limit);
+    });
+    try {
+      await store.hydrate();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(limits).toEqual([200]);
+  });
+
   test('deduplicates active inputRequired items and enforces severity precedence', () => {
     const store = useNotificationCenter();
     const first = store.record({

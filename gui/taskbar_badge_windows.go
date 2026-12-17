@@ -24,18 +24,27 @@ import (
 // hidden in the tray, so badges silently stopped updating. Holding the window
 // reference also lets us re-apply on show/runtime-ready/DPI-change and destroy
 // every HICON we create.
+var (
+	// newTaskbarList3 is a package variable so tests can simulate shells where
+	// ITaskbarList3.HrInit fails with E_NOTIMPL.
+	newTaskbarList3 = w32.NewTaskbarList3
+
+	errTaskbarUnavailable = errors.New("taskbar badge: taskbar list unavailable")
+)
+
 type windowsTaskbarBadgeService struct {
 	win *application.WebviewWindow
 
-	mu       sync.Mutex
-	taskbar  *w32.ITaskbarList3
-	icon     w32.HICON
-	lastText string
-	lastSize int
-	applied  bool
-	pending  string
-	ready    bool
-	closed   bool
+	mu                 sync.Mutex
+	taskbar            *w32.ITaskbarList3
+	taskbarUnavailable bool
+	icon               w32.HICON
+	lastText           string
+	lastSize           int
+	applied            bool
+	pending            string
+	ready              bool
+	closed             bool
 }
 
 // newPlatformDockBadgeService replaces the Windows dock badge backend with one
@@ -81,6 +90,7 @@ func (s *windowsTaskbarBadgeService) SetBadge(label string) error {
 func (s *windowsTaskbarBadgeService) RemoveBadge() error {
 	s.mu.Lock()
 	s.pending = ""
+	s.applied = false
 	ready := s.ready && !s.closed
 	s.mu.Unlock()
 
@@ -184,14 +194,12 @@ func (s *windowsTaskbarBadgeService) applyOnMain() error {
 	}
 	s.mu.Unlock()
 
-	if err := s.ensureTaskbar(); err != nil {
-		return err
-	}
-	s.mu.Lock()
-	taskbar := s.taskbar
-	s.mu.Unlock()
-	if taskbar == nil {
-		return errors.New("taskbar badge: taskbar list unavailable")
+	taskbar, err := s.ensureTaskbar()
+	if err != nil {
+		// Unavailable taskbar APIs (for example E_NOTIMPL from
+		// ITaskbarList3.HrInit) are expected on some shells; badge updates are
+		// best-effort, so degrade to a no-op instead of failing notifications.
+		return nil
 	}
 
 	if label == "" {
@@ -246,18 +254,24 @@ func (s *windowsTaskbarBadgeService) clearOnMain(taskbar *w32.ITaskbarList3, hwn
 }
 
 // ensureTaskbar lazily creates the ITaskbarList3 instance on the main thread.
-func (s *windowsTaskbarBadgeService) ensureTaskbar() error {
+// A failure (such as E_NOTIMPL from HrInit) is cached so badge updates never
+// retry COM initialization on every notification sync.
+func (s *windowsTaskbarBadgeService) ensureTaskbar() (*w32.ITaskbarList3, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.taskbar != nil {
-		return nil
+	if s.taskbarUnavailable {
+		return nil, errTaskbarUnavailable
 	}
-	taskbar, err := w32.NewTaskbarList3()
+	if s.taskbar != nil {
+		return s.taskbar, nil
+	}
+	taskbar, err := newTaskbarList3()
 	if err != nil {
-		return err
+		s.taskbarUnavailable = true
+		return nil, err
 	}
 	s.taskbar = taskbar
-	return nil
+	return taskbar, nil
 }
 
 // hwnd returns the main window handle without going through app.Window.Current().

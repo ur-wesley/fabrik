@@ -408,6 +408,17 @@ export function useShellBoardSync(opts: UseShellBoardSyncOptions) {
   });
 
   let lastRepoForSwitch: string | null | undefined;
+  let wasWindowFocused = isWindowFocused();
+
+  // Rehydrate on refocus so notifications inserted directly by Go (quota alerts)
+  // or changed while unfocused enter the store and participate in auto-read.
+  createEffect(() => {
+    const focused = isWindowFocused();
+    if (focused && !wasWindowFocused) {
+      void notificationCenter.hydrate();
+    }
+    wasWindowFocused = focused;
+  });
 
   // Single source of truth for auto-read: whenever the window is focused and the
   // user views an origin (chat, Graph chat tab, flow, terminal pane, Settings

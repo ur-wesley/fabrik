@@ -288,22 +288,28 @@ func (a *App) BindRuntime(
 	var focusWin func()
 	if win != nil {
 		a.Desktop.setWindowFocused(win.IsFocused())
-		updateFocus := func(focused bool) {
-			if a.Desktop.setWindowFocused(focused) && a.emit != nil {
-				a.emit.Emit(EventNameWindowFocusChanged, map[string]bool{"focused": focused})
-			}
-		}
 		win.OnWindowEvent(wailsevents.Common.WindowFocus, func(_ *application.WindowEvent) {
-			updateFocus(true)
+			a.applyWindowFocus(true)
 		})
+		// Wails maps WM_KILLFOCUS to WindowLostFocus. On Windows that fires whenever
+		// focus moves to the WebView2 child HWND while the window stays foreground.
 		win.OnWindowEvent(wailsevents.Common.WindowLostFocus, func(_ *application.WindowEvent) {
-			updateFocus(false)
+			a.handleWindowLostFocus(win.IsFocused)
 		})
 		win.OnWindowEvent(wailsevents.Common.WindowMinimise, func(_ *application.WindowEvent) {
-			updateFocus(false)
+			a.applyWindowFocus(false)
+		})
+		win.OnWindowEvent(wailsevents.Common.WindowHide, func(_ *application.WindowEvent) {
+			a.applyWindowFocus(false)
 		})
 		win.OnWindowEvent(wailsevents.Common.WindowRestore, func(_ *application.WindowEvent) {
-			updateFocus(win.IsFocused())
+			a.applyWindowFocus(win.IsFocused())
+		})
+		win.OnWindowEvent(wailsevents.Common.WindowUnMinimise, func(_ *application.WindowEvent) {
+			a.applyWindowFocus(win.IsFocused())
+		})
+		win.OnWindowEvent(wailsevents.Common.WindowShow, func(_ *application.WindowEvent) {
+			a.applyWindowFocus(win.IsFocused())
 		})
 
 		focusWin = func() {
@@ -338,15 +344,46 @@ func (a *App) BindRuntime(
 	a.ensureRTKInBackground()
 }
 
+// applyWindowFocus updates DesktopService focus state, emits on transitions, and
+// reconciles the OS notification badge when the window regains focus.
+func (a *App) applyWindowFocus(focused bool) {
+	if a == nil || a.Desktop == nil {
+		return
+	}
+	if !a.Desktop.setWindowFocused(focused) {
+		return
+	}
+	if a.emit != nil {
+		a.emit.Emit(EventNameWindowFocusChanged, map[string]bool{"focused": focused})
+	}
+	if focused {
+		a.syncNotificationBadgeInBackground()
+	}
+}
+
+// handleWindowLostFocus resolves lost-focus against the window's real foreground
+// state so a WM_KILLFOCUS into the WebView2 child HWND does not blur the app.
+func (a *App) handleWindowLostFocus(isFocused func() bool) {
+	if isFocused == nil {
+		a.applyWindowFocus(false)
+		return
+	}
+	a.applyWindowFocus(isFocused())
+}
+
 // syncNotificationBadgeInBackground mirrors the persisted unread count onto the OS badge at startup
 // without blocking the first window paint.
 func (a *App) syncNotificationBadgeInBackground() {
+	notifier := a.notifier
+	if notifier == nil {
+		return
+	}
 	go func() {
 		count, err := canvasapi.CountUnreadNotifications()
 		if err != nil {
 			return
 		}
-		a.notifier.SyncBadgeCount(count)
+		notifier.SyncBadgeCount(count)
 	}()
 }
 

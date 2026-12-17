@@ -57,7 +57,7 @@ export function createNotificationCenterRoot(): NotificationCenterStore {
   let tempSeq = 0;
 
   const hydrate = async (): Promise<void> => {
-    const res = await api.listNotifications(100);
+    const res = await api.listNotifications(MAX_IN_MEMORY_ITEMS);
     if (res.isOk()) {
       const remote = res.value.map(fromCanvasNotification);
       setItems((prev) => {

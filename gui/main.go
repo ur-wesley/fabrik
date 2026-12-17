@@ -11,7 +11,6 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/services/dock"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
 )
 
@@ -72,14 +71,16 @@ func run() error {
 	bootEngine(dir, dirErr, appHost.acquireEngine, appHost.startEngine, appHost.Share.autoStart)
 
 	notifier := notifications.New()
-	// The dock service owns the OS dock/taskbar badge; registering it lets the notifier mirror
-	// unread notifications onto the app icon and clear them when everything is marked read.
-	dockSvc := dock.New()
+	// The platform dock service owns the OS dock/taskbar badge; wiring it lets the notifier
+	// mirror unread notifications onto the app icon and clear them when everything is marked
+	// read. On Windows the Wails dock service is skipped because its startup aborts the app
+	// when the shell lacks ITaskbarList3; windowsTaskbarBadgeService handles badges instead.
+	dockSvc, dockServices := newPlatformDockService()
 	services := append(
 		appHost.Services(),
 		application.NewService(notifier),
-		application.NewService(dockSvc),
 	)
+	services = append(services, dockServices...)
 
 	webviewDataDir, dataDirErr := canvasapi.WebView2DataDir()
 	if dataDirErr != nil {
