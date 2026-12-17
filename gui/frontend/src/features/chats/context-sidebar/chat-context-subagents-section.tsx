@@ -233,7 +233,7 @@ export function ChatContextSubagentsSection(props: ChatContextSubagentsSectionPr
                               aria-hidden="true"
                             />
                           </Show>
-                          <AgentGlyph name={entry.id} class="size-3.5 shrink-0 text-muted" />
+                          <AgentGlyph name={entry.id} class="size-3.5 shrink-0" />
                           <span class="truncate text-body text-fg">{entry.label}</span>
                         </div>
                         <SelectField

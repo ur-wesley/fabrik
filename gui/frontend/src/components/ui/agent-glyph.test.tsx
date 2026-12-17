@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import { AGENT_GLYPH_NAMES, AgentGlyph, type AgentGlyphName, agentGlyphName } from './agent-glyph';
+import {
+  AGENT_GLYPH_NAMES,
+  AgentGlyph,
+  type AgentGlyphName,
+  agentGlyphForHandle,
+  agentGlyphName,
+} from './agent-glyph';
 
 let dispose: (() => void) | undefined;
 let host: HTMLElement | undefined;
@@ -107,6 +113,15 @@ describe('agentGlyphName', () => {
     expect(agentGlyphName('canvas-dispatch')).toBe('dispatch');
   });
 
+  test('resolves team and default-agent aliases', () => {
+    expect(agentGlyphName('plan')).toBe('architect');
+    expect(agentGlyphName('@Plan')).toBe('architect');
+    expect(agentGlyphName('orchestrator')).toBe('dispatch');
+    expect(agentGlyphName('subagent.orchestrator')).toBe('dispatch');
+    expect(agentGlyphName('lead')).toBe('general');
+    expect(agentGlyphName('fabrik-lead')).toBe('general');
+  });
+
   test('returns null for unknown or empty handles', () => {
     expect(agentGlyphName('canvas-planner')).toBeNull();
     expect(agentGlyphName('subagent.bogus')).toBeNull();
@@ -114,5 +129,36 @@ describe('agentGlyphName', () => {
     expect(agentGlyphName(undefined)).toBeNull();
     expect(agentGlyphName(null)).toBeNull();
     expect(agentGlyphName('constructor')).toBeNull();
+  });
+});
+
+describe('agentGlyphForHandle', () => {
+  test('maps all five Canvas subagent handles and normalized prefixes', () => {
+    const cases: Readonly<Record<string, AgentGlyphName>> = {
+      'canvas-planner': 'planner',
+      'canvas-context': 'explore',
+      'canvas-writer': 'canvas',
+      'canvas-tasks': 'dispatch',
+      'canvas-queue': 'dispatch',
+    };
+    for (const [handle, glyph] of Object.entries(cases)) {
+      expect(agentGlyphForHandle(handle)).toBe(glyph);
+      expect(agentGlyphForHandle(`@${handle}`)).toBe(glyph);
+      expect(agentGlyphForHandle(`subagent.${handle}`)).toBe(glyph);
+      expect(agentGlyphForHandle(`fabrik-${handle}`)).toBe(glyph);
+      expect(agentGlyphForHandle(`  ${handle.toUpperCase()}  `)).toBe(glyph);
+    }
+  });
+
+  test('delegates regular handles and returns null for unknown or empty handles', () => {
+    expect(agentGlyphForHandle('plan')).toBe('architect');
+    expect(agentGlyphForHandle('@Explore')).toBe('explore');
+    expect(agentGlyphForHandle('orchestrator')).toBe('dispatch');
+    expect(agentGlyphForHandle('lead')).toBe('general');
+    expect(agentGlyphForHandle('subagent.bogus')).toBeNull();
+    expect(agentGlyphForHandle('constructor')).toBeNull();
+    expect(agentGlyphForHandle('')).toBeNull();
+    expect(agentGlyphForHandle(undefined)).toBeNull();
+    expect(agentGlyphForHandle(null)).toBeNull();
   });
 });

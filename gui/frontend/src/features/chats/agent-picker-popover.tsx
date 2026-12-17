@@ -12,6 +12,11 @@ import { Kbd } from '../../components/ui/kbd';
 import { canvasChatAgentIcon } from '../../types/canvas';
 import { Command, CommandItem, CommandList } from '../../components/ui/command';
 import { PopoverContent, PopoverRoot, PopoverTrigger } from '../../components/ui/popover';
+import {
+  AgentGlyph,
+  agentGlyphForHandle,
+  type AgentGlyphName,
+} from '../../components/ui/agent-glyph';
 
 export interface AgentPickerPopoverProps {
   readonly agent: CanvasChatAgentId;
@@ -40,6 +45,16 @@ export function cycleCanvasAgent(current: CanvasChatAgentId): CanvasChatAgentId 
   const idx = CANVAS_CHAT_AGENTS.findIndex((entry) => entry.id === current);
   const next = CANVAS_CHAT_AGENTS[(idx + 1) % CANVAS_CHAT_AGENTS.length];
   return next !== undefined ? next.id : 'build';
+}
+
+export function teamAgentGlyph(
+  agent: Pick<TeamAgent, 'slug' | 'builtin_template' | 'name'>,
+): AgentGlyphName | null {
+  return (
+    agentGlyphForHandle(agent.slug) ??
+    agentGlyphForHandle(agent.builtin_template) ??
+    agentGlyphForHandle(agent.name)
+  );
 }
 
 export function parseTeammateRef(
@@ -93,6 +108,15 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
   const leadName = (squad: TeamSquad): string => {
     const lead = agents().find((a) => a.id === squad.leader_id);
     return lead?.name ?? lead?.slug ?? 'Unassigned';
+  };
+
+  const selectedTeammateGlyph = (): AgentGlyphName | null => {
+    const parsed = teammate();
+    if (parsed === null || parsed.kind !== 'agent') {
+      return null;
+    }
+    const found = agents().find((a) => a.slug === parsed.slug);
+    return found !== undefined ? teamAgentGlyph(found) : agentGlyphForHandle(parsed.slug);
   };
 
   const ensureTeams = (): void => {
@@ -181,10 +205,17 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
               open() && 'bg-panel text-fg',
             )}
           >
-            <span
-              class={cn(canvasChatAgentIcon(currentOption().id), 'size-3.5 shrink-0')}
-              aria-hidden="true"
-            />
+            <Show
+              when={selectedTeammateGlyph()}
+              fallback={
+                <span
+                  class={cn(canvasChatAgentIcon(currentOption().id), 'size-3.5 shrink-0')}
+                  aria-hidden="true"
+                />
+              }
+            >
+              {(name) => <AgentGlyph name={name()} class="size-3.5 shrink-0" />}
+            </Show>
             <span class="hidden @md/composer:inline">
               {teammateLabel() ?? currentOption().label}
             </span>
@@ -296,10 +327,17 @@ export function AgentPickerPopover(props: AgentPickerPopoverProps): JSX.Element 
                           ref() === local.teammateRef && 'bg-panel/80',
                         )}
                       >
-                        <span
-                          class="i-mdi-robot-outline mt-0.5 size-4 shrink-0 text-accent"
-                          aria-hidden="true"
-                        />
+                        <Show
+                          when={teamAgentGlyph(agent)}
+                          fallback={
+                            <span
+                              class="i-mdi-robot-outline mt-0.5 size-4 shrink-0 text-accent"
+                              aria-hidden="true"
+                            />
+                          }
+                        >
+                          {(name) => <AgentGlyph name={name()} class="mt-0.5 size-4 shrink-0" />}
+                        </Show>
                         <span class="min-w-0 flex-1">
                           <span class="flex items-center gap-1.5">
                             <span class="text-meta font-semibold text-fg">{agent.name}</span>

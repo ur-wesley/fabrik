@@ -323,7 +323,7 @@ export function StreamStepGroupView(props: StreamStepGroupViewProps): JSX.Elemen
                             />
                           }
                         >
-                          {(glyph) => <AgentGlyph name={glyph()} class="size-3 text-current" />}
+                          {(glyph) => <AgentGlyph name={glyph()} class="size-3" />}
                         </Show>
                       }
                     >

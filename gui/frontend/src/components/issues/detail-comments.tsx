@@ -13,6 +13,7 @@ import { FastTip } from '../ui/action-tooltip';
 import { Kbd } from '../ui/kbd';
 import { displayHotkey } from '../../lib/hotkey-display';
 import { RowButton } from '../ui/row-button';
+import { AgentGlyph, agentGlyphForHandle } from '../ui/agent-glyph';
 import { GlassSurface } from '../ui/glass-surface';
 import { Spinner } from '../ui/spinner';
 import { Textarea } from '../ui/textarea';
@@ -257,7 +258,17 @@ export function DetailComments(props: DetailCommentsProps): JSX.Element {
                       onClick={() => insertAtCursor(mentionMarkdown('agent', a.slug, a.name))}
                       class="gap-1.5 px-1.5 py-1 text-body"
                     >
-                      <span class="i-mdi-robot-outline size-3.5 text-purple" aria-hidden="true" />
+                      <Show
+                        when={agentGlyphForHandle(a.slug) ?? agentGlyphForHandle(a.name)}
+                        fallback={
+                          <span
+                            class="i-mdi-robot-outline size-3.5 text-purple"
+                            aria-hidden="true"
+                          />
+                        }
+                      >
+                        {(name) => <AgentGlyph name={name()} class="size-3.5 shrink-0" />}
+                      </Show>
                       <span class="min-w-0 flex-1 truncate font-medium text-fg">{a.name}</span>
                       <span class="text-code text-muted">@{a.slug}</span>
                     </RowButton>

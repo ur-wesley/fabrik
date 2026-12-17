@@ -4,6 +4,7 @@ import { GlassSurface } from '../../components/ui/glass-surface';
 import { IconButton } from '../../components/ui/icon-button';
 import { RowButton } from '../../components/ui/row-button';
 import { TruncateTip } from '../../components/ui/action-tooltip';
+import { AgentGlyph, agentGlyphForHandle } from '../../components/ui/agent-glyph';
 import { useAppContext } from '../../context/app-context';
 import { repoFileDragAttrs } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
@@ -180,10 +181,17 @@ export function ComposerPopupMenus(props: ComposerPopupMenusProps): JSX.Element 
                     </Show>
                   }
                 >
-                  <span
-                    class="i-mdi-robot-outline size-3.5 shrink-0 text-purple"
-                    aria-hidden="true"
-                  />
+                  <Show
+                    when={agentGlyphForHandle(item.kind === 'agent' ? item.agent.id : null)}
+                    fallback={
+                      <span
+                        class="i-mdi-robot-outline size-3.5 shrink-0 text-purple"
+                        aria-hidden="true"
+                      />
+                    }
+                  >
+                    {(name) => <AgentGlyph name={name()} class="size-3.5 shrink-0" />}
+                  </Show>
                   <span class="shrink-0 text-code font-medium text-purple">
                     {item.kind === 'agent' ? item.agent.handle : ''}
                   </span>

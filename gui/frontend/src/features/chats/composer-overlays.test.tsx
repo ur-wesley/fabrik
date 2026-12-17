@@ -71,4 +71,50 @@ describe('ComposerPopupMenus MCP badges', () => {
     expect(container.textContent).toContain('repo-local');
     dispose();
   });
+
+  test('renders colored glyphs for agent mentions and keeps robot as fallback', () => {
+    const dispose = render(
+      () => (
+        <AppProvider>
+          <ComposerPopupMenus
+            listboxId="agent-lb"
+            filteredSlash={[]}
+            filteredMentions={[
+              {
+                kind: 'agent',
+                agent: {
+                  id: 'canvas-planner',
+                  handle: '@canvas-planner',
+                  role: 'Blueprint & Task Card planner',
+                  tools: 'read',
+                },
+              },
+              {
+                kind: 'agent',
+                agent: {
+                  id: 'custom-agent',
+                  handle: '@custom-agent',
+                  role: 'Custom teammate',
+                  tools: 'write',
+                },
+              },
+            ]}
+            menuIndex={0}
+            onHoverIndex={() => {}}
+            onRunSlash={() => {}}
+            onInsertMention={() => {}}
+          />
+        </AppProvider>
+      ),
+      container,
+    );
+
+    const rows = container.querySelectorAll('[role="option"]');
+    expect(rows.length).toBe(2);
+    expect(rows[0]?.querySelector('[data-agent-glyph="planner"]')).not.toBeNull();
+    expect(rows[0]?.querySelector('.i-mdi-robot-outline')).toBeNull();
+    expect(rows[1]?.querySelector('[data-agent-glyph]')).toBeNull();
+    expect(rows[1]?.querySelector('.i-mdi-robot-outline')).not.toBeNull();
+    dispose();
+  });
 });

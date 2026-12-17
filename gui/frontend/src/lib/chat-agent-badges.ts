@@ -1,5 +1,6 @@
 import {
   AGENT_GLYPH_NAMES,
+  CANVAS_SUBAGENT_GLYPHS,
   agentGlyphName,
   type AgentGlyphName,
 } from '../components/ui/agent-glyph';
@@ -37,14 +38,6 @@ const GLYPH_TONES: Readonly<Record<AgentGlyphName, UsedChatAgentBadge['tone']>> 
   reviewer: 'purple',
   'style-smells': 'purple',
   security: 'purple',
-};
-
-const CANVAS_SUBAGENT_GLYPHS: Readonly<Record<string, AgentGlyphName>> = {
-  'canvas-planner': 'planner',
-  'canvas-context': 'explore',
-  'canvas-writer': 'canvas',
-  'canvas-tasks': 'dispatch',
-  'canvas-queue': 'dispatch',
 };
 
 const CANVAS_SUBAGENT_ROLES: Readonly<Record<string, string>> = {
@@ -109,7 +102,9 @@ function mentionBadge(handle: string, via: string): UsedChatAgentBadge | null {
   if (main !== null) {
     return mainAgentBadge(main.id, via);
   }
-  const subGlyph = CANVAS_SUBAGENT_GLYPHS[key];
+  const subGlyph = Object.prototype.hasOwnProperty.call(CANVAS_SUBAGENT_GLYPHS, key)
+    ? CANVAS_SUBAGENT_GLYPHS[key]
+    : undefined;
   if (subGlyph !== undefined) {
     const tone = GLYPH_TONES[subGlyph];
     const role = CANVAS_SUBAGENT_ROLES[key] ?? `${humanizeHandle(key)} subagent`;

@@ -2,6 +2,7 @@ import { For, Show, createMemo, splitProps, type JSX } from 'solid-js';
 import { TruncateTooltip } from '../ui/action-tooltip';
 import type { CanvasChatAgentId, ThinkingLevel } from '../../types/canvas';
 import { CommandGroup } from '../ui/command/command-group';
+import { AgentGlyph, agentGlyphName } from '../ui/agent-glyph';
 import { CommandItem } from '../ui/command/command-item';
 import { rankPaletteItems } from './palette-ranking';
 import {
@@ -153,7 +154,17 @@ export function PaletteSubpages(props: PaletteSubpagesProps): JSX.Element {
                   local.onCommitPick(`agent:${agent}`);
                 }}
               >
-                <span class="i-mdi-robot-outline size-4 shrink-0 text-purple" aria-hidden="true" />
+                <Show
+                  when={agentGlyphName(agent)}
+                  fallback={
+                    <span
+                      class="i-mdi-robot-outline size-4 shrink-0 text-purple"
+                      aria-hidden="true"
+                    />
+                  }
+                >
+                  {(name) => <AgentGlyph name={name()} class="size-4 shrink-0" />}
+                </Show>
                 <span class="font-medium capitalize">{agent}</span>
                 <span class="min-w-0 flex-1 truncate text-meta">{AGENT_ROLES[agent]}</span>
                 <Show when={agent === local.activeAgent}>

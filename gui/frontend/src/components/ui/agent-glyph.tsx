@@ -261,18 +261,46 @@ const GLYPH_ALIASES: ReadonlyMap<string, AgentGlyphName> = new Map([
   ['canvas-discuss', 'discuss'],
   ['canvas-architect', 'architect'],
   ['canvas-dispatch', 'dispatch'],
+  ['plan', 'architect'],
+  ['orchestrator', 'dispatch'],
+  ['lead', 'general'],
 ]);
 
-/** Resolve a free-form agent handle (e.g. `@Fabrik-Tester`, `subagent.explore`) to a glyph name. */
-export function agentGlyphName(raw: string | null | undefined): AgentGlyphName | null {
+/** Canvas subagent handles mapped to their colored glyph. */
+export const CANVAS_SUBAGENT_GLYPHS: Readonly<Record<string, AgentGlyphName>> = {
+  'canvas-planner': 'planner',
+  'canvas-context': 'explore',
+  'canvas-writer': 'canvas',
+  'canvas-tasks': 'dispatch',
+  'canvas-queue': 'dispatch',
+};
+
+function normalizeAgentHandle(raw: string | null | undefined): string | null {
   if (raw == null) return null;
   let key = raw.trim().toLowerCase();
   if (key.startsWith('@')) key = key.slice(1);
   if (key.startsWith('subagent.')) key = key.slice('subagent.'.length);
   if (key.startsWith('fabrik-')) key = key.slice('fabrik-'.length);
+  return key;
+}
+
+/** Resolve a free-form agent handle (e.g. `@Fabrik-Tester`, `subagent.explore`) to a glyph name. */
+export function agentGlyphName(raw: string | null | undefined): AgentGlyphName | null {
+  const key = normalizeAgentHandle(raw);
+  if (key === null) return null;
   const alias = GLYPH_ALIASES.get(key);
   if (alias) return alias;
   return AGENT_GLYPH_NAMES.find((name) => name === key) ?? null;
+}
+
+/** Resolve an agent or Canvas subagent handle to a glyph name, including `canvas-*` subagent aliases. */
+export function agentGlyphForHandle(raw: string | null | undefined): AgentGlyphName | null {
+  const key = normalizeAgentHandle(raw);
+  if (key === null) return null;
+  if (Object.prototype.hasOwnProperty.call(CANVAS_SUBAGENT_GLYPHS, key)) {
+    return CANVAS_SUBAGENT_GLYPHS[key] ?? null;
+  }
+  return agentGlyphName(key);
 }
 
 export interface AgentGlyphProps {

@@ -62,7 +62,10 @@ describe('SubagentRosterCard avatars', () => {
       host,
     );
     try {
-      expect(host.querySelector('[data-agent-glyph="explore"]')).not.toBeNull();
+      const exploreGlyph = host.querySelector<SVGElement>('[data-agent-glyph="explore"]');
+      expect(exploreGlyph).not.toBeNull();
+      expect(exploreGlyph?.classList.contains('text-accent')).toBe(true);
+      expect(exploreGlyph?.classList.contains('text-purple')).toBe(false);
       const unknown = host.querySelector<HTMLElement>('[aria-label="Subagent"]');
       expect(unknown).not.toBeNull();
       expect(unknown?.querySelector('[data-agent-glyph]')).toBeNull();

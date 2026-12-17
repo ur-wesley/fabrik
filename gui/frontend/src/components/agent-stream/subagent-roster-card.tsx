@@ -91,7 +91,7 @@ function SubagentAvatar(props: {
           />
         }
       >
-        {(name) => <AgentGlyph name={name()} class="size-4 text-purple" />}
+        {(name) => <AgentGlyph name={name()} class="size-4" />}
       </Show>
     </span>
   );

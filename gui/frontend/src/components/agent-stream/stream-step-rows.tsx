@@ -1,5 +1,6 @@
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { Badge, type BadgeVariant } from '../ui/badge';
+import { AgentGlyph, agentGlyphForHandle } from '../ui/agent-glyph';
 import { For, Show, type JSX } from 'solid-js';
 import { useAppContext } from '../../context/app-context';
 import { CreatedEntitiesStrip } from '../entity-links';
@@ -283,10 +284,21 @@ function SubagentStepView(props: StepViewProps): JSX.Element {
     const tool = (props.step.tool ?? '').trim();
     return tool !== '' ? tool : 'subagent';
   };
+  const glyph = () => agentGlyphForHandle(agentBadge());
   return (
     <div class={cn('rounded-card border border-purple/30 bg-purple-bg/30 px-2.5 py-2')}>
       <div class={cn('flex flex-wrap items-center gap-2')}>
-        <span class={cn('i-mdi-robot-outline size-4 shrink-0 text-purple')} aria-hidden="true" />
+        <Show
+          when={glyph()}
+          fallback={
+            <span
+              class={cn('i-mdi-robot-outline size-4 shrink-0 text-purple')}
+              aria-hidden="true"
+            />
+          }
+        >
+          {(name) => <AgentGlyph name={name()} class="size-4 shrink-0" />}
+        </Show>
         <Badge variant="purple" class="shrink-0">
           @{agentBadge()}
         </Badge>
