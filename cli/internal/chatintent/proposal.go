@@ -11,6 +11,9 @@ import (
 const (
 	OperationGitInspect = "git_inspect"
 	OperationGitCommit  = "git_commit"
+	OperationGitFetch   = "git_fetch"
+	OperationGitPull    = "git_pull"
+	OperationGitPush    = "git_push"
 	OperationLocalBuild = "local_build"
 	OperationImplement  = "implement"
 )
@@ -28,7 +31,8 @@ const (
 func AllowsProposal(message, operation, evidence string) bool {
 	op := strings.ToLower(strings.TrimSpace(operation))
 	switch op {
-	case OperationGitInspect, OperationGitCommit, OperationLocalBuild, OperationImplement:
+	case OperationGitInspect, OperationGitCommit, OperationGitFetch,
+		OperationGitPull, OperationGitPush, OperationLocalBuild, OperationImplement:
 	default:
 		return false
 	}
@@ -59,6 +63,12 @@ func AllowsProposal(message, operation, evidence string) bool {
 		return proposalInspectAllowed(t, win, ev)
 	case OperationGitCommit:
 		return proposalCommitAllowed(t, win, ev)
+	case OperationGitFetch:
+		return proposalFetchAllowed(t, win, ev)
+	case OperationGitPull:
+		return proposalPullAllowed(t, win, ev)
+	case OperationGitPush:
+		return proposalPushAllowed(t, win, ev)
 	case OperationLocalBuild:
 		return proposalBuildAllowed(t, win, ev)
 	case OperationImplement:
@@ -88,6 +98,9 @@ var (
 	buildArtifactRe     = regexp.MustCompile(`(?i)\b(?:build|bundle)\s+(?:scripts?|config(?:uration)?s?|pipelines?|systems?|tooling|tools?|files?|setup|docs?|documentation|targets?)\b`)
 	buildRunRe          = regexp.MustCompile(`(?i)\b(?:run|runs|running|execute|executes|start|starts|perform|do|starte|führe|ausführen|ausführe)\b`)
 	inspectRe           = regexp.MustCompile(`(?i)\b(?:status|diff|diffs|staged|unstaged|changes?|changed|modified|untracked|show|display|inspect|review|summari[sz]e|list|zeige|änderungen|geändert|snapshot)\b`)
+	fetchRe             = regexp.MustCompile(`(?i)\b(?:fetch|fetches|fetched|fetching|fetchen|abrufen)\b`)
+	pullRe              = regexp.MustCompile(`(?i)\b(?:pull|pulls|pulled|pulling|pulle|pullen|herunterziehen)\b`)
+	pushRe              = regexp.MustCompile(`(?i)\b(?:push|pushes|pushed|pushing|pushe|pushen|hochladen)\b`)
 
 	gitOperationRe = regexp.MustCompile(`(?i)\b(?:git|commit|commits|push|pull|fetch|merge|rebase|tag|release|branch|checkout|stash|stage|diff|status)\b`)
 	broadenRe      = regexp.MustCompile(`(?i)\b(?:deploy|deployment|publish|publizieren|veröffentlichen|deployen|hochladen|ship)\b`)
@@ -144,7 +157,8 @@ func firstIndex(ws []string, re *regexp.Regexp) int {
 }
 
 func proposalInspectAllowed(t turn, _ string, ev string) bool {
-	if !inspectRe.MatchString(ev) && !commitRe.MatchString(ev) && !buildRe.MatchString(ev) {
+	if !inspectRe.MatchString(ev) && !commitRe.MatchString(ev) && !buildRe.MatchString(ev) &&
+		!fetchRe.MatchString(ev) && !pullRe.MatchString(ev) && !pushRe.MatchString(ev) {
 		return false
 	}
 	// Inspection is read-only: a question about the working tree may still use
@@ -158,6 +172,27 @@ func proposalCommitAllowed(t turn, win, ev string) bool {
 		return false
 	}
 	if negatedBefore(win, commitRe) {
+		return false
+	}
+	return baseProposalAllowed(t, win, ev)
+}
+
+func proposalFetchAllowed(t turn, win, ev string) bool {
+	if !fetchRe.MatchString(ev) || negatedBefore(win, fetchRe) {
+		return false
+	}
+	return baseProposalAllowed(t, win, ev)
+}
+
+func proposalPullAllowed(t turn, win, ev string) bool {
+	if !pullRe.MatchString(ev) || negatedBefore(win, pullRe) {
+		return false
+	}
+	return baseProposalAllowed(t, win, ev)
+}
+
+func proposalPushAllowed(t turn, win, ev string) bool {
+	if !pushRe.MatchString(ev) || negatedBefore(win, pushRe) {
 		return false
 	}
 	return baseProposalAllowed(t, win, ev)

@@ -325,6 +325,60 @@ func TestAllowsProposalAcceptsRealRequests(t *testing.T) {
 	}
 }
 
+// TestAllowsProposalGitFetchPullPush covers the remote Git operations: direct
+// requests are allowed, questions and negations are refused, and a combined
+// commit-and-push request authorizes both operations.
+func TestAllowsProposalGitFetchPullPush(t *testing.T) {
+	t.Parallel()
+
+	allows := []struct {
+		name      string
+		message   string
+		operation string
+		evidence  string
+	}{
+		{name: "polite pull", message: "Pls git pull", operation: OperationGitPull, evidence: "git pull"},
+		{name: "corrected pull", message: "Sorry. I meant pull", operation: OperationGitPull, evidence: "pull"},
+		{name: "german pull", message: "Bitte git pull", operation: OperationGitPull, evidence: "git pull"},
+		{name: "fetch origin", message: "fetch origin", operation: OperationGitFetch, evidence: "fetch origin"},
+		{name: "git push", message: "git push", operation: OperationGitPush, evidence: "git push"},
+		{name: "german push", message: "committe alles und pushe", operation: OperationGitPush, evidence: "committe alles und pushe"},
+		{name: "german fetch", message: "Bitte abrufen", operation: OperationGitFetch, evidence: "abrufen"},
+		{name: "commit and push allows commit", message: "Git commit every change grouped logically and push", operation: OperationGitCommit, evidence: "Git commit every change grouped logically"},
+		{name: "commit and push allows push", message: "Git commit every change grouped logically and push", operation: OperationGitPush, evidence: "push"},
+		{name: "inspect allowed alongside pull", message: "git pull", operation: OperationGitInspect, evidence: "git pull"},
+	}
+	for _, tc := range allows {
+		assert.True(t, AllowsProposal(tc.message, tc.operation, tc.evidence), tc.name)
+	}
+
+	denies := []struct {
+		name      string
+		message   string
+		operation string
+		evidence  string
+	}{
+		{name: "commit only denies push", message: "Git commit every change grouped logically", operation: OperationGitPush, evidence: "Git commit every change grouped logically"},
+		{name: "commit only denies pull", message: "Git commit every change grouped logically", operation: OperationGitPull, evidence: "Git commit every change grouped logically"},
+		{name: "don't push denies push", message: "Commit but don't push", operation: OperationGitPush, evidence: "push"},
+		{name: "don't push full message", message: "Commit but don't push", operation: OperationGitPush, evidence: "Commit but don't push"},
+		{name: "how to pull", message: "How do I git pull?", operation: OperationGitPull, evidence: "git pull"},
+		{name: "would pull work", message: "Would git pull work?", operation: OperationGitPull, evidence: "git pull"},
+		{name: "ask command", message: "/ask git pull", operation: OperationGitPull, evidence: "git pull"},
+		{name: "pasted transcript", message: "user: git pull\nassistant: ok", operation: OperationGitPull, evidence: "git pull"},
+		{name: "pasted commands", message: "$ git pull\n$ git status", operation: OperationGitPull, evidence: "git pull"},
+		{name: "negated pull", message: "Don't pull yet", operation: OperationGitPull, evidence: "pull"},
+		{name: "pull never authorizes implement", message: "git pull the branch", operation: OperationImplement, evidence: "git pull the branch"},
+		{name: "push never authorizes implement", message: "git push the branch", operation: OperationImplement, evidence: "git push the branch"},
+	}
+	for _, tc := range denies {
+		assert.False(t, AllowsProposal(tc.message, tc.operation, tc.evidence), tc.name)
+	}
+
+	assert.True(t, AllowsProposal("Commit but don't push", OperationGitCommit, "Commit"),
+		"the negated push must not veto the commit")
+}
+
 // TestAllowsProposalRejectsReadOnlyGermanRequests: the German counterparts of
 // the read-only leads stay refusals without needing a verb table addition.
 func TestAllowsProposalRejectsReadOnlyGermanRequests(t *testing.T) {

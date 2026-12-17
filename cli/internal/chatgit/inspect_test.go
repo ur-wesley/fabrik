@@ -35,6 +35,9 @@ func TestInspectReportsEveryKindOfChange(t *testing.T) {
 	assert.False(t, snapshot.Conflicts)
 	assert.False(t, snapshot.Detached)
 	assert.False(t, snapshot.Unborn)
+	assert.Empty(t, snapshot.Upstream)
+	assert.Equal(t, 0, snapshot.Ahead)
+	assert.Equal(t, 0, snapshot.Behind)
 	assert.Len(t, snapshot.ID, 64)
 
 	staged := repo.changeByID(snapshot, "staged:a.txt")
@@ -81,6 +84,26 @@ func TestInspectReportsEveryKindOfChange(t *testing.T) {
 			require.LessOrEqual(t, len(change.Hunk.Preview), maxPreviewBytes+maxPreviewLineBytes)
 		}
 	}
+}
+
+// TestInspectReportsTrackingState covers upstream, ahead and behind.
+func TestInspectReportsTrackingState(t *testing.T) {
+	fx := newRemoteFixture(t)
+	fx.peer.commitFile("b.txt", "b\n", "peer: add b")
+	fx.peer.git("push", "-q")
+	_, err := Fetch(context.Background(), fx.origin.dir, "")
+	require.NoError(t, err)
+
+	behind := fx.origin.mustInspect()
+	assert.Equal(t, "origin/main", behind.Upstream)
+	assert.Equal(t, 0, behind.Ahead)
+	assert.Equal(t, 1, behind.Behind)
+
+	fx.origin.commitFile("c.txt", "c\n", "origin: add c")
+	diverged := fx.origin.mustInspect()
+	assert.Equal(t, "origin/main", diverged.Upstream)
+	assert.Equal(t, 1, diverged.Ahead)
+	assert.Equal(t, 1, diverged.Behind)
 }
 
 // TestInspectCleanTree covers a checkout with nothing to commit.
@@ -209,6 +232,39 @@ func TestSnapshotIDBindsRepositoryState(t *testing.T) {
 	fifth, err := Inspect(context.Background(), repo.dir)
 	require.NoError(t, err)
 	assert.NotEqual(t, fourth.ID, fifth.ID, "HEAD is part of the state")
+}
+
+// TestInspectReportsUpstreamTracking covers the optional branch tracking fields.
+func TestInspectReportsUpstreamTracking(t *testing.T) {
+	repo := newTestRepo(t)
+	repo.commitBase(map[string]string{"a.txt": "a\n"})
+	base := repo.head()
+	repo.write("a.txt", "local\n")
+	repo.git("commit", "-q", "-am", "local")
+
+	repo.git("checkout", "-q", "-b", "peer", base)
+	repo.write("b.txt", "remote\n")
+	repo.git("add", "-A")
+	repo.git("commit", "-q", "-m", "remote")
+	remoteHead := repo.head()
+	repo.git("checkout", "-q", "main")
+
+	repo.git("update-ref", "refs/remotes/origin/main", remoteHead)
+	repo.git("remote", "add", "origin", "https://example.invalid/repo.git")
+	repo.git("config", "branch.main.remote", "origin")
+	repo.git("config", "branch.main.merge", "refs/heads/main")
+
+	untracked := newTestRepo(t)
+	untracked.commitBase(map[string]string{"a.txt": "a\n"})
+	plain := untracked.mustInspect()
+	assert.Empty(t, plain.Upstream)
+	assert.Zero(t, plain.Ahead)
+	assert.Zero(t, plain.Behind)
+
+	snapshot := repo.mustInspect()
+	assert.Equal(t, "origin/main", snapshot.Upstream)
+	assert.Equal(t, 1, snapshot.Ahead)
+	assert.Equal(t, 1, snapshot.Behind)
 }
 
 // mustInspectDir inspects an arbitrary directory.

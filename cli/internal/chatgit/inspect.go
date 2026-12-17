@@ -101,6 +101,9 @@ func inspect(ctx context.Context, dir string) (*inspection, error) {
 			Head:     info.head,
 			Detached: info.detached,
 			Unborn:   info.unborn,
+			Upstream: info.upstream,
+			Ahead:    info.ahead,
+			Behind:   info.behind,
 			Changes:  make([]Change, 0, 8),
 		},
 		details: make(map[string]*changeDetail, 8),
@@ -202,6 +205,9 @@ func diffText(ctx context.Context, root string, staged bool) ([]byte, error) {
 type statusInfo struct {
 	head          string
 	branch        string
+	upstream      string
+	ahead         int
+	behind        int
 	untracked     []string
 	conflictPaths []string
 	conflicts     int
@@ -231,6 +237,16 @@ func parseStatus(data []byte) (statusInfo, error) {
 				continue
 			}
 			info.branch = value
+		case strings.HasPrefix(record, "# branch.upstream "):
+			info.upstream = strings.TrimPrefix(record, "# branch.upstream ")
+		case strings.HasPrefix(record, "# branch.ab "):
+			var ahead, behind int
+			_, scanErr := fmt.Sscanf(strings.TrimPrefix(record, "# branch.ab "), "+%d -%d", &ahead, &behind)
+			if scanErr != nil {
+				return info, failureOf(KindInspect, scanErr, "git status reported an unreadable branch tracking record")
+			}
+			info.ahead = ahead
+			info.behind = behind
 		case strings.HasPrefix(record, "2 "):
 			// A rename record carries its original path in the next field.
 			i++

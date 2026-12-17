@@ -109,6 +109,7 @@ func startFakeDaemon(t *testing.T) *fakeDaemon {
 		ChatTools:      true,
 		ChatTurnPolicy: true,
 		ChatActions:    true,
+		ChatGitRemote:  true,
 		ChatRenderHTML: true,
 	}
 	require.NoError(t, mcpdaemon.WriteInfo(d.infoPath, d.info))
@@ -392,6 +393,35 @@ func TestAgentTurnAvoidsOldDaemon(t *testing.T) {
 	older.ChatTools = false
 	require.NoError(t, mcpdaemon.WriteInfo(daemon.infoPath, older))
 	assert.Equal(t, "local", fabrikMCPEntryWithProfile(repo, profile, true)["type"])
+}
+
+// TestAgentTurnAvoidsDaemonWithoutRemoteGit proves an older daemon that serves
+// the base action surface but not the remote-Git chat actions is skipped for an
+// agent turn, so the turn never loses git_fetch/git_pull/git_push. Other turn
+// policies still use the daemon.
+func TestAgentTurnAvoidsDaemonWithoutRemoteGit(t *testing.T) {
+	daemon := startFakeDaemon(t)
+	repo := t.TempDir()
+	stale := daemon.info
+	stale.ChatGitRemote = false
+	require.NoError(t, mcpdaemon.WriteInfo(daemon.infoPath, stale))
+
+	agent := runtimeProfileFromHandle(SessionHandle{
+		HostSessionID: "sess-1", HostTurnID: "turn-1", Agent: "build",
+		AccessMode: "full", TurnPolicy: TurnPolicyAgent,
+	})
+	before := daemon.sessionCount()
+	entry := fabrikMCPEntryWithProfile(repo, agent, true)
+	assert.Equal(t, "local", entry["type"], "a daemon without remote Git actions falls back to stdio")
+	assert.Equal(t, []string{resolveFabrikMCPBin(repo), "mcp", "--standalone"}, entry["command"])
+	assert.Equal(t, before, daemon.sessionCount(), "the stale daemon must not receive the agent turn session")
+
+	read := runtimeProfileFromHandle(SessionHandle{
+		HostSessionID: "sess-1", HostTurnID: "turn-2", Agent: "build",
+		AccessMode: "full", TurnPolicy: TurnPolicyRead,
+	})
+	assert.Equal(t, "remote", fabrikMCPEntryWithProfile(repo, read, true)["type"],
+		"a read turn does not need the remote Git actions")
 }
 
 // TestTryRegisterDaemonSessionRequiresDaemon proves a missing daemon is not

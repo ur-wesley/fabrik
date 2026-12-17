@@ -33,7 +33,7 @@ type chatResults struct {
 }
 
 func registerChatTools(s *mcp.Server, cfg SessionConfig) {
-	addTool(s, cfg, "fabrik_search", "Find relevant operations by topic (ticket, graph, memory, connector, delegation, git commit, local build, wiki, board, project). Search an exact name for its input schema.", searchChatTools)
+	addTool(s, cfg, "fabrik_search", "Find relevant operations by topic (ticket, graph, memory, connector, delegation, git commit, git pull, git push, git fetch, local build, wiki, board, project). Search an exact name for its input schema.", searchChatTools)
 	addTool(s, cfg, "fabrik_call", "Run one discovered operation by exact tool name with its arguments object. Use only for the current request.", callChatTool)
 	// The display tool is direct in every mode: a visual question must never
 	// depend on fabrik_search first, and read-only turns keep it (see chatReadTool).
@@ -268,7 +268,7 @@ func chatToolMatches(query, name string) bool {
 	if knownTools[query] {
 		return query == name
 	}
-	aliases := map[string]string{"ticket": "issue", "tickets": "issue", "issues": "issue", "memory": "mem", "connector": "mcp", "connectors": "mcp", "delegation": "subagent", "delegate": "subagent", "board": "canvas", "plan": "flow", "docs": "wiki", "home": "fabrik", "worktree": "thread_worktree", "tools": "mcp", "project": "project_create", "projects": "project_create", "scaffold": "project_create", "new": "project_create", "move": "session_move_project"}
+	aliases := map[string]string{"ticket": "issue", "tickets": "issue", "issues": "issue", "memory": "mem", "connector": "mcp", "connectors": "mcp", "delegation": "subagent", "delegate": "subagent", "board": "canvas", "plan": "flow", "docs": "wiki", "home": "fabrik", "worktree": "thread_worktree", "tools": "mcp", "project": "project_create", "projects": "project_create", "scaffold": "project_create", "new": "project_create", "move": "session_move_project", "pull": "git_pull", "push": "git_push", "fetch": "git_fetch", "remote": "git_", "sync": "git_"}
 	for _, word := range strings.Fields(query) {
 		candidates := []string{word}
 		if a := aliases[word]; a != "" {

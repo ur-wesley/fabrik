@@ -191,6 +191,144 @@ func runChatActionBuild(
 	return http.StatusOK, body
 }
 
+// runChatActionFetch fetches remote-tracking refs without touching the working
+// tree or local branches.
+func runChatActionFetch(
+	ctx context.Context,
+	caller chatActionCaller,
+	req chatActionRequest,
+) (int, any) {
+	refreshed, rerr := recheckChatAction(caller, req)
+	if rerr != nil {
+		return chatActionFailure(rerr)
+	}
+	caller = refreshed
+	res, err := chatgit.Fetch(ctx, caller.Dir, req.Remote)
+	if err != nil {
+		return chatActionRemoteFailure(ctx, caller, req, "fetch", err)
+	}
+	recordChatActionResult(ctx, caller, chatActionFetchSummary(res))
+	return http.StatusOK, map[string]any{
+		"ok": true, "action": req.Operation, "dir": caller.Dir, "result": res,
+	}
+}
+
+// runChatActionPull fast-forwards the active branch from its upstream.
+func runChatActionPull(
+	ctx context.Context,
+	caller chatActionCaller,
+	req chatActionRequest,
+) (int, any) {
+	refreshed, rerr := recheckChatAction(caller, req)
+	if rerr != nil {
+		return chatActionFailure(rerr)
+	}
+	caller = refreshed
+	res, err := chatgit.Pull(ctx, caller.Dir)
+	if err != nil {
+		return chatActionRemoteFailure(ctx, caller, req, "pull", err)
+	}
+	recordChatActionResult(ctx, caller, chatActionPullSummary(res))
+	return http.StatusOK, map[string]any{
+		"ok": true, "action": req.Operation, "dir": caller.Dir, "result": res,
+	}
+}
+
+// runChatActionPush pushes local commits on the current branch to its remote.
+func runChatActionPush(
+	ctx context.Context,
+	caller chatActionCaller,
+	req chatActionRequest,
+) (int, any) {
+	refreshed, rerr := recheckChatAction(caller, req)
+	if rerr != nil {
+		return chatActionFailure(rerr)
+	}
+	caller = refreshed
+	res, err := chatgit.Push(ctx, caller.Dir, req.SetUpstream)
+	if err != nil {
+		return chatActionRemoteFailure(ctx, caller, req, "push", err)
+	}
+	recordChatActionResult(ctx, caller, chatActionPushSummary(res))
+	return http.StatusOK, map[string]any{
+		"ok": true, "action": req.Operation, "dir": caller.Dir, "result": res,
+	}
+}
+
+// chatActionRemoteFailure answers a failed fetch/pull/push: a cancelled turn is
+// a conflict, while a Git refusal keeps a structured ok:false body with its
+// failure kind and records a concise system notice.
+func chatActionRemoteFailure(
+	ctx context.Context,
+	caller chatActionCaller,
+	req chatActionRequest,
+	label string,
+	err error,
+) (int, any) {
+	if ctx.Err() != nil {
+		return hostErr(http.StatusConflict, fmt.Errorf("fabrik: the chat turn ended during the git %s", label))
+	}
+	body := map[string]any{
+		"ok":     false,
+		"action": req.Operation,
+		"dir":    caller.Dir,
+		"error":  err.Error(),
+		"kind":   string(chatgit.KindOf(err)),
+	}
+	recordChatActionResult(ctx, caller, fmt.Sprintf("Git %s failed: %s",
+		label, truncateFirstLine(err.Error(), 300)))
+	return http.StatusOK, body
+}
+
+// chatActionFetchSummary renders the successful fetch report.
+func chatActionFetchSummary(res chatgit.FetchResult) string {
+	branch := strings.TrimSpace(res.Branch)
+	if branch == "" {
+		branch = "detached HEAD"
+	}
+	where := strings.TrimSpace(res.Upstream)
+	if where == "" {
+		where = strings.TrimSpace(res.Remote)
+	}
+	if where == "" {
+		where = "remote"
+	}
+	return fmt.Sprintf("Fetched remote-tracking refs for %s (%s): %d ahead, %d behind.",
+		branch, where, res.Ahead, res.Behind)
+}
+
+// chatActionPullSummary renders the successful fast-forward report.
+func chatActionPullSummary(res chatgit.PullResult) string {
+	if !res.Updated {
+		return fmt.Sprintf("Already up to date on %s (%s).",
+			res.Branch, truncateFirstLine(res.NewHead, 12))
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "Pulled %d commit(s) on %s (%s..%s):",
+		len(res.Commits), res.Branch,
+		truncateFirstLine(res.OldHead, 12), truncateFirstLine(res.NewHead, 12))
+	for _, commit := range res.Commits {
+		fmt.Fprintf(&b, "\n- %s %s", truncateFirstLine(commit.SHA, 12), commit.Subject)
+	}
+	return b.String()
+}
+
+// chatActionPushSummary renders the successful push report.
+func chatActionPushSummary(res chatgit.PushResult) string {
+	target := strings.TrimSpace(res.Upstream)
+	if target == "" {
+		target = strings.TrimSpace(res.Remote)
+	}
+	if target == "" {
+		target = "remote"
+	}
+	if res.UpToDate {
+		return fmt.Sprintf("Branch %s is already up to date with %s.", res.Branch, target)
+	}
+	return fmt.Sprintf("Pushed %s to %s (%s).",
+		res.Branch, target, truncateFirstLine(res.Head, 12))
+}
+
 // chatActionBuildLabel names the build target in a chat notice.
 func chatActionBuildLabel(target string) string {
 	if strings.TrimSpace(target) == "" {

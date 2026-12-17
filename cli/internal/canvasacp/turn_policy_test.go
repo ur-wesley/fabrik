@@ -714,7 +714,7 @@ func TestAgentTurnPromptIsTailoredAndNotReadOnly(t *testing.T) {
 
 	// The tailored system prompt of the materialized agent names every operation
 	// the turn may request, so the prompt text itself stays short.
-	for _, operation := range []string{"git_inspect", "git_commit", "local_build", "implement"} {
+	for _, operation := range []string{"git_inspect", "git_commit", "git_fetch", "git_pull", "git_push", "local_build", "implement"} {
 		assert.Contains(t, openCodeAgentTurnPrompt, operation,
 			"the agent must know the operation it may request")
 	}

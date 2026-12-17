@@ -78,6 +78,41 @@ type Snapshot struct {
 	Unborn    bool     `json:"unborn,omitempty"`
 	Clean     bool     `json:"clean"`
 	Conflicts bool     `json:"conflicts,omitempty"`
+	Upstream  string   `json:"upstream,omitempty"`
+	Ahead     int      `json:"ahead,omitempty"`
+	Behind    int      `json:"behind,omitempty"`
+}
+
+// FetchResult reports what a fetch observed about the checkout afterwards.
+type FetchResult struct {
+	Branch   string `json:"branch,omitempty"`
+	Upstream string `json:"upstream,omitempty"`
+	Remote   string `json:"remote,omitempty"`
+	Ahead    int    `json:"ahead,omitempty"`
+	Behind   int    `json:"behind,omitempty"`
+	Detached bool   `json:"detached,omitempty"`
+}
+
+// PullResult reports the fast-forward a pull applied, including its commits.
+type PullResult struct {
+	Branch   string       `json:"branch"`
+	Upstream string       `json:"upstream"`
+	OldHead  string       `json:"old_head"`
+	NewHead  string       `json:"new_head"`
+	Updated  bool         `json:"updated"`
+	Commits  []CommitInfo `json:"commits"`
+	Ahead    int          `json:"ahead,omitempty"`
+	Behind   int          `json:"behind,omitempty"`
+}
+
+// PushResult reports what a push sent and where the branch now tracks.
+type PushResult struct {
+	Branch      string `json:"branch"`
+	Remote      string `json:"remote,omitempty"`
+	Upstream    string `json:"upstream,omitempty"`
+	Head        string `json:"head"`
+	UpToDate    bool   `json:"up_to_date"`
+	SetUpstream bool   `json:"set_upstream,omitempty"`
 }
 
 // Group is one proposed commit: a single-line subject and the observed change
@@ -125,6 +160,20 @@ const (
 	KindAborted FailureKind = "aborted"
 	// KindCanceled means the caller canceled the operation or its deadline hit.
 	KindCanceled FailureKind = "canceled"
+	// KindNoRemote means the checkout has no configured Git remote to talk to.
+	KindNoRemote FailureKind = "no-remote"
+	// KindNoUpstream means the current branch has no upstream branch to pull
+	// from or to resolve a default remote for.
+	KindNoUpstream FailureKind = "no-upstream"
+	// KindDetachedHead means the checkout is not on a branch.
+	KindDetachedHead FailureKind = "detached-head"
+	// KindDiverged means local and remote history cannot be reconciled by a
+	// fast-forward pull or a plain push.
+	KindDiverged FailureKind = "diverged"
+	// KindDirtyTree means local changes would be overwritten by the operation.
+	KindDirtyTree FailureKind = "dirty-tree"
+	// KindRemoteFailed means the remote command refused or could not run.
+	KindRemoteFailed FailureKind = "remote-failed"
 )
 
 // Error is an operation failure whose message is safe to show to the user.

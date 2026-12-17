@@ -91,6 +91,7 @@ type hostDispatchRequest struct {
 	Evidence   string            `json:"evidence"`
 	Target     string            `json:"target"`
 	SnapshotID string            `json:"snapshot_id"`
+	Remote     string            `json:"remote"`
 	Groups     []chatActionGroup `json:"groups"`
 }
 

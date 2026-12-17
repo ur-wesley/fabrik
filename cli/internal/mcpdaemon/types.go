@@ -95,6 +95,11 @@ type DaemonInfo struct {
 	// tools, so they cannot prove an older live daemon can police an agent
 	// turn on their own.
 	ChatActions bool `json:"chat_actions,omitempty"`
+	// ChatGitRemote marks a daemon that serves the narrow remote-Git chat
+	// actions (git_fetch, git_pull, git_push). A runtime skips an older daemon
+	// without it for an agent turn, because that daemon would not expose the
+	// remote Git tools the turn may request.
+	ChatGitRemote bool `json:"chat_git_remote,omitempty"`
 	// ChatTurnRebind marks a daemon that can atomically re-bind a live scoped
 	// session to a new host turn (POST /internal/sessions/{token}/turn). A
 	// runtime that sees it may keep one stable MCP session per chat thread

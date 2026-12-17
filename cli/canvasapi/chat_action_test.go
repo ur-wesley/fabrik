@@ -102,7 +102,7 @@ func TestParseChatActionRequest(t *testing.T) {
 		in   hostDispatchRequest
 		want string
 	}{
-		{name: "unknown operation", in: hostDispatchRequest{TurnID: "t", Operation: "git_push"}, want: "invalid chat action operation"},
+		{name: "unknown operation", in: hostDispatchRequest{TurnID: "t", Operation: "git_ship"}, want: "invalid chat action operation"},
 		{name: "missing turn", in: hostDispatchRequest{Operation: "git_inspect"}, want: "turn_id is required"},
 		{name: "commit without snapshot", in: hostDispatchRequest{TurnID: "t", Operation: "git_commit",
 			Groups: []chatActionGroup{{Subject: "feat: a", IDs: []string{"a.txt"}}}}, want: "snapshot_id is required"},
@@ -197,6 +197,24 @@ func TestChatActionApprovalShowsConcreteGroups(t *testing.T) {
 
 	build := chatActionRequest{Operation: chatActionLocalBuild, Target: "web"}
 	assert.Contains(t, chatActionApprovalCommand(build), "web")
+
+	fetch := chatActionRequest{Operation: chatActionGitFetch}
+	assert.Equal(t, "git fetch --prune", chatActionApprovalCommand(fetch))
+	assert.Contains(t, chatActionApprovalMessage(fetch), "Fetch remote-tracking refs")
+	fetchRemote := fetch
+	fetchRemote.Remote = "origin"
+	assert.Equal(t, "git fetch --prune origin", chatActionApprovalCommand(fetchRemote))
+
+	pull := chatActionRequest{Operation: chatActionGitPull}
+	assert.Equal(t, "git pull --ff-only", chatActionApprovalCommand(pull))
+	assert.Contains(t, chatActionApprovalMessage(pull), "Fast-forward current branch from upstream: git pull --ff-only")
+
+	push := chatActionRequest{Operation: chatActionGitPush}
+	assert.Equal(t, "git push", chatActionApprovalCommand(push))
+	assert.Contains(t, chatActionApprovalMessage(push), "Push current branch to remote (no force-push): git push")
+	pushUpstream := push
+	pushUpstream.SetUpstream = true
+	assert.Equal(t, "git push --set-upstream", chatActionApprovalCommand(pushUpstream))
 }
 
 func TestRequireChatActionCeiling(t *testing.T) {
@@ -204,6 +222,9 @@ func TestRequireChatActionCeiling(t *testing.T) {
 	full := chatActionTestCaller()
 	require.NoError(t, requireChatActionCeiling(full, chatActionRequest{Operation: chatActionGitInspect}))
 	require.NoError(t, requireChatActionCeiling(full, chatActionRequest{Operation: chatActionGitCommit}))
+	require.NoError(t, requireChatActionCeiling(full, chatActionRequest{Operation: chatActionGitFetch}))
+	require.NoError(t, requireChatActionCeiling(full, chatActionRequest{Operation: chatActionGitPull}))
+	require.NoError(t, requireChatActionCeiling(full, chatActionRequest{Operation: chatActionGitPush}))
 	require.NoError(t, requireChatActionCeiling(full, chatActionRequest{Operation: chatActionLocalBuild}))
 	require.NoError(t, requireChatActionCeiling(full, chatActionRequest{Operation: chatActionImplement}))
 
@@ -217,14 +238,16 @@ func TestRequireChatActionCeiling(t *testing.T) {
 
 	noGitWrite := full
 	noGitWrite.GitWrite = false
-	err = requireChatActionCeiling(noGitWrite, chatActionRequest{Operation: chatActionGitCommit})
-	require.Error(t, err)
-	assert.Equal(t, http.StatusForbidden, chatActionRefusalStatus(t, err))
-	assert.Contains(t, err.Error(), "Git writes are disabled")
+	for _, op := range []string{chatActionGitCommit, chatActionGitFetch, chatActionGitPull, chatActionGitPush} {
+		err = requireChatActionCeiling(noGitWrite, chatActionRequest{Operation: op})
+		require.Error(t, err, op)
+		assert.Equal(t, http.StatusForbidden, chatActionRefusalStatus(t, err), op)
+		assert.Contains(t, err.Error(), "Git writes are disabled", op)
+	}
 
 	discuss := full
 	discuss.Sess.Agent = "discuss"
-	for _, op := range []string{chatActionGitCommit, chatActionImplement, chatActionLocalBuild} {
+	for _, op := range []string{chatActionGitCommit, chatActionGitFetch, chatActionGitPull, chatActionGitPush, chatActionImplement, chatActionLocalBuild} {
 		err = requireChatActionCeiling(discuss, chatActionRequest{Operation: op})
 		assert.Equal(t, http.StatusForbidden, chatActionRefusalStatus(t, err), op)
 	}
@@ -356,7 +379,7 @@ func TestHostShipChatActionValidation(t *testing.T) {
 	assert.Contains(t, errorField(t, decoded), "turn_id is required")
 
 	status, decoded = postHostAction(t, c, token, "/v1/ship", "chat_action", map[string]any{
-		"turn_id": "turn-1", "operation": "git_push",
+		"turn_id": "turn-1", "operation": "git_ship",
 	})
 	require.Equal(t, http.StatusBadRequest, status)
 	assert.Contains(t, errorField(t, decoded), "invalid chat action operation")

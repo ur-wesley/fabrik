@@ -32,6 +32,9 @@ const chatActionShipAction = "chat_action"
 const (
 	chatActionGitInspect = "git_inspect"
 	chatActionGitCommit  = "git_commit"
+	chatActionGitFetch   = "git_fetch"
+	chatActionGitPull    = "git_pull"
+	chatActionGitPush    = "git_push"
 	chatActionLocalBuild = "local_build"
 	chatActionImplement  = "implement"
 )
@@ -63,13 +66,15 @@ type chatActionGroup struct {
 // target directory and the acting session always come from the authenticated
 // session, never from the body.
 type chatActionRequest struct {
-	BoardID    string            `json:"board_id"`
-	TurnID     string            `json:"turn_id"`
-	Operation  string            `json:"operation"`
-	Evidence   string            `json:"evidence"`
-	Target     string            `json:"target"`
-	SnapshotID string            `json:"snapshot_id"`
-	Groups     []chatActionGroup `json:"groups"`
+	BoardID     string            `json:"board_id"`
+	TurnID      string            `json:"turn_id"`
+	Operation   string            `json:"operation"`
+	Evidence    string            `json:"evidence"`
+	Target      string            `json:"target"`
+	SnapshotID  string            `json:"snapshot_id"`
+	Remote      string            `json:"remote"`
+	SetUpstream bool              `json:"set_upstream"`
+	Groups      []chatActionGroup `json:"groups"`
 }
 
 // chatActionRefusal is a policy refusal with the HTTP status the host answers
@@ -101,19 +106,22 @@ func chatActionFailure(err error) (int, any) {
 // one /v1/ship chat_action body. A malformed request never reaches the store.
 func parseChatActionRequest(r hostDispatchRequest) (chatActionRequest, error) {
 	req := chatActionRequest{
-		BoardID:    strings.TrimSpace(r.BoardID),
-		TurnID:     strings.TrimSpace(r.TurnID),
-		Operation:  strings.ToLower(strings.TrimSpace(r.Operation)),
-		Evidence:   strings.TrimSpace(r.Evidence),
-		Target:     strings.TrimSpace(r.Target),
-		SnapshotID: strings.TrimSpace(r.SnapshotID),
-		Groups:     normalizeChatActionGroups(r.Groups),
+		BoardID:     strings.TrimSpace(r.BoardID),
+		TurnID:      strings.TrimSpace(r.TurnID),
+		Operation:   strings.ToLower(strings.TrimSpace(r.Operation)),
+		Evidence:    strings.TrimSpace(r.Evidence),
+		Target:      strings.TrimSpace(r.Target),
+		SnapshotID:  strings.TrimSpace(r.SnapshotID),
+		Remote:      strings.TrimSpace(r.Remote),
+		SetUpstream: r.SetUpstream,
+		Groups:      normalizeChatActionGroups(r.Groups),
 	}
 	switch req.Operation {
-	case chatActionGitInspect, chatActionGitCommit, chatActionLocalBuild, chatActionImplement:
+	case chatActionGitInspect, chatActionGitCommit, chatActionGitFetch,
+		chatActionGitPull, chatActionGitPush, chatActionLocalBuild, chatActionImplement:
 	default:
 		return req, fmt.Errorf(
-			"fabrik: invalid chat action operation %q (want git_inspect|git_commit|local_build|implement)",
+			"fabrik: invalid chat action operation %q (want git_inspect|git_commit|git_fetch|git_pull|git_push|local_build|implement)",
 			r.Operation)
 	}
 	if req.TurnID == "" {
@@ -343,15 +351,18 @@ func chatActionKey(req chatActionRequest) string {
 		groups = []chatActionGroup{}
 	}
 	payload, err := json.Marshal(struct {
-		Operation  string            `json:"operation"`
-		TurnID     string            `json:"turn_id"`
-		Evidence   string            `json:"evidence"`
-		Target     string            `json:"target"`
-		SnapshotID string            `json:"snapshot_id"`
-		Groups     []chatActionGroup `json:"groups"`
+		Operation   string            `json:"operation"`
+		TurnID      string            `json:"turn_id"`
+		Evidence    string            `json:"evidence"`
+		Target      string            `json:"target"`
+		SnapshotID  string            `json:"snapshot_id"`
+		Remote      string            `json:"remote"`
+		SetUpstream bool              `json:"set_upstream"`
+		Groups      []chatActionGroup `json:"groups"`
 	}{
 		Operation: req.Operation, TurnID: req.TurnID, Evidence: req.Evidence,
-		Target: req.Target, SnapshotID: req.SnapshotID, Groups: groups,
+		Target: req.Target, SnapshotID: req.SnapshotID, Remote: req.Remote,
+		SetUpstream: req.SetUpstream, Groups: groups,
 	})
 	if err != nil {
 		// Every field is a string or a slice of strings, so this cannot fail;
@@ -503,7 +514,7 @@ func requireChatActionCeiling(caller chatActionCaller, req chatActionRequest) er
 	}
 	policy := canvasacp.ToolPolicyForAgent(caller.Sess.Agent)
 	switch req.Operation {
-	case chatActionGitCommit:
+	case chatActionGitCommit, chatActionGitFetch, chatActionGitPull, chatActionGitPush:
 		if policy != canvasacp.ToolPolicyCodeEdit {
 			return refuseChatAction(http.StatusForbidden,
 				"fabrik: agent %q can answer but cannot write Git", caller.Sess.Agent)
@@ -551,7 +562,10 @@ func requireChatActionEvidence(caller chatActionCaller, req chatActionRequest) e
 	// execution: when the host already reads them as a bounded operation and the
 	// words ask for no change, the proposal is a widening, not a request.
 	if req.Operation == chatActionImplement && !chatActionEditCue(req.Evidence) {
-		for _, narrower := range []string{chatActionGitCommit, chatActionGitInspect, chatActionLocalBuild} {
+		for _, narrower := range []string{
+			chatActionGitCommit, chatActionGitFetch, chatActionGitPull, chatActionGitPush,
+			chatActionGitInspect, chatActionLocalBuild,
+		} {
 			if chatintent.AllowsProposal(caller.Message, narrower, req.Evidence) {
 				return refuseChatAction(http.StatusForbidden,
 					"fabrik: the current request only authorizes %q, not %q", narrower, req.Operation)
@@ -570,6 +584,18 @@ func chatActionApprovalCommand(req chatActionRequest) string {
 			subjects = append(subjects, fmt.Sprintf("git commit -m %q", group.Subject))
 		}
 		return strings.Join(subjects, " && ")
+	case chatActionGitFetch:
+		if req.Remote == "" {
+			return "git fetch --prune"
+		}
+		return "git fetch --prune " + req.Remote
+	case chatActionGitPull:
+		return "git pull --ff-only"
+	case chatActionGitPush:
+		if req.SetUpstream {
+			return "git push --set-upstream"
+		}
+		return "git push"
 	case chatActionLocalBuild:
 		if req.Target == "" {
 			return "build locally"
@@ -585,6 +611,14 @@ func chatActionApprovalCommand(req chatActionRequest) string {
 // chatActionApprovalMessage names the concrete groups (with their change ids)
 // so Ask mode approves one exact set of commits, not a vague capability.
 func chatActionApprovalMessage(req chatActionRequest) string {
+	switch req.Operation {
+	case chatActionGitPush:
+		return "Push current branch to remote (no force-push): " + chatActionApprovalCommand(req)
+	case chatActionGitPull:
+		return "Fast-forward current branch from upstream: git pull --ff-only"
+	case chatActionGitFetch:
+		return "Fetch remote-tracking refs (working tree untouched): " + chatActionApprovalCommand(req)
+	}
 	if req.Operation != chatActionGitCommit {
 		return chatActionApprovalCommand(req)
 	}
@@ -768,6 +802,12 @@ func executeChatAction(
 		return runChatActionInspect(opCtx, caller, req)
 	case chatActionGitCommit:
 		return runChatActionCommit(opCtx, caller, req)
+	case chatActionGitFetch:
+		return runChatActionFetch(opCtx, caller, req)
+	case chatActionGitPull:
+		return runChatActionPull(opCtx, caller, req)
+	case chatActionGitPush:
+		return runChatActionPush(opCtx, caller, req)
 	case chatActionLocalBuild:
 		return runChatActionBuild(opCtx, caller, req)
 	case chatActionImplement:

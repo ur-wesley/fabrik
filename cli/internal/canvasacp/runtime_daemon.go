@@ -99,9 +99,10 @@ func liveCanvasDaemon(repoPath string) (mcpdaemon.DaemonInfo, bool) {
 
 // canvasDaemonServesTurn reports whether info can police a turn with policy.
 // An agent-policy turn needs the deferred discovery surface, its per-turn
-// policy to gate each requested action, and the action tools themselves
-// (git_inspect, git_commit, local_build, implement) — an older daemon that
-// kept the chat flags but never served those tools cannot prove it can.
+// policy to gate each requested action, the action tools themselves
+// (git_inspect, git_commit, local_build, implement) and the narrow remote-Git
+// actions (git_fetch, git_pull, git_push) — an older daemon that kept the chat
+// flags but never served those tools cannot prove it can.
 //
 // Every turn also needs chat_render_html: a daemon that predates it would hide
 // the inline page tool from the agent, whatever the provider.
@@ -112,7 +113,7 @@ func canvasDaemonServesTurn(info mcpdaemon.DaemonInfo, policy string) bool {
 	if policy != TurnPolicyAgent {
 		return true
 	}
-	return info.ChatTools && info.ChatTurnPolicy && info.ChatActions
+	return info.ChatTools && info.ChatTurnPolicy && info.ChatActions && info.ChatGitRemote
 }
 
 // canvasDaemonSession registers profile on info, or returns the cached session

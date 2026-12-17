@@ -25,8 +25,10 @@ type chatActionSchema struct {
 }
 
 // chatActionTools is the narrow operation set an ordinary agent turn may
-// request. It deliberately excludes git_ship (push, PR, merge), delegation and
-// a generic shell: a local commit or build never widens into a remote action.
+// request. It deliberately excludes git_ship (PR, merge, force-push), delegation
+// and a generic shell; the narrow, evidence-bound git_fetch, git_pull and
+// git_push operations stay scoped to the current branch and never rewrite
+// history.
 //
 //nolint:gochecknoglobals // read-only catalog table, intentionally package-level.
 var chatActionTools = []chatActionSchema{
@@ -75,6 +77,62 @@ var chatActionTools = []chatActionSchema{
 				},
 			},
 			"required":             []string{"evidence", "snapshot_id", "groups"},
+			"additionalProperties": false,
+		},
+	},
+	{
+		Name: chatintent.OperationGitFetch,
+		Description: "Fetch remote-tracking refs with git fetch --prune and report branch ahead/behind " +
+			"status. Never modifies the working tree or local branches.",
+		Schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{
+					"type":        "string",
+					"description": "Exact quote from the user's current message that requests the fetch.",
+				},
+				"remote": map[string]any{
+					"type":        "string",
+					"description": "Specific remote name; omit to fetch all remotes.",
+				},
+			},
+			"required":             []string{"evidence"},
+			"additionalProperties": false,
+		},
+	},
+	{
+		Name: chatintent.OperationGitPull,
+		Description: "Fast-forward the active branch from its upstream with git pull --ff-only. " +
+			"Refuses if diverged, detached, conflicted, or if local changes would be overwritten.",
+		Schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{
+					"type":        "string",
+					"description": "Exact quote from the user's current message that requests the pull.",
+				},
+			},
+			"required":             []string{"evidence"},
+			"additionalProperties": false,
+		},
+	},
+	{
+		Name: chatintent.OperationGitPush,
+		Description: "Push local commits on the current branch to its remote. Never force-pushes, " +
+			"tags, opens a PR, or rewrites history.",
+		Schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"evidence": map[string]any{
+					"type":        "string",
+					"description": "Exact quote from the user's current message that requests the push.",
+				},
+				"set_upstream": map[string]any{
+					"type":        "boolean",
+					"description": "Set upstream tracking when pushing a branch that has none.",
+				},
+			},
+			"required":             []string{"evidence"},
 			"additionalProperties": false,
 		},
 	},
@@ -152,7 +210,8 @@ func (p chatPolicy) allowsChatAction(name string) bool {
 			return true
 		}
 		return p.turnPolicy == "" && p.readOnly
-	case chatintent.OperationGitCommit:
+	case chatintent.OperationGitCommit, chatintent.OperationGitFetch,
+		chatintent.OperationGitPull, chatintent.OperationGitPush:
 		return !p.readOnly && p.agentTurn && p.gitWrite
 	case chatintent.OperationLocalBuild, chatintent.OperationImplement:
 		return !p.readOnly && p.agentTurn
@@ -166,10 +225,12 @@ type chatActionGroup struct {
 }
 
 type chatActionArgs struct {
-	Evidence   string            `json:"evidence"`
-	Target     string            `json:"target"`
-	SnapshotID string            `json:"snapshot_id"`
-	Groups     []chatActionGroup `json:"groups"`
+	Evidence    string            `json:"evidence"`
+	Target      string            `json:"target"`
+	SnapshotID  string            `json:"snapshot_id"`
+	Remote      string            `json:"remote"`
+	SetUpstream bool              `json:"set_upstream"`
+	Groups      []chatActionGroup `json:"groups"`
 }
 
 // chatActionOverrides are identity values a model must never set: the current
@@ -205,6 +266,7 @@ func (p chatPolicy) buildChatActionPayload(
 	in.Evidence = strings.TrimSpace(in.Evidence)
 	in.Target = strings.TrimSpace(in.Target)
 	in.SnapshotID = strings.TrimSpace(in.SnapshotID)
+	in.Remote = strings.TrimSpace(in.Remote)
 	for i := range in.Groups {
 		in.Groups[i].Subject = strings.TrimSpace(in.Groups[i].Subject)
 		ids := make([]string, 0, len(in.Groups[i].IDs))
@@ -232,6 +294,10 @@ func (p chatPolicy) buildChatActionPayload(
 				return nil, fmt.Errorf("fabrik: every git_commit group needs a subject and ids")
 			}
 		}
+	case chatintent.OperationGitFetch, chatintent.OperationGitPull, chatintent.OperationGitPush:
+		if in.Evidence == "" {
+			return nil, fmt.Errorf("fabrik: %s needs evidence from the current message", name)
+		}
 	case chatintent.OperationLocalBuild:
 		if in.Evidence == "" || in.Target == "" {
 			return nil, fmt.Errorf("fabrik: local_build needs evidence and a target")
@@ -246,13 +312,15 @@ func (p chatPolicy) buildChatActionPayload(
 		groups = []chatActionGroup{}
 	}
 	return map[string]any{
-		"action":      "chat_action",
-		"turn_id":     strings.TrimSpace(p.cfg.TurnID),
-		"operation":   name,
-		"evidence":    in.Evidence,
-		"target":      in.Target,
-		"snapshot_id": in.SnapshotID,
-		"groups":      groups,
+		"action":       "chat_action",
+		"turn_id":      strings.TrimSpace(p.cfg.TurnID),
+		"operation":    name,
+		"evidence":     in.Evidence,
+		"target":       in.Target,
+		"snapshot_id":  in.SnapshotID,
+		"remote":       in.Remote,
+		"set_upstream": in.SetUpstream,
+		"groups":       groups,
 	}, nil
 }
 

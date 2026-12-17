@@ -552,6 +552,161 @@ func TestHostCallChatActionTimeoutBudget(t *testing.T) {
 	assert.Equal(t, 60*time.Second, hostCallTimeout("/v1/delegate"))
 }
 
+// TestChatRemoteGitDiscoveryRequiresGitWriteAndWritableSession covers the new
+// remote-Git chat actions in fabrik_search: they appear only on a live agent
+// turn that carries the Git-write grant on a writable thread.
+func TestChatRemoteGitDiscoveryRequiresGitWriteAndWritableSession(t *testing.T) {
+	t.Run("granted turn discovers all three", func(t *testing.T) {
+		repo := initSessionRepo(t, "Existing ticket")
+		sess, board := chatFixture(t, repo, `{}`)
+		beginAgentChatTurn(t, sess.ID, "turn1", "git pull and push and fetch", true)
+		token := chatActionHost(t, sess.ID, board.ID, nil)
+		cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+			RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+			TurnID: "turn1", HostToken: token, AccessMode: "full",
+		}))
+
+		for q, want := range map[string]string{
+			"git pull": "git_pull", "git push": "git_push", "git fetch": "git_fetch",
+			"pull": "git_pull", "push": "git_push", "fetch": "git_fetch",
+		} {
+			catalog := callSessionTool(t, cs, "fabrik_search", map[string]any{"query": q})
+			require.Contains(t, catalog, want, "query %q", q)
+		}
+		for _, q := range []string{"git", "remote sync"} {
+			catalog := callSessionTool(t, cs, "fabrik_search", map[string]any{"query": q})
+			for _, name := range []string{"git_fetch", "git_pull", "git_push"} {
+				require.Contains(t, catalog, name, "query %q", q)
+			}
+		}
+		schema := callSessionTool(t, cs, "fabrik_search", map[string]any{"query": "git_push"})
+		require.Contains(t, schema, "input_schema")
+	})
+
+	t.Run("no git write hides remote tools", func(t *testing.T) {
+		repo := initSessionRepo(t, "Existing ticket")
+		sess, board := chatFixture(t, repo, `{}`)
+		beginAgentChatTurn(t, sess.ID, "turn1", "git pull and push and fetch", false)
+		token := chatActionHost(t, sess.ID, board.ID, nil)
+		cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+			RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+			TurnID: "turn1", HostToken: token, AccessMode: "full",
+		}))
+		catalog := callSessionTool(t, cs, "fabrik_search", map[string]any{"query": "git"})
+		for _, name := range []string{"git_fetch", "git_pull", "git_push"} {
+			require.NotContains(t, catalog, name)
+		}
+	})
+
+	t.Run("read-only session hides remote tools", func(t *testing.T) {
+		repo := initSessionRepo(t, "Existing ticket")
+		sess, board := chatFixture(t, repo, `{}`)
+		beginAgentChatTurn(t, sess.ID, "turn1", "git pull and push and fetch", true)
+		_, err := canvasstore.SetACPSessionAccessMode(t.Context(), sess.ID, "read-only")
+		require.NoError(t, err)
+		token := chatActionHost(t, sess.ID, board.ID, nil)
+		cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+			RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+			TurnID: "turn1", HostToken: token, AccessMode: "full",
+		}))
+		catalog := callSessionTool(t, cs, "fabrik_search", map[string]any{"query": "git"})
+		for _, name := range []string{"git_fetch", "git_pull", "git_push"} {
+			require.NotContains(t, catalog, name)
+		}
+	})
+}
+
+// TestChatRemoteGitActionPayloadValidation checks missing evidence for each
+// remote-Git operation is rejected before anything reaches the host.
+func TestChatRemoteGitActionPayloadValidation(t *testing.T) {
+	repo := initSessionRepo(t, "Existing ticket")
+	sess, board := chatFixture(t, repo, `{}`)
+	beginAgentChatTurn(t, sess.ID, "turn1", "git fetch and pull and push", true)
+	token := chatActionHost(t, sess.ID, board.ID, nil)
+	cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+		RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+		TurnID: "turn1", HostToken: token,
+	}))
+	for _, op := range []string{"git_fetch", "git_pull", "git_push"} {
+		res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "fabrik_call", Arguments: map[string]any{
+			"tool": op, "arguments": map[string]any{},
+		}})
+		require.NoError(t, err)
+		require.True(t, res.IsError, op)
+		assert.Contains(t, toolResultJSON(t, res), op+" needs evidence from the current message")
+	}
+}
+
+// TestChatRemoteGitActionForwardsRemoteAndUpstream checks the host contract
+// carries the normalized remote name and the set_upstream flag.
+func TestChatRemoteGitActionForwardsRemoteAndUpstream(t *testing.T) {
+	repo := initSessionRepo(t, "Existing ticket")
+	sess, board := chatFixture(t, repo, `{}`)
+	beginAgentChatTurn(t, sess.ID, "turn1", "git fetch and push", true)
+	var body string
+	token := chatActionHost(t, sess.ID, board.ID, &body)
+	cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+		RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+		TurnID: "turn1", HostToken: token,
+	}))
+
+	callSessionTool(t, cs, "fabrik_call", map[string]any{
+		"tool": "git_fetch",
+		"arguments": map[string]any{
+			"evidence": "git fetch",
+			"remote":   " origin ",
+		},
+	})
+	var fetched map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &fetched), body)
+	assert.Equal(t, "git_fetch", fetched["operation"])
+	assert.Equal(t, "origin", fetched["remote"])
+	assert.Equal(t, false, fetched["set_upstream"])
+	assert.Equal(t, "git fetch", fetched["evidence"])
+
+	callSessionTool(t, cs, "fabrik_call", map[string]any{
+		"tool": "git_push",
+		"arguments": map[string]any{
+			"evidence":     "push",
+			"set_upstream": true,
+		},
+	})
+	var pushed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(body), &pushed), body)
+	assert.Equal(t, "git_push", pushed["operation"])
+	assert.Equal(t, true, pushed["set_upstream"])
+	assert.Equal(t, "", pushed["remote"])
+}
+
+// TestChatActionDivergedPullKeepsStructuredResult: a host 200 ok:false answer
+// for a diverged pull must surface as a structured MCP tool error that keeps
+// the failure kind and message.
+func TestChatActionDivergedPullKeepsStructuredResult(t *testing.T) {
+	repo := initSessionRepo(t, "Existing ticket")
+	sess, board := chatFixture(t, repo, `{}`)
+	beginAgentChatTurn(t, sess.ID, "turn1", "git pull", true)
+	token := chatStatusHost(t, sess.ID, board.ID, 200, map[string]any{
+		"ok":     false,
+		"action": "git_pull",
+		"dir":    repo,
+		"kind":   "diverged",
+		"error":  "diverged: cannot fast-forward main from origin/main (1 ahead, 1 behind); reconcile divergence manually",
+	})
+	cs := connectTestClient(t, NewServerWithConfig(SessionConfig{
+		RawTools: "chat", Cwd: repo, SessionID: sess.ID, BoardID: board.ID,
+		TurnID: "turn1", HostToken: token,
+	}))
+	res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "fabrik_call", Arguments: map[string]any{
+		"tool": "git_pull", "arguments": map[string]any{"evidence": "git pull"},
+	}})
+	require.NoError(t, err)
+	require.True(t, res.IsError)
+	text := toolResultJSON(t, res)
+	assert.Contains(t, text, `"ok":false`)
+	assert.Contains(t, text, `"kind":"diverged"`)
+	assert.Contains(t, text, "reconcile divergence manually")
+}
+
 // TestHostCallDispatchErrorKeepsBody: the seam keeps the host body on a live
 // but unsuccessful answer, without turning it into an offline failure, and
 // only the chat action path surfaces it as a structured result.

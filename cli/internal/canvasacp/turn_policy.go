@@ -128,6 +128,8 @@ const openCodeAgentTurnPrompt = "You are the working partner for Fabrik Chat.\n\
 	"Run real work through Fabrik discovery: fabrik_search for the operation, then fabrik_call with the " +
 	"operation name and its arguments. Available operations include git_inspect (returns a snapshot id and " +
 	"the current changes), git_commit (evidence, the relevant snapshot_id, and groups of {subject, ids}), " +
+	"git_fetch (evidence and an optional remote), git_pull (evidence; fast-forward only), " +
+	"git_push (evidence and an optional set_upstream; never force-pushes), " +
 	"local_build (evidence and a target such as \"flutter web\"), and implement (evidence and the requested " +
 	"scope; the host stops after that scope so the thread can continue). Existing ticket and board operations " +
 	"stay available, but use them only when the user asks for them.\n\n" +
