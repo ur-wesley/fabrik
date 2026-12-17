@@ -5,6 +5,7 @@ import { fromPromise } from '@ur-wesley/ts-prelude/result';
 import { AppProvider, useAppContext } from '../../context/app-context';
 import { MainLayoutPropsProvider } from '../../context/main-layout-props';
 import { api } from '../../lib/api';
+import { resetMoveChatIntentForTest, requestMoveChatToProject } from '../../lib/move-chat-intent';
 import { queryClient } from '../../lib/query-client';
 import {
   emptyCanvasLink,
@@ -111,6 +112,7 @@ afterEach(() => {
   for (const spy of activeSpies.splice(0)) {
     spy.mockRestore();
   }
+  resetMoveChatIntentForTest();
   queryClient.clear();
 });
 
@@ -431,6 +433,23 @@ describe('ChatsView New Home chat regression', () => {
     expect(host.textContent).toContain('What do you want to build or explore?');
     expect(host.textContent).not.toContain('Archived assistant reply body');
     expect(host.textContent).not.toContain('Existing home reply body');
+  });
+});
+
+describe('ChatsView deferred Move chat request', () => {
+  it('opens the Move chat dialog for a palette request queued before mount', async () => {
+    stubHomeScenario();
+    requestMoveChatToProject();
+    mountChatsView();
+
+    const started = Date.now();
+    while (!(document.body.textContent ?? '').includes('Choose an existing project')) {
+      if (Date.now() - started > 3000) {
+        throw new Error('Move chat dialog did not open');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    expect(document.body.textContent).toContain('Move "Existing Home Chat" to project');
   });
 });
 

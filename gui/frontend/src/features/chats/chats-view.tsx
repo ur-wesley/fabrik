@@ -234,12 +234,8 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
     if (state.screen !== 'chats' || !peekMoveChatRequest()) {
       return;
     }
+    // Wait for a thread to be selected: the list and its selection arrive in separate updates.
     if (!openMoveDialogForSelectedThread()) {
-      if (vm.loading()) {
-        return;
-      }
-      consumeMoveChatRequest();
-      toast.message('Select a chat thread to move.');
       return;
     }
     consumeMoveChatRequest();

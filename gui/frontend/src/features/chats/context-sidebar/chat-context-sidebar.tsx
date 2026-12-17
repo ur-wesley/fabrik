@@ -674,7 +674,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
             <Show when={activePeer() === null}>
               <Show when={tab() === 'diff'}>
                 <ChatContextDiff
-                  repoPath={local.repoPath ?? null}
+                  repoPath={terminalRepo()}
                   sessionId={sessionId()}
                   sessionTouchedPaths={sessionEditedPaths()}
                   streaming={local.streaming}

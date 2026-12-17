@@ -42,13 +42,16 @@ export function StepHtmlBody(props: {
       return false;
     }
     const status = (props.step.status ?? '').trim().toLowerCase();
-    if (props.step.stepKind === 'error') {
+    if (props.step.stepKind === 'error' || status === 'error') {
       return false;
     }
-    if (status === 'error' || status === 'failed' || status === 'failure') {
+    if (
+      props.step.htmlRender === undefined &&
+      (status === 'failed' || status === 'failure' || status === 'cancelled')
+    ) {
       return false;
     }
-    return props.step.htmlRender !== undefined || status !== 'cancelled';
+    return true;
   };
   return (
     <Show

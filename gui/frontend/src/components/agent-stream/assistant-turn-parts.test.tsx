@@ -7,6 +7,7 @@ import { toStreamEvents } from '../../features/chats/canvas-chat-text';
 import { canvasChatHTMLRendersApi } from '../../lib/api/canvas-chat-html-renders';
 import type { CanvasChatHTMLRender } from '../../types/canvas';
 import { AgentStreamConsole, type AgentStreamEvent } from './agent-stream-console';
+import type { TurnActions } from './turn-actions';
 
 interface RestorableSpy {
   readonly mockRestore: () => void;
@@ -73,6 +74,7 @@ function mountConsole(
   initialEvents: readonly AgentStreamEvent[],
   streaming: boolean,
   sessionId?: string,
+  turnActions?: TurnActions,
 ): MountedConsole {
   const [events, setEvents] = createSignal<readonly AgentStreamEvent[]>(initialEvents);
   const [isStreaming, setStreaming] = createSignal(streaming);
@@ -87,6 +89,7 @@ function mountConsole(
           centeredLayout={true}
           modelLabel="claude-sonnet"
           sessionId={sessionId}
+          turnActions={turnActions}
         />
       </AppProvider>
     ),
@@ -741,6 +744,64 @@ describe('AssistantTurnParts inline HTML renders', () => {
     try {
       await new Promise((resolve) => setTimeout(resolve, 30));
       expect(mounted.host.querySelector('iframe')).toBeNull();
+    } finally {
+      mounted.dispose();
+    }
+  });
+});
+
+describe('AssistantTurnParts footer action alignment', () => {
+  const FOOTER_SPACING = ['h-auto', 'gap-1.5', 'px-1.5', 'py-1', 'text-meta'] as const;
+
+  test('Copy shares Retry and Fork spacing with no vertical margin offset', () => {
+    const actions: TurnActions = {
+      onEdit: () => {},
+      onRewind: () => {},
+      onRetry: () => {},
+      onFork: () => {},
+    };
+    const userEvent: AgentStreamEvent = {
+      id: 'user-align',
+      kind: 'text',
+      label: 'You',
+      body: 'Check status.',
+      role: 'user',
+      messageId: 'm-align',
+      timestamp: '2026-11-24T16:20:00Z',
+    };
+    const mounted = mountConsole([userEvent, REPLY], false, undefined, actions);
+    try {
+      const copy = mounted.host.querySelector<HTMLButtonElement>(
+        'button[aria-label="Copy response"]',
+      );
+      if (copy === null) {
+        throw new Error('Copy footer button not rendered');
+      }
+      let footer: HTMLElement | null = copy.parentElement;
+      while (footer !== null && footer.querySelector('button[aria-label="Retry turn"]') === null) {
+        footer = footer.parentElement;
+      }
+      if (footer === null) {
+        throw new Error('Assistant footer action row not found');
+      }
+      const retry = footer.querySelector<HTMLButtonElement>('button[aria-label="Retry turn"]');
+      const fork = footer.querySelector<HTMLButtonElement>('button[aria-label="Fork from here"]');
+      if (retry === null || fork === null) {
+        throw new Error('Retry or Fork footer button not rendered');
+      }
+
+      for (const button of [copy, retry, fork]) {
+        const tokens = (button.getAttribute('class') ?? '').split(/\s+/);
+        for (const spacing of FOOTER_SPACING) {
+          expect(tokens).toContain(spacing);
+        }
+      }
+
+      const copyTokens = (copy.getAttribute('class') ?? '').split(/\s+/);
+      expect(copyTokens).not.toContain('mt-2');
+      expect(copyTokens.filter((token): boolean => /^-?m[tyb]-/u.test(token))).toEqual([]);
+      expect(copy.getAttribute('class')).toBe(retry.getAttribute('class'));
+      expect(fork.getAttribute('class')).toBe(retry.getAttribute('class'));
     } finally {
       mounted.dispose();
     }

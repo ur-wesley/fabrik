@@ -116,7 +116,7 @@ export function CopyTurnFooterButton(props: { readonly body: string }): JSX.Elem
         onClick={() => {
           handleCopy();
         }}
-        class="mt-2 h-auto gap-1.5 px-1.5 py-1 text-meta"
+        class="h-auto gap-1.5 px-1.5 py-1 text-meta"
       >
         <span
           class={cn(copied() ? 'i-mdi-check size-3.5 text-success' : 'i-mdi-content-copy size-3.5')}
