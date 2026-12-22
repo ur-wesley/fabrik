@@ -1,4 +1,11 @@
+import { useTerminalStrip } from './use-terminal-strip';
 import { For, Show, createEffect, createSignal, onCleanup, splitProps, type JSX } from 'solid-js';
+import {
+  DropdownMenuRoot,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from '../../components/ui/dropdown-menu';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { ContextMenuRoot, ContextMenuTrigger } from '../../components/ui/context-menu';
 import { IconButton } from '../../components/ui/icon-button';
@@ -106,17 +113,39 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
     return profile?.icon ?? 'i-mdi-console';
   };
 
+  const startRename = (tab: TerminalTab): void => {
+    setEditDraft(tab.title);
+    setEditingTabId(tab.id);
+  };
+
+  const { narrow, observeStrip } = useTerminalStrip(
+    () => local.activeTabId,
+    () => local.tabs.length,
+  );
+  const splitDisabled = (): boolean =>
+    activeTab() === null ||
+    (activeTab()?.panes.length ?? 0) >= MAX_TERMINAL_PANES ||
+    local.repoPath === '';
+  const orientationLabel = (): string =>
+    activeTab()?.splitDirection === 'vertical'
+      ? 'Switch to side-by-side split'
+      : 'Switch to stacked split';
+  const placementLabel = (): string =>
+    local.placement === 'right' ? 'Dock Terminal to Bottom' : 'Dock Terminal to Right Sidebar';
+
   const commitRename = (tabId: string): void => {
-    local.onRenameTab(tabId, editDraft());
+    if (editingTabId() !== tabId) return;
     setEditingTabId(null);
+    local.onRenameTab(tabId, editDraft());
   };
 
   return (
     <div class="flex h-8 shrink-0 items-center gap-1.5 border-b border-line bg-panel/60 px-2">
-      <DocTabList class="flex-1">
+      <DocTabList ref={observeStrip} class="@container flex-1">
         <For each={local.tabs}>
           {(tab) => {
             const isSelected = (): boolean => tab.id === local.activeTabId;
+            let selectedOnFirstClick = false;
             const running = (): boolean => store.isTabRunningTask(tab);
             const activeCmd = (): string => store.activeTabCommand(tab);
             const elapsed = (): string => formatTaskElapsed(store.tabTaskStartedAt(tab), nowMs());
@@ -129,15 +158,26 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
               <ContextMenuRoot>
                 <FastTip
                   label={shellLabel() !== '' ? `${tab.title} (${shellLabel()})` : tab.title}
-                  triggerClass="inline-flex max-w-60 shrink-0"
+                  triggerClass="inline-flex max-w-[min(15rem,100cqw)] shrink-0"
                 >
                   <ContextMenuTrigger
                     as={DocTab}
                     active={isSelected()}
-                    onClick={() => local.onSelectTab(tab.id)}
-                    onDblClick={() => {
-                      setEditingTabId(tab.id);
-                      setEditDraft(tab.title);
+                    onClick={(event: MouseEvent) => {
+                      // Rename only when the gesture started on the active shell.
+                      if (event.detail === 2 && selectedOnFirstClick && isSelected()) {
+                        startRename(tab);
+                        return;
+                      }
+                      selectedOnFirstClick = event.detail === 1 && isSelected();
+                      local.onSelectTab(tab.id);
+                    }}
+                    aria-keyshortcuts="F2"
+                    onKeyDown={(event: KeyboardEvent) => {
+                      if (event.target !== event.currentTarget || event.key !== 'F2') return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      startRename(tab);
                     }}
                     onAuxClick={(e: MouseEvent) => {
                       if (e.button === 1) {
@@ -145,7 +185,7 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
                         local.onCloseTab(tab.id);
                       }
                     }}
-                    class="group max-w-60"
+                    class="group max-w-full"
                   >
                     <Show
                       when={running()}
@@ -216,13 +256,24 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
                         onInput={(e) => setEditDraft(e.currentTarget.value)}
                         onBlur={() => commitRename(tab.id)}
                         onKeyDown={(e) => {
+                          e.stopPropagation();
+                          if (e.isComposing) return;
+                          if (e.key === 'Enter' || e.key === 'Escape') e.preventDefault();
                           if (e.key === 'Enter') {
                             commitRename(tab.id);
                           } else if (e.key === 'Escape') {
                             setEditingTabId(null);
                           }
                         }}
-                        autofocus
+                        aria-label="Rename terminal"
+                        ref={(input) =>
+                          requestAnimationFrame(() => {
+                            if (input.isConnected) {
+                              input.focus();
+                              input.select();
+                            }
+                          })
+                        }
                         onClick={(e) => e.stopPropagation()}
                         class="h-5 w-28 px-1 py-0 text-body"
                       />
@@ -274,10 +325,7 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
                   canSplit={tab.panes.length < MAX_TERMINAL_PANES && local.repoPath !== ''}
                   runningTask={running() || focusedSession()?.running_task === true}
                   onOpen={() => local.onSelectTab(tab.id)}
-                  onRename={() => {
-                    setEditingTabId(tab.id);
-                    setEditDraft(tab.title);
-                  }}
+                  onRename={() => startRename(tab)}
                   onSplitRight={() => local.onSplitRight()}
                   onSplitDown={() => local.onSplitDown()}
                   onRestart={() => local.onRestartFocused()}
@@ -308,98 +356,117 @@ export function TerminalTabBar(props: TerminalTabBarProps): JSX.Element {
           </IconButton>
         </Show>
 
-        <IconButton
-          label="Split right"
-          aria-label="Split terminal right"
-          disabled={
-            activeTab() === null ||
-            (activeTab()?.panes.length ?? 0) >= MAX_TERMINAL_PANES ||
-            local.repoPath === ''
+        <Show
+          when={!narrow()}
+          fallback={
+            <DropdownMenuRoot placement="bottom-end">
+              <DropdownMenuTrigger
+                aria-label="Terminal actions"
+                class="inline-flex size-control-md items-center justify-center rounded-control text-muted hover:bg-panel hover:text-fg"
+              >
+                <span class="i-mdi-dots-horizontal size-4" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem disabled={splitDisabled()} onSelect={local.onSplitRight}>
+                  Split right
+                </DropdownMenuItem>
+                <DropdownMenuItem disabled={splitDisabled()} onSelect={local.onSplitDown}>
+                  Split down
+                </DropdownMenuItem>
+                <Show when={(activeTab()?.panes.length ?? 0) > 1}>
+                  <DropdownMenuItem onSelect={() => local.onToggleSplitDirection?.()}>
+                    {orientationLabel()}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    shortcut="Mod+Shift+W"
+                    onSelect={() => local.onCloseFocusedPane?.()}
+                  >
+                    Close focused pane
+                  </DropdownMenuItem>
+                </Show>
+                <DropdownMenuItem disabled={activeTab() === null} onSelect={local.onRestartFocused}>
+                  Restart active shell
+                </DropdownMenuItem>
+                <Show when={local.onTogglePlacement !== undefined}>
+                  <DropdownMenuItem onSelect={() => local.onTogglePlacement?.()}>
+                    {placementLabel()}
+                  </DropdownMenuItem>
+                </Show>
+              </DropdownMenuContent>
+            </DropdownMenuRoot>
           }
-          onClick={local.onSplitRight}
-          class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <span class="i-mdi-view-split-vertical size-3.5" aria-hidden="true" />
-        </IconButton>
-
-        <IconButton
-          label="Split down"
-          aria-label="Split terminal down"
-          disabled={
-            activeTab() === null ||
-            (activeTab()?.panes.length ?? 0) >= MAX_TERMINAL_PANES ||
-            local.repoPath === ''
-          }
-          onClick={local.onSplitDown}
-          class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <span class="i-mdi-view-split-horizontal size-3.5" aria-hidden="true" />
-        </IconButton>
-
-        <Show when={(activeTab()?.panes.length ?? 0) > 1}>
           <IconButton
-            label={
-              activeTab()?.splitDirection === 'vertical'
-                ? 'Switch to side-by-side split'
-                : 'Switch to stacked split'
-            }
-            aria-label="Toggle split orientation"
-            onClick={() => local.onToggleSplitDirection?.()}
-            class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
+            label="Split right"
+            aria-label="Split terminal right"
+            disabled={splitDisabled()}
+            onClick={local.onSplitRight}
+            class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span class="i-mdi-rotate-right size-3.5" aria-hidden="true" />
+            <span class="i-mdi-view-split-vertical size-3.5" aria-hidden="true" />
           </IconButton>
 
           <IconButton
-            label="Close focused pane"
-            aria-label="Close focused terminal pane"
-            shortcut="Mod+Shift+W"
-            onClick={() => local.onCloseFocusedPane?.()}
-            class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-danger/12 hover:text-danger"
+            label="Split down"
+            aria-label="Split terminal down"
+            disabled={splitDisabled()}
+            onClick={local.onSplitDown}
+            class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <span class="i-mdi-close-box-outline size-3.5" aria-hidden="true" />
+            <span class="i-mdi-view-split-horizontal size-3.5" aria-hidden="true" />
           </IconButton>
+
+          <Show when={(activeTab()?.panes.length ?? 0) > 1}>
+            <IconButton
+              label={orientationLabel()}
+              aria-label="Toggle split orientation"
+              onClick={() => local.onToggleSplitDirection?.()}
+              class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
+            >
+              <span class="i-mdi-rotate-right size-3.5" aria-hidden="true" />
+            </IconButton>
+
+            <IconButton
+              label="Close focused pane"
+              aria-label="Close focused terminal pane"
+              shortcut="Mod+Shift+W"
+              onClick={() => local.onCloseFocusedPane?.()}
+              class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-danger/12 hover:text-danger"
+            >
+              <span class="i-mdi-close-box-outline size-3.5" aria-hidden="true" />
+            </IconButton>
+          </Show>
+
+          <IconButton
+            label="Restart active shell"
+            aria-label="Restart active shell"
+            disabled={activeTab() === null}
+            onClick={local.onRestartFocused}
+            class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
+          </IconButton>
+
+          <Show when={local.onTogglePlacement !== undefined}>
+            <IconButton
+              label={placementLabel()}
+              aria-label={placementLabel()}
+              onClick={() => local.onTogglePlacement?.()}
+              class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
+            >
+              <span
+                class={cn(
+                  'size-3.5',
+                  (local.placement ?? 'bottom') === 'right'
+                    ? 'i-mdi-dock-bottom'
+                    : 'i-mdi-dock-right',
+                )}
+                aria-hidden="true"
+              />
+            </IconButton>
+          </Show>
         </Show>
-
-        <IconButton
-          label="Restart active shell"
-          aria-label="Restart active shell"
-          disabled={activeTab() === null}
-          onClick={local.onRestartFocused}
-          class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          <span class="i-mdi-refresh size-3.5" aria-hidden="true" />
-        </IconButton>
-
         <TerminalSettingsMenu />
-
-        <Show when={local.onTogglePlacement !== undefined}>
-          <IconButton
-            label={
-              (local.placement ?? 'bottom') === 'right'
-                ? 'Dock Terminal to Bottom'
-                : 'Dock Terminal to Right Sidebar'
-            }
-            aria-label={
-              (local.placement ?? 'bottom') === 'right'
-                ? 'Dock Terminal to Bottom'
-                : 'Dock Terminal to Right Sidebar'
-            }
-            onClick={() => local.onTogglePlacement?.()}
-            class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-          >
-            <span
-              class={cn(
-                'size-3.5',
-                (local.placement ?? 'bottom') === 'right'
-                  ? 'i-mdi-dock-bottom'
-                  : 'i-mdi-dock-right',
-              )}
-              aria-hidden="true"
-            />
-          </IconButton>
-        </Show>
-
         <Show when={local.compact !== true}>
           <IconButton
             label={store.dock().maximized ? 'Restore terminal height' : 'Maximize terminal height'}

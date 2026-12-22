@@ -58,8 +58,8 @@ describe('TerminalTabContextMenu', () => {
 
     const items = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     expect(items.map((el) => el.textContent?.trim())).toEqual([
+      'RenameF2',
       'Focus Tab',
-      'Rename',
       'Split Right',
       'Split Down',
       'Restart',
@@ -116,8 +116,8 @@ describe('TerminalTabContextMenu', () => {
 
     const items = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'));
     expect(items.map((el) => el.textContent?.trim())).toEqual([
+      'RenameF2',
       'Open Tab',
-      'Rename',
       'Close Tab',
       'Close Session',
     ]);

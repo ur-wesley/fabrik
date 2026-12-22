@@ -40,11 +40,15 @@ export function TerminalTabContextMenu(props: TerminalTabContextMenuProps): JSX.
 
   return (
     <ContextMenuContent>
+      <ContextMenuItem
+        shortcut="F2"
+        iconClass="i-mdi-pencil-outline"
+        onSelect={() => local.onRename()}
+      >
+        Rename
+      </ContextMenuItem>
       <ContextMenuItem iconClass="i-mdi-console" onSelect={() => local.onOpen()}>
         {local.isActive ? 'Focus Tab' : 'Open Tab'}
-      </ContextMenuItem>
-      <ContextMenuItem iconClass="i-mdi-pencil-outline" onSelect={() => local.onRename()}>
-        Rename
       </ContextMenuItem>
       <Show when={local.isActive}>
         <ContextMenuSeparator />
