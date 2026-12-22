@@ -500,8 +500,7 @@ export function JumpToBottomButton(props: {
       class={glassSurfaceClass({
         radius: 'pill',
         class: cn(
-          'absolute right-4 z-20 flex size-8 items-center justify-center text-accent-fg',
-          props.centered ? 'bottom-32' : 'bottom-3',
+          'absolute bottom-3 right-4 z-20 flex size-8 items-center justify-center text-accent-fg',
         ),
       })}
     >

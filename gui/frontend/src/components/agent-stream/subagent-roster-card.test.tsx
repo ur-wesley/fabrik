@@ -142,4 +142,26 @@ describe('SubagentRosterCard cross-provider badge', () => {
       host.remove();
     }
   });
+
+  test('renders a pulsing status dot in the header while a subagent is running', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(
+      () => (
+        <SubagentRosterCard
+          steps={[runningSubagentStep('b', 'builder', 'claude · claude-sonnet-4')]}
+          provider="claude"
+          streaming={true}
+        />
+      ),
+      host,
+    );
+    try {
+      const header = host.querySelector('button');
+      expect(header?.querySelector('.animate-pulse')).not.toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });

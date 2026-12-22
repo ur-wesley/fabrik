@@ -123,6 +123,25 @@ describe('rosterRowSummary', () => {
     expect(rosterRowSummary(step)).toBe('Running Run failing tests');
   });
 
+  it('running: shows exec command and avoids duplicated Running prefix', () => {
+    const execStep = subStep('r-exec', {
+      status: 'running',
+      children: [
+        {
+          ...toolStep('c1', 'shell'),
+          exec: { command: 'bun test', running: true },
+        },
+      ],
+    });
+    expect(rosterRowSummary(execStep)).toBe('Running $ bun test');
+
+    const alreadyRunning = subStep('r-dup', {
+      status: 'running',
+      children: [toolStep('c2', 'Running check suite')],
+    });
+    expect(rosterRowSummary(alreadyRunning)).toBe('Running check suite');
+  });
+
   it('running: falls back to inputSummary, then a generic label', () => {
     expect(rosterRowSummary(subStep('r', { status: 'running', inputSummary: 'do x' }))).toBe(
       'Running do x',

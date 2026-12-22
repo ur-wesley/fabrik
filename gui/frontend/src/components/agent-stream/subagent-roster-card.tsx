@@ -190,7 +190,7 @@ function SubagentRosterRow(props: SubagentRosterRowProps): JSX.Element {
           <Show when={hasDetails()}>
             <span
               class={cn(
-                'i-mdi-chevron-right size-4 text-muted/60 transition-transform group-hover:text-muted group-data-[expanded]:rotate-90',
+                'i-mdi-chevron-right size-4 text-muted/60 transition-transform duration-fast group-hover:text-muted group-data-[expanded]:rotate-90',
               )}
               aria-hidden="true"
             />
@@ -283,8 +283,13 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
             </Show>
           </span>
           <span class={cn('min-w-0 flex-1')}>
-            <span class={cn('block truncate text-body-strong text-fg')}>
-              {rosterTitle(props.steps.length)}
+            <span class={cn('flex items-center gap-1.5')}>
+              <span class={cn('truncate text-body-strong text-fg')}>
+                {rosterTitle(props.steps.length)}
+              </span>
+              <Show when={anyRunning()}>
+                <StatusDot tone="accent" pulse class="shrink-0" />
+              </Show>
             </span>
             <span
               class={cn(
@@ -304,7 +309,7 @@ export function SubagentRosterCard(props: SubagentRosterCardProps): JSX.Element 
           </Show>
           <span
             class={cn(
-              'i-mdi-chevron-down size-4 shrink-0 text-muted/60 transition-transform group-hover:text-muted group-data-[expanded]:rotate-180',
+              'i-mdi-chevron-down size-4 shrink-0 text-muted/60 transition-transform duration-fast group-hover:text-muted group-data-[expanded]:rotate-180',
             )}
             aria-hidden="true"
           />

@@ -406,6 +406,31 @@ describe('AssistantTurnParts work fold', () => {
     }
   });
 
+  test('a live collapsed fold surfaces running script and subagent badges without spinners', () => {
+    const runningSubagent: AgentStreamEvent = {
+      id: 'sub-1',
+      taskId: 'sub-1',
+      kind: 'tool_start',
+      tool: 'subagent_run',
+      agent: 'builder',
+      label: 'Build UI card',
+      body: '',
+      status: 'running',
+      role: 'assistant',
+      timestamp: '2026-11-24T16:20:02Z',
+    };
+    const mounted = mountConsole([SHELL_START, runningSubagent], true);
+    try {
+      const trigger = foldTrigger(mounted.host);
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(trigger.textContent).toContain('1 script');
+      expect(trigger.textContent).toContain('1 subagent');
+      expect(mounted.host.querySelectorAll('.animate-spin').length).toBe(0);
+    } finally {
+      mounted.dispose();
+    }
+  });
+
   test('a live text-only turn shows a non-expandable timer line, which disappears when done', () => {
     const streamingText: AgentStreamEvent = {
       id: 'txt-live',

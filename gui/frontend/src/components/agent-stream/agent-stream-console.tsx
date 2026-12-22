@@ -465,8 +465,8 @@ export function AgentStreamConsole(props: AgentStreamConsoleProps): JSX.Element 
   const listClass = (): string => {
     if (centered()) {
       return showRail()
-        ? 'mx-auto flex w-full max-w-3xl flex-col gap-4 pb-32 pl-8 pr-4 pt-3'
-        : 'mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pb-32 pt-3';
+        ? 'mx-auto flex w-full max-w-3xl flex-col gap-4 pb-6 pl-8 pr-4 pt-3'
+        : 'mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pb-6 pt-3';
     }
     if (terminalMode()) {
       return 'flex min-w-0 flex-col gap-2 px-3 py-2.5';

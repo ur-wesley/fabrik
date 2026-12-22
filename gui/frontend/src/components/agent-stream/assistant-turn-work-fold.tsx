@@ -1,19 +1,58 @@
 import { createEffect, createSignal, onCleanup, Show, type JSX } from 'solid-js';
+import { Badge } from '../ui/badge';
 import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
 import { cn } from '../../lib/utils';
 import {
   isErrorStatus,
+  isRunningStatus,
   isStepGroup,
   type StreamDisplayItem,
   type StreamWorkStep,
 } from './stream-coalescer';
-import { formatWorkingDuration, summarizeTurnWorkParts } from './work-summary';
+import { classifyWorkStep, formatWorkingDuration, summarizeTurnWorkParts } from './work-summary';
 
 /** Title of the newest running step group's active step, or '' when nothing runs. */
 export function latestRunningActivity(parts: readonly StreamDisplayItem[]): string {
   const running = parts.filter(isStepGroup).findLast((group) => group.running);
   return running?.activeTitle.trim() ?? '';
+}
+
+export interface RunningWorkSummary {
+  readonly runningSubagents: number;
+  readonly runningScripts: number;
+  readonly activeCommand: string;
+}
+
+/** Counts running subagents and running script/command steps across nested step trees. */
+export function summarizeRunningWork(parts: readonly StreamDisplayItem[]): RunningWorkSummary {
+  let runningSubagents = 0;
+  let runningScripts = 0;
+  let activeCommand = '';
+  const visit = (steps: readonly StreamWorkStep[]): void => {
+    for (const step of steps) {
+      if (step.stepKind === 'subagent') {
+        if (isRunningStatus(step.status)) {
+          runningSubagents += 1;
+        }
+      } else if (
+        (step.exec !== undefined || classifyWorkStep(step) === 'command') &&
+        (isRunningStatus(step.status) || step.exec?.running === true)
+      ) {
+        runningScripts += 1;
+        const cmd =
+          (step.exec?.command ?? '').trim() || step.inputSummary.trim() || step.label.trim();
+        if (cmd !== '') {
+          activeCommand = cmd;
+        }
+      }
+      visit(step.children);
+    }
+  };
+  for (const group of parts.filter(isStepGroup)) {
+    visit(group.steps);
+  }
+  return { runningSubagents, runningScripts, activeCommand };
 }
 
 /** Number of failed steps across all step groups, nested children included. */
@@ -71,6 +110,10 @@ export function AssistantTurnWorkFold(props: AssistantTurnWorkFoldProps): JSX.El
     const activity = latestRunningActivity(props.parts);
     return activity === '' ? base : `${base} · ${activity}`;
   };
+  const runningSummary = (): RunningWorkSummary =>
+    props.isLive
+      ? summarizeRunningWork(props.parts)
+      : { runningSubagents: 0, runningScripts: 0, activeCommand: '' };
   const failedCount = (): number => countFailedSteps(props.parts);
   const label = (): string =>
     props.isLive
@@ -118,6 +161,20 @@ export function AssistantTurnWorkFold(props: AssistantTurnWorkFoldProps): JSX.El
           >
             {label()}
           </TruncateTooltip>
+          <Show when={runningSummary().runningSubagents > 0}>
+            <Badge variant="purple" dot class="shrink-0">
+              {runningSummary().runningSubagents === 1
+                ? '1 subagent'
+                : `${runningSummary().runningSubagents} subagents`}
+            </Badge>
+          </Show>
+          <Show when={runningSummary().runningScripts > 0}>
+            <Badge variant="info" dot class="shrink-0">
+              {runningSummary().runningScripts === 1
+                ? '1 script'
+                : `${runningSummary().runningScripts} scripts`}
+            </Badge>
+          </Show>
           <Show when={failedCount() > 0}>
             <span class="shrink-0 font-medium tabular-nums text-danger">
               · {failedCount()} failed

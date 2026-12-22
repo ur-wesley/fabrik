@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import type { AgentStreamEvent } from './agent-stream-console';
 import {
@@ -32,6 +33,15 @@ const PLAN: LivingPlan = {
     },
   ],
 };
+
+function finishCollapseAnimation(host: HTMLElement): void {
+  const body = host.querySelector('[data-testid="living-plan-body"]');
+  if (body !== null && body.hasAttribute('data-closed')) {
+    const ev = new Event('animationend');
+    Object.defineProperty(ev, 'animationName', { value: '' });
+    body.dispatchEvent(ev);
+  }
+}
 
 afterEach(() => {
   document.body.innerHTML = '';
@@ -97,6 +107,110 @@ describe('LivingPlanCard', () => {
     }
   });
 
+  test('minimizes and expands in uncontrolled mode', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <LivingPlanCard plan={PLAN} onBuildInNewChat={() => {}} />, host);
+    try {
+      const toggle = host.querySelector('[data-testid="living-plan-toggle"]');
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent ?? '').toContain('Create feature card');
+      expect(host.textContent ?? '').toContain('Build in new chat');
+
+      (toggle as HTMLButtonElement).click();
+
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      const closingBody = host.querySelector('[data-testid="living-plan-body"]');
+      expect(closingBody === null || closingBody.hasAttribute('data-closed')).toBe(true);
+      finishCollapseAnimation(host);
+
+      expect(host.querySelector('[data-testid="living-plan-body"]')).toBeNull();
+      expect(host.textContent ?? '').toContain('Draft plan');
+      expect(host.textContent ?? '').toContain('0/2 done');
+      expect(host.textContent ?? '').not.toContain('Create feature card');
+      expect(host.textContent ?? '').not.toContain('Every task needs a test');
+      expect(host.textContent ?? '').not.toContain('Build in new chat');
+
+      (toggle as HTMLButtonElement).click();
+
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent ?? '').toContain('Create feature card');
+      expect(host.textContent ?? '').toContain('Every task needs a test');
+      expect(host.textContent ?? '').toContain('Build in new chat');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders minimized initially when defaultMinimized is true and expands on click', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <LivingPlanCard plan={PLAN} defaultMinimized />, host);
+    try {
+      const toggle = host.querySelector('[data-testid="living-plan-toggle"]');
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      expect(host.textContent ?? '').toContain('Draft plan');
+      expect(host.textContent ?? '').not.toContain('Create feature card');
+
+      (toggle as HTMLButtonElement).click();
+
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent ?? '').toContain('Create feature card');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('syncs collapse state with controlled minimized and onMinimizedChange props', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const events: boolean[] = [];
+    const [min, setMin] = createSignal(false);
+    const dispose = render(
+      () => (
+        <LivingPlanCard
+          plan={PLAN}
+          minimized={min()}
+          onMinimizedChange={(next) => {
+            events.push(next);
+            setMin(next);
+          }}
+        />
+      ),
+      host,
+    );
+    try {
+      const toggle = host.querySelector('[data-testid="living-plan-toggle"]');
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent ?? '').toContain('Create feature card');
+
+      (toggle as HTMLButtonElement).click();
+
+      expect(events).toEqual([true]);
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      const closingBody = host.querySelector('[data-testid="living-plan-body"]');
+      expect(closingBody === null || closingBody.hasAttribute('data-closed')).toBe(true);
+      finishCollapseAnimation(host);
+
+      expect(host.querySelector('[data-testid="living-plan-body"]')).toBeNull();
+      expect(host.textContent ?? '').not.toContain('Create feature card');
+
+      (toggle as HTMLButtonElement).click();
+
+      expect(events).toEqual([true, false]);
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent ?? '').toContain('Create feature card');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
   test('livingPlanFromPatchEvents maps pending patches to ordered tasks', () => {
     const events: AgentStreamEvent[] = [
       { id: 'u-1', kind: 'text', label: 'You', body: 'please plan', role: 'user' },
@@ -143,12 +257,54 @@ describe('LivingPlanCard', () => {
     expect(livingPlanFromMarkdownBody('Just a thought, no steps here.')).toBeNull();
     expect(livingPlanFromMarkdownBody('')).toBeNull();
   });
+
+  test('livingPlanFromMarkdownBody ignores bold prose, plain bullets, rules, and single-step lists', () => {
+    expect(
+      livingPlanFromMarkdownBody(
+        '**Done**: Subagents 1 and 2 completed; Subagent 3 launched.\n**Next**: Wait for Subagent 3 to finish.',
+      ),
+    ).toBeNull();
+    expect(livingPlanFromMarkdownBody('- note one\n- note two')).toBeNull();
+    expect(livingPlanFromMarkdownBody('---\n***\n___')).toBeNull();
+    expect(livingPlanFromMarkdownBody('1. Solo step')).toBeNull();
+    const checkboxes = livingPlanFromMarkdownBody('- [ ] Step one\n- [x] Step two');
+    expect(checkboxes?.tasks.map((task) => task.title)).toEqual(['Step one', 'Step two']);
+  });
+
+  test('renders and invokes onDismiss outside the collapsible toggle', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    let dismissed = 0;
+    const dispose = render(
+      () => (
+        <LivingPlanCard
+          plan={PLAN}
+          onDismiss={() => {
+            dismissed += 1;
+          }}
+        />
+      ),
+      host,
+    );
+    try {
+      const toggle = host.querySelector<HTMLButtonElement>('[data-testid="living-plan-toggle"]');
+      const dismissBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss plan"]');
+      expect(toggle).not.toBeNull();
+      expect(dismissBtn).not.toBeNull();
+      expect(toggle?.contains(dismissBtn)).toBe(false);
+      dismissBtn?.click();
+      expect(dismissed).toBe(1);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
 });
 
 test('handoff selects the most recent Markdown plan without exporting unrelated replies', () => {
   const events: AgentStreamEvent[] = [
     'First answer',
-    '1. Old plan',
+    '1. Old plan\n2. Old test',
     '## Revision\n1. Implement\n2. Test',
     'Acknowledged',
   ].map((body, i) => ({

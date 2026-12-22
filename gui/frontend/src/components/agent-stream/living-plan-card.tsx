@@ -1,10 +1,12 @@
-import { For, Show, createMemo, splitProps, type JSX } from 'solid-js';
+import { For, Show, createMemo, createSignal, splitProps, untrack, type JSX } from 'solid-js';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { useRemotePermissions } from '../../features/environments/use-remote-permissions';
 import type { AgentStreamEvent } from './agent-stream-console';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
+import { CollapsibleContent, CollapsibleRoot, CollapsibleTrigger } from '../ui/collapsible';
 import { FastTip, TruncateTip } from '../ui/action-tooltip';
+import { IconButton } from '../ui/icon-button';
 import { StatusDot } from '../ui/status-dot';
 import { runStatusTone } from '../../lib/status-tone';
 import { cn } from '../../lib/utils';
@@ -31,6 +33,10 @@ export interface LivingPlanCardProps {
   readonly busy?: boolean;
   readonly disabled?: boolean;
   readonly disabledReason?: string;
+  readonly minimized?: boolean;
+  readonly defaultMinimized?: boolean;
+  readonly onMinimizedChange?: (minimized: boolean) => void;
+  readonly onDismiss?: () => void;
   readonly onBuildInNewChat?: () => void;
   readonly onBuildHere?: () => void;
   readonly onSyncToCanvas?: () => void;
@@ -71,6 +77,10 @@ export function LivingPlanCard(props: LivingPlanCardProps): JSX.Element {
     'busy',
     'disabled',
     'disabledReason',
+    'minimized',
+    'defaultMinimized',
+    'onMinimizedChange',
+    'onDismiss',
     'onBuildInNewChat',
     'onBuildHere',
     'onSyncToCanvas',
@@ -78,6 +88,17 @@ export function LivingPlanCard(props: LivingPlanCardProps): JSX.Element {
     'onAcceptAndBuild',
     'onFocusMiniCanvas',
   ]);
+  const [internalMinimized, setInternalMinimized] = createSignal(
+    untrack(() => local.defaultMinimized ?? false),
+  );
+  const isMinimized = (): boolean => local.minimized ?? internalMinimized();
+  const handleOpenChange = (open: boolean): void => {
+    const next = !open;
+    if (local.minimized === undefined) {
+      setInternalMinimized(next);
+    }
+    local.onMinimizedChange?.(next);
+  };
   const perms = useRemotePermissions();
   const canEdit = (): boolean => perms.can(Capability.CapEdit);
   const actionsDisabled = (): boolean =>
@@ -91,140 +112,176 @@ export function LivingPlanCard(props: LivingPlanCardProps): JSX.Element {
   return (
     <div
       data-testid="living-plan-card"
-      class="flex flex-col gap-1.5 rounded-card border border-card-line bg-card p-2.5 text-card-fg"
+      class="flex flex-col rounded-card border border-card-line bg-card px-2.5 py-1.5 text-card-fg"
     >
-      <div class="flex items-center gap-2">
-        <span class="i-mdi-format-list-checks size-4 shrink-0 text-accent" aria-hidden="true" />
-        <span class="min-w-0 flex-1 truncate text-meta font-semibold text-fg">
-          <TruncateTip title={local.plan.title} triggerClass="block truncate">
-            {local.plan.title}
-          </TruncateTip>
-        </span>
-        <Badge variant="neutral" dot>
-          {doneCount()}/{local.plan.tasks.length} done
-        </Badge>
-      </div>
-      <Show when={(local.plan.summary ?? '').trim() !== ''}>
-        <p class="whitespace-pre-wrap break-words text-meta leading-relaxed text-muted">
-          {local.plan.summary ?? ''}
-        </p>
-      </Show>
-      <ul class="flex flex-col divide-y divide-line/60">
-        <For each={local.plan.tasks}>
-          {(task) => (
-            <li class="flex items-start gap-1.5 py-1">
-              <span
-                class={cn(
-                  taskStatusIcon(task.status),
-                  'mt-0.5 size-3.5 shrink-0',
-                  taskStatusText(task.status),
-                )}
-                aria-hidden="true"
-              />
-              <span class="min-w-0 flex-1">
-                <span class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                  <span class="min-w-0 flex-1 truncate text-body text-fg">
-                    <TruncateTip title={task.title} triggerClass="block truncate">
-                      {task.title}
-                    </TruncateTip>
-                  </span>
-                  <Badge variant={task.status === 'completed' ? 'success' : 'neutral'}>
-                    {taskStatusLabel(task.status)}
-                  </Badge>
-                </span>
-                <Show when={(task.dependsOn ?? []).length > 0}>
-                  <span class="mt-0.5 flex flex-wrap items-center gap-1">
+      <CollapsibleRoot open={!isMinimized()} onOpenChange={handleOpenChange}>
+        <div class="flex items-center gap-1">
+          <CollapsibleTrigger
+            data-testid="living-plan-toggle"
+            aria-label={
+              isMinimized() ? `Expand ${local.plan.title}` : `Minimize ${local.plan.title}`
+            }
+            class="-mx-1 min-w-0 flex-1 px-1 py-0.5 hover:bg-fg/6"
+          >
+            <span class="i-mdi-format-list-checks size-4 shrink-0 text-accent" aria-hidden="true" />
+            <span class="min-w-0 flex-1 truncate text-meta font-semibold text-fg">
+              <TruncateTip title={local.plan.title} triggerClass="block truncate">
+                {local.plan.title}
+              </TruncateTip>
+            </span>
+            <Badge variant="neutral" dot>
+              {doneCount()}/{local.plan.tasks.length} done
+            </Badge>
+            <span
+              class={cn(
+                'i-mdi-chevron-down size-4 shrink-0 text-muted transition-transform duration-fast',
+                !isMinimized() && 'rotate-180',
+              )}
+              aria-hidden="true"
+            />
+          </CollapsibleTrigger>
+          <Show when={local.onDismiss !== undefined}>
+            <IconButton
+              label="Dismiss plan"
+              icon="i-mdi-close"
+              size="sm"
+              onClick={() => local.onDismiss?.()}
+            />
+          </Show>
+        </div>
+        <CollapsibleContent data-testid="living-plan-body">
+          <div class="flex flex-col gap-1.5 pt-1.5 pb-1">
+            <Show when={(local.plan.summary ?? '').trim() !== ''}>
+              <p class="whitespace-pre-wrap break-words text-meta leading-relaxed text-muted">
+                {local.plan.summary ?? ''}
+              </p>
+            </Show>
+            <ul class="flex max-h-56 flex-col divide-y divide-line/60 overflow-y-auto">
+              <For each={local.plan.tasks}>
+                {(task) => (
+                  <li class="flex items-start gap-1.5 py-1">
                     <span
-                      class="i-mdi-link-variant size-3 shrink-0 text-muted"
+                      class={cn(
+                        taskStatusIcon(task.status),
+                        'mt-0.5 size-3.5 shrink-0',
+                        taskStatusText(task.status),
+                      )}
                       aria-hidden="true"
                     />
-                    <For each={task.dependsOn ?? []}>
-                      {(dep) => (
-                        <span class="inline-flex max-w-32 items-center rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted">
-                          <TruncateTip title={dep} triggerClass="block truncate">
-                            {dep}
+                    <span class="min-w-0 flex-1">
+                      <span class="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span class="min-w-0 flex-1 truncate text-body text-fg">
+                          <TruncateTip title={task.title} triggerClass="block truncate">
+                            {task.title}
                           </TruncateTip>
                         </span>
-                      )}
-                    </For>
-                  </span>
-                </Show>
-                <Show when={(task.acceptance ?? '').trim() !== ''}>
-                  <span class="mt-0.5 block truncate text-meta text-muted">
-                    <TruncateTip title={task.acceptance ?? ''} triggerClass="block truncate">
-                      {(task.acceptance ?? '').trim()}
-                    </TruncateTip>
-                  </span>
-                </Show>
-              </span>
-            </li>
-          )}
-        </For>
-      </ul>
-      <Show when={(local.plan.acceptanceHint ?? '').trim() !== ''}>
-        <p class="flex items-start gap-1.5 text-meta text-muted">
-          <span class="i-mdi-shield-check-outline mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <span class="min-w-0 flex-1 break-words">{(local.plan.acceptanceHint ?? '').trim()}</span>
-        </p>
-      </Show>
-      <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
-        <Show when={local.onBuildInNewChat !== undefined || local.onAcceptAndBuild !== undefined}>
-          <FastTip label={actionsTitle() ?? 'Spawn an isolated Build thread from this plan'}>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={actionsDisabled()}
-              title={actionsTitle()}
-              onClick={() => (local.onBuildInNewChat ?? local.onAcceptAndBuild)?.()}
-            >
-              <span class="i-mdi-source-branch-plus size-3.5" aria-hidden="true" />
-              <span>Build in new chat</span>
-            </Button>
-          </FastTip>
-        </Show>
-        <Show when={local.onBuildHere !== undefined}>
-          <FastTip label={actionsTitle() ?? 'Implement the plan inline in this thread'}>
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={actionsDisabled()}
-              title={actionsTitle()}
-              onClick={() => local.onBuildHere?.()}
-            >
-              <span class="i-mdi-hammer-wrench size-3.5" aria-hidden="true" />
-              <span>Build here</span>
-            </Button>
-          </FastTip>
-        </Show>
-        <Show
-          when={
-            local.onSyncToCanvas !== undefined ||
-            local.onAcceptPlan !== undefined ||
-            local.onFocusMiniCanvas !== undefined
-          }
-        >
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={actionsDisabled()}
-            onClick={() =>
-              (local.onSyncToCanvas ?? local.onAcceptPlan ?? local.onFocusMiniCanvas)?.()
-            }
-          >
-            <span class="i-mdi-graph-outline size-3.5" aria-hidden="true" />
-            <span>Sync to Canvas</span>
-          </Button>
-        </Show>
-      </div>
-      <Show when={!canEdit()}>
-        <p class="flex items-center gap-1.5 text-meta text-muted">
-          <StatusDot tone={runStatusTone('waiting_human')} />
-          <span>
-            Plan actions need edit permission
-            {perms.machineName() !== '' ? ` on ${perms.machineName()}` : ''}.
-          </span>
-        </p>
-      </Show>
+                        <Badge variant={task.status === 'completed' ? 'success' : 'neutral'}>
+                          {taskStatusLabel(task.status)}
+                        </Badge>
+                      </span>
+                      <Show when={(task.dependsOn ?? []).length > 0}>
+                        <span class="mt-0.5 flex flex-wrap items-center gap-1">
+                          <span
+                            class="i-mdi-link-variant size-3 shrink-0 text-muted"
+                            aria-hidden="true"
+                          />
+                          <For each={task.dependsOn ?? []}>
+                            {(dep) => (
+                              <span class="inline-flex max-w-32 items-center rounded-pill border border-line bg-panel px-1.5 py-px text-code text-muted">
+                                <TruncateTip title={dep} triggerClass="block truncate">
+                                  {dep}
+                                </TruncateTip>
+                              </span>
+                            )}
+                          </For>
+                        </span>
+                      </Show>
+                      <Show when={(task.acceptance ?? '').trim() !== ''}>
+                        <span class="mt-0.5 block truncate text-meta text-muted">
+                          <TruncateTip title={task.acceptance ?? ''} triggerClass="block truncate">
+                            {(task.acceptance ?? '').trim()}
+                          </TruncateTip>
+                        </span>
+                      </Show>
+                    </span>
+                  </li>
+                )}
+              </For>
+            </ul>
+            <Show when={(local.plan.acceptanceHint ?? '').trim() !== ''}>
+              <p class="flex items-start gap-1.5 text-meta text-muted">
+                <span
+                  class="i-mdi-shield-check-outline mt-0.5 size-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <span class="min-w-0 flex-1 break-words">
+                  {(local.plan.acceptanceHint ?? '').trim()}
+                </span>
+              </p>
+            </Show>
+            <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <Show
+                when={local.onBuildInNewChat !== undefined || local.onAcceptAndBuild !== undefined}
+              >
+                <FastTip label={actionsTitle() ?? 'Spawn an isolated Build thread from this plan'}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={actionsDisabled()}
+                    title={actionsTitle()}
+                    onClick={() => (local.onBuildInNewChat ?? local.onAcceptAndBuild)?.()}
+                  >
+                    <span class="i-mdi-source-branch-plus size-3.5" aria-hidden="true" />
+                    <span>Build in new chat</span>
+                  </Button>
+                </FastTip>
+              </Show>
+              <Show when={local.onBuildHere !== undefined}>
+                <FastTip label={actionsTitle() ?? 'Implement the plan inline in this thread'}>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={actionsDisabled()}
+                    title={actionsTitle()}
+                    onClick={() => local.onBuildHere?.()}
+                  >
+                    <span class="i-mdi-hammer-wrench size-3.5" aria-hidden="true" />
+                    <span>Build here</span>
+                  </Button>
+                </FastTip>
+              </Show>
+              <Show
+                when={
+                  local.onSyncToCanvas !== undefined ||
+                  local.onAcceptPlan !== undefined ||
+                  local.onFocusMiniCanvas !== undefined
+                }
+              >
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={actionsDisabled()}
+                  onClick={() =>
+                    (local.onSyncToCanvas ?? local.onAcceptPlan ?? local.onFocusMiniCanvas)?.()
+                  }
+                >
+                  <span class="i-mdi-graph-outline size-3.5" aria-hidden="true" />
+                  <span>Sync to Canvas</span>
+                </Button>
+              </Show>
+            </div>
+            <Show when={!canEdit()}>
+              <p class="flex items-center gap-1.5 text-meta text-muted">
+                <StatusDot tone={runStatusTone('waiting_human')} />
+                <span>
+                  Plan actions need edit permission
+                  {perms.machineName() !== '' ? ` on ${perms.machineName()}` : ''}.
+                </span>
+              </p>
+            </Show>
+          </div>
+        </CollapsibleContent>
+      </CollapsibleRoot>
     </div>
   );
 }
@@ -322,14 +379,22 @@ export function livingPlanFromPatchEvents(events: readonly AgentStreamEvent[]): 
 }
 
 const PLAN_FENCE_PATTERN = /```\s*(plan|tasks|checklist|todo)\s*\n([\s\S]*?)```/iu;
-const PLAN_LINE_PATTERN = /^\s*(?:\d+[.)]|[-*+])\s*(?:\[[ xX]\]\s*)?(.+?)\s*$/u;
+const FENCED_PLAN_LINE_PATTERN = /^\s*(?:\d+[.)]|[-*+])\s+(?:\[[ xX]\]\s+)?(.+?)\s*$/u;
+const UNFENCED_PLAN_LINE_PATTERN =
+  /^\s*(?:\d+[.)]\s+(?:\[[ xX]\]\s+)?|[-*+]\s+\[[ xX]\]\s+)(.+?)\s*$/u;
+const HORIZONTAL_RULE_PATTERN = /^\s*(?:---+|\*\*\*+|___+)\s*$/u;
 const PLAN_HEADING_PATTERN = /^\s*#{1,3}\s+(.+?)\s*$/u;
 
-function planTasksFromLines(lines: readonly string[], prefix: string): LivingPlanTask[] {
+function planTasksFromLines(
+  lines: readonly string[],
+  prefix: string,
+  pattern: RegExp,
+): LivingPlanTask[] {
   const tasks: LivingPlanTask[] = [];
   let idx = 0;
   for (const line of lines) {
-    const match = PLAN_LINE_PATTERN.exec(line);
+    if (HORIZONTAL_RULE_PATTERN.test(line)) continue;
+    const match = pattern.exec(line);
     if (match === null) continue;
     const title = (match[1] ?? '').trim();
     if (title === '') continue;
@@ -341,8 +406,8 @@ function planTasksFromLines(lines: readonly string[], prefix: string): LivingPla
 
 /**
  * Builds an inline plan from a structured markdown plan emitted in Plan mode:
- * a fenced plan/tasks block or a numbered checklist. Returns null when no
- * ordered steps are found.
+ * a fenced plan/tasks block or an unfenced numbered/checkbox checklist with at
+ * least 2 steps. Bold prose like `**Done**:` and stray bullets are ignored.
  */
 export function livingPlanFromMarkdownBody(body: string, prefix = 'md-plan'): LivingPlan | null {
   const text = (body ?? '').trim();
@@ -358,8 +423,13 @@ export function livingPlanFromMarkdownBody(body: string, prefix = 'md-plan'): Li
       break;
     }
   }
-  const tasks = planTasksFromLines(lines, prefix);
-  if (tasks.length === 0) return null;
+  const tasks = planTasksFromLines(
+    lines,
+    prefix,
+    fence !== null ? FENCED_PLAN_LINE_PATTERN : UNFENCED_PLAN_LINE_PATTERN,
+  );
+  const minTasks = fence !== null ? 1 : 2;
+  if (tasks.length < minTasks) return null;
   return { title, tasks };
 }
 

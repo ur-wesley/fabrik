@@ -1,9 +1,19 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { okAsync } from '@ur-wesley/ts-prelude/result';
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { api } from '../../lib/api';
 import type { DelegatedTask } from '../../types/canvas/control-plane';
 import { DelegatedThreadCard } from './delegated-thread-card';
+
+function finishCollapseAnimation(host: HTMLElement): void {
+  const body = host.querySelector('[data-testid="delegated-thread-body"]');
+  if (body !== null && body.hasAttribute('data-closed')) {
+    const ev = new Event('animationend');
+    Object.defineProperty(ev, 'animationName', { value: '' });
+    body.dispatchEvent(ev);
+  }
+}
 
 function task(overrides: Partial<DelegatedTask> = {}): DelegatedTask {
   return {
@@ -105,6 +115,76 @@ describe('DelegatedThreadCard', () => {
       dispose();
       host.remove();
       cancelSpy.mockRestore();
+    }
+  });
+
+  test('minimizes and expands with summary counts, agent glyph avatar, and elapsed timer', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const createdTenSecAgo = new Date(Date.now() - 10_000).toISOString();
+    const tasks = [
+      task({ id: 't-run', created_at: createdTenSecAgo, status: 'running', agent: 'builder' }),
+      task({ id: 't-done', status: 'done', agent: 'researcher', summary: 'Finished scan.' }),
+      task({ id: 't-fail', status: 'failed', agent: 'reviewer', error_text: 'Boom' }),
+    ];
+    const dispose = render(
+      () => <DelegatedThreadCard boardId="board-1" parentSessionId="parent-1" tasks={tasks} />,
+      host,
+    );
+    try {
+      expect(host.textContent ?? '').toContain('1 running');
+      expect(host.textContent ?? '').toContain('1 done');
+      expect(host.textContent ?? '').toContain('1 failed');
+      expect(host.textContent ?? '').toMatch(/\d+s/);
+      expect(host.querySelector('[data-agent-glyph]')).not.toBeNull();
+
+      const toggle = host.querySelector<HTMLButtonElement>(
+        '[data-testid="delegated-thread-toggle"]',
+      );
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      toggle?.click();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      finishCollapseAnimation(host);
+      expect(host.querySelector('[data-testid="delegated-thread-body"]')).toBeNull();
+      expect(host.textContent ?? '').toContain('1 running');
+      expect(host.textContent ?? '').not.toContain('Finished scan.');
+
+      toggle?.click();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent ?? '').toContain('Finished scan.');
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('clears stale delegated tasks immediately when parentSessionId changes', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const listSpy = spyOn(api, 'listChatDelegates').mockImplementation((_bid, sid) => {
+      if (sid === 'parent-1') {
+        return okAsync([task({ id: 't-1', summary: 'Parent one work' })]);
+      }
+      return okAsync([]);
+    });
+    const [sessionId, setSessionId] = createSignal('parent-1');
+    const dispose = render(
+      () => <DelegatedThreadCard boardId="board-1" parentSessionId={sessionId()} />,
+      host,
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(host.textContent ?? '').toContain('Parent one work');
+
+      setSessionId('parent-2');
+      expect(host.querySelector('[data-testid="delegated-thread-card"]')).toBeNull();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(host.querySelector('[data-testid="delegated-thread-card"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+      listSpy.mockRestore();
     }
   });
 });

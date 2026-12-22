@@ -103,8 +103,15 @@ export function rosterRowSummary(step: StreamWorkStep): string {
   const status = rosterStatus(step);
   if (status === 'running') {
     const lastChild = step.children.at(-1);
+    const execCmd = (lastChild?.exec?.command ?? '').trim();
+    if (execCmd !== '') {
+      return `Running $ ${execCmd}`;
+    }
     const current = (lastChild?.label ?? '').trim() || step.inputSummary.trim();
-    return current === '' ? 'Running…' : `Running ${current}`;
+    if (current === '') {
+      return 'Running…';
+    }
+    return /^running\b/iu.test(current) ? current : `Running ${current}`;
   }
   if (status === 'error') {
     return firstLine(step.outputBody) || firstLine(step.body) || 'Failed';
