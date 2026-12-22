@@ -22,6 +22,7 @@ import {
   type LatticeWorkspaceState,
 } from './components/lattice/lattice-tree-helpers';
 import { ScopedErrorBoundary } from './components/scoped-error-boundary';
+import { PaneSkeleton } from './components/ui/pane-skeleton';
 import { useAppContext } from './context/app-context';
 import { useMainLayoutProps } from './context/main-layout-props';
 import { pauseIdlePrefetch } from './lib/route-prefetch';
@@ -178,11 +179,7 @@ function ScreenPane(props: ScreenPaneProps): JSX.Element {
         title={`${SCREEN_TITLES[props.screen]} view failed to render`}
         variant="panel"
       >
-        <Suspense
-          fallback={
-            <div class="flex flex-1 items-center justify-center text-meta">Loading view…</div>
-          }
-        >
+        <Suspense fallback={<PaneSkeleton label={`Loading ${SCREEN_TITLES[props.screen]}`} />}>
           {props.children}
         </Suspense>
       </ScopedErrorBoundary>
@@ -498,13 +495,7 @@ export function AppScreenOutlet(): JSX.Element {
         </For>
       }
     >
-      <Suspense
-        fallback={
-          <div class="flex h-full w-full items-center justify-center text-meta">
-            Loading workspace…
-          </div>
-        }
-      >
+      <Suspense fallback={<PaneSkeleton label="Loading workspace" />}>
         <LazyLatticeWorkspace
           views={views()}
           controlledState={routeLattice.state()}
