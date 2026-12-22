@@ -5,6 +5,9 @@ import { createPromptReplyMachine } from './chat-prompt-machines';
 import {
   buildQuestionSubmissionPayload,
   createQuestionWizardMachine,
+  initialAnswersForQuestion,
+  isQuestionAnswerProvided,
+  normalizeQuestionFieldType,
 } from './question-wizard-machine';
 import type { CanvasQuestionRequest } from '../../types/canvas';
 
@@ -55,6 +58,76 @@ describe('createQuestionWizardMachine', () => {
 
     const payload = buildQuestionSubmissionPayload(question, wiz.context().answers);
     expect(payload).toEqual({ mode: 'local', confirm: false });
+    wiz.dispose();
+  });
+
+  test('normalizes field type aliases for initial answers and required checks', () => {
+    expect(normalizeQuestionFieldType('select')).toBe('string');
+    expect(normalizeQuestionFieldType('TEXTAREA')).toBe('string');
+    expect(normalizeQuestionFieldType('radio')).toBe('string');
+    expect(normalizeQuestionFieldType('enum')).toBe('string');
+    expect(normalizeQuestionFieldType('')).toBe('string');
+    expect(normalizeQuestionFieldType('multi_select')).toBe('multiselect');
+    expect(normalizeQuestionFieldType('checkbox')).toBe('multiselect');
+    expect(normalizeQuestionFieldType('bool')).toBe('boolean');
+    expect(normalizeQuestionFieldType('confirm')).toBe('boolean');
+    expect(normalizeQuestionFieldType('int')).toBe('integer');
+    expect(normalizeQuestionFieldType('float')).toBe('number');
+
+    const pickField = { key: 'pick', type: 'multi_select', required: true };
+    const okField = { key: 'ok', type: 'confirm', required: true };
+    const noteField = { key: 'note', type: 'textarea', required: true };
+    const countField = { key: 'count', type: 'int', required: true };
+    const question: CanvasQuestionRequest = {
+      id: 'q-norm',
+      title: 'Normalized',
+      fields: [pickField, okField, noteField, countField],
+    };
+
+    expect(initialAnswersForQuestion(question)).toEqual({
+      pick: [],
+      ok: false,
+      note: '',
+      count: '',
+    });
+    expect(isQuestionAnswerProvided(pickField, [])).toBe(false);
+    expect(isQuestionAnswerProvided(pickField, ['a'])).toBe(true);
+    expect(isQuestionAnswerProvided(okField, false)).toBe(true);
+    expect(isQuestionAnswerProvided(noteField, 'hello')).toBe(true);
+    expect(isQuestionAnswerProvided(countField, 3)).toBe(true);
+  });
+
+  test('updates custom draft in multiselect without clobbering selected options', () => {
+    const question: CanvasQuestionRequest = {
+      id: 'q-ms-custom',
+      title: 'Tags',
+      fields: [
+        {
+          key: 'tags',
+          type: 'multi_select',
+          required: true,
+          custom: true,
+          options: [
+            { value: 'a', label: 'Alpha' },
+            { value: 'b', label: 'Beta' },
+          ],
+        },
+      ],
+    };
+
+    const wiz = createQuestionWizardMachine(question);
+    wiz.send({ type: 'TOGGLE_MULTI', key: 'tags', optionValue: 'a' });
+    wiz.send({ type: 'SET_CUSTOM_DRAFT', key: 'tags', value: 'Gamma' });
+    expect(wiz.context().answers.tags).toEqual(['a', 'Gamma']);
+
+    // Editing the custom draft replaces the previous custom value, not selected options.
+    wiz.send({ type: 'SET_CUSTOM_DRAFT', key: 'tags', value: 'Delta' });
+    expect(wiz.context().answers.tags).toEqual(['a', 'Delta']);
+
+    // Typing a value that matches an option label/value does not remove it when cleared.
+    wiz.send({ type: 'SET_CUSTOM_DRAFT', key: 'tags', value: 'a' });
+    wiz.send({ type: 'SET_CUSTOM_DRAFT', key: 'tags', value: '' });
+    expect(wiz.context().answers.tags).toEqual(['a']);
     wiz.dispose();
   });
 });

@@ -1,4 +1,4 @@
-import { For, Show, type JSX } from 'solid-js';
+import { For, Show, createSignal, onCleanup, type JSX } from 'solid-js';
 import { Badge } from '../../components/ui/badge';
 import {
   DropdownMenuContent,
@@ -14,8 +14,8 @@ import { RowButton } from '../../components/ui/row-button';
 import { Button } from '../../components/ui/button';
 import { formatTokens, type ScopedThoughtSummary } from './chat-center-helpers';
 import { PaneHeader } from '../../components/ui/pane-header';
-import { ChatShipMenu } from './chat-ship-menu';
-import { ChatWorktreeMenu } from './chat-worktree-menu';
+import { createChatShipMenu } from './chat-ship-menu';
+import { createChatWorktreeMenu } from './chat-worktree-menu';
 import type { SessionDiffStat } from '../../types/canvas';
 
 export type ChatWorkbenchTab = 'canvas' | 'diff' | 'terminal';
@@ -62,10 +62,21 @@ export interface ChatCenterHeaderProps {
  * Full thread header toolbar (or compact scoped-thought strip) for ChatCenterPane.
  */
 export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
+  const [narrow, setNarrow] = createSignal(false);
+  const observeHeader = (element: HTMLDivElement): void => {
+    if (typeof ResizeObserver !== 'function') return;
+    const observer = new ResizeObserver(() => setNarrow(element.clientWidth < 1040));
+    observer.observe(element);
+    onCleanup(() => observer.disconnect());
+  };
+  const openDiff = (): void => {
+    if (props.onOpenDiff !== undefined) props.onOpenDiff();
+    else props.onOpenWorkbenchTab?.('diff');
+  };
   return (
     <>
       <Show when={props.compact !== true}>
-        <PaneHeader divider="subtle">
+        <PaneHeader ref={observeHeader} divider="subtle" class="gap-1 px-2">
           <span class="i-mdi-forum-outline size-4 shrink-0 text-muted" aria-hidden="true" />
           <Show
             when={props.renaming}
@@ -96,7 +107,7 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
                       {props.headerTitle}
                     </span>
                     <span
-                      class="i-mdi-pencil-outline size-3 shrink-0 text-muted opacity-0 transition-opacity group-hover/title:opacity-100"
+                      class="i-mdi-pencil-outline size-3 shrink-0 text-muted opacity-0 transition-opacity group-hover/title:opacity-100 group-focus-visible/title:opacity-100"
                       aria-hidden="true"
                     />
                   </RowButton>
@@ -151,7 +162,11 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
           <Show when={props.liveActive}>
             <FastTip
               label={props.livePhaseLabel}
-              triggerClass="inline-flex min-w-0 max-w-44 shrink-0"
+              triggerClass={
+                narrow()
+                  ? 'inline-flex min-w-0 max-w-20 shrink-0'
+                  : 'inline-flex min-w-0 max-w-44 shrink-0'
+              }
             >
               <span class="inline-flex min-w-0 items-center gap-1.5 text-meta">
                 <span
@@ -164,191 +179,243 @@ export function ChatCenterHeader(props: ChatCenterHeaderProps): JSX.Element {
           </Show>
 
           <Show when={props.sessionId}>
-            {(sid) => (
-              <>
-                <Show when={(props.parentSessionId ?? '').trim() !== ''}>
-                  <FastTip
-                    label={(props.parentSessionTitle ?? '').trim() || 'Open parent thread'}
-                    triggerClass="inline-flex shrink-0"
-                  >
-                    <RowButton
-                      type="button"
-                      onClick={() => props.onSelectParent?.()}
-                      aria-label={`Back to parent thread ${(props.parentSessionTitle ?? '').trim() || ''}`.trim()}
-                      class="inline-flex max-w-44 cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-meta text-fg transition-colors hover:border-accent"
-                    >
-                      <span class="i-mdi-arrow-left size-3 shrink-0" aria-hidden="true" />
-                      <span class="truncate font-medium">
-                        {(props.parentSessionTitle ?? '').trim() || 'Plan'}
-                      </span>
-                    </RowButton>
-                  </FastTip>
-                </Show>
-                <Show
-                  when={
-                    (props.parentSessionId ?? '').trim() === '' &&
-                    (props.scopedThoughtsSummary?.length ?? 0) > 0
-                  }
-                >
-                  <FastTip
-                    label={
-                      (props.scopedThoughtsSummary?.[0]?.title ?? '').trim() || 'Open on Canvas'
-                    }
-                    triggerClass="inline-flex shrink-0"
-                  >
-                    <RowButton
-                      type="button"
-                      onClick={() => {
-                        const first = props.scopedThoughtsSummary?.[0];
-                        if (first !== undefined) {
-                          props.onOpenThought?.(first.id);
-                        }
-                      }}
-                      aria-label={`Back to Canvas ${(props.scopedThoughtsSummary?.[0]?.title ?? '').trim()}`}
-                      class="inline-flex max-w-44 cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-meta text-fg transition-colors hover:border-accent"
-                    >
-                      <span class="i-mdi-arrow-left size-3 shrink-0" aria-hidden="true" />
-                      <span class="truncate">
-                        Canvas: {(props.scopedThoughtsSummary?.[0]?.title ?? '').trim() || 'card'}
-                      </span>
-                    </RowButton>
-                  </FastTip>
-                </Show>
-                <Show when={props.archived === true}>
-                  <Badge variant="neutral">Archived</Badge>
-                </Show>
-                <Show
-                  when={
-                    (props.diffStat?.additions ?? 0) + (props.diffStat?.deletions ?? 0) > 0 &&
-                    props.onOpenDiff !== undefined
-                  }
-                >
-                  <FastTip label="Open Diff workbench" triggerClass="inline-flex shrink-0">
-                    <RowButton
-                      type="button"
-                      onClick={() => props.onOpenDiff?.()}
-                      aria-label="Open Diff workbench"
-                      class="inline-flex cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-code tabular-nums"
-                    >
-                      <span class="text-success">+{props.diffStat?.additions ?? 0}</span>
-                      <span class="text-danger">-{props.diffStat?.deletions ?? 0}</span>
-                    </RowButton>
-                  </FastTip>
-                </Show>
-                <ChatWorktreeMenu boardId={props.boardId ?? null} sessionId={sid()} />
-                <ChatShipMenu boardId={props.boardId ?? null} sessionId={sid()} />
-                <Show when={props.onOpenCanvas !== undefined}>
-                  <IconButton
-                    icon="i-mdi-graph-outline"
-                    label="Open Canvas"
-                    aria-label="Open Canvas"
-                    onClick={() => props.onOpenCanvas?.()}
-                  />
-                </Show>
-                <Show when={props.onOpenWorkbenchTab !== undefined}>
-                  <IconButton
-                    icon="i-mdi-file-compare"
-                    label="Open Diff workbench"
-                    aria-label="Open Diff workbench"
-                    onClick={() => props.onOpenWorkbenchTab?.('diff')}
-                  />
-                  <IconButton
-                    icon="i-mdi-console"
-                    label="Open Terminal workbench"
-                    aria-label="Open Terminal workbench"
-                    onClick={() => props.onOpenWorkbenchTab?.('terminal')}
-                  />
-                </Show>
-                <Show when={props.confirmDelete}>
-                  <FastTip label="Confirm delete thread" triggerClass="inline-flex shrink-0">
-                    <Button
-                      variant="danger"
-                      size="sm"
-                      aria-label="Confirm delete thread"
-                      onClick={() => {
-                        props.onClearConfirmDelete();
-                        props.onDelete?.(sid());
-                      }}
-                      onBlur={() => props.onClearConfirmDelete()}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Escape') {
-                          event.preventDefault();
-                          props.onClearConfirmDelete();
-                        }
-                      }}
-                    >
-                      Confirm delete
-                    </Button>
-                  </FastTip>
-                </Show>
-                <DropdownMenuRoot placement="bottom-end">
-                  <FastTip label="Thread actions">
-                    <DropdownMenuTrigger
-                      aria-label="Thread actions"
-                      class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg focus:outline-none"
-                    >
-                      <span class="i-mdi-dots-horizontal size-4" aria-hidden="true" />
-                    </DropdownMenuTrigger>
-                  </FastTip>
-                  <DropdownMenuContent class="min-w-44">
-                    <Show when={props.sending}>
-                      <DropdownMenuItem
-                        variant="destructive"
-                        iconClass="i-mdi-stop"
-                        onSelect={() => props.onCancel()}
+            {(sid) => {
+              const context = {
+                get boardId() {
+                  return props.boardId ?? null;
+                },
+                get sessionId() {
+                  return sid();
+                },
+              };
+              const ship = createChatShipMenu(context);
+              const worktree = createChatWorktreeMenu(context);
+              return (
+                <>
+                  {ship.dialogs()}
+                  <Show when={!narrow()}>
+                    <Show when={(props.parentSessionId ?? '').trim() !== ''}>
+                      <FastTip
+                        label={(props.parentSessionTitle ?? '').trim() || 'Open parent thread'}
+                        triggerClass="inline-flex shrink-0"
                       >
-                        Stop session
+                        <RowButton
+                          type="button"
+                          onClick={() => props.onSelectParent?.()}
+                          aria-label={`Back to parent thread ${(props.parentSessionTitle ?? '').trim() || ''}`.trim()}
+                          class="inline-flex max-w-44 cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-meta text-fg transition-colors hover:border-accent"
+                        >
+                          <span class="i-mdi-arrow-left size-3 shrink-0" aria-hidden="true" />
+                          <span class="truncate font-medium">
+                            {(props.parentSessionTitle ?? '').trim() || 'Plan'}
+                          </span>
+                        </RowButton>
+                      </FastTip>
+                    </Show>
+                    <Show
+                      when={
+                        (props.parentSessionId ?? '').trim() === '' &&
+                        (props.scopedThoughtsSummary?.length ?? 0) > 0
+                      }
+                    >
+                      <FastTip
+                        label={
+                          (props.scopedThoughtsSummary?.[0]?.title ?? '').trim() || 'Open on Canvas'
+                        }
+                        triggerClass="inline-flex shrink-0"
+                      >
+                        <RowButton
+                          type="button"
+                          onClick={() => {
+                            const first = props.scopedThoughtsSummary?.[0];
+                            if (first !== undefined) {
+                              props.onOpenThought?.(first.id);
+                            }
+                          }}
+                          aria-label={`Back to Canvas ${(props.scopedThoughtsSummary?.[0]?.title ?? '').trim()}`}
+                          class="inline-flex max-w-44 cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-meta text-fg transition-colors hover:border-accent"
+                        >
+                          <span class="i-mdi-arrow-left size-3 shrink-0" aria-hidden="true" />
+                          <span class="truncate">
+                            Canvas:{' '}
+                            {(props.scopedThoughtsSummary?.[0]?.title ?? '').trim() || 'card'}
+                          </span>
+                        </RowButton>
+                      </FastTip>
+                    </Show>
+                  </Show>
+                  <Show when={props.archived === true}>
+                    <Badge variant="neutral">Archived</Badge>
+                  </Show>
+                  <Show
+                    when={props.onOpenDiff !== undefined || props.onOpenWorkbenchTab !== undefined}
+                  >
+                    <Show
+                      when={(props.diffStat?.additions ?? 0) + (props.diffStat?.deletions ?? 0) > 0}
+                      fallback={
+                        <IconButton
+                          icon="i-mdi-file-compare"
+                          label="Open Diff workbench"
+                          onClick={openDiff}
+                        />
+                      }
+                    >
+                      <FastTip label="Open Diff workbench" triggerClass="inline-flex shrink-0">
+                        <RowButton
+                          type="button"
+                          onClick={openDiff}
+                          aria-label={`Open Diff workbench, ${props.diffStat?.additions ?? 0} additions and ${props.diffStat?.deletions ?? 0} deletions`}
+                          class="inline-flex cursor-pointer items-center gap-1 rounded-pill border border-line bg-card px-2 py-0.5 text-code tabular-nums"
+                        >
+                          <span class="text-success">+{props.diffStat?.additions ?? 0}</span>
+                          <span class="text-danger">-{props.diffStat?.deletions ?? 0}</span>
+                        </RowButton>
+                      </FastTip>
+                    </Show>
+                  </Show>
+                  <Show when={!narrow()}>
+                    {worktree.toolbar()}
+                    {ship.toolbar()}
+                    <Show when={props.onOpenCanvas !== undefined}>
+                      <IconButton
+                        icon="i-mdi-graph-outline"
+                        label="Open Canvas"
+                        aria-label="Open Canvas"
+                        onClick={() => props.onOpenCanvas?.()}
+                      />
+                    </Show>
+                    <Show when={props.onOpenWorkbenchTab !== undefined}>
+                      <IconButton
+                        icon="i-mdi-console"
+                        label="Open Terminal workbench"
+                        aria-label="Open Terminal workbench"
+                        onClick={() => props.onOpenWorkbenchTab?.('terminal')}
+                      />
+                    </Show>
+                  </Show>
+                  <Show when={props.sending}>
+                    <IconButton
+                      label="Stop running session"
+                      shortcut="Escape"
+                      variant="danger"
+                      icon="i-mdi-stop"
+                      onClick={props.onCancel}
+                    />
+                  </Show>
+                  <Show when={props.confirmDelete}>
+                    <FastTip label="Confirm delete thread" triggerClass="inline-flex shrink-0">
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        aria-label="Confirm delete thread"
+                        onClick={() => {
+                          props.onClearConfirmDelete();
+                          props.onDelete?.(sid());
+                        }}
+                        onBlur={() => props.onClearConfirmDelete()}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') {
+                            event.preventDefault();
+                            props.onClearConfirmDelete();
+                          }
+                        }}
+                      >
+                        Confirm delete
+                      </Button>
+                    </FastTip>
+                  </Show>
+                  <DropdownMenuRoot placement="bottom-end">
+                    <FastTip label="Thread actions">
+                      <DropdownMenuTrigger
+                        aria-label="Thread actions"
+                        class="flex size-7 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg focus:outline-none"
+                      >
+                        <span class="i-mdi-dots-horizontal size-4" aria-hidden="true" />
+                      </DropdownMenuTrigger>
+                    </FastTip>
+                    <DropdownMenuContent class="min-w-44">
+                      <Show when={narrow()}>
+                        <Show
+                          when={(props.parentSessionId ?? '').trim() !== ''}
+                          fallback={
+                            <Show when={props.scopedThoughtsSummary?.[0]}>
+                              {(thought) => (
+                                <DropdownMenuItem
+                                  onSelect={() => props.onOpenThought?.(thought().id)}
+                                >
+                                  Back to Canvas {thought().title}
+                                </DropdownMenuItem>
+                              )}
+                            </Show>
+                          }
+                        >
+                          <DropdownMenuItem onSelect={() => props.onSelectParent?.()}>
+                            Back to parent thread {props.parentSessionTitle}
+                          </DropdownMenuItem>
+                        </Show>
+                        {worktree.submenu()}
+                        {ship.submenu()}
+                        <Show when={props.onOpenCanvas !== undefined}>
+                          <DropdownMenuItem onSelect={() => props.onOpenCanvas?.()}>
+                            Open Canvas
+                          </DropdownMenuItem>
+                        </Show>
+                        <Show when={props.onOpenWorkbenchTab !== undefined}>
+                          <DropdownMenuItem onSelect={() => props.onOpenWorkbenchTab?.('terminal')}>
+                            Open Terminal workbench
+                          </DropdownMenuItem>
+                        </Show>
+                        <DropdownMenuSeparator />
+                      </Show>
+                      <DropdownMenuItem
+                        iconClass="i-mdi-pencil-outline"
+                        onSelect={() => props.onStartRename()}
+                      >
+                        Rename thread
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        iconClass="i-mdi-content-copy"
+                        onSelect={() => props.onCopyTranscript()}
+                      >
+                        Copy transcript
+                      </DropdownMenuItem>
+                      <DropdownMenuItem
+                        iconClass="i-mdi-sparkles"
+                        onSelect={() => props.onRegenerateTitle()}
+                      >
+                        Regenerate title
+                      </DropdownMenuItem>
+                      <Show when={props.onMoveToProject !== undefined}>
+                        <DropdownMenuItem
+                          iconClass="i-mdi-folder-move-outline"
+                          onSelect={() => props.onMoveToProject?.(sid())}
+                        >
+                          Move to project…
+                        </DropdownMenuItem>
+                      </Show>
+                      <DropdownMenuItem
+                        iconClass={
+                          props.archived === true
+                            ? 'i-mdi-archive-arrow-up-outline'
+                            : 'i-mdi-archive-outline'
+                        }
+                        onSelect={() => props.onArchive?.(sid(), !(props.archived === true))}
+                      >
+                        {props.archived === true ? 'Restore thread' : 'Archive thread'}
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
-                    </Show>
-                    <DropdownMenuItem
-                      iconClass="i-mdi-pencil-outline"
-                      onSelect={() => props.onStartRename()}
-                    >
-                      Rename thread
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      iconClass="i-mdi-content-copy"
-                      onSelect={() => props.onCopyTranscript()}
-                    >
-                      Copy transcript
-                    </DropdownMenuItem>
-                    <DropdownMenuItem
-                      iconClass="i-mdi-sparkles"
-                      onSelect={() => props.onRegenerateTitle()}
-                    >
-                      Regenerate title
-                    </DropdownMenuItem>
-                    <Show when={props.onMoveToProject !== undefined}>
                       <DropdownMenuItem
-                        iconClass="i-mdi-folder-move-outline"
-                        onSelect={() => props.onMoveToProject?.(sid())}
+                        variant="destructive"
+                        iconClass="i-mdi-trash-can-outline"
+                        onSelect={() => props.onArmConfirmDelete()}
                       >
-                        Move to project…
+                        Delete thread
                       </DropdownMenuItem>
-                    </Show>
-                    <DropdownMenuItem
-                      iconClass={
-                        props.archived === true
-                          ? 'i-mdi-archive-arrow-up-outline'
-                          : 'i-mdi-archive-outline'
-                      }
-                      onSelect={() => props.onArchive?.(sid(), !(props.archived === true))}
-                    >
-                      {props.archived === true ? 'Restore thread' : 'Archive thread'}
-                    </DropdownMenuItem>
-                    <DropdownMenuSeparator />
-                    <DropdownMenuItem
-                      variant="destructive"
-                      iconClass="i-mdi-trash-can-outline"
-                      onSelect={() => props.onArmConfirmDelete()}
-                    >
-                      Delete thread
-                    </DropdownMenuItem>
-                  </DropdownMenuContent>
-                </DropdownMenuRoot>
-              </>
-            )}
+                    </DropdownMenuContent>
+                  </DropdownMenuRoot>
+                </>
+              );
+            }}
           </Show>
         </PaneHeader>
       </Show>

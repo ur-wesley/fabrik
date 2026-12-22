@@ -33,7 +33,7 @@ export function ChatTodoChecklist(props: ChatTodoChecklistProps): JSX.Element {
     return s.total > 0 && s.done === s.total;
   });
 
-  const [open, setOpen] = createSignal(untrack(() => !local.state.finished));
+  const [open, setOpen] = createSignal(false);
   let prevFinished = untrack(() => local.state.finished);
   let prevTurn: string | null = untrack(() => local.state.turnId);
   let manualAfterFinish = false;
@@ -45,7 +45,7 @@ export function ChatTodoChecklist(props: ChatTodoChecklistProps): JSX.Element {
       prevTurn = turnId;
       prevFinished = finished;
       manualAfterFinish = false;
-      setOpen(!finished);
+      setOpen(false);
       return;
     }
     if (!prevFinished && finished && !manualAfterFinish) {
@@ -73,7 +73,7 @@ export function ChatTodoChecklist(props: ChatTodoChecklistProps): JSX.Element {
     <Show when={local.state.items.length > 0}>
       <div
         class={cn(
-          'pointer-events-auto mx-auto mb-1.5 w-full max-w-3xl rounded-card border border-card-line bg-card/95 px-2.5 py-1.5',
+          'pointer-events-auto mx-auto mb-1.5 w-full max-w-3xl rounded-card border border-card-line bg-card px-2.5 py-1.5',
           local.class,
         )}
       >

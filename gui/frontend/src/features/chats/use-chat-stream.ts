@@ -524,6 +524,14 @@ export function useChatStream(opts: UseChatStreamOptions) {
         if (!guard.accept(envelope.turn_id ?? '', envelope.index)) {
           return;
         }
+        const patchStatus = (event.status ?? '').trim().toLowerCase();
+        const isActiveWorkPatch =
+          event.kind === 'tool_start' ||
+          event.kind === 'thinking' ||
+          (event.kind === 'activity' && (patchStatus === 'running' || patchStatus === 'start'));
+        if (!state.sending() && isActiveWorkPatch) {
+          state.setSendingForSession(envelope.session_id, true);
+        }
         live.ingestPatch(event, envelope.turn_id ?? '');
         reportBoardMutation(event, () => opts.onBoardMutated()?.());
         const compactionStatus = (event.status ?? '').trim().toLowerCase();

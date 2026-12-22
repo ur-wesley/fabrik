@@ -409,6 +409,21 @@ describe('useChatStream errors and the running turn', () => {
     expect(live.h.state.sending()).toBe(false);
     expect(live.bodies()).not.toContain('late-x');
   });
+
+  it('re-enters working state when a live work patch arrives while idle', async () => {
+    const live = liveHarness('cas-resume-working', () => inactiveTurn(T0));
+    await flushMicrotasks();
+    expect(live.h.state.sending()).toBe(false);
+
+    live.raw(T1, 0, {
+      kind: 'tool_start',
+      tool: 'shell',
+      title: 'Running bun test',
+      status: 'running',
+    });
+    await flushMicrotasks();
+    expect(live.h.state.sending()).toBe(true);
+  });
 });
 
 describe('useChatStream a send that loses the turn to the drain', () => {

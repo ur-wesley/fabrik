@@ -590,7 +590,7 @@ export function ChatCenterPane(props: ChatCenterPaneLocalProps): JSX.Element {
               }
             />
           </Suspense>
-          <div class="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col bg-gradient-to-t from-surface via-surface/85 to-transparent pt-6">
+          <div class="z-20 flex shrink-0 flex-col border-t border-line-subtle/60 bg-surface pt-2">
             <Show when={state.allProvidersDisabled()}>
               <p
                 role="note"

@@ -12,6 +12,9 @@ import {
   buildQuestionSubmissionPayload,
   createQuestionWizardMachine,
   isQuestionAnswerProvided,
+  normalizeQuestionFieldType,
+  questionOptionLabel,
+  questionOptionValue,
   visibleQuestionFields,
 } from './question-wizard-machine';
 import type {
@@ -174,6 +177,8 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
 
       <Show when={activeField()} keyed>
         {(field) => {
+          const fieldKind = () => normalizeQuestionFieldType(field.type);
+          const isMulti = () => fieldKind() === 'multiselect';
           const options = () => field.options ?? [];
           const currentVal = () => answers()[field.key];
           const fieldRec = (): CanvasFieldRecommendation | undefined =>
@@ -190,7 +195,7 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
           };
           const isOptionSelected = (val: string): boolean => {
             const cur = currentVal();
-            if (field.type === 'multiselect') {
+            if (isMulti()) {
               return Array.isArray(cur) && cur.includes(val);
             }
             return cur === val;
@@ -210,7 +215,7 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                 </Show>
               </div>
 
-              <Show when={field.type === 'boolean'}>
+              <Show when={fieldKind() === 'boolean'}>
                 <div class="flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
@@ -239,34 +244,32 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                 </div>
               </Show>
 
-              <Show
-                when={
-                  (field.type === 'string' || field.type === 'multiselect') && options().length > 0
-                }
-              >
+              <Show when={(fieldKind() === 'string' || isMulti()) && options().length > 0}>
                 <div class="flex flex-col gap-2">
                   <For each={options()}>
                     {(opt) => {
-                      const recommended = () => isOptionRecommended(opt.value);
+                      const optVal = () => questionOptionValue(opt);
+                      const optLabel = () => questionOptionLabel(opt);
+                      const recommended = () => isOptionRecommended(optVal());
                       return (
                         <RowButton
                           disabled={props.busy}
-                          aria-pressed={isOptionSelected(opt.value)}
+                          aria-pressed={isOptionSelected(optVal())}
                           onClick={() => {
-                            if (field.type === 'multiselect') {
-                              toggleMultiOption(field.key, opt.value);
+                            if (isMulti()) {
+                              toggleMultiOption(field.key, optVal());
                               return;
                             }
-                            selectAndAdvance(field.key, opt.value);
+                            selectAndAdvance(field.key, optVal());
                           }}
                           class={cn(
                             'flex-col items-stretch gap-1 px-3 py-2',
                             'w-full cursor-pointer rounded-control border text-left transition-colors',
-                            optionRowClass(isOptionSelected(opt.value), recommended()),
+                            optionRowClass(isOptionSelected(optVal()), recommended()),
                           )}
                         >
                           <div class="flex w-full items-center justify-between gap-2 text-body-strong text-fg">
-                            <span class="min-w-0">{opt.label}</span>
+                            <span class="min-w-0">{optLabel()}</span>
                             <Show when={recommended()}>
                               <Badge variant="info" class="shrink-0">
                                 Recommended
@@ -285,7 +288,12 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                 </div>
               </Show>
 
-              <Show when={field.type === 'string' && (options().length === 0 || field.custom)}>
+              <Show
+                when={
+                  (fieldKind() === 'string' || isMulti()) &&
+                  (options().length === 0 || field.custom)
+                }
+              >
                 <Input
                   type="text"
                   disabled={props.busy}
@@ -294,13 +302,13 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                     (options().length > 0 ? 'Or type a custom answer…' : 'Type your answer…')
                   }
                   value={stringInputValue(
-                    options().length > 0,
+                    options().length > 0 || isMulti(),
                     customDrafts()[field.key],
                     currentVal(),
                   )}
                   onInput={(e) => {
                     const val = e.currentTarget.value;
-                    if (options().length > 0) {
+                    if (options().length > 0 || isMulti()) {
                       wizard.send({ type: 'SET_CUSTOM_DRAFT', key: field.key, value: val });
                       return;
                     }
@@ -309,10 +317,10 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                 />
               </Show>
 
-              <Show when={field.type === 'number' || field.type === 'integer'}>
+              <Show when={fieldKind() === 'number' || fieldKind() === 'integer'}>
                 <Input
                   type="number"
-                  step={field.type === 'integer' ? '1' : 'any'}
+                  step={fieldKind() === 'integer' ? '1' : 'any'}
                   disabled={props.busy}
                   placeholder={field.placeholder ?? 'Enter a number…'}
                   value={typeof currentVal() === 'number' ? String(currentVal()) : ''}
@@ -323,7 +331,7 @@ export function InteractiveQuestionCard(props: InteractiveQuestionCardProps): JS
                       return;
                     }
                     const parsed =
-                      field.type === 'integer' ? Number.parseInt(raw, 10) : Number(raw);
+                      fieldKind() === 'integer' ? Number.parseInt(raw, 10) : Number(raw);
                     setFieldValue(field.key, Number.isNaN(parsed) ? '' : parsed);
                   }}
                 />

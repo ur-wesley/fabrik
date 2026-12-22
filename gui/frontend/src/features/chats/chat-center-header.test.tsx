@@ -103,6 +103,9 @@ describe('ChatCenterHeader Wave 4', () => {
           deletions: 12,
           dirty: true,
         },
+        onOpenWorkbenchTab: () => {
+          opened += 10;
+        },
         onOpenDiff: () => {
           opened += 1;
         },
@@ -110,9 +113,10 @@ describe('ChatCenterHeader Wave 4', () => {
     );
     try {
       const pill = host.querySelector<HTMLButtonElement>(
-        'button[aria-label="Open Diff workbench"]',
+        'button[aria-label="Open Diff workbench, 84 additions and 12 deletions"]',
       );
       expect(pill).not.toBeNull();
+      expect(host.querySelectorAll('button[aria-label^="Open Diff workbench"]')).toHaveLength(1);
       expect(pill?.textContent).toContain('+84');
       expect(pill?.textContent).toContain('-12');
       pill?.click();
@@ -131,4 +135,61 @@ describe('ChatCenterHeader Wave 4', () => {
       dispose();
     }
   });
+});
+
+test('empty diff uses the icon and Stop remains directly accessible', () => {
+  const calls: string[] = [];
+  const { host, dispose } = mount(
+    baseProps({
+      sending: true,
+      liveActive: true,
+      livePhaseLabel: 'Running',
+      onCancel: () => calls.push('stop'),
+      onOpenWorkbenchTab: (tab) => calls.push(tab),
+    }),
+  );
+  try {
+    host.querySelector<HTMLButtonElement>('[aria-label="Open Diff workbench"]')?.click();
+    host.querySelector<HTMLButtonElement>('[aria-label="Stop running session"]')?.click();
+    expect(calls).toEqual(['diff', 'stop']);
+  } finally {
+    dispose();
+  }
+});
+
+test('narrow pane exposes workspace commands in overflow', async () => {
+  const original = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(element: Element) {
+      queueMicrotask(() => {
+        if (!element.classList.contains('h-pane-header')) return;
+        Object.defineProperty(element, 'clientWidth', { value: 360, configurable: true });
+        this.callback([], this as unknown as ResizeObserver);
+      });
+    }
+    disconnect() {}
+    unobserve() {}
+  } as unknown as typeof ResizeObserver;
+  try {
+    const { host, dispose } = mount(
+      baseProps({ onOpenWorkbenchTab: () => undefined, sending: true }),
+    );
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const trigger = host?.querySelector<HTMLElement>('[aria-label="Thread actions"]');
+      trigger?.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const menu = document.querySelector('[role="menu"]');
+      expect(menu?.textContent).toContain('Ship thread work');
+      expect(menu?.textContent).toContain('Open Terminal workbench');
+      expect(host.querySelector('[aria-label="Stop running session"]')).not.toBeNull();
+    } finally {
+      dispose();
+    }
+  } finally {
+    globalThis.ResizeObserver = original;
+  }
 });

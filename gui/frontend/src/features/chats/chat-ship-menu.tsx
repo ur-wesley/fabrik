@@ -15,6 +15,9 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuRoot,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
@@ -50,7 +53,7 @@ function emptyCapabilities(): ShipCapabilities {
  * Ship dropdown (commit / push / PR / merge worktree) gated by live
  * `ShipCapabilities` and remote edit/git-write permissions.
  */
-export function ChatShipMenu(props: ChatShipMenuProps): JSX.Element {
+export function createChatShipMenu(props: ChatShipMenuProps) {
   const perms = useRemotePermissions();
   const [caps, setCaps] = createSignal<ShipCapabilities>(emptyCapabilities());
   const [commitOpen, setCommitOpen] = createSignal(false);
@@ -167,8 +170,37 @@ export function ChatShipMenu(props: ChatShipMenuProps): JSX.Element {
     });
   };
 
-  return (
+  const items = (): JSX.Element => (
     <>
+      <DropdownMenuItem
+        iconClass="i-mdi-content-save-outline"
+        disabled={!canEdit()}
+        onSelect={() => setCommitOpen(true)}
+      >
+        Commit…
+      </DropdownMenuItem>
+      <DropdownMenuItem iconClass="i-mdi-cloud-upload-outline" onSelect={submitPush}>
+        Push
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        iconClass="i-mdi-source-pull"
+        disabled={!caps().gh_available}
+        onSelect={() => setPrOpen(true)}
+      >
+        Create PR…
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        iconClass="i-mdi-source-merge"
+        disabled={!caps().has_worktree || caps().dirty}
+        onSelect={submitMerge}
+      >
+        Merge worktree
+      </DropdownMenuItem>
+    </>
+  );
+  return {
+    toolbar: (): JSX.Element => (
       <DropdownMenuRoot placement="bottom-start">
         <FastTip label={disabledReason() ?? 'Ship thread work'} triggerClass="inline-flex shrink-0">
           <DropdownMenuTrigger
@@ -184,118 +216,115 @@ export function ChatShipMenu(props: ChatShipMenuProps): JSX.Element {
           </DropdownMenuTrigger>
         </FastTip>
         <DropdownMenuContent class="min-w-52" aria-label="Ship thread work">
-          <DropdownMenuItem
-            iconClass="i-mdi-content-save-outline"
-            disabled={!canEdit()}
-            onSelect={() => setCommitOpen(true)}
-          >
-            Commit…
-          </DropdownMenuItem>
-          <DropdownMenuItem iconClass="i-mdi-cloud-upload-outline" onSelect={submitPush}>
-            Push
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            iconClass="i-mdi-source-pull"
-            disabled={!caps().gh_available}
-            onSelect={() => setPrOpen(true)}
-          >
-            Create PR…
-          </DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem
-            iconClass="i-mdi-source-merge"
-            disabled={!caps().has_worktree || caps().dirty}
-            onSelect={submitMerge}
-          >
-            Merge worktree
-          </DropdownMenuItem>
+          {items()}
         </DropdownMenuContent>
       </DropdownMenuRoot>
+    ),
+    submenu: (): JSX.Element => (
+      <DropdownMenuSub>
+        <DropdownMenuSubTrigger disabled={!ready() || !caps().has_repo || !canShip()}>
+          Ship thread work
+        </DropdownMenuSubTrigger>
+        <DropdownMenuSubContent class="min-w-52">{items()}</DropdownMenuSubContent>
+      </DropdownMenuSub>
+    ),
+    dialogs: (): JSX.Element => (
+      <>
+        <Dialog open={commitOpen()} onOpenChange={setCommitOpen}>
+          <DialogContent size="sm">
+            <DialogHeader>
+              <DialogTitle>Commit thread work</DialogTitle>
+            </DialogHeader>
+            <DialogBody class="flex flex-col gap-3">
+              <FormField label="Message">
+                <Textarea
+                  rows={3}
+                  value={message()}
+                  placeholder="Summarize the thread's changes"
+                  onInput={(event) => setMessage(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                      event.preventDefault();
+                      submitCommit();
+                    }
+                  }}
+                />
+              </FormField>
+              <Checkbox
+                checked={stageAll()}
+                onChange={setStageAll}
+                label="Stage all tracked changes"
+              />
+            </DialogBody>
+            <DialogFooter>
+              <Button variant="ghost" size="sm" onClick={() => setCommitOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={message().trim() === '' || busy()}
+                onClick={submitCommit}
+              >
+                Commit
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
 
-      <Dialog open={commitOpen()} onOpenChange={setCommitOpen}>
-        <DialogContent size="sm">
-          <DialogHeader>
-            <DialogTitle>Commit thread work</DialogTitle>
-          </DialogHeader>
-          <DialogBody class="flex flex-col gap-3">
-            <FormField label="Message">
-              <Textarea
-                rows={3}
-                value={message()}
-                placeholder="Summarize the thread's changes"
-                onInput={(event) => setMessage(event.currentTarget.value)}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault();
-                    submitCommit();
-                  }
-                }}
-              />
-            </FormField>
-            <Checkbox
-              checked={stageAll()}
-              onChange={setStageAll}
-              label="Stage all tracked changes"
-            />
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setCommitOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={message().trim() === '' || busy()}
-              onClick={submitCommit}
-            >
-              Commit
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+        <Dialog open={prOpen()} onOpenChange={setPrOpen}>
+          <DialogContent size="sm">
+            <DialogHeader>
+              <DialogTitle>Create pull request</DialogTitle>
+            </DialogHeader>
+            <DialogBody class="flex flex-col gap-3">
+              <Show when={!caps().gh_available}>
+                <p class="rounded-control border border-warning/30 bg-warning-bg px-2 py-1 text-meta text-warning">
+                  The `gh` CLI is unavailable or unauthenticated, so opening a PR may fail.
+                </p>
+              </Show>
+              <FormField label="Title">
+                <Input
+                  value={prTitle()}
+                  placeholder="Ship thread work"
+                  onInput={(event) => setPrTitle(event.currentTarget.value)}
+                />
+              </FormField>
+              <FormField label="Body">
+                <Textarea
+                  rows={3}
+                  value={prBody()}
+                  placeholder="What changed and why"
+                  onInput={(event) => setPrBody(event.currentTarget.value)}
+                />
+              </FormField>
+            </DialogBody>
+            <DialogFooter>
+              <Button variant="ghost" size="sm" onClick={() => setPrOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={prTitle().trim() === '' || busy()}
+                onClick={submitPR}
+              >
+                Create PR
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </>
+    ),
+  };
+}
 
-      <Dialog open={prOpen()} onOpenChange={setPrOpen}>
-        <DialogContent size="sm">
-          <DialogHeader>
-            <DialogTitle>Create pull request</DialogTitle>
-          </DialogHeader>
-          <DialogBody class="flex flex-col gap-3">
-            <Show when={!caps().gh_available}>
-              <p class="rounded-control border border-warning/30 bg-warning-bg px-2 py-1 text-meta text-warning">
-                The `gh` CLI is unavailable or unauthenticated, so opening a PR may fail.
-              </p>
-            </Show>
-            <FormField label="Title">
-              <Input
-                value={prTitle()}
-                placeholder="Ship thread work"
-                onInput={(event) => setPrTitle(event.currentTarget.value)}
-              />
-            </FormField>
-            <FormField label="Body">
-              <Textarea
-                rows={3}
-                value={prBody()}
-                placeholder="What changed and why"
-                onInput={(event) => setPrBody(event.currentTarget.value)}
-              />
-            </FormField>
-          </DialogBody>
-          <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setPrOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={prTitle().trim() === '' || busy()}
-              onClick={submitPR}
-            >
-              Create PR
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+export function ChatShipMenu(props: ChatShipMenuProps): JSX.Element {
+  const menu = createChatShipMenu(props);
+  return (
+    <>
+      {menu.toolbar()}
+      {menu.dialogs()}
     </>
   );
 }

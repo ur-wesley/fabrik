@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { errAsync, okAsync } from '@ur-wesley/ts-prelude/result';
+import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
 import { toast } from 'solid-sonner';
 import { Events } from '@wailsio/runtime';
@@ -40,6 +41,15 @@ function forwardedQuestion(): ForwardedPrompt {
 async function flush(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0));
   await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+function finishCollapseAnimation(host: HTMLElement): void {
+  const body = host.querySelector('[data-testid="living-plan-body"]');
+  if (body !== null && body.hasAttribute('data-closed')) {
+    const ev = new Event('animationend');
+    Object.defineProperty(ev, 'animationName', { value: '' });
+    body.dispatchEvent(ev);
+  }
 }
 
 afterEach(() => {
@@ -254,6 +264,125 @@ describe('ChatCockpitStrip', () => {
       eventsSpy.mockRestore();
       resumeSpy.mockRestore();
       toastSpy.mockRestore();
+    }
+  });
+
+  test('allows expanding, minimizing, and dismissing the Plan from chat card in architect mode', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const listSpy = spyOn(api, 'listChatForwardedPrompts').mockImplementation(() => okAsync([]));
+    const planEvent: AgentStreamEvent = {
+      id: 'md-1',
+      kind: 'text',
+      role: 'assistant',
+      label: 'Assistant',
+      body: '1. Audit layout\n2. Add toggle',
+    };
+    const dispose = render(
+      () => (
+        <ChatCockpitStrip
+          boardId="board-1"
+          sessionId="session-1"
+          agent="architect"
+          events={[planEvent]}
+          appliedPatchIds={new Set()}
+        />
+      ),
+      host,
+    );
+    try {
+      await flush();
+      // Markdown-derived "Plan from chat" starts minimized so it stays out of the way.
+      const toggle = host.querySelector('[data-testid="living-plan-toggle"]');
+      expect(toggle).not.toBeNull();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      expect(host.textContent ?? '').toContain('Plan from chat');
+      expect(host.textContent ?? '').toContain('0/2 done');
+      expect(host.textContent ?? '').not.toContain('Audit layout');
+
+      (toggle as HTMLButtonElement).click();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(host.textContent ?? '').toContain('Audit layout');
+
+      (toggle as HTMLButtonElement).click();
+      expect(toggle?.getAttribute('aria-expanded')).toBe('false');
+      const closingBody = host.querySelector('[data-testid="living-plan-body"]');
+      expect(closingBody === null || closingBody.hasAttribute('data-closed')).toBe(true);
+      finishCollapseAnimation(host);
+
+      expect(host.querySelector('[data-testid="living-plan-body"]')).toBeNull();
+      expect(host.textContent ?? '').not.toContain('Audit layout');
+
+      const dismiss = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss plan"]');
+      expect(dismiss).not.toBeNull();
+      dismiss?.click();
+      expect(host.querySelector('[data-testid="living-plan-card"]')).toBeNull();
+    } finally {
+      dispose();
+      host.remove();
+      listSpy.mockRestore();
+    }
+  });
+
+  test('isolates minimized plan state per session and persists across agent switches', async () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const listSpy = spyOn(api, 'listChatForwardedPrompts').mockImplementation(() => okAsync([]));
+    const planEvent: AgentStreamEvent = {
+      id: 'md-1',
+      kind: 'text',
+      role: 'assistant',
+      label: 'Assistant',
+      body: '1. Audit layout\n2. Add toggle',
+    };
+    const [sessionId, setSessionId] = createSignal('session-1');
+    const [agent, setAgent] = createSignal('architect');
+    const dispose = render(
+      () => (
+        <ChatCockpitStrip
+          boardId="board-1"
+          sessionId={sessionId()}
+          agent={agent()}
+          events={[planEvent]}
+          appliedPatchIds={new Set()}
+        />
+      ),
+      host,
+    );
+    try {
+      await flush();
+      const getToggle = (): HTMLButtonElement => {
+        const el = host.querySelector('[data-testid="living-plan-toggle"]');
+        expect(el).not.toBeNull();
+        return el as HTMLButtonElement;
+      };
+
+      // Starts minimized; expand session-1 explicitly.
+      expect(getToggle().getAttribute('aria-expanded')).toBe('false');
+      getToggle().click();
+      expect(getToggle().getAttribute('aria-expanded')).toBe('true');
+
+      setAgent('discuss');
+      await flush();
+      expect(host.querySelector('[data-testid="living-plan-card"]')).toBeNull();
+
+      setAgent('architect');
+      await flush();
+      expect(getToggle().getAttribute('aria-expanded')).toBe('true');
+
+      // session-2 still defaults to minimized.
+      setSessionId('session-2');
+      await flush();
+      expect(getToggle().getAttribute('aria-expanded')).toBe('false');
+
+      // session-1 keeps its explicit expanded override.
+      setSessionId('session-1');
+      await flush();
+      expect(getToggle().getAttribute('aria-expanded')).toBe('true');
+    } finally {
+      dispose();
+      host.remove();
+      listSpy.mockRestore();
     }
   });
 });

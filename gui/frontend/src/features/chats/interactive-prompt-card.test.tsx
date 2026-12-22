@@ -386,6 +386,205 @@ describe('InteractiveQuestionCard component', () => {
       host.remove();
     }
   });
+
+  test('renders select fields with options and optional custom input', () => {
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const submitted: Array<{ formID: string; answers: Record<string, unknown> }> = [];
+    const question: CanvasQuestionRequest = {
+      id: 'q-select',
+      title: 'Question',
+      fields: [
+        {
+          key: 'renew',
+          title: 'Question 1',
+          description: 'How often do you currently have to renew the Google Drive login?',
+          type: 'select',
+          required: true,
+          custom: true,
+          options: [
+            { value: 'weekly', label: 'Every week' },
+            { value: 'monthly', label: 'Every month' },
+          ],
+        },
+      ],
+    };
+
+    const dispose = render(
+      () => (
+        <InteractiveQuestionCard
+          question={question}
+          onSubmit={(formID, answers) => submitted.push({ formID, answers })}
+          onReject={() => undefined}
+        />
+      ),
+      host,
+    );
+    try {
+      expect(optionRow(host, 'Every week')).toBeDefined();
+      expect(optionRow(host, 'Every month')).toBeDefined();
+      const input = host.querySelector<HTMLInputElement>('input[type="text"]');
+      expect(input).not.toBeNull();
+
+      optionRow(host, 'Every week').click();
+      const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+      expect(submitBtn?.disabled).toBe(false);
+      submitBtn?.click();
+      expect(submitted).toEqual([{ formID: 'q-select', answers: { renew: 'weekly' } }]);
+    } finally {
+      dispose();
+      host.remove();
+    }
+  });
+
+  test('renders text input fallback for text, textarea, and unknown or empty field types', () => {
+    for (const rawType of ['text', 'textarea', '']) {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const submitted: Array<{ formID: string; answers: Record<string, unknown> }> = [];
+      const question: CanvasQuestionRequest = {
+        id: `q-text-${rawType || 'empty'}`,
+        title: 'Question',
+        fields: [
+          {
+            key: 'detail',
+            title: 'Question 1',
+            type: rawType,
+            required: true,
+          },
+        ],
+      };
+
+      const dispose = render(
+        () => (
+          <InteractiveQuestionCard
+            question={question}
+            onSubmit={(formID, answers) => submitted.push({ formID, answers })}
+            onReject={() => undefined}
+          />
+        ),
+        host,
+      );
+      try {
+        const input = host.querySelector<HTMLInputElement>('input[type="text"]');
+        expect(input).not.toBeNull();
+        const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+        expect(submitBtn?.disabled).toBe(true);
+
+        if (input !== null) {
+          input.value = 'Every 7 days';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        expect(submitBtn?.disabled).toBe(false);
+        submitBtn?.click();
+        expect(submitted).toEqual([
+          { formID: `q-text-${rawType || 'empty'}`, answers: { detail: 'Every 7 days' } },
+        ]);
+      } finally {
+        dispose();
+        host.remove();
+      }
+    }
+  });
+
+  test('renders radio and enum options that omit value and submits label', () => {
+    for (const rawType of ['radio', 'enum']) {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const submitted: Array<{ formID: string; answers: Record<string, unknown> }> = [];
+      const question: CanvasQuestionRequest = {
+        id: `q-${rawType}`,
+        title: 'Pick one',
+        fields: [
+          {
+            key: 'choice',
+            title: 'Choice',
+            type: rawType,
+            required: true,
+            options: [
+              { value: '', label: 'Weekly' },
+              { value: '', label: 'Never' },
+            ],
+          },
+        ],
+      };
+
+      const dispose = render(
+        () => (
+          <InteractiveQuestionCard
+            question={question}
+            onSubmit={(formID, answers) => submitted.push({ formID, answers })}
+            onReject={() => undefined}
+          />
+        ),
+        host,
+      );
+      try {
+        optionRow(host, 'Weekly').click();
+        const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+        expect(submitBtn?.disabled).toBe(false);
+        submitBtn?.click();
+        expect(submitted).toEqual([{ formID: `q-${rawType}`, answers: { choice: 'Weekly' } }]);
+      } finally {
+        dispose();
+        host.remove();
+      }
+    }
+  });
+
+  test('renders multiselect aliases with custom input and combines selected options with custom text', () => {
+    for (const rawType of ['multiselect', 'multi_select', 'checkbox']) {
+      const host = document.createElement('div');
+      document.body.appendChild(host);
+      const submitted: Array<{ formID: string; answers: Record<string, unknown> }> = [];
+      const question: CanvasQuestionRequest = {
+        id: `q-${rawType}`,
+        title: 'Select all',
+        fields: [
+          {
+            key: 'items',
+            title: 'Items',
+            type: rawType,
+            required: true,
+            custom: true,
+            options: [
+              { value: 'a', label: 'Alpha' },
+              { value: 'b', label: 'Beta' },
+            ],
+          },
+        ],
+      };
+
+      const dispose = render(
+        () => (
+          <InteractiveQuestionCard
+            question={question}
+            onSubmit={(formID, answers) => submitted.push({ formID, answers })}
+            onReject={() => undefined}
+          />
+        ),
+        host,
+      );
+      try {
+        optionRow(host, 'Alpha').click();
+        const input = host.querySelector<HTMLInputElement>('input[type="text"]');
+        expect(input).not.toBeNull();
+        if (input !== null) {
+          input.value = 'Custom';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        const submitBtn = host.querySelector<HTMLButtonElement>('button[type="submit"]');
+        expect(submitBtn?.disabled).toBe(false);
+        submitBtn?.click();
+        expect(submitted).toEqual([
+          { formID: `q-${rawType}`, answers: { items: ['a', 'Custom'] } },
+        ]);
+      } finally {
+        dispose();
+        host.remove();
+      }
+    }
+  });
 });
 
 describe('InteractivePermissionCard component', () => {

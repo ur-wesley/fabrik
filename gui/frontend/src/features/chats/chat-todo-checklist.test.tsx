@@ -32,13 +32,19 @@ describe('ChatTodoChecklist', () => {
     }
   });
 
-  test('expands while active and shows the activeForm label', () => {
+  test('starts collapsed to one compact row with activeForm label and expands on click', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const dispose = render(() => <ChatTodoChecklist state={activeState()} />, host);
     try {
       expect(host.textContent).toContain('Doing second');
       expect(host.textContent).toContain('1/3');
+      const trigger = host.querySelector('button');
+      expect(trigger?.getAttribute('aria-expanded')).toBe('false');
+      expect(host.querySelectorAll('ul li').length).toBe(0);
+
+      trigger?.click();
+      expect(trigger?.getAttribute('aria-expanded')).toBe('true');
       const items = Array.from(host.querySelectorAll('ul li'));
       expect(items.length).toBe(3);
     } finally {
@@ -105,6 +111,7 @@ describe('ChatTodoChecklist', () => {
     };
     const dispose = render(() => <ChatTodoChecklist state={state} />, host);
     try {
+      host.querySelector('button')?.click();
       expect(host.textContent).toContain('Dropped');
       const struck = host.querySelector('.line-through');
       expect(struck).not.toBeNull();

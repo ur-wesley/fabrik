@@ -209,6 +209,14 @@ export function ForwardedPromptCard(props: ForwardedPromptCardProps): JSX.Elemen
   );
 }
 
+function makePlanEntry(plan: LivingPlan, source: 'patch' | 'markdown') {
+  return {
+    plan,
+    source,
+    signature: `${source}:${plan.title}:${plan.tasks.map((t) => t.title).join('|')}`,
+  };
+}
+
 /**
  * Inline thread cockpit strip: forwarded child/job prompts, the auto-continue
  * circuit-breaker resume, the draft plan card, live build runs and delegated
@@ -235,21 +243,60 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
   const [forwarded, setForwarded] = createSignal<readonly ForwardedPrompt[]>([]);
   const [circuitBroken, setCircuitBroken] = createSignal(false);
   const [resuming, setResuming] = createSignal(false);
+  const [planMinimizedOverrides, setPlanMinimizedOverrides] = createSignal<
+    ReadonlyMap<string, boolean>
+  >(new Map());
+  const [dismissedPlanKeys, setDismissedPlanKeys] = createSignal<ReadonlySet<string>>(new Set());
 
-  const plan = createMemo((): LivingPlan | null => {
+  const [minimizedDelegateSessions, setMinimizedDelegateSessions] = createSignal<
+    ReadonlySet<string>
+  >(new Set());
+
+  const planSessionKey = (): string => `${local.boardId ?? ''}::${local.sessionId ?? '__draft__'}`;
+
+  const delegatesMinimized = (): boolean => minimizedDelegateSessions().has(planSessionKey());
+
+  const handlePlanMinimizedChange = (minimized: boolean): void => {
+    const key = planSessionKey();
+    setPlanMinimizedOverrides((prev) => new Map(prev).set(key, minimized));
+  };
+  const handleDelegatesMinimizedChange = (minimized: boolean): void => {
+    const key = planSessionKey();
+    setMinimizedDelegateSessions((prev) => {
+      const next = new Set(prev);
+      if (minimized) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  };
+  const planEntry = createMemo(() => {
     const pending = collectLatestPendingPatches(local.events, local.appliedPatchIds);
     if (pending.length > 0) {
       const ids = new Set(pending.map((entry) => entry.eventId));
       const fromPatches = livingPlanFromPatchEvents(
         local.events.filter((event) => event.kind === 'patch' && ids.has(event.id)),
       );
-      if (fromPatches !== null) return fromPatches;
+      if (fromPatches !== null) return makePlanEntry(fromPatches, 'patch');
     }
     if ((local.agent ?? '') === 'architect' || (local.agent ?? '') === 'plan') {
-      return livingPlanFromMarkdownEvents(local.events);
+      const fromMd = livingPlanFromMarkdownEvents(local.events);
+      if (fromMd !== null) return makePlanEntry(fromMd, 'markdown');
     }
     return null;
   });
+  const visiblePlanEntry = createMemo(() => {
+    const entry = planEntry();
+    if (entry === null) return null;
+    return dismissedPlanKeys().has(`${planSessionKey()}::${entry.signature}`) ? null : entry;
+  });
+  const planMinimized = (): boolean =>
+    planMinimizedOverrides().get(planSessionKey()) ?? visiblePlanEntry()?.source === 'markdown';
+  const handleDismissPlan = (): void => {
+    const entry = visiblePlanEntry();
+    if (entry === null) return;
+    const dismissKey = `${planSessionKey()}::${entry.signature}`;
+    setDismissedPlanKeys((prev) => new Set(prev).add(dismissKey));
+  };
 
   const loadForwarded = async (bid: string, sid: string): Promise<void> => {
     if (bid === '' || sid === '') {
@@ -443,11 +490,14 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
           </Button>
         </div>
       </Show>
-      <Show when={plan()}>
-        {(planValue) => (
+      <Show when={visiblePlanEntry()}>
+        {(entry) => (
           <LivingPlanCard
-            plan={planValue()}
+            plan={entry().plan}
             busy={local.busy}
+            minimized={planMinimized()}
+            onMinimizedChange={handlePlanMinimizedChange}
+            onDismiss={handleDismissPlan}
             onBuildInNewChat={local.onBuildInNewChat}
             onBuildHere={local.onBuildHere}
             onSyncToCanvas={local.onSyncToCanvas}
@@ -462,6 +512,8 @@ export function ChatCockpitStrip(props: ChatCockpitStripProps): JSX.Element {
           boardId={local.boardId ?? ''}
           parentSessionId={local.sessionId ?? ''}
           busy={local.busy}
+          minimized={delegatesMinimized()}
+          onMinimizedChange={handleDelegatesMinimizedChange}
           onInspect={local.onInspectDelegate}
         />
       </Show>

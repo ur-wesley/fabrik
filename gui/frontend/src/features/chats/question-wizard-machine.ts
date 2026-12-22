@@ -5,6 +5,64 @@ import type {
   CanvasQuestionWhen,
 } from '../../types/canvas';
 
+export type NormalizedQuestionFieldType =
+  | 'boolean'
+  | 'multiselect'
+  | 'number'
+  | 'integer'
+  | 'string';
+
+export function normalizeQuestionFieldType(
+  rawType: string | undefined | null,
+): NormalizedQuestionFieldType {
+  const norm = (rawType ?? '').trim().toLowerCase();
+  if (
+    norm === 'boolean' ||
+    norm === 'bool' ||
+    norm === 'confirm' ||
+    norm === 'yesno' ||
+    norm === 'yes_no'
+  ) {
+    return 'boolean';
+  }
+  if (
+    norm === 'multiselect' ||
+    norm === 'multi_select' ||
+    norm === 'multi-select' ||
+    norm === 'multi' ||
+    norm === 'checkbox' ||
+    norm === 'checkboxes' ||
+    norm === 'array'
+  ) {
+    return 'multiselect';
+  }
+  if (norm === 'integer' || norm === 'int') {
+    return 'integer';
+  }
+  if (norm === 'number' || norm === 'float' || norm === 'decimal') {
+    return 'number';
+  }
+  // 'string', 'text', 'textarea', 'select', 'single', 'single_select',
+  // 'single-select', 'radio', 'choice', 'enum', 'dropdown', '', or unknown
+  return 'string';
+}
+
+export function questionOptionValue(opt: {
+  readonly value?: string;
+  readonly label?: string;
+}): string {
+  const v = (opt.value ?? '').trim();
+  return v !== '' ? (opt.value ?? '') : (opt.label ?? '');
+}
+
+export function questionOptionLabel(opt: {
+  readonly value?: string;
+  readonly label?: string;
+}): string {
+  const l = (opt.label ?? '').trim();
+  return l !== '' ? (opt.label ?? '') : (opt.value ?? '');
+}
+
 export function isQuestionFieldVisible(
   field: CanvasQuestionField,
   answers: Readonly<Record<string, unknown>>,
@@ -34,9 +92,10 @@ export function initialAnswersForQuestion(
       out[field.key] = field.default;
       continue;
     }
-    if (field.type === 'multiselect') {
+    const kind = normalizeQuestionFieldType(field.type);
+    if (kind === 'multiselect') {
       out[field.key] = [];
-    } else if (field.type === 'boolean') {
+    } else if (kind === 'boolean') {
       out[field.key] = false;
     } else {
       out[field.key] = '';
@@ -46,13 +105,14 @@ export function initialAnswersForQuestion(
 }
 
 export function isQuestionAnswerProvided(field: CanvasQuestionField, value: unknown): boolean {
-  if (field.type === 'boolean') {
+  const kind = normalizeQuestionFieldType(field.type);
+  if (kind === 'boolean') {
     return typeof value === 'boolean';
   }
-  if (field.type === 'multiselect') {
+  if (kind === 'multiselect') {
     return Array.isArray(value) && value.length > 0;
   }
-  if (field.type === 'number' || field.type === 'integer') {
+  if (kind === 'number' || kind === 'integer') {
     return typeof value === 'number' && !Number.isNaN(value);
   }
   return typeof value === 'string' && value.trim() !== '';
@@ -189,13 +249,40 @@ export function createQuestionWizardMachine(
             },
           },
           SET_CUSTOM_DRAFT: {
-            reduce: (snap, ev) => ({
-              context: applyAnswers(
-                snap.context,
-                { ...snap.context.answers, [ev.key]: ev.value },
-                { ...snap.context.customDrafts, [ev.key]: ev.value },
-              ),
-            }),
+            reduce: (snap, ev) => {
+              const field = (snap.context.question.fields ?? []).find((f) => f.key === ev.key);
+              if (field !== undefined && normalizeQuestionFieldType(field.type) === 'multiselect') {
+                const cur = snap.context.answers[ev.key];
+                const existing = Array.isArray(cur)
+                  ? cur.filter((item): item is string => typeof item === 'string')
+                  : [];
+                const prevDraft = (snap.context.customDrafts[ev.key] ?? '').trim();
+                const optionValues = new Set(
+                  (field.options ?? []).map((opt) => questionOptionValue(opt)),
+                );
+                const base =
+                  prevDraft !== '' && !optionValues.has(prevDraft)
+                    ? existing.filter((entry) => entry !== prevDraft)
+                    : existing;
+                const nextDraft = ev.value.trim();
+                const nextArray =
+                  nextDraft !== '' && !base.includes(nextDraft) ? [...base, nextDraft] : base;
+                return {
+                  context: applyAnswers(
+                    snap.context,
+                    { ...snap.context.answers, [ev.key]: nextArray },
+                    { ...snap.context.customDrafts, [ev.key]: ev.value },
+                  ),
+                };
+              }
+              return {
+                context: applyAnswers(
+                  snap.context,
+                  { ...snap.context.answers, [ev.key]: ev.value },
+                  { ...snap.context.customDrafts, [ev.key]: ev.value },
+                ),
+              };
+            },
           },
           TOGGLE_MULTI: {
             reduce: (snap, ev) => {
