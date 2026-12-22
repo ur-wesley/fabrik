@@ -171,3 +171,75 @@ func TestRecommendQuestionNoHostedModelSilent(t *testing.T) {
 	assert.Empty(t, rec.ModelKey)
 	assert.Empty(t, rec.Fields)
 }
+
+func TestRecommendQuestionNormalizesSelectAndMultiSelectTypes(t *testing.T) {
+	var gotQuestions map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
+		if qs, ok := body["questions"].(map[string]any); ok {
+			gotQuestions = qs
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, err := w.Write([]byte(`{
+			"answers": {
+				"freq": {
+					"choice": "Weekly",
+					"confidence": 0.85
+				},
+				"channels": {
+					"choice": "email",
+					"probabilities": {"email": 0.7, "slack": 0.6},
+					"confidence": 0.7
+				}
+			}
+		}`))
+		assert.NoError(t, err)
+	}))
+	defer srv.Close()
+
+	cfg := canvasstore.DefaultCanvasConfig()
+	for k, mc := range cfg.Decision.Models {
+		mc.Enabled = k == canvasstore.DecisionModelJev
+		cfg.Decision.Models[k] = mc
+	}
+	cfg.Decision.Models[canvasstore.DecisionModelJev] = canvasstore.DecisionModelConfig{
+		Enabled:   true,
+		ModelID:   "jev-latest",
+		Endpoint:  srv.URL,
+		APIKey:    "secret-jev",
+		TimeoutMS: 5000,
+	}
+
+	q := canvasacp.QuestionRequest{
+		ID:    "form-aliases",
+		Title: "Auth renewal",
+		Fields: []canvasacp.QuestionField{
+			{
+				Key:   "freq",
+				Title: "Renewal frequency",
+				Type:  "select",
+				Options: []canvasacp.QuestionOption{
+					{Value: "", Label: "Weekly"},
+					{Value: "monthly", Label: "Monthly"},
+				},
+			},
+			{
+				Key:   "channels",
+				Title: "Notify channels",
+				Type:  "multi_select",
+				Options: []canvasacp.QuestionOption{
+					{Value: "email", Label: "Email"},
+					{Value: "slack", Label: "Slack"},
+				},
+			},
+		},
+	}
+
+	rec, err := RecommendQuestion(context.Background(), cfg, "Board: Auth", q)
+	require.NoError(t, err)
+	assert.Contains(t, gotQuestions, "freq")
+	assert.Contains(t, gotQuestions, "channels")
+	assert.Equal(t, "Weekly", rec.Fields["freq"].RecommendedValue)
+	assert.ElementsMatch(t, []string{"email", "slack"}, rec.Fields["channels"].RecommendedValues)
+}

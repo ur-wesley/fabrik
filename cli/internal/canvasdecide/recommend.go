@@ -131,8 +131,8 @@ func addFieldQuestions(
 	if desc := strings.TrimSpace(field.Description); desc != "" {
 		instr = instr + "\n" + desc
 	}
-	switch field.Type {
-	case "boolean":
+	switch strings.ToLower(strings.TrimSpace(field.Type)) {
+	case "boolean", "bool", "confirm", "yesno", "yes_no":
 		q := map[string]any{
 			"type":         "noul",
 			"instructions": instr,
@@ -145,7 +145,7 @@ func addFieldQuestions(
 		}
 		questions[field.Key] = q
 		fieldKinds[field.Key] = "boolean"
-	case "string", "multiselect":
+	case "multiselect", "multi_select", "multi-select", "multi", "checkbox", "checkboxes", "array":
 		criteria := choiceCriteria(field)
 		if len(criteria) < 2 {
 			return
@@ -155,7 +155,18 @@ func addFieldQuestions(
 			"instructions": instr,
 			"criteria":     criteria,
 		}
-		fieldKinds[field.Key] = field.Type
+		fieldKinds[field.Key] = "multiselect"
+	case "string", "text", "textarea", "select", "single", "single_select", "single-select", "radio", "choice", "enum", "dropdown", "":
+		criteria := choiceCriteria(field)
+		if len(criteria) < 2 {
+			return
+		}
+		questions[field.Key] = map[string]any{
+			"type":         "choice",
+			"instructions": instr,
+			"criteria":     criteria,
+		}
+		fieldKinds[field.Key] = "string"
 	}
 }
 
@@ -167,6 +178,9 @@ func choiceCriteria(field canvasacp.QuestionField) map[string]string {
 	criteria := make(map[string]string, len(field.Options))
 	for _, opt := range field.Options {
 		val := strings.TrimSpace(opt.Value)
+		if val == "" {
+			val = strings.TrimSpace(opt.Label)
+		}
 		if val == "" {
 			continue
 		}
