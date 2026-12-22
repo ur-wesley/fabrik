@@ -49,7 +49,7 @@ export function TaskFilterChip(props: TaskFilterChipProps): JSX.Element {
     active() ? `${props.label}: ${chipSummary(selectedLabels())}` : props.label;
 
   return (
-    <span class="inline-flex shrink-0 items-center gap-0.5">
+    <span class="inline-flex max-w-full items-center gap-0.5">
       <DropdownMenuRoot placement="bottom-start">
         <DropdownMenuTrigger
           as={Button}
@@ -59,7 +59,7 @@ export function TaskFilterChip(props: TaskFilterChipProps): JSX.Element {
           class={cn('rounded-pill', active() ? ACTIVE_CLASS : INACTIVE_CLASS)}
         >
           <span class={cn(props.iconClass, 'size-3.5 shrink-0')} aria-hidden="true" />
-          <span>{triggerText()}</span>
+          <span class="max-w-40 truncate">{triggerText()}</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent class="min-w-44">
           <Show

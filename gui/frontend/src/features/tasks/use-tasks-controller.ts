@@ -394,6 +394,13 @@ export function useTasksController(opts?: TasksControllerOptions) {
     handleSetPriority,
     selectedId,
     loading,
+    repoActive,
+    initialLoading: () => repoActive() && issuesQuery.isPending,
+    issueLoadFailed: () => issuesQuery.isError,
+    clearAllFilters: () => {
+      setFilters(EMPTY_TASK_FILTERS);
+      actions.setSearchQuery('');
+    },
     detail,
     detailOpen,
     setDetailOpen,

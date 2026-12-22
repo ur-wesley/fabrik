@@ -153,10 +153,10 @@ describe('TaskList', () => {
     }
   });
 
-  test('empty list shows message', () => {
+  test('empty list leaves recovery to the parent', () => {
     const { host, dispose } = mount({ issues: [] });
     try {
-      expect(host.textContent ?? '').toContain('No tasks match');
+      expect(host.textContent ?? '').not.toContain('No tasks match');
     } finally {
       dispose();
       host.remove();

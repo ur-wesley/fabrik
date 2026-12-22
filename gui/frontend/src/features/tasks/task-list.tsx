@@ -298,11 +298,6 @@ export function TaskList(props: TaskListProps): JSX.Element {
           </section>
         )}
       </For>
-      <Show when={props.issues.length === 0}>
-        <p class="px-2 py-10 text-center text-dense text-muted">
-          No tasks match — adjust filters or create one.
-        </p>
-      </Show>
     </div>
   );
 }

@@ -68,7 +68,8 @@ function makeDetail(id: string): IssueDetail {
   } as unknown as IssueDetail;
 }
 
-function mountTasks(initialRepo: string, initialBoard = 'board-1') {
+function mountTasks(initialRepo: string, initialBoard = 'board-1', initialized = true) {
+  const [search, setSearchQuery] = createSignal('');
   const [currentRepo, setCurrentRepo] = createSignal<string | null>(initialRepo);
   const [boardId, setBoardId] = createSignal(initialBoard);
   const state = {
@@ -79,20 +80,20 @@ function mountTasks(initialRepo: string, initialBoard = 'board-1') {
       return 'tasks';
     },
     get repoInitialized() {
-      return true;
+      return initialized;
     },
     get canvas() {
       return { boardId: boardId() };
     },
     get searchQuery() {
-      return '';
+      return search();
     },
     get navTarget() {
       return { issueId: null };
     },
   } as unknown as AppState;
   const actions = {
-    setSearchQuery: () => undefined,
+    setSearchQuery,
     navigateCanvas: () => undefined,
     setScreen: () => undefined,
     openEntity: async () => undefined,
@@ -167,6 +168,36 @@ function installTasksApiMocks(
 }
 
 describe('useTasksController board changes and load errors', () => {
+  test('an uninitialized repository needs setup instead of an indefinite loading state', () => {
+    const { ctrl } = mountTasks('C:/repo/not-initialized', '', false);
+    expect(ctrl.repoActive()).toBe(false);
+    expect(ctrl.initialLoading()).toBe(false);
+    expect(ctrl.issueLoadFailed()).toBe(false);
+  });
+
+  test('initial load resolves and clearing every filter restores results in the chosen view', async () => {
+    const repo = 'C:/repo/tasks-clear';
+    installTasksApiMocks(repo);
+    const { ctrl } = mountTasks(repo);
+    expect(ctrl.initialLoading()).toBe(true);
+    await flush();
+    expect(ctrl.initialLoading()).toBe(false);
+    const view = ctrl.view();
+    ctrl.actions.setSearchQuery('missing');
+    ctrl.setFilters({
+      lanes: new Set(['done']),
+      priorities: new Set([1]),
+      labels: new Set(['missing']),
+      tiers: new Set(['agent']),
+    });
+    expect(ctrl.filtered()).toHaveLength(0);
+    ctrl.clearAllFilters();
+    expect(ctrl.filters()).toEqual(EMPTY_TASK_FILTERS);
+    expect(ctrl.searchQuery()).toBe('');
+    expect(ctrl.view()).toBe(view);
+    expect(ctrl.filtered()).toHaveLength(1);
+  });
+
   test('changing the canvas board preserves filters, selection, and the open detail modal', async () => {
     const repo = 'C:/repo/tasks-board-switch';
     installTasksApiMocks(repo);
