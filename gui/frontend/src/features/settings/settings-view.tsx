@@ -1,3 +1,5 @@
+import { PaneSkeleton } from '../../components/ui/pane-skeleton';
+import { createSettingsNavigation } from './settings-navigation';
 import {
   For,
   Show,
@@ -218,6 +220,7 @@ function SettingsShell(): JSX.Element {
         onPointerEnter={() => preloadSection(item.id)}
         onFocus={() => preloadSection(item.id)}
         onClick={() => {
+          search.select(undefined);
           actions.openSettings(item.id);
         }}
         class={cn(
@@ -289,46 +292,10 @@ function SettingsShell(): JSX.Element {
   const currentSectionMatches = (): number => matchCounts()[section()];
   const matchingSections = createMemo(() => SECTIONS.filter((item) => matchCounts()[item.id] > 0));
 
-  const scrollToFirstMatch = (): void => {
-    const container = scrollContainer();
-    if (container === undefined || !hasQuery()) {
-      return;
-    }
-    queueMicrotask(() => {
-      const first = container.querySelector('[data-search-match="true"]');
-      if (first instanceof HTMLElement && typeof first.scrollIntoView === 'function') {
-        first.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
-      }
-    });
-  };
-
-  createEffect(() => {
-    const activeQuery = query();
-    const activeSec = section();
-    if (activeQuery !== '' && matchCounts()[activeSec] > 0) {
-      scrollToFirstMatch();
-    }
+  const navigation = createSettingsNavigation(search, catalog, section, {
+    container: scrollContainer,
+    open: (id) => actions.openSettings(id),
   });
-
-  const handleSearchKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === 'Escape' && search.query() !== '') {
-      event.preventDefault();
-      event.stopPropagation();
-      search.clearQuery();
-      return;
-    }
-    if (event.key === 'Enter' && hasQuery()) {
-      const firstMatchSection = matchingSections()[0];
-      if (currentSectionMatches() === 0 && firstMatchSection !== undefined) {
-        event.preventDefault();
-        actions.openSettings(firstMatchSection.id);
-      } else if (currentSectionMatches() > 0) {
-        event.preventDefault();
-        scrollToFirstMatch();
-      }
-    }
-  };
-
   return (
     <div class="flex h-full min-h-0 w-full flex-col bg-base text-fg md:flex-row">
       <nav
@@ -342,10 +309,11 @@ function SettingsShell(): JSX.Element {
               aria-hidden="true"
             />
             <Input
+              ref={navigation.ref}
               data-search-input
               value={search.query()}
               onInput={(event) => search.setQuery(event.currentTarget.value)}
-              onKeyDown={handleSearchKeyDown}
+              onKeyDown={navigation.keyDown}
               placeholder="Search settings…"
               aria-label="Search settings"
               class="h-8 w-full pr-7 pl-8 text-body"
@@ -355,17 +323,44 @@ function SettingsShell(): JSX.Element {
                 icon="i-mdi-close"
                 label="Clear settings search"
                 size="sm"
-                onClick={() => search.clearQuery()}
+                onClick={navigation.clear}
                 class="absolute top-1/2 right-1 -translate-y-1/2"
               />
             </Show>
           </div>
           <Show when={hasQuery()}>
-            <p class="px-1 text-meta tabular-nums text-muted" data-testid="settings-search-summary">
-              {totalMatches() === 0
-                ? 'No matches'
-                : `${totalMatches()} ${totalMatches() === 1 ? 'match' : 'matches'}`}
-            </p>
+            <div class="flex items-center gap-1">
+              <p
+                role="status"
+                class="mr-auto px-1 text-meta tabular-nums"
+                data-testid="settings-search-summary"
+              >
+                {navigation.summary()}
+              </p>
+              <Show when={totalMatches() > 0}>
+                <IconButton
+                  size="sm"
+                  label="Previous match"
+                  shortcut="Shift+Enter"
+                  icon="i-mdi-chevron-up"
+                  onClick={() => navigation.step(-1)}
+                />
+                <IconButton
+                  size="sm"
+                  label="Next match"
+                  shortcut="Enter"
+                  icon="i-mdi-chevron-down"
+                  onClick={() => navigation.step(1)}
+                />
+                <IconButton
+                  size="sm"
+                  label="Focus matched setting"
+                  disabled={!navigation.target()}
+                  icon="i-mdi-target"
+                  onClick={navigation.focus}
+                />
+              </Show>
+            </div>
           </Show>
         </div>
 
@@ -406,12 +401,7 @@ function SettingsShell(): JSX.Element {
                       class="px-0 py-0"
                       title={<>No settings match “{query()}”</>}
                     />
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => search.clearQuery()}
-                    >
+                    <Button type="button" variant="secondary" size="sm" onClick={navigation.clear}>
                       Clear search
                     </Button>
                   </>
@@ -428,7 +418,10 @@ function SettingsShell(): JSX.Element {
                         variant="secondary"
                         size="sm"
                         data-testid={`settings-search-jump-${target.id}`}
-                        onClick={() => actions.openSettings(target.id)}
+                        onClick={() => {
+                          search.select(undefined);
+                          actions.openSettings(target.id);
+                        }}
                         class="h-7 gap-1.5"
                       >
                         <span class={cn(target.icon, 'size-3.5')} aria-hidden="true" />
@@ -447,13 +440,15 @@ function SettingsShell(): JSX.Element {
           <For each={mountedSections()}>
             {(id) => (
               <div
-                class={section() === id ? undefined : 'hidden'}
+                data-settings-pane={id}
+                class={cn(
+                  section() !== id && 'hidden',
+                  '[&_[data-search-active]]:ring-2 [&_[data-search-active]]:ring-inset [&_[data-search-active]]:ring-accent',
+                )}
                 aria-hidden={section() !== id}
                 inert={section() !== id ? true : undefined}
               >
-                <Suspense
-                  fallback={<p class="px-1 py-6 text-meta text-muted">Loading settings…</p>}
-                >
+                <Suspense fallback={<PaneSkeleton label="Loading settings" variant="settings" />}>
                   {PANE_ENTRIES[id].render(() => section() === id)}
                 </Suspense>
               </div>

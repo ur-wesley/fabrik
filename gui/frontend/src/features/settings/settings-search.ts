@@ -48,7 +48,7 @@ export function matchesSearchQuery(
   return tokens.every((token) => haystack.includes(token));
 }
 
-function entryMatches(entry: SettingsSearchEntry, query: string): boolean {
+export function entryMatches(entry: SettingsSearchEntry, query: string): boolean {
   return matchesSearchQuery(query, entry.group, entry.label, entry.hint, ...(entry.keywords ?? []));
 }
 

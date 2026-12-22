@@ -108,6 +108,10 @@ export function DecisionModelsCard(props: {
   });
 
   createEffect(() => {
+    const tab = search.selected()?.decisionTab;
+    if (tab) setActiveKey(tab);
+  });
+  createEffect(() => {
     const model = activeModel();
     setModelIdDraft(model.model_id);
     setEndpointDraft(model.endpoint);

@@ -300,6 +300,33 @@ describe('SettingsView search and highlight integration', () => {
         host.querySelector('[data-testid="settings-nav-count-workspace"]')?.textContent?.trim(),
       ).toBe('1');
 
+      expect(
+        host.querySelector('[data-testid="settings-search-summary"]')?.textContent?.trim(),
+      ).toBe('1 of 1');
+      host.querySelector<HTMLButtonElement>('[aria-label="Focus matched setting"]')?.click();
+      expect(host.querySelector('[data-search-active]')?.contains(document.activeElement)).toBe(
+        true,
+      );
+      searchInput.value = 'appearance';
+      searchInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+      const active = () => host.querySelector('[data-search-active]');
+      const first = active();
+      expect(first).not.toBeNull();
+      host.querySelector<HTMLButtonElement>('[aria-label="Next match"]')?.click();
+      expect(active()).not.toBe(first);
+      expect(
+        host.querySelector('[data-testid="settings-search-summary"]')?.textContent?.trim(),
+      ).toStartWith('2 of ');
+      searchInput.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          key: 'Enter',
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      expect(active()).toBe(first);
+      expect(document.activeElement).toBe(searchInput);
       // 2. Search for "volume" (only in Sounds & Alerts) while on Workspace -> shows jump banner
       searchInput.value = 'volume';
       searchInput.dispatchEvent(new window.Event('input', { bubbles: true }));
@@ -309,8 +336,18 @@ describe('SettingsView search and highlight integration', () => {
         '[data-testid="settings-search-jump-notifications"]',
       );
       expect(jumpBtn).not.toBeNull();
-      jumpBtn?.click();
+      searchInput.focus();
+      searchInput.dispatchEvent(
+        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
+      );
       expect(await waitForSelector(host, '[data-testid="settings-notifications"]')).not.toBeNull();
+      expect(
+        await waitForSelector(host, '[data-settings-pane="notifications"] [data-search-active]'),
+      ).not.toBeNull();
+      expect(document.activeElement).toBe(searchInput);
+      expect(
+        host.querySelector('[data-settings-pane="workspace"] [data-search-active]'),
+      ).toBeNull();
       const notifMarks = [...host.querySelectorAll('[data-testid="settings-notifications"] mark')];
       expect(notifMarks.some((m) => m.textContent?.toLowerCase() === 'volume')).toBe(true);
 

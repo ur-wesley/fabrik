@@ -98,6 +98,10 @@ export function ProvidersPane(): JSX.Element {
     }
   });
 
+  createEffect(() => {
+    const tab = search.selected()?.providerTab;
+    if (tab) setActiveProvider(tab);
+  });
   const refreshAll = (): void => {
     void store.refreshConfig();
     void store.refreshDiscovery();

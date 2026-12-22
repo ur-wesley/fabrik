@@ -69,6 +69,7 @@ export function SettingRow(props: {
 
   return (
     <div
+      data-search-label={local.label}
       data-search-match={isMatch() ? 'true' : undefined}
       class={cn(
         'flex items-center justify-between gap-6 border-b border-line px-4 py-3 last:border-b-0',

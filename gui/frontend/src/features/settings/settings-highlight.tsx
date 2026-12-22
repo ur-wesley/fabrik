@@ -10,15 +10,19 @@ import {
   type JSX,
 } from 'solid-js';
 import { cn } from '../../lib/utils';
-import { findHighlightRanges } from './settings-search';
+import { findHighlightRanges, type SettingsSearchEntry } from './settings-search';
 
 export interface SettingsSearchContextValue {
+  readonly selected: Accessor<SettingsSearchEntry | undefined>;
+  readonly select: (entry: SettingsSearchEntry | undefined) => void;
   readonly query: Accessor<string>;
   readonly setQuery: (next: string) => void;
   readonly clearQuery: () => void;
 }
 
 const FALLBACK_SEARCH_CONTEXT: SettingsSearchContextValue = {
+  selected: () => undefined,
+  select: () => undefined,
   query: () => '',
   setQuery: () => undefined,
   clearQuery: () => undefined,
@@ -29,10 +33,19 @@ const SettingsSearchContext = createContext<SettingsSearchContextValue>(FALLBACK
 export function SettingsSearchProvider(props: { readonly children: JSX.Element }): JSX.Element {
   const [local] = splitProps(props, ['children']);
   const [query, setQuery] = createSignal('');
+  const [selected, select] = createSignal<SettingsSearchEntry>();
   const value: SettingsSearchContextValue = {
     query,
-    setQuery,
-    clearQuery: () => setQuery(''),
+    selected,
+    select,
+    setQuery: (next) => {
+      select(undefined);
+      setQuery(next);
+    },
+    clearQuery: () => {
+      select(undefined);
+      setQuery('');
+    },
   };
   return (
     <SettingsSearchContext.Provider value={value}>{local.children}</SettingsSearchContext.Provider>
