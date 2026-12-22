@@ -33,6 +33,7 @@ import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { useRemotePermissions } from '../../features/environments/use-remote-permissions';
 import { PaneHeader } from '../ui/pane-header';
+import { PaneSkeleton } from '../ui/pane-skeleton';
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs';
 import {
   TAB_ITEM_BY_ID,
@@ -58,8 +59,6 @@ const LazyWorkbenchFilesPanel = lazy(() =>
 const LazyWorkbenchChecksPanel = lazy(() =>
   import('./workbench-checks-panel').then((m) => ({ default: m.WorkbenchChecksPanel })),
 );
-
-const PANEL_FALLBACK = 'flex flex-1 items-center justify-center text-meta';
 
 export interface RightWorkbenchSidebarProps {
   readonly screen: Screen;
@@ -420,11 +419,8 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
                   title="Diff inspector failed"
                   variant="panel"
                 >
-                  <Show
-                    when={diffMountReady()}
-                    fallback={<div class={PANEL_FALLBACK}>Loading diff…</div>}
-                  >
-                    <Suspense fallback={<div class={PANEL_FALLBACK}>Loading diff…</div>}>
+                  <Show when={diffMountReady()} fallback={<PaneSkeleton label="Loading diff" />}>
+                    <Suspense fallback={<PaneSkeleton label="Loading diff" />}>
                       <LazyDiffInspector
                         diff={workbench.liveJob().jobDiff}
                         repoPath={repo()}
@@ -455,7 +451,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
                   title="Sidebar terminal failed"
                   variant="panel"
                 >
-                  <Suspense fallback={<div class={PANEL_FALLBACK}>Loading terminal…</div>}>
+                  <Suspense fallback={<PaneSkeleton label="Loading terminal" />}>
                     <LazyTerminalSurfaceArea
                       repoPath={local.repoPath}
                       compact
@@ -473,7 +469,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
                   title="Files panel failed"
                   variant="panel"
                 >
-                  <Suspense fallback={<div class={PANEL_FALLBACK}>Loading files…</div>}>
+                  <Suspense fallback={<PaneSkeleton label="Loading files" variant="files" />}>
                     <LazyWorkbenchFilesPanel
                       repoPath={local.repoPath}
                       onOpenFile={local.onOpenFile}
@@ -490,7 +486,7 @@ export function RightWorkbenchSidebar(props: RightWorkbenchSidebarProps): JSX.El
                   title="Checks panel failed"
                   variant="panel"
                 >
-                  <Suspense fallback={<div class={PANEL_FALLBACK}>Loading checks…</div>}>
+                  <Suspense fallback={<PaneSkeleton label="Loading checks" variant="checks" />}>
                     <LazyWorkbenchChecksPanel
                       repoPath={local.repoPath}
                       onRunInTerminal={handleRunInTerminal}

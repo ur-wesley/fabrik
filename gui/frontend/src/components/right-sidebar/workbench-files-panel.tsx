@@ -1,3 +1,5 @@
+import { matchingChangedFiles, FILE_LIMIT } from './workbench-files-model';
+import { createWorkbenchRead, WorkbenchWarning } from './workbench-checks-read';
 import { Button } from '../ui/button';
 import { RowButton } from '../ui/row-button';
 import {
@@ -6,6 +8,7 @@ import {
   createEffect,
   createMemo,
   createSignal,
+  on,
   onCleanup,
   onMount,
   splitProps,
@@ -74,29 +77,33 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
   });
   const debouncedQuery = (): string => queryDebouncer.data();
 
-  const listMachine = createAsyncDecisionPreset<
-    { readonly repo: string; readonly query: string },
-    {
-      readonly files: readonly CanvasProjectFile[];
-      readonly changedStats: Readonly<Record<string, GitDiffFileStat>>;
-    }
-  >({
-    id: 'workbench-files:list',
-    run: async (target) => {
-      const [filesRes, diffRes] = await Promise.all([
-        api.canvasListProjectFiles('', target.repo, target.query, 500),
-        api.gitGetDiff(target.repo, 'working', false),
-      ]);
-      const filesList = filesRes.isOk() ? filesRes.value : [];
-      const statsMap: Record<string, GitDiffFileStat> = {};
-      if (diffRes.isOk()) {
-        for (const stat of diffRes.value.files ?? []) {
-          statsMap[stat.path] = stat;
-        }
-      }
-      return { files: filesList, changedStats: statsMap };
-    },
+  const repo = createMemo(() => (local.repoPath ?? '').trim());
+  const search = createMemo(() => query().trim());
+  const listScope = createMemo(() =>
+    repo() && search() === debouncedQuery() ? { repo: repo(), query: search() } : null,
+  );
+  const list = createWorkbenchRead('workbench-files:list', listScope, async (target) => {
+    const result = await api.canvasListProjectFiles('', target.repo, target.query, FILE_LIMIT);
+    if (result.isErr()) throw result.error;
+    return result.value;
   });
+  const git = createWorkbenchRead(
+    'workbench-files:git',
+    createMemo(() => repo() || null),
+    async (r) => {
+      const result = await api.gitGetDiff(r, 'working', false);
+      if (result.isErr()) throw result.error;
+      return Object.fromEntries((result.value.files ?? []).map((stat) => [stat.path, stat]));
+    },
+  );
+  const changedStats = (): Readonly<Record<string, GitDiffFileStat>> => git.data() ?? {};
+  const active = () => (filterMode() === 'all' ? list : git);
+  const pending = () => filterMode() === 'all' && search() !== debouncedQuery();
+  const loadingList = () => pending() || list.loading() || git.loading();
+  const refreshFiles = () => {
+    list.refresh();
+    git.refresh();
+  };
 
   const fileMachine = createAsyncDecisionPreset<
     { readonly repo: string; readonly path: string },
@@ -210,59 +217,35 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
     },
   });
 
-  const files = (): readonly CanvasProjectFile[] => listMachine.context().data?.files ?? [];
-  const changedStats = (): Readonly<Record<string, GitDiffFileStat>> =>
-    listMachine.context().data?.changedStats ?? {};
-  const loadingList = (): boolean =>
-    listMachine.status() === 'loading' || listMachine.status() === 'revalidating';
   const loadingFile = (): boolean =>
     fileMachine.status() === 'loading' || fileMachine.status() === 'revalidating';
   const fileError = (): string | null => fileMachine.context().error;
   const preview = (): LoadedPreviewState | null => fileMachine.context().data;
 
-  const repo = (): string => (local.repoPath ?? '').trim();
-
-  createEffect(() => {
-    queryDebouncer.search(query());
-  });
-
-  const refreshFiles = (): void => {
-    const r = repo();
-    if (r === '') {
-      listMachine.send({ type: 'RESET' });
-      return;
-    }
-    listMachine.send({ type: 'LOAD', input: { repo: r, query: debouncedQuery() } });
-  };
-
-  createEffect(() => {
-    const r = repo();
-    void debouncedQuery();
-    if (r === '') {
+  createEffect(() => queryDebouncer.search(query()));
+  createEffect(
+    on([repo, search, filterMode], () => {
       fileMachine.send({ type: 'RESET' });
       setSelectedPath(null);
-    }
-    refreshFiles();
-  });
+      setListScrollTop(0);
+      if (listScrollRef) listScrollRef.scrollTop = 0;
+    }),
+  );
 
-  const changedList = createMemo((): readonly CanvasProjectFile[] => {
-    const stats = changedStats();
-    const q = debouncedQuery().toLowerCase();
-    return Object.values(stats)
-      .filter((stat) => q === '' || stat.path.toLowerCase().includes(q))
-      .toSorted((a, b) => a.path.localeCompare(b.path))
-      .map((stat) => {
-        const idx = stat.path.lastIndexOf('/');
-        return {
-          path: stat.path,
-          dir: idx >= 0 ? stat.path.slice(0, idx) : '',
-          name: idx >= 0 ? stat.path.slice(idx + 1) : stat.path,
-        };
-      });
-  });
+  const changedList = createMemo(() => matchingChangedFiles(Object.keys(changedStats()), search()));
 
   const displayFiles = createMemo((): readonly CanvasProjectFile[] =>
-    filterMode() === 'changed' ? changedList() : files(),
+    filterMode() === 'changed' ? changedList() : (list.data() ?? []),
+  );
+
+  createEffect(
+    on(displayFiles, (rows) => {
+      const path = selectedPath();
+      if (path !== null && !rows.some((row) => row.path === path)) {
+        fileMachine.send({ type: 'RESET' });
+        setSelectedPath(null);
+      }
+    }),
   );
 
   const offsets = createMemo(() => buildPrefixOffsets(displayFiles().map(() => ROW_HEIGHT_PX)));
@@ -284,6 +267,7 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
     if (r === '' || path === '') {
       return;
     }
+    fileMachine.send({ type: 'RESET' });
     setSelectedPath(path);
     fileMachine.send({ type: 'LOAD', input: { repo: r, path } });
   };
@@ -330,19 +314,14 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
           </IconButton>
         </div>
 
-        <div class="flex items-center gap-1 text-meta">
+        <div class="flex flex-wrap items-center gap-1 text-meta">
           <FastTip label="Show all files" triggerClass="inline-flex shrink-0">
             <Button
               variant="ghost"
               size="sm"
               type="button"
-              onClick={() => {
-                setFilterMode('all');
-                setListScrollTop(0);
-                if (listScrollRef !== undefined) {
-                  listScrollRef.scrollTop = 0;
-                }
-              }}
+              aria-pressed={filterMode() === 'all'}
+              onClick={() => setFilterMode('all')}
               class={cn(
                 'cursor-pointer rounded-control px-2 py-0.5 font-medium transition-colors',
                 filterMode() === 'all'
@@ -350,7 +329,10 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
                   : 'text-muted hover:bg-panel hover:text-fg',
               )}
             >
-              All ({files().length})
+              All
+              <Show when={list.data()}>
+                {(files) => ' · ' + files().length + (files().length >= FILE_LIMIT ? ' shown' : '')}
+              </Show>
             </Button>
           </FastTip>
           <FastTip label="Show changed files" triggerClass="inline-flex shrink-0">
@@ -358,13 +340,8 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
               variant="ghost"
               size="sm"
               type="button"
-              onClick={() => {
-                setFilterMode('changed');
-                setListScrollTop(0);
-                if (listScrollRef !== undefined) {
-                  listScrollRef.scrollTop = 0;
-                }
-              }}
+              aria-pressed={filterMode() === 'changed'}
+              onClick={() => setFilterMode('changed')}
               class={cn(
                 'cursor-pointer rounded-control px-2 py-0.5 font-medium transition-colors',
                 filterMode() === 'changed'
@@ -372,10 +349,38 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
                   : 'text-muted hover:bg-panel hover:text-fg',
               )}
             >
-              Changed ({changedCount()})
+              Changed
+              <Show when={git.data()}>
+                {' · ' + changedList().length + (search() ? ' of ' + changedCount() : '')}
+              </Show>
             </Button>
           </FastTip>
         </div>
+        <Show when={list.failed()}>
+          <WorkbenchWarning
+            message={
+              list.data()
+                ? 'File list update failed · Showing previous results'
+                : 'Couldn’t load files'
+            }
+            action="Retry"
+            retry={list.refresh}
+          />
+        </Show>
+        <Show when={git.failed()}>
+          <WorkbenchWarning
+            message={
+              git.data()
+                ? 'Git update failed · Showing previous changes'
+                : 'Changed files unavailable'
+            }
+            action="Retry Git"
+            retry={git.refresh}
+          />
+        </Show>
+        <Show when={filterMode() === 'all' && (list.data()?.length ?? 0) >= FILE_LIMIT}>
+          <span class="text-meta">Showing first {FILE_LIMIT} · Refine search</span>
+        </Show>
       </div>
 
       <Show
@@ -404,9 +409,37 @@ export function WorkbenchFilesPanel(props: WorkbenchFilesPanelProps): JSX.Elemen
             <Show
               when={displayFiles().length > 0}
               fallback={
-                <p class="px-3 py-6 text-center text-meta">
-                  {loadingList() ? 'Loading files…' : 'No matching files'}
-                </p>
+                <div
+                  role="status"
+                  class="flex flex-col items-center gap-2 px-3 py-4 text-center text-meta wrap-anywhere"
+                >
+                  <Show when={pending() || active().loading()}>Loading files…</Show>
+                  <Show
+                    when={
+                      !pending() &&
+                      !active().loading() &&
+                      !active().failed() &&
+                      active().data() !== null
+                    }
+                  >
+                    <Show
+                      when={search()}
+                      fallback={
+                        <Show when={filterMode() === 'changed'} fallback="No files">
+                          No changed files
+                          <Button variant="outline" size="sm" onClick={() => setFilterMode('all')}>
+                            Show all files
+                          </Button>
+                        </Show>
+                      }
+                    >
+                      No files match “{search()}”
+                      <Button variant="outline" size="sm" onClick={() => setQuery('')}>
+                        Clear search
+                      </Button>
+                    </Show>
+                  </Show>
+                </div>
               }
             >
               <div style={{ height: `${virtualWindow().topSpacerPx}px` }} />

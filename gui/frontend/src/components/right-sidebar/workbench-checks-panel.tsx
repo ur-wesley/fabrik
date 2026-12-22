@@ -1,18 +1,15 @@
-import { For, Show, createEffect, createMemo, splitProps, type JSX } from 'solid-js';
+import { For, Show, createMemo, splitProps, type JSX } from 'solid-js';
 import { toast } from 'solid-sonner';
-import type {
-  CanvasQueueJob,
-  GitDiffSnapshot,
-} from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { useAppContext } from '../../context/app-context';
 import { MachineCiFlowsCard } from '../../features/flows/machine-ci-flows-card';
 import { api } from '../../lib/api';
-import { ensureProjectBoardForRepo } from '../../lib/canvas-project';
+import { ensureProjectBoardForRepoDetailed } from '../../lib/canvas-project';
 import { createAsyncDecisionPreset } from '../../lib/decision-machine';
 import { useQueueStore } from '../../stores/queue-store';
 import { cn } from '../../lib/utils';
 import type { WorkbenchTab } from '../../stores/workbench-prefs';
-import { Badge } from '../ui/badge';
+import { createWorkbenchRead, WorkbenchWarning } from './workbench-checks-read';
 import { Button } from '../ui/button';
 import { FastTip, TruncateTooltip } from '../ui/action-tooltip';
 import { IconButton } from '../ui/icon-button';
@@ -48,38 +45,39 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
   const [, appActions] = useAppContext();
   const queueStore = useQueueStore();
 
-  interface ChecksSnap {
-    readonly boardId: string | null;
-    readonly jobs: readonly CanvasQueueJob[];
-    readonly gitSnap: GitDiffSnapshot | null;
-    readonly terminalChecks: readonly TerminalCheckCommand[];
-  }
-
-  const checksMachine = createAsyncDecisionPreset<string, ChecksSnap>({
-    id: 'workbench-checks:load',
-    run: async (targetRepo, signal) => {
-      const [diffRes, resolved, markerRes, taskRes] = await Promise.all([
-        api.gitGetDiff(targetRepo, 'working', false),
-        ensureProjectBoardForRepo(targetRepo).catch(() => null),
-        api.existingRepoFiles(targetRepo, CHECK_MARKER_FILES),
-        api.discoverRepoTasks(targetRepo),
-      ]);
-      const gitSnap = diffRes.isOk() ? diffRes.value : null;
-      const terminalChecks = buildRepoTerminalChecks(
-        markerRes.isOk() ? markerRes.value : [],
-        taskRes.isOk() ? taskRes.value.tasks : [],
-      );
-      if (resolved === null) {
-        return { boardId: null, jobs: [], gitSnap, terminalChecks };
-      }
-      const jobsRes = await api.canvasListQueueJobs(resolved.boardId);
-      const nextJobs = jobsRes.isOk() ? jobsRes.value : [];
-      if (!signal.aborted && jobsRes.isOk() && queueStore.state.boardId() === resolved.boardId) {
-        queueStore.actions.setJobs(jobsRes.value);
-      }
-      return { boardId: resolved.boardId, jobs: nextJobs, gitSnap, terminalChecks };
-    },
+  const repo = (): string => (local.repoPath ?? '').trim();
+  const scope = createMemo(() => repo() || null);
+  const git = createWorkbenchRead('workbench-checks:git', scope, async (r) => {
+    const result = await api.gitGetDiff(r, 'working', false);
+    if (result.isErr()) throw result.error;
+    return result.value;
   });
+  const queue = createWorkbenchRead('workbench-checks:queue', scope, async (r, signal) => {
+    const resolved = await ensureProjectBoardForRepoDetailed(r);
+    if (!resolved.ok) throw new Error(resolved.error);
+    const boardId = resolved.value?.boardId || null;
+    if (boardId === null) return { boardId, jobs: [] };
+    const result = await api.canvasListQueueJobs(boardId);
+    if (result.isErr()) throw result.error;
+    if (!signal.aborted && queueStore.state.boardId() === boardId)
+      queueStore.actions.setJobs(result.value);
+    return { boardId, jobs: result.value };
+  });
+  const markers = createWorkbenchRead('workbench-checks:markers', scope, async (r) => {
+    const result = await api.existingRepoFiles(r, CHECK_MARKER_FILES);
+    if (result.isErr()) throw result.error;
+    return result.value;
+  });
+  const tasks = createWorkbenchRead('workbench-checks:tasks', scope, async (r) => {
+    const result = await api.discoverRepoTasks(r);
+    if (result.isErr()) throw result.error;
+    return result.value.tasks;
+  });
+  const reads = [git, queue, markers, tasks];
+  const loading = () => reads.some((read) => read.loading());
+  const refreshAll = () => {
+    for (const read of reads) read.refresh();
+  };
 
   const actionMachine = createAsyncDecisionPreset<() => Promise<void>, boolean>({
     id: 'workbench-checks:action',
@@ -89,41 +87,20 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
     },
   });
 
-  const loading = (): boolean =>
-    checksMachine.status() === 'loading' || checksMachine.status() === 'revalidating';
   const busyAction = (): boolean =>
     actionMachine.status() === 'loading' || actionMachine.status() === 'revalidating';
-  const boardId = (): string | null => checksMachine.context().data?.boardId ?? null;
-  const gitSnap = (): GitDiffSnapshot | null => checksMachine.context().data?.gitSnap ?? null;
-  const terminalChecks = (): readonly TerminalCheckCommand[] =>
-    checksMachine.context().data?.terminalChecks ?? buildRepoTerminalChecks([]);
+  const boardId = () => queue.data()?.boardId ?? null;
+  const terminalChecks = createMemo((): readonly TerminalCheckCommand[] =>
+    buildRepoTerminalChecks(markers.data() ?? [], tasks.data() ?? []),
+  );
 
   const jobs = (): readonly CanvasQueueJob[] => {
     const bid = boardId();
     if (bid !== null && bid === queueStore.state.boardId()) {
       return queueStore.state.jobs();
     }
-    return checksMachine.context().data?.jobs ?? [];
+    return queue.data()?.jobs ?? [];
   };
-
-  const repo = (): string => (local.repoPath ?? '').trim();
-
-  const refreshAll = async (): Promise<void> => {
-    const r = repo();
-    if (r === '') {
-      checksMachine.send({ type: 'RESET' });
-      return;
-    }
-    checksMachine.send({ type: 'LOAD', input: r });
-    await checksMachine.tryWaitFor(
-      (snap) => snap.status !== 'loading' && snap.status !== 'revalidating',
-    );
-  };
-
-  createEffect(() => {
-    void repo();
-    void refreshAll();
-  });
 
   const queueCounts = createMemo(() => {
     let queued = 0;
@@ -178,7 +155,7 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
           return;
         }
         toast.success(`Enqueued ${kind} job`);
-        void refreshAll();
+        refreshAll();
       },
     });
   };
@@ -200,7 +177,7 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
           return;
         }
         toast.success('Queue started');
-        void refreshAll();
+        refreshAll();
       },
     });
   };
@@ -213,7 +190,7 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
           <IconButton
             label="Refresh status"
             aria-label="Refresh status"
-            onClick={() => void refreshAll()}
+            onClick={() => refreshAll()}
             class="flex size-6 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
           >
             <Show
@@ -233,23 +210,45 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
             </div>
           }
         >
-          <section class="flex flex-col gap-2 rounded-card border border-card-line bg-card p-2.5">
-            <div class="flex items-center justify-between gap-2">
-              <span class="text-body-strong text-fg">Working Tree Diff</span>
-              <Badge
-                variant={(gitSnap()?.files?.length ?? 0) > 0 ? 'info' : 'neutral'}
-                class="tnum"
+          <section class="flex flex-col gap-2 px-1 py-2">
+            <span class="text-body-strong text-fg">Working tree</span>
+            <div role="status" class="tnum flex min-h-7 flex-wrap items-center gap-2 text-body">
+              <Show
+                when={git.data()}
+                fallback={
+                  <Show when={git.loading()}>
+                    <Spinner size="sm" />
+                    Checking working tree…
+                  </Show>
+                }
               >
-                {gitSnap()?.files?.length ?? 0} files
-              </Badge>
-            </div>
-            <div class="tnum flex items-center gap-3 text-code text-muted">
-              <span class="text-success">+{gitSnap()?.total_adds ?? 0}</span>
-              <span class="text-danger">-{gitSnap()?.total_dels ?? 0}</span>
-              <Show when={gitSnap()?.truncated}>
-                <span class="text-warning">truncated</span>
+                {(snap) => (
+                  <>
+                    <span aria-hidden="true" class="i-mdi-source-branch size-4" />
+                    <span>
+                      {!snap().files?.length && !snap().truncated && !git.failed() && !git.loading()
+                        ? 'Working tree clean'
+                        : String(snap().files?.length ?? 0) + ' files'}
+                    </span>
+                    <span class="text-code text-success">+{snap().total_adds}</span>
+                    <span class="text-code text-danger">−{snap().total_dels}</span>
+                    <Show when={snap().truncated}>truncated</Show>
+                    <Show when={git.loading()}>Updating…</Show>
+                  </>
+                )}
               </Show>
             </div>
+            <Show when={git.failed()}>
+              <WorkbenchWarning
+                message={
+                  git.data()
+                    ? 'Last checked ' + git.checkedAt() + ' · Update failed'
+                    : 'Git status unavailable · Changes are unknown'
+                }
+                action="Retry Git"
+                retry={git.refresh}
+              />
+            </Show>
             <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
               <FastTip label="Inspect working tree diff" triggerClass="inline-flex shrink-0">
                 <Button variant="outline" size="sm" onClick={() => local.onOpenTab('diff')}>
@@ -266,15 +265,41 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
             </div>
           </section>
 
-          <section class="flex flex-col gap-2 rounded-card border border-card-line bg-card p-2.5">
+          <section class="flex flex-col gap-2 px-1 py-2">
             <div class="flex items-center justify-between gap-2">
               <span class="text-body-strong text-fg">Build & Verify Queue</span>
-              <div class="tnum flex items-center gap-1 text-meta">
-                <span>{queueCounts().running} run</span>
-                <span>·</span>
-                <span>{queueCounts().queued} queued</span>
-              </div>
+              <Show when={boardId() !== null}>
+                <div class="tnum flex flex-wrap items-center gap-1 text-meta">
+                  <span>{queueCounts().running} run</span>
+                  <span>·</span>
+                  <span>{queueCounts().queued} queued</span>
+                </div>
+              </Show>
             </div>
+            <Show when={queue.loading()}>
+              <span class="text-meta">{queue.data() ? 'Updating queue…' : 'Checking queue…'}</span>
+            </Show>
+            <Show when={queue.failed()}>
+              <WorkbenchWarning
+                message={
+                  queue.data()
+                    ? 'Queue update failed · Last checked ' + queue.checkedAt()
+                    : 'Queue unavailable'
+                }
+                action="Retry queue"
+                retry={queue.refresh}
+              />
+            </Show>
+            <Show when={queue.data()?.boardId === null && !queue.failed() && !queue.loading()}>
+              <div>
+                Queue needs a board{' '}
+                <Show when={perms.can(Capability.CapEdit)}>
+                  <Button size="sm" variant="outline" onClick={() => appActions.setScreen('graph')}>
+                    Choose board
+                  </Button>
+                </Show>
+              </div>
+            </Show>
 
             <Show when={queueCounts().activeJob}>
               {(active) => (
@@ -347,7 +372,7 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
 
           <MachineCiFlowsCard repoPath={repo()} onOpenFlows={() => appActions.setScreen('flows')} />
 
-          <section class="flex flex-col gap-1.5 rounded-card border border-card-line bg-card p-2.5">
+          <section class="flex flex-col gap-1.5 px-1 py-2">
             <div class="flex items-center justify-between gap-2">
               <span class="text-body-strong text-fg">Run in Terminal</span>
               <FastTip label="Open terminal tab" triggerClass="inline-flex shrink-0">
@@ -361,7 +386,20 @@ export function WorkbenchChecksPanel(props: WorkbenchChecksPanelProps): JSX.Elem
                 </Button>
               </FastTip>
             </div>
-            <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <Show when={tasks.loading() || markers.loading()}>
+              <span class="text-meta">Discovering commands…</span>
+            </Show>
+            <Show when={tasks.failed() || markers.failed()}>
+              <WorkbenchWarning
+                message="Some commands may be missing or out of date"
+                action="Retry discovery"
+                retry={() => {
+                  if (tasks.failed()) tasks.refresh();
+                  if (markers.failed()) markers.refresh();
+                }}
+              />
+            </Show>
+            <div class="grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-1.5">
               <For each={terminalChecks()}>
                 {(item) => (
                   <FastTip label={item.command} triggerClass="flex min-w-0 flex-1">
