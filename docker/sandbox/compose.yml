@@ -71,6 +71,18 @@ services:
       FABRIK_DISPLAY_RES: ${FABRIK_DISPLAY_RES:-1440x900x24}
       # Opt-in loopback-only live browser viewing via noVNC (1 = enabled).
       FABRIK_SANDBOX_NOVNC: ${FABRIK_SANDBOX_NOVNC:-0}
+      # Hostname forwarded so Rex defaults to <FABRIK_SANDBOX_NAME>-rex.
+      FABRIK_SANDBOX_NAME: ${FABRIK_SANDBOX_NAME:-fabrik-vps}
+      # Superlogical Rex server (enabled by default in built-in Tailscale mode).
+      FABRIK_SANDBOX_REX: ${FABRIK_SANDBOX_REX:-1}
+      FABRIK_SANDBOX_REX_MODE: ${FABRIK_SANDBOX_REX_MODE:-tailscale}
+      FABRIK_SANDBOX_REX_ADDR: ${FABRIK_SANDBOX_REX_ADDR:-127.0.0.1:7297}
+      REX_TAILSCALE_HOSTNAME: ${REX_TAILSCALE_HOSTNAME:-}
+      REX_TAILSCALE_ADVERTISE_TAG: ${REX_TAILSCALE_ADVERTISE_TAG:-}
+      REX_TAILSCALE_ALLOW_TAILNET_MEMBERS: ${REX_TAILSCALE_ALLOW_TAILNET_MEMBERS:-0}
+      REX_LOG_LEVEL: ${REX_LOG_LEVEL:-}
+      # Separate from TS_AUTHKEY; null leaves unset variables unset in the container.
+      REX_TAILSCALE_AUTHKEY:
       # DOCKER_HOST is intentionally NOT forwarded from the host shell: a rootless
       # VPS export (unix:///run/user/1000/docker.sock) would leak in and break the
       # container. `env_file: .env` injects DOCKER_HOST=tcp://dind:2375 from .env

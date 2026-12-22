@@ -82,7 +82,7 @@ var providerAliases = map[string]string{"cursor-agent": "cursor", "agy": "antigr
 // doctorTools are the dev/test tools doctor reports, in probe order.
 //
 //nolint:gochecknoglobals // fixed probe order.
-var doctorTools = []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "playwright-mcp", "chromium", "Xvfb", "t3", "docker"}
+var doctorTools = []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "playwright-mcp", "chromium", "Xvfb", "t3", "rex", "docker"}
 
 const serverUsage = `usage: fabrik-server <command> [flags]
 

@@ -49,7 +49,7 @@ Without `--addr`, the server uses your Tailscale IP if `tailscale ip -4` works.
 
 ## VPS sandbox (Docker + all providers)
 
-Run the whole remote as one hardened container. The image ships `fabrik-server`, the `fabrik` CLI, rtk, Go/Node/Bun/Python/uv, Playwright + Chromium, `@playwright/mcp` (`playwright-mcp`), `Xvfb` (`DISPLAY=:99`), opt-in `x11vnc`/`noVNC`, `t3code` (`t3`), and all four ACP providers. Projects and provider logins live in volumes, so they survive image updates.
+Run the whole remote as one hardened container. The image ships `fabrik-server`, the `fabrik` CLI, rtk, Go/Node/Bun/Python/uv, Playwright + Chromium, `@playwright/mcp` (`playwright-mcp`), `Xvfb` (`DISPLAY=:99`), opt-in `x11vnc`/`noVNC`, `t3code` (`t3`), Superlogical Rex (`rex`), and all four ACP providers. Projects and provider logins live in volumes, so they survive image updates.
 
 ### Tailscale sidecar (recommended)
 
@@ -183,6 +183,14 @@ Leave keys unset (not empty `KEY=`) when you prefer interactive OAuth logins via
 | `FABRIK_SANDBOX_DISPLAY` | `1` | `1` starts `Xvfb` on `DISPLAY=:99` for headed browser runs |
 | `FABRIK_DISPLAY_RES` | `1440x900x24` | `Xvfb` screen resolution (used when `FABRIK_SANDBOX_DISPLAY=1`) |
 | `FABRIK_SANDBOX_NOVNC` | `0` | `1` starts `x11vnc` + `noVNC` on port `6080` for live browser viewing |
+| `FABRIK_SANDBOX_REX` | `1` | `1` starts the Superlogical Rex server on boot (`0` disables) |
+| `FABRIK_SANDBOX_REX_MODE` | `tailscale` | `tailscale` (built-in `tsnet` node) or `loopback` (`127.0.0.1:7297` via `/v1/tunnel`) |
+| `FABRIK_SANDBOX_REX_ADDR` | `127.0.0.1:7297` | Loopback bind address used when `FABRIK_SANDBOX_REX_MODE=loopback` |
+| `REX_TAILSCALE_HOSTNAME` | `<FABRIK_SANDBOX_NAME>-rex` | Tailnet device name for Rex in `tailscale` mode |
+| `REX_TAILSCALE_AUTHKEY` | none | Separate Tailscale auth key for Rex's built-in `tsnet` node (cleared before launching child processes) |
+| `REX_TAILSCALE_ADVERTISE_TAG` | none | Optional ACL tag for tagged auth keys (e.g. `tag:ci`) |
+| `REX_TAILSCALE_ALLOW_TAILNET_MEMBERS` | `0` | `1` authorizes tailnet members on a tagged Rex node |
+| `REX_LOG_LEVEL` | none | Optional Rex server log level (`debug`, `info`, `warn`, `error`) |
 | `FABRIK_FIRST_START_UPDATE_PROVIDERS` | `1` | Update ACP providers on first container start (`0` disables) |
 | `FABRIK_PERSIST_DIR` | `/var/lib/fabrik-sandbox` | Host base dir used by `compose.persist.yml` (`home/`, `workspace/`, `tailscale/`) |
 
@@ -207,6 +215,42 @@ bun scripts/bench-navigation.ts
 ```
 
 `bench-navigation.ts` navigates the production bundle, so run `bun run build` first; without `dist/index.html` it stops and tells you to build. It finds the sandbox Chromium automatically and uses `FABRIK_BROWSER_HEADED=1` for headed runs under `Xvfb`.
+
+### Connecting a local Rex client
+
+Superlogical **Rex** (`rex`) is preinstalled and starts automatically by default in built-in Tailscale (`tsnet`) mode. Its state and session snapshots live in `~/.local/state/rex` inside the `fabrik-home` volume, so enrollment and sessions survive restarts and image upgrades. No `/dev/net/tun` device or sidecar changes are required.
+
+#### Tailscale mode (default)
+
+1. For headless enrollment, set a separate auth key in `.env` (`REX_TAILSCALE_AUTHKEY=tskey-auth-...`) before starting the stack. The entrypoint pipes it to `rex server run --tailscale-auth-key-file -` and clears `REX_TAILSCALE_AUTHKEY` from the environment before launching Rex or `fabrik-server`.
+   - For tagged keys, also set `REX_TAILSCALE_ADVERTISE_TAG=tag:...` and `REX_TAILSCALE_ALLOW_TAILNET_MEMBERS=1`.
+   - If you leave `REX_TAILSCALE_AUTHKEY` unset, sign in interactively once after boot:
+     ```bash
+     docker compose exec fabrik-sandbox rex server status
+     docker compose exec fabrik-sandbox rex server tailscale login
+     ```
+     Logs are written to `~/.local/state/rex/server.log`.
+2. Generate a pairing QR code on the sandbox:
+   ```bash
+   docker compose exec fabrik-sandbox rex server tailscale pair
+   ```
+3. Connect from your local Rex client (scan the QR code in the macOS/iOS app, or add the host via CLI):
+   ```bash
+   rex hosts add fabrik-vps tailnet://<rex-hostname>.<tailnet>.ts.net
+   ```
+   By default `<rex-hostname>` is `<FABRIK_SANDBOX_NAME>-rex` (override with `REX_TAILSCALE_HOSTNAME`).
+
+#### Loopback mode (via Fabrik port forwarding)
+
+To avoid registering a second Tailscale device, run Rex strictly on loopback and forward port `7297` through Fabrik's pinned TLS 1.3 tunnel:
+
+1. In `.env`, set `FABRIK_SANDBOX_REX_MODE=loopback` (and optionally `FABRIK_SANDBOX_REX_ADDR=127.0.0.1:7297`; non-loopback addresses are refused).
+2. Restart the stack (`docker compose up -d`).
+3. Forward port `7297` via the GUI footer **Ports** popover, then point your local Rex client at `http://127.0.0.1:<localPort>`.
+
+#### Disabling Rex
+
+Set `FABRIK_SANDBOX_REX=0` in `.env` and restart (`docker compose up -d`).
 
 ### Running other tools (e.g. `t3code`) in the sandbox
 

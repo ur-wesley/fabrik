@@ -1688,7 +1688,7 @@ func TestDetectToolsChromiumEmptyBrowsersPath(t *testing.T) {
 
 // TestDoctorToolsIncludesSandboxTools guards the Component 2 probe order.
 func TestDoctorToolsIncludesSandboxTools(t *testing.T) {
-	want := []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "playwright-mcp", "chromium", "Xvfb", "t3", "docker"}
+	want := []string{"git", "gh", "go", "node", "bun", "python3", "uv", "playwright", "playwright-mcp", "chromium", "Xvfb", "t3", "rex", "docker"}
 	if !reflect.DeepEqual(doctorTools, want) {
 		t.Fatalf("doctorTools = %v, want %v", doctorTools, want)
 	}

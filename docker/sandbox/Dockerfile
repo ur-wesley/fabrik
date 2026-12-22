@@ -225,6 +225,25 @@ RUN set -eux; \
 		exit 1; \
 	fi
 
+# Superlogical Rex server & CLI, installed as a standalone binary into
+# /usr/local/bin/rex (no systemd inside the container).
+ARG REX_CHANNEL=stable
+RUN set -eux; \
+	tmp="$(mktemp)"; \
+	if curl -fsSL https://pkgs.superlogical.com/rex/install.sh -o "${tmp}" \
+		&& sh "${tmp}" --tarball --channel "${REX_CHANNEL}"; then \
+		rm -f "${tmp}"; \
+		chmod 0755 /usr/local/bin/rex; \
+		/usr/local/bin/rex --version; \
+	elif [ "${ALLOW_PARTIAL_PROVIDERS}" = "1" ]; then \
+		rm -f "${tmp}"; \
+		echo "warning: rex install failed; ALLOW_PARTIAL_PROVIDERS=1 so the build continues" >&2; \
+	else \
+		rm -f "${tmp}"; \
+		echo "error: rex install failed (set ALLOW_PARTIAL_PROVIDERS=1 to build anyway)" >&2; \
+		exit 1; \
+	fi
+
 # Non-root runtime user and writable directories. Named volumes inherit these
 # owners on first use (fabrik-home, fabrik-workspace in compose.yml).
 # /opt/fabrik/t3 and /opt/fabrik/tools belong to fabrik so `t3 update` works as
@@ -283,6 +302,10 @@ ENV FABRIK_SANDBOX=1 \
 	FABRIK_SANDBOX_DISPLAY=1 \
 	FABRIK_DISPLAY_RES=1440x900x24 \
 	FABRIK_SANDBOX_NOVNC=0 \
+	FABRIK_SANDBOX_REX=1 \
+	FABRIK_SANDBOX_REX_MODE=tailscale \
+	FABRIK_SANDBOX_REX_ADDR=127.0.0.1:7297 \
+	REX_TAILSCALE_HOSTNAME= \
 	HOME=/home/fabrik \
 	XDG_CONFIG_HOME=/home/fabrik/.config \
 	XDG_DATA_HOME=/home/fabrik/.local/share \

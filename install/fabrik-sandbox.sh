@@ -12,6 +12,13 @@
 #   FABRIK_SANDBOX_NAME     Tailnet hostname. Default: fabrik-vps
 #   FABRIK_SANDBOX_DIND     Set to 1 to start the rootless DinD sidecar (--profile dind)
 #   FABRIK_DOCKER_HOST      Docker endpoint for the sandbox. Default with dind: tcp://dind:2375
+#   FABRIK_SANDBOX_REX      Start Superlogical Rex server (1 default, 0 disabled)
+#   FABRIK_SANDBOX_REX_MODE Rex transport: tailscale (default) or loopback
+#   FABRIK_SANDBOX_REX_ADDR Loopback bind address for loopback mode (default 127.0.0.1:7297)
+#   REX_TAILSCALE_HOSTNAME  Rex tailnet hostname (default <FABRIK_SANDBOX_NAME>-rex)
+#   REX_TAILSCALE_AUTHKEY   Separate Tailscale auth key for Rex's built-in tsnet node
+#   REX_TAILSCALE_ADVERTISE_TAG          Optional ACL tag for tagged auth keys (e.g. tag:ci)
+#   REX_TAILSCALE_ALLOW_TAILNET_MEMBERS  Set to 1 to allow tailnet members on a tagged node
 #   FABRIK_SANDBOX_REF      Git ref for the compose files. Default: main
 set -eu
 
@@ -95,6 +102,15 @@ main() {
 			echo "FABRIK_SANDBOX_DISPLAY=${FABRIK_SANDBOX_DISPLAY:-1}"
 			echo "FABRIK_DISPLAY_RES=${FABRIK_DISPLAY_RES:-1440x900x24}"
 			echo "FABRIK_SANDBOX_NOVNC=${FABRIK_SANDBOX_NOVNC:-0}"
+			echo "FABRIK_SANDBOX_REX=${FABRIK_SANDBOX_REX:-1}"
+			echo "FABRIK_SANDBOX_REX_MODE=${FABRIK_SANDBOX_REX_MODE:-tailscale}"
+			echo "FABRIK_SANDBOX_REX_ADDR=${FABRIK_SANDBOX_REX_ADDR:-127.0.0.1:7297}"
+			echo "REX_TAILSCALE_HOSTNAME=${REX_TAILSCALE_HOSTNAME:-}"
+			echo "REX_TAILSCALE_ADVERTISE_TAG=${REX_TAILSCALE_ADVERTISE_TAG:-}"
+			echo "REX_TAILSCALE_ALLOW_TAILNET_MEMBERS=${REX_TAILSCALE_ALLOW_TAILNET_MEMBERS:-0}"
+			if [ -n "${REX_TAILSCALE_AUTHKEY:-}" ]; then
+				echo "REX_TAILSCALE_AUTHKEY=${REX_TAILSCALE_AUTHKEY}"
+			fi
 			echo "FABRIK_FIRST_START_UPDATE_PROVIDERS=${FABRIK_FIRST_START_UPDATE_PROVIDERS:-1}"
 			echo "FABRIK_PERSIST_DIR=${FABRIK_PERSIST_DIR:-/var/lib/fabrik-sandbox}"
 			echo "FABRIK_SERVER_ADDR=${FABRIK_SERVER_ADDR:-auto}"
@@ -166,7 +182,10 @@ Next steps:
        ${COMPOSE_HINT} exec fabrik-sandbox fabrik-server providers status
   3. Create a full-access pair link and open it in the Fabrik GUI:
        ${COMPOSE_HINT} exec fabrik-sandbox fabrik-server pair --preset full
-  4. Re-check the sandbox at any time:
+  4. Connect your local Rex client (when FABRIK_SANDBOX_REX=1, tailscale mode):
+       ${COMPOSE_HINT} exec fabrik-sandbox rex server status
+       ${COMPOSE_HINT} exec fabrik-sandbox rex server tailscale pair
+  5. Re-check the sandbox at any time:
        ${COMPOSE_HINT} exec fabrik-sandbox fabrik-server doctor
 
 Stop the stack with:

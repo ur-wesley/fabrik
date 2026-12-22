@@ -31,6 +31,8 @@ ensure_dirs() {
 		"${HOME_DIR}/.local/share" \
 		"${DATA_HOME}/claude/versions" \
 		"${HOME_DIR}/.local/state" \
+		"${HOME_DIR}/.local/state/rex" \
+		"${HOME_DIR}/.config/rex" \
 		"${HOME_DIR}/.cache" \
 		"${HOME_DIR}/.claude" \
 		"${HOME_DIR}/.opencode" \
@@ -323,6 +325,93 @@ start_display() {
 	fi
 }
 
+# True when ADDR is a loopback host:port (127.0.0.1:port, localhost:port, [::1]:port).
+is_loopback_addr() {
+	case "$1" in
+		127.0.0.1:* | localhost:* | "[::1]:"*)
+			port="${1##*:}"
+			case "${port}" in
+				"" | *[!0-9]*) return 1 ;;
+				*) return 0 ;;
+			esac
+			;;
+		*) return 1 ;;
+	esac
+}
+
+# Start the Superlogical Rex server in the background unless FABRIK_SANDBOX_REX=0.
+# Default mode is built-in Tailscale (tsnet), which needs no TUN device or sidecar
+# changes; loopback mode binds strictly to loopback for /v1/tunnel forwarding.
+start_rex() {
+	rex_authkey="${REX_TAILSCALE_AUTHKEY:-}"
+	# Never leak the enrollment key into Rex child shells, fabrik-server, or ACP agents.
+	unset REX_TAILSCALE_AUTHKEY
+
+	if [ "${FABRIK_SANDBOX_REX:-1}" != "1" ]; then
+		unset rex_authkey
+		return 0
+	fi
+	if ! command -v rex >/dev/null 2>&1; then
+		echo "sandbox: warning: rex binary not found; skipping rex server" >&2
+		unset rex_authkey
+		return 0
+	fi
+	# Avoid duplicate daemons on docker restart / re-entry.
+	if pgrep -f '^(/usr/local/bin/)?rex server run( |$)' >/dev/null 2>&1; then
+		unset rex_authkey
+		return 0
+	fi
+
+	rex_state_dir="${XDG_STATE_HOME:-${HOME_DIR}/.local/state}/rex"
+	rex_log="${rex_state_dir}/server.log"
+	rex_mode="${FABRIK_SANDBOX_REX_MODE:-tailscale}"
+	mkdir -p "${rex_state_dir}" 2>/dev/null || true
+
+	set -- server run --state-dir "${rex_state_dir}"
+	if [ -n "${REX_LOG_LEVEL:-}" ]; then
+		set -- "$@" --log-level "${REX_LOG_LEVEL}"
+	fi
+
+	case "${rex_mode}" in
+		tailscale)
+			rex_host="${REX_TAILSCALE_HOSTNAME:-${FABRIK_SANDBOX_NAME:-fabrik-vps}-rex}"
+			set -- "$@" --tailscale --tailscale-hostname "${rex_host}"
+			if [ -n "${REX_TAILSCALE_ADVERTISE_TAG:-}" ]; then
+				set -- "$@" --tailscale-advertise-tag "${REX_TAILSCALE_ADVERTISE_TAG}"
+			fi
+			if [ "${REX_TAILSCALE_ALLOW_TAILNET_MEMBERS:-0}" = "1" ]; then
+				set -- "$@" --tailscale-allow-tailnet-members
+			fi
+			if [ -n "${rex_authkey}" ]; then
+				set -- "$@" --tailscale-auth-key-file -
+				echo "sandbox: starting rex server (mode=tailscale hostname=${rex_host} auth=key logs=${rex_log})"
+				printf '%s\n' "${rex_authkey}" | rex "$@" >>"${rex_log}" 2>&1 &
+				unset rex_authkey
+				return 0
+			fi
+			echo "sandbox: starting rex server (mode=tailscale hostname=${rex_host} auth=interactive logs=${rex_log})"
+			;;
+		loopback)
+			rex_addr="${FABRIK_SANDBOX_REX_ADDR:-127.0.0.1:7297}"
+			if ! is_loopback_addr "${rex_addr}"; then
+				echo "sandbox: error: FABRIK_SANDBOX_REX_ADDR=${rex_addr} must be loopback in loopback mode" >&2
+				unset rex_authkey
+				return 0
+			fi
+			set -- "$@" --extra-listen "http://${rex_addr}" --allow-anonymous
+			echo "sandbox: starting rex server (mode=loopback addr=http://${rex_addr} logs=${rex_log})"
+			;;
+		*)
+			echo "sandbox: warning: unknown FABRIK_SANDBOX_REX_MODE=${rex_mode} (expected tailscale or loopback); skipping rex server" >&2
+			unset rex_authkey
+			return 0
+			;;
+	esac
+
+	unset rex_authkey
+	rex "$@" >>"${rex_log}" 2>&1 </dev/null &
+}
+
 # True when an IPv4 address in 100.64.0.0/10 (Tailscale's CGNAT range) is
 # present. The tailscale binary lives in the sidecar, so inspect the shared
 # network namespace instead of running `tailscale ip`.
@@ -366,6 +455,7 @@ seed_tools
 seed_playwright_mcp
 configure_git_auth
 start_display
+start_rex
 wait_for_tailscale
 
 addr="${FABRIK_SERVER_ADDR:-auto}"
