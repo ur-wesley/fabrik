@@ -15,6 +15,8 @@ function makeIdea(overrides: Partial<Idea> = {}): Idea {
     promoted_kind: '',
     promoted_ref: '',
     ai_status: 'done',
+    ai_provider: '',
+    ai_model: '',
     visited_at: '',
     created_at: '',
     updated_at: '',
@@ -59,6 +61,10 @@ describe('IdeaDetails', () => {
         <IdeaDetails
           idea={makeIdea({ question: 'Was wäre die kleinste Version?' })}
           neighbours={[neighbour]}
+          nudges={null}
+          onAskNudges={() => undefined}
+          onAnswer={() => undefined}
+          onUseDirection={() => undefined}
           onOpenSheet={() => {}}
           onThinkFurther={() => {}}
           onTurnIntoTask={() => {}}
@@ -91,6 +97,10 @@ describe('IdeaDetails', () => {
         <IdeaDetails
           idea={makeIdea()}
           neighbours={[neighbour]}
+          nudges={null}
+          onAskNudges={() => undefined}
+          onAnswer={() => undefined}
+          onUseDirection={() => undefined}
           onOpenSheet={(id) => calls.push(`open:${id}`)}
           onThinkFurther={(id) => calls.push(`think:${id}`)}
           onTurnIntoTask={(id) => calls.push(`task:${id}`)}
@@ -137,6 +147,10 @@ describe('IdeaDetails', () => {
         <IdeaDetails
           idea={makeIdea({ private: true })}
           neighbours={[]}
+          nudges={null}
+          onAskNudges={() => undefined}
+          onAnswer={() => undefined}
+          onUseDirection={() => undefined}
           onOpenSheet={() => {}}
           onThinkFurther={(id) => calls.push(`think:${id}`)}
           onTurnIntoTask={() => {}}

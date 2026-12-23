@@ -235,9 +235,12 @@ func applyEnrichmentQ(ctx context.Context, tx *sql.Tx, e ideas.Enrichment) (bool
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE ideas SET label = ?, concepts_json = ?, question = ?,
-		  ai_status = ?, ai_attempts = 0, ai_next_at = ''
+		  ai_status = ?, ai_attempts = 0, ai_next_at = '',
+		  ai_provider = COALESCE(NULLIF(?, ''), ai_provider),
+		  ai_model = COALESCE(NULLIF(?, ''), ai_model)
 		WHERE id = ?`,
-		label, string(conceptsJSON), question, string(ideas.AIDone), rec.ID); err != nil {
+		label, string(conceptsJSON), question, string(ideas.AIDone),
+		e.Provider, e.Model, rec.ID); err != nil {
 		return false, err
 	}
 	if err := clearIdeaAIDataQ(ctx, tx, rec.ID); err != nil {

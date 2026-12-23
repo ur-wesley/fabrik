@@ -20,6 +20,7 @@ function status(overrides: Partial<IdeaAIStatusView> = {}): IdeaAIStatusView {
       provider: '',
       model: '',
       daily_limit: 100,
+      auto_nudges: false,
     },
     resolved_provider: 'opencode',
     resolved_model: 'default',

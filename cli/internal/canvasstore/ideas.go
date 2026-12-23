@@ -29,7 +29,7 @@ const ideaSelectCols = `
 	id, sheet_id, position, body, revision, private, label, concepts_json,
 	x, y, pinned, ai_status, ai_attempts, ai_next_at, question,
 	dismissed_questions_json, promoted_kind, promoted_ref, visited_at,
-	created_at, updated_at, COALESCE(deleted_at, '')`
+	created_at, updated_at, COALESCE(deleted_at, ''), ai_provider, ai_model`
 
 // ideaRecord is one row of ideas, including columns the domain Idea hides.
 type ideaRecord struct {
@@ -49,6 +49,8 @@ type ideaRecord struct {
 	CreatedAt     string
 	UpdatedAt     string
 	DeletedAt     string
+	AIProvider    string
+	AIModel       string
 	Position      int
 	Revision      int
 	AIAttempts    int
@@ -128,7 +130,8 @@ func scanIdeaRecord(scan func(dest ...any) error) (ideaRecord, error) {
 	if err := scan(&r.ID, &r.SheetID, &r.Position, &r.Body, &r.Revision, &private,
 		&r.Label, &r.ConceptsJSON, &x, &y, &pinned, &r.AIStatus, &r.AIAttempts,
 		&r.AINextAt, &r.Question, &r.DismissedJSON, &r.PromotedKind, &r.PromotedRef,
-		&r.VisitedAt, &r.CreatedAt, &r.UpdatedAt, &r.DeletedAt); err != nil {
+		&r.VisitedAt, &r.CreatedAt, &r.UpdatedAt, &r.DeletedAt,
+		&r.AIProvider, &r.AIModel); err != nil {
 		return ideaRecord{}, err
 	}
 	r.Private = private == 1
@@ -146,6 +149,7 @@ func (r ideaRecord) toIdea(tags []ideas.Tag) ideas.Idea {
 		ID: r.ID, SheetID: r.SheetID, Body: r.Body, Label: r.Label,
 		Question: r.Question, PromotedKind: r.PromotedKind,
 		PromotedRef: r.PromotedRef, AIStatus: r.AIStatus,
+		AIProvider: r.AIProvider, AIModel: r.AIModel,
 		VisitedAt: r.VisitedAt, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		X: r.X, Y: r.Y, Tags: tags, Concepts: parseIdeaConcepts(r.ConceptsJSON),
 		Position: r.Position, Revision: r.Revision, Private: r.Private,

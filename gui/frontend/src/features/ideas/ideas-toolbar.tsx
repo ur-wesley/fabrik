@@ -20,6 +20,8 @@ export interface IdeasToolbarProps {
   readonly onClearTags: () => void;
   readonly viewMode: IdeasViewMode;
   readonly onViewModeChange: (mode: IdeasViewMode) => void;
+  /** Shows which AI is in use; nothing until its status is known. */
+  readonly aiStatus: JSX.Element;
   readonly onWrite: () => void;
   readonly canContinue: boolean;
   readonly onContinue: () => void;
@@ -72,6 +74,7 @@ export function IdeasToolbar(props: IdeasToolbarProps): JSX.Element {
           ]}
         />
         <div class="ml-auto flex flex-wrap items-center gap-1">
+          {props.aiStatus}
           <Button
             size="sm"
             variant="secondary"

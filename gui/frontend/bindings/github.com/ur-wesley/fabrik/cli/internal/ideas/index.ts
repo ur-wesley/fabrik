@@ -11,6 +11,7 @@ export {
 export type {
     Idea,
     Link,
+    Nudges,
     Paragraph,
     Position,
     SaveSheetInput,

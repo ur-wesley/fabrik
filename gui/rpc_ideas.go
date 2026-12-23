@@ -95,6 +95,16 @@ func (s *IdeasService) DismissQuestion(id string) error {
 	return canvasapi.DismissIdeaQuestion(s.bgCtx(), id)
 }
 
+// Nudges returns the stored questions and directions for an idea, without an AI call.
+func (s *IdeasService) Nudges(id string) (canvasapi.IdeaNudges, error) {
+	return canvasapi.GetIdeaNudges(s.bgCtx(), id)
+}
+
+// CreateNudges asks the AI for new questions and directions for an idea.
+func (s *IdeasService) CreateNudges(id string) (canvasapi.IdeaNudges, error) {
+	return canvasapi.CreateIdeaNudges(s.bgCtx(), id)
+}
+
 // SetPromoted remembers the task or canvas thought created from an idea.
 func (s *IdeasService) SetPromoted(id, kind, ref string) error {
 	return canvasapi.SetIdeaPromoted(s.bgCtx(), id, kind, ref)

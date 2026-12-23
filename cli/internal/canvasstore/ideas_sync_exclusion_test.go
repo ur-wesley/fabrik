@@ -26,10 +26,16 @@ func TestIdeaTablesExcludedFromSyncSnapshot(t *testing.T) {
 	ideaID := sheet.Ideas[0].ID
 	require.NoError(t, AddIdeaTag(ctx, ideaID, "geheim"))
 	_, err = SaveIdeaSettings(ctx, ideas.Settings{
-		AIEnabled: true, NoticeSeen: true, Provider: "p", Model: "m", DailyLimit: 50,
+		AIEnabled: true, NoticeSeen: true, AutoNudges: true, Provider: "p", Model: "m", DailyLimit: 50,
 	})
 	require.NoError(t, err)
 	require.NoError(t, RecordIdeaAIRun(ctx, time.Now(), 1, "letzter Fehler"))
+
+	saved, err := SaveIdeaNudges(ctx, ideas.Nudges{
+		IdeaID: ideaID, Revision: 1, Questions: []string{"SECRET-NUDGE"}, Directions: []string{},
+	})
+	require.NoError(t, err)
+	require.True(t, saved)
 
 	repo := t.TempDir()
 	project, err := CreateProject(ctx, "Sync project", repo)
@@ -65,6 +71,7 @@ func TestIdeaTablesExcludedFromSyncSnapshot(t *testing.T) {
 		assert.Contains(t, text, "Sync-Board")
 		for _, forbidden := range []string{
 			"SECRET-IDEA-BODY",
+			"SECRET-NUDGE",
 			ideaID,
 			sheet.ID,
 			"geheim",

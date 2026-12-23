@@ -30,6 +30,12 @@ export interface Idea {
     "promoted_kind": string;
     "promoted_ref": string;
     "ai_status": AIStatus;
+
+    /**
+     * AIProvider and AIModel answered last for this idea; empty before that.
+     */
+    "ai_provider": string;
+    "ai_model": string;
     "visited_at": string;
     "created_at": string;
     "updated_at": string;
@@ -69,6 +75,21 @@ export enum LinkState {
     LinkSuggested = "suggested",
     LinkRejected = "rejected",
 };
+
+/**
+ * Nudges help the user to continue one idea: questions to answer and directions
+ * it could take. Problem says why there are none; it is empty on success.
+ */
+export interface Nudges {
+    "idea_id": string;
+    "questions": string[] | null;
+    "directions": string[] | null;
+    "provider": string;
+    "model": string;
+    "created_at": string;
+    "problem": string;
+    "revision": number;
+}
 
 /**
  * Paragraph is one block of sheet text as written by the user.
@@ -123,6 +144,11 @@ export interface Settings {
     "daily_limit": number;
     "ai_enabled": boolean;
     "notice_seen": boolean;
+
+    /**
+     * AutoNudges offers questions and directions as soon as an idea is selected.
+     */
+    "auto_nudges": boolean;
 }
 
 /**

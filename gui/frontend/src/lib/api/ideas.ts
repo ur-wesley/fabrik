@@ -3,6 +3,7 @@ import type { ResultAsync } from '@ur-wesley/ts-prelude/result';
 import type {
   Idea as RawIdea,
   Link as RawLink,
+  Nudges as RawNudges,
   SaveSheetInput as RawSaveSheetInput,
   Settings as RawSettings,
   Sheet as RawSheet,
@@ -15,6 +16,7 @@ import type {
   IdeaAIStatusView,
   IdeaLink,
   IdeaLinkState,
+  IdeaNudges,
   IdeaPosition,
   IdeaPromotedKind,
   IdeaRelation,
@@ -85,6 +87,8 @@ export function normalizeIdea(raw: RawIdea): Idea {
     promoted_kind: asPromotedKind(raw.promoted_kind),
     promoted_ref: raw.promoted_ref,
     ai_status: asAIStatus(raw.ai_status),
+    ai_provider: raw.ai_provider,
+    ai_model: raw.ai_model,
     visited_at: raw.visited_at,
     created_at: raw.created_at,
     updated_at: raw.updated_at,
@@ -130,6 +134,17 @@ export function normalizeIdeaSettings(raw: RawSettings): IdeaSettings {
     provider: raw.provider,
     model: raw.model,
     daily_limit: Math.min(1000, Math.max(0, Math.round(limit))),
+    auto_nudges: raw.auto_nudges,
+  };
+}
+
+export function normalizeIdeaNudges(raw: RawNudges): IdeaNudges {
+  return {
+    questions: raw.questions ?? [],
+    directions: raw.directions ?? [],
+    provider: raw.provider,
+    model: raw.model,
+    problem: raw.problem,
   };
 }
 
@@ -305,6 +320,28 @@ export const ideasApi = {
       () => IdeasService.DismissQuestion(id),
       'Ideas.DismissQuestion',
       () => IDEAS_MOCK_HANDLERS.DismissQuestion(id),
+    );
+  },
+
+  /** Stored questions and directions; never calls the AI. */
+  ideasNudges(id: string): ResultAsync<IdeaNudges, Error> {
+    return callResult<IdeaNudges>(
+      async () =>
+        normalizeIdeaNudges(requireNonNull(await IdeasService.Nudges(id), 'Ideas.Nudges')),
+      'Ideas.Nudges',
+      () => IDEAS_MOCK_HANDLERS.Nudges(id),
+    );
+  },
+
+  /** Asks the AI for new questions and directions. */
+  ideasCreateNudges(id: string): ResultAsync<IdeaNudges, Error> {
+    return callResult<IdeaNudges>(
+      async () =>
+        normalizeIdeaNudges(
+          requireNonNull(await IdeasService.CreateNudges(id), 'Ideas.CreateNudges'),
+        ),
+      'Ideas.CreateNudges',
+      () => IDEAS_MOCK_HANDLERS.CreateNudges(id),
     );
   },
 

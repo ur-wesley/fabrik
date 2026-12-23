@@ -453,6 +453,11 @@ export interface IdeaAIStatus {
 }
 
 /**
+ * IdeaNudges are questions and directions that help to continue one idea.
+ */
+export type IdeaNudges = ideas$0.Nudges;
+
+/**
  * Ideas types re-exported for the desktop GUI.
  */
 export type IdeaPosition = ideas$0.Position;

@@ -133,6 +133,8 @@ describe('ideas mock sample and api boundary', () => {
       promoted_kind: 'task',
       promoted_ref: 'f-1',
       ai_status: 'done',
+      ai_provider: '',
+      ai_model: '',
       visited_at: '',
       created_at: '',
       updated_at: '',
@@ -178,6 +180,7 @@ describe('ideas mock sample and api boundary', () => {
         provider: 'p',
         model: 'm',
         daily_limit: 5000,
+        auto_nudges: false,
       }),
     ).toEqual({
       ai_enabled: true,
@@ -185,6 +188,7 @@ describe('ideas mock sample and api boundary', () => {
       provider: 'p',
       model: 'm',
       daily_limit: 1000,
+      auto_nudges: false,
     });
     expect(
       normalizeIdeaAIStatus({
@@ -199,6 +203,7 @@ describe('ideas mock sample and api boundary', () => {
           provider: '',
           model: '',
           daily_limit: 100,
+          auto_nudges: false,
         },
       } as unknown as RawAIStatus),
     ).toMatchObject({ resolved_provider: 'p', runs_today: 2 });

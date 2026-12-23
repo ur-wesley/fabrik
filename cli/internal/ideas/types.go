@@ -84,17 +84,20 @@ type Idea struct {
 	PromotedKind string   `json:"promoted_kind"`
 	PromotedRef  string   `json:"promoted_ref"`
 	AIStatus     AIStatus `json:"ai_status"`
-	VisitedAt    string   `json:"visited_at"`
-	CreatedAt    string   `json:"created_at"`
-	UpdatedAt    string   `json:"updated_at"`
-	X            *float64 `json:"x"`
-	Y            *float64 `json:"y"`
-	Tags         []Tag    `json:"tags"`
-	Concepts     []string `json:"-"`
-	Position     int      `json:"position"`
-	Revision     int      `json:"revision"`
-	Private      bool     `json:"private"`
-	Pinned       bool     `json:"pinned"`
+	// AIProvider and AIModel answered last for this idea; empty before that.
+	AIProvider string   `json:"ai_provider"`
+	AIModel    string   `json:"ai_model"`
+	VisitedAt  string   `json:"visited_at"`
+	CreatedAt  string   `json:"created_at"`
+	UpdatedAt  string   `json:"updated_at"`
+	X          *float64 `json:"x"`
+	Y          *float64 `json:"y"`
+	Tags       []Tag    `json:"tags"`
+	Concepts   []string `json:"-"`
+	Position   int      `json:"position"`
+	Revision   int      `json:"revision"`
+	Private    bool     `json:"private"`
+	Pinned     bool     `json:"pinned"`
 }
 
 // Link is an undirected connection with AID < BID.
@@ -147,11 +150,15 @@ type Settings struct {
 	DailyLimit int    `json:"daily_limit"`
 	AIEnabled  bool   `json:"ai_enabled"`
 	NoticeSeen bool   `json:"notice_seen"`
+	// AutoNudges offers questions and directions as soon as an idea is selected.
+	AutoNudges bool `json:"auto_nudges"`
 }
 
 // Enrichment is one validated AI answer for one idea revision.
 type Enrichment struct {
 	IdeaID   string
+	Provider string
+	Model    string
 	Label    string
 	Question string
 	Concepts []string

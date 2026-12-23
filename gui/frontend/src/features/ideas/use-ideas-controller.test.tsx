@@ -3,6 +3,8 @@ import { onMount, splitProps } from 'solid-js';
 import { render } from 'solid-js/web';
 import { fromPromise, type ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { api } from '../../lib/api';
+import { markIdeasSettingsChanged } from '../../stores/ideas-settings-version';
+import { AUTO_NUDGE_DELAY_MS } from './use-idea-nudges';
 import { takeHomeChatPrompt } from '../../lib/home-chat-intent';
 import type {
   Idea,
@@ -30,6 +32,8 @@ function makeIdea(overrides: Partial<Idea> = {}): Idea {
     promoted_kind: '',
     promoted_ref: '',
     ai_status: 'done',
+    ai_provider: '',
+    ai_model: '',
     visited_at: '2026-01-01T00:00:00.000Z',
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
@@ -51,6 +55,7 @@ function aiStatus(): IdeaAIStatusView {
       provider: '',
       model: '',
       daily_limit: 100,
+      auto_nudges: false,
     },
     resolved_provider: 'opencode',
     resolved_model: 'default',
@@ -227,6 +232,40 @@ describe('useIdeasController', () => {
     await waitFor(() => mounted.current().focusIds().length === 1);
     await mounted.current().continueWriting();
     expect(opened).toEqual(['is-new', 'is-old']);
+  });
+
+  test('offers help on its own only when that is switched on', async () => {
+    const snapshotRef = { value: { ideas: [makeIdea({ id: 'a' })], links: [] } };
+    stubBase(snapshotRef);
+    const none = { questions: [], directions: [], provider: '', model: '', problem: '' };
+    const asked: string[] = [];
+    let auto = false;
+    spies.push(
+      spyOn(api, 'ideasNudges').mockImplementation(() => okResult(none)),
+      spyOn(api, 'ideasCreateNudges').mockImplementation((id: string) => {
+        asked.push(id);
+        return okResult({ ...none, questions: ['Was dann?'] });
+      }),
+      spyOn(api, 'ideasAIStatus').mockImplementation(() => {
+        const base = aiStatus();
+        return okResult({
+          ...base,
+          settings: { ...base.settings, notice_seen: true, auto_nudges: auto },
+        });
+      }),
+    );
+    const mounted = mountController();
+    await waitFor(() => mounted.current().loaded() && mounted.current().aiStatus() !== null);
+    mounted.current().select('a');
+    await new Promise((resolve) => setTimeout(resolve, AUTO_NUDGE_DELAY_MS + 100));
+    expect(asked).toEqual([]);
+
+    auto = true;
+    markIdeasSettingsChanged();
+    await waitFor(() => mounted.current().nudges()?.nudges.questions.length === 1);
+    expect(asked).toEqual(['a']);
+    mounted.current().select(null);
+    expect(mounted.current().nudges()).toBeNull();
   });
 
   test('a late save after the sheet closed refreshes the snapshot', async () => {

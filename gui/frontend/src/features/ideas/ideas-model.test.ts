@@ -27,6 +27,8 @@ function makeIdea(overrides: Partial<Idea> = {}): Idea {
     promoted_kind: '',
     promoted_ref: '',
     ai_status: 'done',
+    ai_provider: '',
+    ai_model: '',
     visited_at: '2026-01-01T00:00:00.000Z',
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',

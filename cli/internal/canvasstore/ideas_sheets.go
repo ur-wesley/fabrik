@@ -202,6 +202,9 @@ func saveMatchedIdeaQ(ctx context.Context, tx *sql.Tx, rec ideaRecord, p ideaPla
 		if err := clearIdeaAIDataQ(ctx, tx, rec.ID); err != nil {
 			return err
 		}
+		if err := clearIdeaAIOriginQ(ctx, tx, rec.ID); err != nil {
+			return err
+		}
 	}
 	revision := rec.Revision
 	status := rec.AIStatus

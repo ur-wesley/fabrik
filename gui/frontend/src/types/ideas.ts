@@ -21,6 +21,9 @@ export interface Idea {
   readonly promoted_kind: IdeaPromotedKind;
   readonly promoted_ref: string;
   readonly ai_status: IdeaAIStatus;
+  /** Provider and model that answered last for this idea; empty before that. */
+  readonly ai_provider: string;
+  readonly ai_model: string;
   readonly visited_at: string;
   readonly created_at: string;
   readonly updated_at: string;
@@ -77,6 +80,26 @@ export interface IdeaSettings {
   readonly provider: string;
   readonly model: string;
   readonly daily_limit: number;
+  /** Offer questions and directions as soon as an idea is selected. */
+  readonly auto_nudges: boolean;
+}
+
+/** A new paragraph to start right after the focused idea. */
+export interface IdeaContinuation {
+  /** Text to take over; empty to write an own answer. */
+  readonly text: string;
+  /** The question being answered, kept in view while writing. */
+  readonly question: string;
+}
+
+/** Questions and directions that help to continue one idea. */
+export interface IdeaNudges {
+  readonly questions: readonly string[];
+  readonly directions: readonly string[];
+  readonly provider: string;
+  readonly model: string;
+  /** Why nothing new came back; empty on success. */
+  readonly problem: string;
 }
 
 /** What the settings page shows: choices plus the live state of the background runner. */

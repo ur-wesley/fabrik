@@ -58,6 +58,7 @@ export type {
     HandoffExecuteResult,
     HandoffSyncStatus,
     IdeaAIStatus,
+    IdeaNudges,
     IdeaPosition,
     IdeaSettings,
     IdeaSheet,

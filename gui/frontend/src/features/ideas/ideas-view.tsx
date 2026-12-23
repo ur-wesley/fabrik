@@ -1,7 +1,9 @@
 import { Show, createEffect, createMemo, onCleanup, onMount, type JSX } from 'solid-js';
 import { Spinner } from '../../components/ui/spinner';
 import { setIdeasMapActive, setIdeasWriting } from '../../stores/ideas-focus';
+import { aiStatusLabel } from './ai-label';
 import { IdeaAINotice } from './idea-ai-notice';
+import { IdeaAIStatus } from './idea-ai-status';
 import { ideaConnections } from './idea-chat';
 import { IdeaDetails } from './idea-details';
 import { IdeaList } from './idea-list';
@@ -71,6 +73,11 @@ export function IdeasView(): JSX.Element {
     onCleanup(() => window.removeEventListener('keydown', handleKeyDown));
   });
 
+  const aiLabel = createMemo(() => {
+    const status = controller.aiStatus();
+    return status === null ? '' : aiStatusLabel(status);
+  });
+
   const selectedNeighbours = createMemo(() => {
     const idea = controller.selectedIdea();
     return idea === null ? [] : ideaConnections(idea.id, controller.snapshot());
@@ -99,6 +106,18 @@ export function IdeasView(): JSX.Element {
         onClearTags={controller.clearTags}
         viewMode={controller.viewMode()}
         onViewModeChange={controller.setViewMode}
+        aiStatus={
+          <Show when={controller.aiStatus()}>
+            {(status) => (
+              <IdeaAIStatus
+                status={status()}
+                waiting={controller.waitingForAI()}
+                onRefresh={() => void controller.refreshAIStatus()}
+                onOpenSettings={controller.openAISettings}
+              />
+            )}
+          </Show>
+        }
         onWrite={() => controller.openNewSheet('')}
         canContinue={controller.canContinue()}
         onContinue={() => void controller.continueWriting()}
@@ -170,6 +189,14 @@ export function IdeasView(): JSX.Element {
               <IdeaDetails
                 idea={idea()}
                 neighbours={selectedNeighbours()}
+                nudges={controller.nudges()}
+                onAskNudges={controller.askForNudges}
+                onAnswer={(id, question) =>
+                  void controller.openSheetForIdea(id, { text: '', question })
+                }
+                onUseDirection={(id, text) =>
+                  void controller.openSheetForIdea(id, { text, question: '' })
+                }
                 onOpenSheet={handleOpenSheet}
                 onThinkFurther={controller.thinkFurther}
                 onTurnIntoTask={(id) => controller.startPromote(id, 'task')}
@@ -196,6 +223,9 @@ export function IdeasView(): JSX.Element {
               sheet={session().sheet}
               initialText={session().initialText}
               focusIdeaId={session().focusIdeaId}
+              continuation={session().continuation}
+              aiLabel={aiLabel()}
+              onNudged={() => void controller.refreshAIStatus()}
               save={(input) => controller.saveSheet(input)}
               reload={(sheetId) => controller.reloadSheet(sheetId)}
               onClose={(ideaIds) => controller.closeSheet(ideaIds)}

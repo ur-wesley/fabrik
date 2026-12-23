@@ -28,6 +28,8 @@ function makeIdea(overrides: Partial<Idea> = {}): Idea {
     promoted_kind: '',
     promoted_ref: '',
     ai_status: 'done',
+    ai_provider: '',
+    ai_model: '',
     visited_at: '2026-01-01T00:00:00.000Z',
     created_at: '2026-01-01T00:00:00.000Z',
     updated_at: '2026-01-01T00:00:00.000Z',
@@ -49,6 +51,7 @@ function status(): IdeaAIStatusView {
       provider: '',
       model: '',
       daily_limit: 100,
+      auto_nudges: false,
     },
     resolved_provider: 'opencode',
     resolved_model: 'default',
@@ -184,7 +187,7 @@ describe('IdeasView', () => {
     await waitFor(() => overlay() !== null);
     expect(overlay()?.querySelector('textarea')?.value).toBe(makeIdea().body);
     expect(overlay()?.textContent).toContain('1 idea on this sheet');
-    expect(overlay()?.textContent).toContain('Empty line starts a new idea');
+    expect(overlay()?.textContent).toContain('An empty line starts a new idea');
     expect(overlay()?.querySelector('.wails-nc-caption')).not.toBeNull();
 
     [...(overlay()?.querySelectorAll('button') ?? [])]

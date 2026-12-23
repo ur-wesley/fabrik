@@ -12,12 +12,22 @@ import {
 } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import type { Idea } from '../../types/ideas';
+import { aiSourceLabel } from './ai-label';
 import type { IdeaNeighbour } from './idea-chat';
+import { IdeaNudgeLists } from './idea-nudge-lists';
+import type { IdeaNudgeState } from './use-idea-nudges';
 import { ideaTitle, relationLabel } from './map/map-model';
 
 export interface IdeaDetailsProps {
   readonly idea: Idea;
   readonly neighbours: readonly IdeaNeighbour[];
+  /** Questions and directions for this idea; null while it is private. */
+  readonly nudges: IdeaNudgeState | null;
+  readonly onAskNudges: (id: string) => void;
+  /** Starts an own paragraph after the idea, with the question in view. */
+  readonly onAnswer: (id: string, question: string) => void;
+  /** Takes a direction over as an own paragraph after the idea. */
+  readonly onUseDirection: (id: string, direction: string) => void;
   readonly onOpenSheet: (id: string) => void;
   readonly onThinkFurther: (id: string) => void;
   readonly onTurnIntoTask: (id: string) => void;
@@ -165,15 +175,38 @@ export function IdeaDetails(props: IdeaDetailsProps): JSX.Element {
         <div class="rounded-card border border-line px-3 py-2">
           <h3 class="mb-1 text-label text-muted">Open question</h3>
           <p class="text-body text-fg">{props.idea.question}</p>
-          <Button
-            size="sm"
-            variant="ghost"
-            class="mt-1"
-            onClick={() => props.onDismissQuestion(props.idea.id)}
-          >
-            Dismiss
-          </Button>
+          <div class="mt-1 flex items-center gap-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => props.onAnswer(props.idea.id, props.idea.question)}
+            >
+              Answer
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => props.onDismissQuestion(props.idea.id)}
+            >
+              Dismiss
+            </Button>
+          </div>
         </div>
+      </Show>
+
+      <Show when={props.nudges}>
+        {(state) => (
+          <section aria-label="Ways to go on">
+            <h3 class="mb-1 text-body-strong text-fg">Ways to go on</h3>
+            <IdeaNudgeLists
+              nudges={state().nudges}
+              asking={state().asking}
+              onAsk={() => props.onAskNudges(props.idea.id)}
+              onAnswer={(question) => props.onAnswer(props.idea.id, question)}
+              onUse={(direction) => props.onUseDirection(props.idea.id, direction)}
+            />
+          </section>
+        )}
       </Show>
 
       <div class="flex flex-wrap items-center gap-1.5">
@@ -198,6 +231,12 @@ export function IdeaDetails(props: IdeaDetailsProps): JSX.Element {
           Delete
         </Button>
       </div>
+
+      <Show when={!props.idea.private && props.idea.ai_model !== ''}>
+        <p class="text-meta">
+          Tags and links suggested by {aiSourceLabel(props.idea.ai_provider, props.idea.ai_model)}
+        </p>
+      </Show>
 
       <Dialog open={confirmPrivateChat()} onOpenChange={setConfirmPrivateChat}>
         <DialogContent size="sm">

@@ -150,11 +150,11 @@ func GetIdeaSettings(ctx context.Context) (ideas.Settings, error) {
 	}
 	defer releaseDB(db)
 	var out ideas.Settings
-	var enabled, seen int
+	var enabled, seen, nudges int
 	scanErr := db.QueryRowContext(ctx, `
-		SELECT ai_enabled, notice_seen, provider, model, daily_limit
+		SELECT ai_enabled, notice_seen, provider, model, daily_limit, auto_nudges
 		FROM idea_settings WHERE id = 1`).
-		Scan(&enabled, &seen, &out.Provider, &out.Model, &out.DailyLimit)
+		Scan(&enabled, &seen, &out.Provider, &out.Model, &out.DailyLimit, &nudges)
 	if errors.Is(scanErr, sql.ErrNoRows) {
 		return defaultIdeaSettings(), nil
 	}
@@ -163,6 +163,7 @@ func GetIdeaSettings(ctx context.Context) (ideas.Settings, error) {
 	}
 	out.AIEnabled = enabled == 1
 	out.NoticeSeen = seen == 1
+	out.AutoNudges = nudges == 1
 	return out, nil
 }
 
@@ -179,14 +180,14 @@ func SaveIdeaSettings(ctx context.Context, in ideas.Settings) (ideas.Settings, e
 	}
 	defer releaseDB(db)
 	if _, err := execWrite(ctx, db, `
-		INSERT INTO idea_settings (id, ai_enabled, notice_seen, provider, model, daily_limit)
-		VALUES (1, ?, ?, ?, ?, ?)
+		INSERT INTO idea_settings (id, ai_enabled, notice_seen, provider, model, daily_limit, auto_nudges)
+		VALUES (1, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 		  ai_enabled = excluded.ai_enabled, notice_seen = excluded.notice_seen,
 		  provider = excluded.provider, model = excluded.model,
-		  daily_limit = excluded.daily_limit`,
+		  daily_limit = excluded.daily_limit, auto_nudges = excluded.auto_nudges`,
 		boolToInt(out.AIEnabled), boolToInt(out.NoticeSeen), out.Provider,
-		out.Model, out.DailyLimit); err != nil {
+		out.Model, out.DailyLimit, boolToInt(out.AutoNudges)); err != nil {
 		return ideas.Settings{}, err
 	}
 	return out, nil

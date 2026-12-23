@@ -30,6 +30,13 @@ export function AddTag(id: string, tag: string): $CancellablePromise<void> {
 }
 
 /**
+ * CreateNudges asks the AI for new questions and directions for an idea.
+ */
+export function CreateNudges(id: string): $CancellablePromise<canvasapi$0.IdeaNudges> {
+    return $Call.ByID(4222591953, id);
+}
+
+/**
  * Delete soft-deletes an idea.
  */
 export function Delete(id: string): $CancellablePromise<void> {
@@ -70,6 +77,13 @@ export function Link(aID: string, bID: string): $CancellablePromise<void> {
  */
 export function List(): $CancellablePromise<canvasapi$0.IdeaSnapshot> {
     return $Call.ByID(994159977);
+}
+
+/**
+ * Nudges returns the stored questions and directions for an idea, without an AI call.
+ */
+export function Nudges(id: string): $CancellablePromise<canvasapi$0.IdeaNudges> {
+    return $Call.ByID(3526782633, id);
 }
 
 /**

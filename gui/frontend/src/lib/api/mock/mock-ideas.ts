@@ -2,6 +2,7 @@ import type {
   Idea,
   IdeaAIStatusView,
   IdeaLink,
+  IdeaNudges,
   IdeaPosition,
   IdeaSettings,
   IdeaSheet,
@@ -9,6 +10,7 @@ import type {
   IdeaTag,
   SaveIdeaSheetInput,
 } from '../../../types/ideas';
+import { DEFAULT_SETTINGS, EMPTY_MOCK_NUDGES, isoDaysAgo, mockNudges } from './mock-idea-fixtures';
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
 type MutableIdea = Mutable<Idea>;
@@ -23,19 +25,7 @@ interface MockIdeaState {
   status: Omit<IdeaAIStatusView, 'settings'>;
   seq: number;
   exports: number;
-}
-
-const DAY_MS = 24 * 60 * 60 * 1000;
-const DEFAULT_SETTINGS: IdeaSettings = {
-  ai_enabled: true,
-  notice_seen: false,
-  provider: '',
-  model: '',
-  daily_limit: 100,
-};
-
-function isoDaysAgo(now: number, days: number): string {
-  return new Date(now - days * DAY_MS).toISOString();
+  nudges: Map<string, IdeaNudges>;
 }
 
 function userTag(name: string): IdeaTag {
@@ -205,6 +195,8 @@ function seedIdeas(now: number): MutableIdea[] {
     promoted_kind: '',
     promoted_ref: '',
     ai_status: 'done',
+    ai_provider: '',
+    ai_model: '',
     visited_at: isoDaysAgo(now, seed.v ?? 3),
     created_at: isoDaysAgo(now, 12),
     updated_at: isoDaysAgo(now, 12),
@@ -271,6 +263,7 @@ function createInitialState(): MockIdeaState {
     },
     seq: 100,
     exports: 0,
+    nudges: new Map(),
   };
 }
 
@@ -365,6 +358,8 @@ function reviveOrCreate(
     promoted_kind: '',
     promoted_ref: '',
     ai_status: 'pending',
+    ai_provider: '',
+    ai_model: '',
     visited_at: nowISO(),
     created_at: nowISO(),
     updated_at: nowISO(),
@@ -514,6 +509,17 @@ export const IDEAS_MOCK_HANDLERS = {
     const idea = requireIdea(id);
     idea.promoted_kind = promotedKind(kind);
     idea.promoted_ref = ref;
+  },
+
+  Nudges(id: string): IdeaNudges {
+    return db.nudges.get(id) ?? EMPTY_MOCK_NUDGES;
+  },
+
+  CreateNudges(id: string): IdeaNudges {
+    const { resolved_provider: provider, resolved_model: model } = db.status;
+    const nudges = mockNudges(requireIdea(id).private, provider, model);
+    db.nudges.set(id, nudges);
+    return nudges;
   },
 
   AIStatus(): IdeaAIStatusView {

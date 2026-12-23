@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { api } from '../../lib/api';
 import { subscribeIdeasChanged } from '../../lib/api/ideas';
@@ -6,10 +6,12 @@ import { ensureProjectBoardForRepo } from '../../lib/canvas-project';
 import { messageOf } from '../../lib/error-message';
 import { requestNewHomeChat } from '../../lib/home-chat-intent';
 import { useOptionalAppContext } from '../../context/app-context';
+import { ideasSettingsVersion } from '../../stores/ideas-settings-version';
 import type { CanvasProject } from '../../types/canvas';
 import type {
   Idea,
   IdeaAIStatusView,
+  IdeaContinuation,
   IdeaPosition,
   IdeaSettings,
   IdeaSheet,
@@ -22,6 +24,7 @@ import { applyPositions, lastSheetId, reviewIdeas } from './ideas-model';
 import { ideaTitle } from './map/map-model';
 import { placeNewIdeas } from './map/placement';
 import { rearrangeIdeas } from './map/rearrange';
+import { useIdeaNudges } from './use-idea-nudges';
 import { useIdeasData } from './use-ideas-data';
 
 export type { IdeasViewMode } from './use-ideas-data';
@@ -33,6 +36,7 @@ export interface IdeasSheetState {
   readonly sheet: IdeaSheet | null;
   readonly initialText: string;
   readonly focusIdeaId: string | null;
+  readonly continuation: IdeaContinuation | null;
 }
 
 export interface IdeasNotice {
@@ -52,6 +56,7 @@ const FALLBACK_SETTINGS: IdeaSettings = {
   provider: '',
   model: '',
   daily_limit: 100,
+  auto_nudges: false,
 };
 
 /** Without a provider the notice is only information; once per app start is enough. */
@@ -150,15 +155,39 @@ export function useIdeasController() {
     }
   };
 
+  createEffect(on(ideasSettingsVersion, () => void loadAIStatus(), { defer: true }));
+
+  const nudges = useIdeaNudges(() => void loadAIStatus());
+  /** Changes with the selection and with the text, not with every reload of the map. */
+  const nudgeKey = createMemo(() => {
+    const idea = data.selectedIdea();
+    return idea === null || idea.private || sheet() !== null ? '' : `${idea.id}:${idea.revision}`;
+  });
+  const autoNudges = createMemo(() => {
+    const settings = aiStatus()?.settings;
+    return settings?.auto_nudges === true && settings.ai_enabled && settings.notice_seen;
+  });
+  createEffect(
+    on([nudgeKey, autoNudges], ([key, auto]) => {
+      const id = data.selectedIdea()?.id;
+      if (key === '' || id === undefined) {
+        nudges.clear();
+        return;
+      }
+      void nudges.open(id, auto ? 'later' : 'nothing');
+    }),
+  );
+
   const openNewSheet = (initialText = ''): void => {
     setFocusIds([]);
-    setSheet({ sheet: null, initialText, focusIdeaId: null });
+    setSheet({ sheet: null, initialText, focusIdeaId: null, continuation: null });
   };
 
   onMount(() => {
     const unsubscribe = subscribeIdeasChanged(() => {
       if (!disposed) {
         void data.refresh();
+        void loadAIStatus();
       }
     });
     onCleanup(unsubscribe);
@@ -177,7 +206,11 @@ export function useIdeasController() {
   });
 
   /** Opens a stored sheet; without an idea the caret goes to the end. False when it stayed shut. */
-  const openStoredSheet = async (sheetId: string, focusIdeaId: string | null): Promise<boolean> => {
+  const openStoredSheet = async (
+    sheetId: string,
+    focusIdeaId: string | null,
+    continuation: IdeaContinuation | null = null,
+  ): Promise<boolean> => {
     if (sheet() !== null) {
       return false;
     }
@@ -190,13 +223,16 @@ export function useIdeasController() {
       return false;
     }
     setFocusIds([]);
-    setSheet({ sheet: result.value, initialText: '', focusIdeaId });
+    setSheet({ sheet: result.value, initialText: '', focusIdeaId, continuation });
     return true;
   };
 
-  const openSheetForIdea = async (id: string): Promise<void> => {
+  const openSheetForIdea = async (
+    id: string,
+    continuation: IdeaContinuation | null = null,
+  ): Promise<void> => {
     const idea = data.snapshot().ideas.find((item) => item.id === id);
-    if (idea !== undefined && (await openStoredSheet(idea.sheet_id, id))) {
+    if (idea !== undefined && (await openStoredSheet(idea.sheet_id, id, continuation))) {
       data.visit(id);
     }
   };
@@ -442,6 +478,12 @@ export function useIdeasController() {
     reviewList,
     notice,
     aiStatus,
+    refreshAIStatus: loadAIStatus,
+    openAISettings: () => app?.[1].openSettings('provider'),
+    waitingForAI: () =>
+      data.snapshot().ideas.filter((idea) => !idea.private && idea.ai_status === 'pending').length,
+    nudges: nudges.state,
+    askForNudges: (id: string) => void nudges.ask(id),
     promoteRequest,
     promoteProjects,
     rearrangeUndo,

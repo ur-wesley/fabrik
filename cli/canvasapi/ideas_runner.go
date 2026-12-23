@@ -489,6 +489,9 @@ func (r *IdeasRunner) callPrompt(
 	if parseErr != nil {
 		return r.recordCallFailure(ctx, batch, started, ideaReasonUnreadable)
 	}
+	for i := range enrichments {
+		enrichments[i].Provider, enrichments[i].Model = provider, model
+	}
 	accepted, applyErr := canvasstore.ApplyIdeaEnrichments(ctx, enrichments)
 	if applyErr != nil {
 		if ctx.Err() != nil {

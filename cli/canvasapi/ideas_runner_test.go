@@ -168,7 +168,8 @@ func (r *ideasTestRig) saveSheet(id string, revision int, paragraphs ...ideas.Pa
 
 func waitForIdeas(t *testing.T, cond func() bool, what string) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	// Generous on purpose: database writes are slow while other suites run.
+	deadline := time.Now().Add(30 * time.Second)
 	for {
 		if cond() {
 			return

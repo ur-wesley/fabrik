@@ -101,6 +101,9 @@ func updateIdeaPrivacyQ(ctx context.Context, tx *sql.Tx, id string, private bool
 		if err := clearIdeaAIDataQ(ctx, tx, id); err != nil {
 			return err
 		}
+		if err := clearIdeaAIOriginQ(ctx, tx, id); err != nil {
+			return err
+		}
 		_, err := tx.ExecContext(ctx, `
 			UPDATE ideas SET private = 1, label = '', concepts_json = '[]',
 			  question = '', ai_next_at = '', updated_at = ?

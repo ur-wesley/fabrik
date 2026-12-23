@@ -11,6 +11,7 @@ import {
   CANVAS_ACP_PROVIDERS,
   normalizeCanvasACPProvider,
 } from '../../types/canvas';
+import { markIdeasSettingsChanged } from '../../stores/ideas-settings-version';
 import type { IdeaAIStatusView, IdeaSettings } from '../../types/ideas';
 import { GroupLabel, SettingCard, SettingRow } from './settings-ui';
 
@@ -78,6 +79,7 @@ export function IdeasSettingsCard(): JSX.Element {
       setError(result.error.message);
       return;
     }
+    markIdeasSettingsChanged();
     await load();
   };
 
@@ -114,6 +116,18 @@ export function IdeasSettingsCard(): JSX.Element {
                   checked={current().ai_enabled}
                   disabled={saving()}
                   onChange={(checked) => void save({ ai_enabled: checked })}
+                />
+              </SettingRow>
+              <SettingRow
+                label="Offer help on its own"
+                hint="Get questions and directions as soon as you select an idea. Off: only when you ask"
+                searchKeywords="ideas questions directions suggestions automatic"
+              >
+                <Switch
+                  aria-label="Offer questions and directions automatically"
+                  checked={current().auto_nudges}
+                  disabled={saving() || !current().ai_enabled}
+                  onChange={(checked) => void save({ auto_nudges: checked })}
                 />
               </SettingRow>
               <SettingRow
@@ -161,7 +175,7 @@ export function IdeasSettingsCard(): JSX.Element {
               </SettingRow>
               <SettingRow
                 label="Daily limit"
-                hint="Maximum background calls per day (0 to 1000)"
+                hint="Maximum AI calls per day, including help you ask for (0 to 1000)"
                 searchKeywords="ideas daily limit runs"
               >
                 <Input
@@ -182,7 +196,7 @@ export function IdeasSettingsCard(): JSX.Element {
                   }}
                 />
               </SettingRow>
-              <SettingRow label="Runs today" hint="Background calls since local midnight">
+              <SettingRow label="Runs today" hint="AI calls since local midnight">
                 <Badge variant="neutral">{status()?.runs_today ?? 0}</Badge>
               </SettingRow>
               <Show when={current().ai_enabled && !current().notice_seen}>

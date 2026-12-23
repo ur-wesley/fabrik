@@ -1,13 +1,17 @@
-import { afterEach, describe, expect, it, jest } from 'bun:test';
+import { afterEach, describe, expect, it, jest, spyOn } from 'bun:test';
+import { ResultAsync } from '@ur-wesley/ts-prelude/result';
 import { createSignal } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { render } from 'solid-js/web';
 import type {
   Idea,
+  IdeaContinuation,
+  IdeaNudges,
   IdeaSheet as IdeaSheetData,
   SaveIdeaSheetInput,
   IdeaSaveOutcome,
 } from '../../../types/ideas';
+import { api } from '../../../lib/api';
 import { CLOSE_FLUSH_TIMEOUT_MS, IdeaSheet } from './idea-sheet';
 import { SAVE_FAILED_TEXT } from './sheet-chrome';
 
@@ -22,6 +26,8 @@ function makeIdea(id: string, body: string, overrides: Partial<Idea> = {}): Idea
     promoted_kind: '',
     promoted_ref: '',
     ai_status: 'pending',
+    ai_provider: '',
+    ai_model: '',
     visited_at: '2026-12-01T10:00:00Z',
     created_at: '2026-12-01T10:00:00Z',
     updated_at: '2026-12-01T10:00:00Z',
@@ -91,6 +97,14 @@ function keyEvent(init: KeyboardEventInit & { readonly isComposing?: boolean }):
     Object.defineProperty(event, 'isComposing', { value: true });
   }
   return event;
+}
+
+function press(label: string): void {
+  const button = document.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  if (button === null) {
+    throw new Error(`no button ${label}`);
+  }
+  button.click();
 }
 
 async function settle(): Promise<void> {
@@ -534,5 +548,101 @@ describe('IdeaSheet privacy toggle', () => {
     el.dispatchEvent(keyEvent({ key: 'l' }));
     expect(host?.querySelector('[data-lock-index="0"]')).toBeNull();
     expect(host?.textContent).not.toContain('private.');
+  });
+});
+
+describe('IdeaSheet help', () => {
+  const answer: IdeaNudges = {
+    questions: ['Wo hörst du zu?'],
+    directions: ['Nur ein Wort aufnehmen.'],
+    provider: 'opencode',
+    model: 'vendor/deepseek',
+    problem: '',
+  };
+  const sheet = makeSheet({
+    ideas: [
+      makeIdea('idea-a', 'first'),
+      makeIdea('idea-b', 'secret', { private: true }),
+      makeIdea('idea-c', 'last'),
+    ],
+  });
+  let asked: string[] = [];
+  let spies: { mockRestore: () => void }[] = [];
+
+  function setup(focusIdeaId: string, continuation: IdeaContinuation | null = null): void {
+    asked = [];
+    spies = [
+      spyOn(api, 'ideasNudges').mockImplementation(() =>
+        ResultAsync.fromSafePromise(
+          Promise.resolve({ ...answer, questions: [], directions: [], model: '' }),
+        ),
+      ),
+      spyOn(api, 'ideasCreateNudges').mockImplementation((id: string) => {
+        asked.push(id);
+        return ResultAsync.fromSafePromise(Promise.resolve(answer));
+      }),
+    ];
+    mount(() => (
+      <IdeaSheet
+        sheet={sheet}
+        focusIdeaId={focusIdeaId}
+        continuation={continuation}
+        aiLabel="OpenCode · deepseek"
+        save={() => savedPromise(sheet)}
+        reload={reloadNothing}
+        onClose={noopClose}
+      />
+    ));
+  }
+
+  afterEach(() => {
+    for (const spy of spies) {
+      spy.mockRestore();
+    }
+  });
+
+  it('names the AI in use, asks for the paragraph at the caret and takes a direction over', async () => {
+    setup('idea-a');
+    expect(document.body.textContent).toContain('OpenCode · deepseek');
+    textarea().dispatchEvent(keyEvent({ key: 'i', ctrlKey: true }));
+    await settle();
+    await settle();
+    expect(asked).toEqual(['idea-a']);
+    expect(document.body.textContent).toContain('Wo hörst du zu?');
+
+    press('Use: Nur ein Wort aufnehmen.');
+    expect(textarea().value).toBe('first\n\nNur ein Wort aufnehmen.\n\nsecret\n\nlast');
+    expect(document.body.textContent).not.toContain('Wo hörst du zu?');
+  });
+
+  it('keeps the question in view while it is being answered', async () => {
+    setup('idea-c');
+    textarea().dispatchEvent(keyEvent({ key: 'i', ctrlKey: true }));
+    await settle();
+    await settle();
+    press('Answer: Wo hörst du zu?');
+    expect(textarea().value).toBe('first\n\nsecret\n\nlast\n\n');
+    expect(document.body.textContent).toContain('Wo hörst du zu?');
+    press('Hide question');
+    expect(document.body.textContent).not.toContain('Wo hörst du zu?');
+  });
+
+  it('never asks for a private paragraph, and Escape closes only the help', async () => {
+    setup('idea-b');
+    textarea().dispatchEvent(keyEvent({ key: 'i', ctrlKey: true }));
+    await settle();
+    expect(asked).toEqual([]);
+    expect(document.body.textContent).toContain('This paragraph is private');
+    textarea().dispatchEvent(keyEvent({ key: 'Escape' }));
+    await settle();
+    expect(document.body.textContent).not.toContain('This paragraph is private');
+    expect(textarea()).toBeDefined();
+  });
+
+  it('opens with a new paragraph after the idea that is continued', () => {
+    setup('idea-a', { text: '', question: 'Was dann?' });
+    expect(textarea().value).toBe('first\n\n\n\nsecret\n\nlast');
+    expect(textarea().selectionStart).toBe('first\n\n'.length);
+    expect(document.body.textContent).toContain('Was dann?');
   });
 });

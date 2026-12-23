@@ -14,6 +14,8 @@ function makeIdea(id: string, label: string): Idea {
     promoted_kind: '',
     promoted_ref: '',
     ai_status: 'done',
+    ai_provider: '',
+    ai_model: '',
     visited_at: '',
     created_at: '',
     updated_at: '',

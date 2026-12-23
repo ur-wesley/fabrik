@@ -248,6 +248,13 @@ Löscht der Nutzer eine eigene Linie, gilt das Paar ebenfalls als `rejected`. Se
 
 - **Offene Frage:** höchstens eine pro Gedanke, nur bei Substanz. Sichtbar erst, wenn man den
   Gedanken auswählt. Verworfene Fragen kommen nicht wieder.
+- **Hilfe zum Weiterkommen** (Wunsch des Nutzers, 2026-12-23): „Help me go on“ an der ausgewählten Idee oder
+  `Mod+I` beim Schreiben liefert bis zu drei Fragen und drei Richtungen. „Use“ übernimmt eine Richtung als eigenen
+  Absatz hinter der Idee, „Answer“ beginnt dort einen leeren Absatz und lässt die Frage sichtbar. Ohne Klick
+  wird nichts übernommen. „Show me others“ wiederholt nichts. Einstellung „Offer help on its own“ (Standard: aus)
+  holt sie beim Auswählen einer Idee. Privat, Zustimmung und Tageslimit gelten wie im Hintergrund.
+- **Welche AI arbeitet:** Leiste und Blatt nennen Anbieter und Modell, ein Klick zeigt Zustand, Aufrufe heute,
+  wartende Ideen und letzten Fehler. Jede Idee merkt sich, welches Modell sie zuletzt bearbeitet hat.
 - **Rückblick:** Ein Knopf zeigt drei lange nicht besuchte Gedanken: behalten, weiterdenken, loslassen.
   Kein Hinweis, keine Fälligkeit. Loslassen ist weiches Löschen.
 - **Weiterdenken:** startet auf Klick einen Chat mit dem Gedanken und seinen direkten Nachbarn.
@@ -275,6 +282,7 @@ Zugriff über `cli/internal/canvasstore`. Alles in der globalen `canvas.db`.
 | `idea_links` | Paar in fester Reihenfolge und eindeutig, Zustand, Relation, Begründung, Zeitstempel |
 | `idea_ai_runs` | Zeitpunkt, Ergebnis, Fehler, für Tageslimit und Einstellungen |
 
+Migration 042 ergänzt `idea_nudges` (Fragen und Richtungen je Textstand) und das zuletzt genutzte Modell je Idee.
 Dazu `idea_settings` (eine Zeile: an/aus, Anbieter, Modell, Tageslimit, Hinweis bestätigt).
 Alle drei Stufen entstehen in einem Branch, daher eine gemeinsame Migration.
 `sync_snapshot.go` zählt seine Tabellen einzeln auf. Die neuen dürfen dort **nicht** auftauchen,
