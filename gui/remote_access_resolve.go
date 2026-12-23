@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -65,11 +66,32 @@ func (r accessResolver) RepoFor(kind remoteserver.ResourceKind, id string) (stri
 		}
 		return boardRepo(e.BoardID)
 	case remoteserver.ResChatSession:
-		s, err := canvasapi.GetACPSession(id)
+		if r.core == nil || r.core.t3 == nil {
+			return "", errors.New("t3 engine not available")
+		}
+		if store := r.core.t3.MetaStore(); store != nil {
+			if meta, err := store.Get(id); err == nil {
+				if strings.TrimSpace(meta.RepoPath) != "" {
+					return cleanRepoPath(meta.RepoPath)
+				}
+				if strings.TrimSpace(meta.BoardID) != "" {
+					return boardRepo(meta.BoardID)
+				}
+			}
+		}
+		sess, err := r.core.t3.GetSession(context.Background(), id)
 		if err != nil {
 			return "", err
 		}
-		return boardRepo(s.BoardID)
+		if sess != nil {
+			if strings.TrimSpace(sess.BoardID) != "" {
+				return boardRepo(sess.BoardID)
+			}
+			if strings.TrimSpace(sess.WorktreePath) != "" {
+				return cleanRepoPath(sess.WorktreePath)
+			}
+		}
+		return "", fmt.Errorf("chat session %s has no repo or board; denied", id)
 	case remoteserver.ResQueueJob:
 		j, err := canvasapi.GetQueueJob(id)
 		if err != nil {

@@ -44,6 +44,7 @@ func TestCanvasMCPHostStatusAndRegistration(t *testing.T) {
 		apps.Pi,
 		apps.Antigravity,
 		apps.Gemini,
+		apps.T3Code,
 	}
 	after, err := CanvasRegisterFabrikMCP(selected, repo)
 	require.NoError(t, err)
@@ -75,16 +76,23 @@ func TestCanvasRegisterFabrikMCPValidation(t *testing.T) {
 	_, err = CanvasRegisterFabrikMCP([]string{apps.OpenCode}, "")
 	require.Error(t, err)
 
+	_, err = CanvasRegisterFabrikMCP([]string{apps.T3Code}, "")
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "T3 Code registration requires an active repository path")
+
 	noRepoStatus, err := CanvasGetMCPHostStatus("")
 	require.NoError(t, err)
-	var openCodeStatus MCPHostRegistration
-	for _, item := range noRepoStatus {
-		if item.App == apps.OpenCode {
-			openCodeStatus = item
-		}
-	}
+	byApp := hostByApp(noRepoStatus)
+	openCodeStatus := byApp[apps.OpenCode]
 	require.False(t, openCodeStatus.Registered)
 	require.Contains(t, openCodeStatus.Error, "repository")
+
+	t3Status := byApp[apps.T3Code]
+	require.False(t, t3Status.Registered)
+	require.Equal(t, "T3 Code", t3Status.Label)
+	require.Equal(t, ".mcp.json", t3Status.ConfigPath)
+	require.Equal(t, "repo", t3Status.Scope)
+	require.Contains(t, t3Status.Error, "Select a repository to inspect or register .mcp.json")
 }
 
 // hostByApp indexes a status list by app name.
@@ -155,7 +163,7 @@ func TestCanvasRegisterFabrikMCPUsesHTTPModeWithLiveDaemon(t *testing.T) {
 	daemonSrv, infoPath := startTestMCPDaemon(t)
 	wantURL := daemonSrv.URL + mcpdaemon.MCPPath + "?cwd=" + url.QueryEscape(repo)
 
-	status, err := CanvasRegisterFabrikMCP([]string{apps.OpenCode, apps.Cursor}, repo)
+	status, err := CanvasRegisterFabrikMCP([]string{apps.OpenCode, apps.Cursor, apps.T3Code}, repo)
 	require.NoError(t, err)
 	byApp := hostByApp(status)
 
@@ -163,6 +171,8 @@ func TestCanvasRegisterFabrikMCPUsesHTTPModeWithLiveDaemon(t *testing.T) {
 	require.NotEmpty(t, byApp[apps.OpenCode].Command)
 	require.True(t, byApp[apps.Cursor].Registered)
 	require.NotEmpty(t, byApp[apps.Cursor].Command)
+	require.True(t, byApp[apps.T3Code].Registered)
+	require.NotEmpty(t, byApp[apps.T3Code].Command)
 
 	ocFabrik := requireMCPEntry(t, readJSONFile(t, filepath.Join(repo, "opencode.json")), "mcp")
 	require.Equal(t, "local", ocFabrik["type"])
@@ -186,6 +196,15 @@ func TestCanvasRegisterFabrikMCPUsesHTTPModeWithLiveDaemon(t *testing.T) {
 	require.Equal(t, wantURL, homeEntry["url"])
 	require.NotContains(t, homeEntry, "command")
 
+	t3Path := filepath.Join(repo, ".mcp.json")
+	t3Entry := requireMCPEntry(t, readJSONFile(t, t3Path), "mcpServers")
+	require.Contains(t, t3Entry, "command")
+	require.NotContains(t, t3Entry, "url")
+	require.NotContains(t, t3Entry, "headers")
+	rawT3, err := os.ReadFile(t3Path)
+	require.NoError(t, err)
+	require.NotContains(t, string(rawT3), "daemon-token")
+
 	require.FileExists(t, infoPath)
 }
 
@@ -199,13 +218,15 @@ func TestCanvasRegisterFabrikMCPFallsBackToStdioWithoutDaemon(t *testing.T) {
 	// An isolated discovery path with no record: no daemon is running.
 	t.Setenv(mcpdaemon.InfoPathEnv, filepath.Join(t.TempDir(), mcpdaemon.InfoFileName))
 
-	status, err := CanvasRegisterFabrikMCP([]string{apps.OpenCode, apps.Cursor}, repo)
+	status, err := CanvasRegisterFabrikMCP([]string{apps.OpenCode, apps.Cursor, apps.T3Code}, repo)
 	require.NoError(t, err)
 	byApp := hostByApp(status)
 	require.True(t, byApp[apps.OpenCode].Registered)
 	require.NotEmpty(t, byApp[apps.OpenCode].Command)
 	require.True(t, byApp[apps.Cursor].Registered)
 	require.NotEmpty(t, byApp[apps.Cursor].Command)
+	require.True(t, byApp[apps.T3Code].Registered)
+	require.NotEmpty(t, byApp[apps.T3Code].Command)
 
 	ocFabrik := requireMCPEntry(t, readJSONFile(t, filepath.Join(repo, "opencode.json")), "mcp")
 	require.Equal(t, "local", ocFabrik["type"])
@@ -215,6 +236,10 @@ func TestCanvasRegisterFabrikMCPFallsBackToStdioWithoutDaemon(t *testing.T) {
 	entry := requireMCPEntry(t, readJSONFile(t, filepath.Join(home, ".cursor", "mcp.json")), "mcpServers")
 	require.Contains(t, entry, "command")
 	require.NotContains(t, entry, "url")
+
+	t3Entry := requireMCPEntry(t, readJSONFile(t, filepath.Join(repo, ".mcp.json")), "mcpServers")
+	require.Contains(t, t3Entry, "command")
+	require.NotContains(t, t3Entry, "url")
 }
 
 // startTestMCPDaemon publishes a discovery record for a stub daemon that answers

@@ -93,6 +93,13 @@ func (s registerSpec) repoCursorEntry() map[string]any {
 	return s.stdioEntry()
 }
 
+// t3CodeEntry is the repo-local .mcp.json shape for T3 Code (and Claude Code
+// compatible discovery). Like .cursor/mcp.json, it is committable so it stays
+// credential-free and uses the local stdio or --connect proxy.
+func (s registerSpec) t3CodeEntry() map[string]any {
+	return s.stdioEntry()
+}
+
 // cursorEntry is the Cursor mcpServers shape for the user-scoped ~/.cursor
 // config: a remote server when the shared daemon can serve it, otherwise the
 // local stdio command.

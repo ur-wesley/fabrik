@@ -57,6 +57,23 @@ var remoteAccessOverrides = map[string]remoteserver.MethodAccess{
 	// ChatService
 	// Fixed tool version/status probe; no user-controlled command.
 	"ChatService.ACPDiscovery": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	// T3 engine management: status and MCP inspection accept an optional repoPath
+	// (path-jailed when non-empty); reconfiguring, installing/updating,
+	// restarting, refreshing providers or updating t3 server settings touches
+	// host-wide state, so those are machine_setup.
+	// MCP wiring edits the repo's (or opt-in user) MCP configs.
+	"ChatService.T3EngineStatus":          {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
+	"ChatService.UpdateT3EngineConfig":    {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.RestartT3Engine":         {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.InstallOrUpdateT3Engine": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.EnsureT3MCPWiring":       {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"ChatService.InspectT3MCPWiring":      {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
+	"ChatService.EnsureT3MCPWiringTargets": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
+	"ChatService.RefreshT3Providers":      {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.GetT3ServerSettings":     {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
+	"ChatService.UpdateT3ServerSettings":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.SetPinned":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.MarkVisited":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	// Usage + error attribution analytics scoped to a repo path. repoPath may be empty for machine-wide totals.
 	"ChatService.UsageAndErrorAnalytics": {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
 	// Fixed tool version/status probe; no user-controlled command.

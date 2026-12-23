@@ -305,19 +305,30 @@ func generate(dir string) (pathSrc, accessSrc []byte, err error) {
 	return pathSrc, accessSrc, nil
 }
 
-// rpcFiles returns the non-test rpc_*.go files in dir, sorted.
+// extraRPCSourceFiles are non-rpc_* files that declare remote service methods.
+// chat_t3_bridge.go and chat_t3_mcp.go own the T3 engine management and MCP wiring RPCs on ChatService.
+var extraRPCSourceFiles = []string{"chat_t3_bridge.go", "chat_t3_mcp.go"}
+
+// rpcFiles returns the non-test rpc_*.go files in dir, sorted, plus any extra
+// RPC source files present.
 func rpcFiles(dir string) ([]string, error) {
 	paths, err := filepath.Glob(filepath.Join(dir, "rpc_*.go"))
 	if err != nil {
 		return nil, err
 	}
-	sort.Strings(paths)
 	out := paths[:0]
 	for _, p := range paths {
 		if !strings.HasSuffix(p, "_test.go") {
 			out = append(out, p)
 		}
 	}
+	for _, name := range extraRPCSourceFiles {
+		p := filepath.Join(dir, name)
+		if fileExists(p) {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
 	return out, nil
 }
 

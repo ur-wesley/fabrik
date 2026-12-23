@@ -19,12 +19,14 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
+	"github.com/ur-wesley/fabrik/gui/internal/t3engine"
 )
 
-// cliChatTestRig starts one fake-canvas App with a temp repo and a focus counter.
+// cliChatTestRig starts one fake-canvas + fake-t3 App with a temp repo and a focus counter.
 type cliChatTestRig struct {
 	app  *App
 	rec  *recordEmitter
+	fake *t3TestFakeT3
 	repo string
 	mu   sync.Mutex
 	foc  int
@@ -41,11 +43,17 @@ func newCLIChatTestRig(t *testing.T) *cliChatTestRig {
 	useTempCanvasDir(t)
 	rec := &recordEmitter{}
 	app := NewApp(rec)
+	fake, _ := attachTestT3App(t, app)
+	fake.mu.Lock()
+	fake.serverSettings.DefaultModelSelection = &t3engine.ModelSelection{
+		InstanceID: "opencode",
+		Model:      "fake-default",
+	}
+	fake.mu.Unlock()
 	t.Cleanup(func() {
 		app.waitCLIChatTurns()
-		app.Chat.waitQueueDrains()
 	})
-	rig := &cliChatTestRig{app: app, rec: rec}
+	rig := &cliChatTestRig{app: app, rec: rec, fake: fake}
 	rig.repo = filepath.Join(t.TempDir(), "cli-repo")
 	if err := os.MkdirAll(rig.repo, 0o750); err != nil {
 		t.Fatalf("MkdirAll repo: %v", err)
@@ -108,23 +116,6 @@ func cliChatErrorResult(t *testing.T, status int, resp any, wantStatus int) map[
 		t.Fatalf("error response has no message: %#v", out)
 	}
 	return out
-}
-
-// setCLIChatProviderModels swaps the provider's model allowlist in stored Canvas config.
-func setCLIChatProviderModels(t *testing.T, provider string, models ...string) {
-	t.Helper()
-	cfg, err := canvasapi.GetCanvasConfigFull()
-	if err != nil {
-		t.Fatalf("GetCanvasConfigFull: %v", err)
-	}
-	pc := cfg.ACP.Providers[provider]
-	pc.Enabled = true
-	pc.ModelAccess = "allowlist"
-	pc.EnabledModels = append([]string(nil), models...)
-	cfg.ACP.Providers[provider] = pc
-	if _, err := canvasapi.SaveCanvasConfig(canvasapi.SaveCanvasConfigRequest{Config: cfg}); err != nil {
-		t.Fatalf("SaveCanvasConfig: %v", err)
-	}
 }
 
 // TestOpenChatQueueQueuedThenLiveNeverDoubleDelivered covers the open-chat queue state machine:
@@ -263,9 +254,9 @@ func TestCLIChatOpenUsesDefaultProviderAndModel(t *testing.T) {
 		t.Fatalf("started/queued/focused/draft = %v/%v/%v/%v, want true/false/true/false",
 			got["started"], got["queued"], got["focused"], got["draft"])
 	}
-	sess, err := canvasapi.GetACPSession(sid)
+	sess, err := rig.app.Chat.GetSession(sid)
 	if err != nil {
-		t.Fatalf("GetACPSession: %v", err)
+		t.Fatalf("GetSession: %v", err)
 	}
 	if sess.Provider != "opencode" || sess.Model != "fake-default" {
 		t.Fatalf("stored session provider/model = %q/%q, want opencode/fake-default", sess.Provider, sess.Model)
@@ -291,23 +282,6 @@ func TestCLIChatOpenUsesDefaultProviderAndModel(t *testing.T) {
 func TestCLIChatOpenExplicitProviderAndModel(t *testing.T) {
 	rig := newCLIChatTestRig(t)
 	const slashModel = "opencode-go/deepseek-v4.1-flash#high"
-	cfg, err := canvasapi.GetCanvasConfigFull()
-	if err != nil {
-		t.Fatalf("GetCanvasConfigFull: %v", err)
-	}
-	op := cfg.ACP.Providers["opencode"]
-	op.Enabled = true
-	op.ModelAccess = "allowlist"
-	op.EnabledModels = []string{"fake-default", slashModel}
-	cfg.ACP.Providers["opencode"] = op
-	cl := cfg.ACP.Providers["claude"]
-	cl.Enabled = true
-	cl.ModelAccess = "allowlist"
-	cl.EnabledModels = []string{"sonnet"}
-	cfg.ACP.Providers["claude"] = cl
-	if _, err := canvasapi.SaveCanvasConfig(canvasapi.SaveCanvasConfigRequest{Config: cfg}); err != nil {
-		t.Fatalf("SaveCanvasConfig: %v", err)
-	}
 
 	status, resp := rig.app.cliChatOpen(cliChatBody(t, map[string]any{
 		"repo_path": rig.repo,
@@ -319,9 +293,9 @@ func TestCLIChatOpenExplicitProviderAndModel(t *testing.T) {
 	if got["provider"] != "opencode" || got["model"] != slashModel {
 		t.Fatalf("slash model response = %v/%v, want opencode/%s", got["provider"], got["model"], slashModel)
 	}
-	sess, err := canvasapi.GetACPSession(got["session_id"].(string))
+	sess, err := rig.app.Chat.GetSession(got["session_id"].(string))
 	if err != nil {
-		t.Fatalf("GetACPSession slash: %v", err)
+		t.Fatalf("GetSession slash: %v", err)
 	}
 	if sess.Provider != "opencode" || sess.Model != slashModel {
 		t.Fatalf("stored slash session = %q/%q, want opencode/%s", sess.Provider, sess.Model, slashModel)
@@ -336,9 +310,9 @@ func TestCLIChatOpenExplicitProviderAndModel(t *testing.T) {
 	if got["provider"] != "claude" || got["model"] != "sonnet" {
 		t.Fatalf("explicit provider response = %v/%v, want claude/sonnet", got["provider"], got["model"])
 	}
-	sess, err = canvasapi.GetACPSession(got["session_id"].(string))
+	sess, err = rig.app.Chat.GetSession(got["session_id"].(string))
 	if err != nil {
-		t.Fatalf("GetACPSession claude: %v", err)
+		t.Fatalf("GetSession claude: %v", err)
 	}
 	if sess.Provider != "claude" || sess.Model != "sonnet" {
 		t.Fatalf("stored claude session = %q/%q, want claude/sonnet", sess.Provider, sess.Model)
@@ -351,17 +325,17 @@ func TestCLIChatOpenContinueLastReusesLatestNonArchivedSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	first, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	first, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start first: %v", err)
 	}
 	time.Sleep(15 * time.Millisecond)
-	second, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	second, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start second: %v", err)
 	}
 	time.Sleep(15 * time.Millisecond)
-	third, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	third, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start third: %v", err)
 	}
@@ -385,46 +359,35 @@ func TestCLIChatOpenContinueLastReusesLatestNonArchivedSession(t *testing.T) {
 	if got["started"] != true {
 		t.Fatalf("continue_last started = %v, want true", got["started"])
 	}
-	sessions, err := canvasapi.ListACPSessions(board.ID)
+	sessions, err := rig.app.Chat.ListSessions(board.ID)
 	if err != nil {
-		t.Fatalf("ListACPSessions: %v", err)
+		t.Fatalf("ListSessions: %v", err)
 	}
 	if len(sessions) != 3 {
 		t.Fatalf("continue_last must reuse the session, got %d sessions", len(sessions))
 	}
 }
 
-// blockedCLIChatTurn holds a real active turn inside its first emitter callback, so a test can
-// observe or steer while GetActiveChatTurn(sessionID).Active is true.
+// blockedCLIChatTurn holds a real active t3 turn mid-stream so a test can observe or
+// steer while ActiveTurn(sessionID).Active is true.
 type blockedCLIChatTurn struct {
-	release     chan struct{}
-	startOnce   sync.Once
+	fake        *t3TestFakeT3
+	sessionID   string
 	releaseOnce sync.Once
 	done        chan struct{}
 }
 
-func startBlockedCLIChatTurn(t *testing.T, sessionID string) *blockedCLIChatTurn {
+func startBlockedCLIChatTurn(t *testing.T, rig *cliChatTestRig, sessionID string) *blockedCLIChatTurn {
 	t.Helper()
-	b := &blockedCLIChatTurn{release: make(chan struct{}), done: make(chan struct{})}
-	started := make(chan struct{})
+	rig.fake.blockThread(sessionID)
+	b := &blockedCLIChatTurn{fake: rig.fake, sessionID: sessionID, done: make(chan struct{})}
 	go func() {
 		defer close(b.done)
-		_, _ = canvasapi.StreamChatWithAttachments(sessionID, "blocked turn", "",
-			func(_ canvasapi.PatchEvent, index int, _ string) {
-				if index != 0 {
-					return
-				}
-				b.startOnce.Do(func() { close(started) })
-				<-b.release
-			})
+		_, _ = rig.app.Chat.SendStream(context.Background(), sessionID, "blocked turn")
 	}()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for blocked turn to start")
-	}
 	waitFor(t, 5*time.Second, func() bool {
-		return canvasapi.GetActiveChatTurn(sessionID).Active
+		turn, err := rig.app.Chat.ActiveTurn(sessionID)
+		return err == nil && turn != nil && turn.Active && len(turn.Events) > 0
 	}, "blocked turn must be the active turn")
 	t.Cleanup(func() {
 		b.releaseTurn()
@@ -438,7 +401,7 @@ func startBlockedCLIChatTurn(t *testing.T, sessionID string) *blockedCLIChatTurn
 }
 
 func (b *blockedCLIChatTurn) releaseTurn() {
-	b.releaseOnce.Do(func() { close(b.release) })
+	b.releaseOnce.Do(func() { b.fake.unblockThread(b.sessionID) })
 }
 
 func TestCLIChatOpenBusySessionEnqueues(t *testing.T) {
@@ -447,11 +410,11 @@ func TestCLIChatOpenBusySessionEnqueues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	startBlockedCLIChatTurn(t, sess.ID)
+	startBlockedCLIChatTurn(t, rig, sess.ID)
 
 	status, resp := rig.app.cliChatOpen(cliChatBody(t, map[string]any{
 		"repo_path":  rig.repo,
@@ -465,12 +428,12 @@ func TestCLIChatOpenBusySessionEnqueues(t *testing.T) {
 	if got["queued"] != true || got["started"] != false {
 		t.Fatalf("busy session queued/started = %v/%v, want true/false", got["queued"], got["started"])
 	}
-	items, err := canvasapi.ListChatQueue(sess.ID)
+	queue, err := rig.app.Chat.ListQueue(sess.ID)
 	if err != nil {
-		t.Fatalf("ListChatQueue: %v", err)
+		t.Fatalf("ListQueue: %v", err)
 	}
-	if len(items) != 1 || items[0].Body != "queued while busy" {
-		t.Fatalf("queue = %#v, want one item with the busy prompt", items)
+	if len(queue.Items) != 1 || queue.Items[0].Body != "queued while busy" {
+		t.Fatalf("queue = %#v, want one item with the busy prompt", queue.Items)
 	}
 }
 
@@ -480,24 +443,11 @@ func TestCLIChatOpenBusySessionSteerUsesSteerDirect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	startBlockedCLIChatTurn(t, sess.ID)
-
-	orig := steerDirectWithGitAccess
-	t.Cleanup(func() { steerDirectWithGitAccess = orig })
-	var mu sync.Mutex
-	var gotSID, gotMessage string
-	steerDirectWithGitAccess = func(
-		_ context.Context, sid, message, attachmentsJSON string, gitWrite bool,
-	) (canvasapi.SteerOutcome, error) {
-		mu.Lock()
-		gotSID, gotMessage = sid, message
-		mu.Unlock()
-		return canvasapi.SteerOutcome{Mode: "live_injected", StartNow: false}, nil
-	}
+	startBlockedCLIChatTurn(t, rig, sess.ID)
 
 	status, resp := rig.app.cliChatOpen(cliChatBody(t, map[string]any{
 		"repo_path":  rig.repo,
@@ -509,18 +459,25 @@ func TestCLIChatOpenBusySessionSteerUsesSteerDirect(t *testing.T) {
 	if got["started"] != true || got["queued"] != false {
 		t.Fatalf("steer busy started/queued = %v/%v, want true/false", got["started"], got["queued"])
 	}
-	mu.Lock()
-	sid, msg := gotSID, gotMessage
-	mu.Unlock()
-	if sid != sess.ID || msg != "steer now" {
-		t.Fatalf("SteerDirect args = %q/%q, want %q/steer now", sid, msg, sess.ID)
-	}
-	items, err := canvasapi.ListChatQueue(sess.ID)
+	queue, err := rig.app.Chat.ListQueue(sess.ID)
 	if err != nil {
-		t.Fatalf("ListChatQueue: %v", err)
+		t.Fatalf("ListQueue: %v", err)
 	}
-	if len(items) != 0 {
-		t.Fatalf("steer must not fall back to Enqueue, queue = %#v", items)
+	if len(queue.Items) != 0 {
+		t.Fatalf("steer must not fall back to Enqueue, queue = %#v", queue.Items)
+	}
+	rig.fake.mu.Lock()
+	msgs := append([]t3engine.ConversationMessage(nil), rig.fake.threads[sess.ID].messages...)
+	rig.fake.mu.Unlock()
+	foundSteer := false
+	for _, m := range msgs {
+		if m.Text == "steer now" {
+			foundSteer = true
+			break
+		}
+	}
+	if !foundSteer {
+		t.Fatalf("steer message not dispatched to t3 thread: %+v", msgs)
 	}
 }
 
@@ -546,9 +503,9 @@ func TestCLIChatOpenDraftOpensBoardWithoutSession(t *testing.T) {
 	if boardID == "" {
 		t.Fatal("draft response has no board_id")
 	}
-	sessions, err := canvasapi.ListACPSessions(boardID)
+	sessions, err := rig.app.Chat.ListSessions(boardID)
 	if err != nil {
-		t.Fatalf("ListACPSessions: %v", err)
+		t.Fatalf("ListSessions: %v", err)
 	}
 	if len(sessions) != 0 {
 		t.Fatalf("draft must not create a session, got %d", len(sessions))
@@ -580,7 +537,7 @@ func TestCLIChatOpenBackgroundSkipsFocusAndOpenChat(t *testing.T) {
 	if sid == "" {
 		t.Fatal("background open must still start a session")
 	}
-	if _, err := canvasapi.GetACPSession(sid); err != nil {
+	if _, err := rig.app.Chat.GetSession(sid); err != nil {
 		t.Fatalf("background session not stored: %v", err)
 	}
 	if n := rig.focusCalls(); n != 0 {
@@ -603,7 +560,7 @@ func TestCLIChatListFiltersOrdersAndLimitsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	older, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	older, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start older: %v", err)
 	}
@@ -611,7 +568,7 @@ func TestCLIChatListFiltersOrdersAndLimitsSessions(t *testing.T) {
 		t.Fatalf("Rename older: %v", err)
 	}
 	time.Sleep(15 * time.Millisecond)
-	newer, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	newer, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start newer: %v", err)
 	}
@@ -619,12 +576,12 @@ func TestCLIChatListFiltersOrdersAndLimitsSessions(t *testing.T) {
 		t.Fatalf("Rename newer: %v", err)
 	}
 	time.Sleep(15 * time.Millisecond)
-	active, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	active, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start active: %v", err)
 	}
-	startBlockedCLIChatTurn(t, active.ID)
-	archived, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	startBlockedCLIChatTurn(t, rig, active.ID)
+	archived, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start archived: %v", err)
 	}
@@ -640,7 +597,7 @@ func TestCLIChatListFiltersOrdersAndLimitsSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo other: %v", err)
 	}
-	otherSess, err := rig.app.Chat.Start(otherBoard.ID, "opencode", "fake-default", "[]")
+	otherSess, err := rig.app.Chat.Start(otherBoard.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start other: %v", err)
 	}
@@ -837,11 +794,12 @@ func TestCLIChatCancelInterruptsOrCancels(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	soft, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	soft, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start soft: %v", err)
 	}
-	hard, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	startBlockedCLIChatTurn(t, rig, soft.ID)
+	hard, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start hard: %v", err)
 	}
@@ -1050,14 +1008,14 @@ func TestCLIChatStreamSnapshotAndLiveDedupe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	startBlockedCLIChatTurn(t, sess.ID)
-	turn := canvasapi.GetActiveChatTurn(sess.ID)
-	if !turn.Active || len(turn.Events) == 0 {
-		t.Fatalf("blocked turn snapshot = %+v, want active with its start event", turn)
+	startBlockedCLIChatTurn(t, rig, sess.ID)
+	turn, err := rig.app.Chat.ActiveTurn(sess.ID)
+	if err != nil || turn == nil || !turn.Active || len(turn.Events) == 0 {
+		t.Fatalf("blocked turn snapshot = %+v, err=%v, want active with its start event", turn, err)
 	}
 
 	w := newCLIChatStreamRecorder()
@@ -1147,7 +1105,7 @@ func TestCLIChatStreamFallsBackToCompletedTurnAndIdleStatus(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -1155,7 +1113,8 @@ func TestCLIChatStreamFallsBackToCompletedTurnAndIdleStatus(t *testing.T) {
 		t.Fatalf("SendStream: %v", err)
 	}
 	waitFor(t, 5*time.Second, func() bool {
-		return !canvasapi.GetActiveChatTurn(sess.ID).Active
+		turn, err := rig.app.Chat.ActiveTurn(sess.ID)
+		return err == nil && turn != nil && !turn.Active
 	}, "fast turn must finish before the stream starts")
 
 	origWait := cliChatStreamActiveWait
@@ -1176,7 +1135,7 @@ func TestCLIChatStreamFallsBackToCompletedTurnAndIdleStatus(t *testing.T) {
 		t.Fatalf("fast-turn done replies = %#v, want the completed assistant reply", lines[0]["replies"])
 	}
 
-	idle, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	idle, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start idle: %v", err)
 	}
@@ -1197,7 +1156,7 @@ func TestCLIChatStreamFollowStaysAttachedOnIdleSessionWithHistory(t *testing.T) 
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -1205,7 +1164,8 @@ func TestCLIChatStreamFollowStaysAttachedOnIdleSessionWithHistory(t *testing.T) 
 		t.Fatalf("SendStream: %v", err)
 	}
 	waitFor(t, 5*time.Second, func() bool {
-		return !canvasapi.GetActiveChatTurn(sess.ID).Active
+		turn, err := rig.app.Chat.ActiveTurn(sess.ID)
+		return err == nil && turn != nil && !turn.Active
 	}, "earlier turn must finish before follow stream starts")
 
 	origWait := cliChatStreamActiveWait
@@ -1288,7 +1248,7 @@ func TestCLIChatStreamClosesPendingStartRace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -1315,7 +1275,7 @@ func TestCLIChatStreamClosesPendingStartRace(t *testing.T) {
 	if !cliChatTurnPending(sess.ID) {
 		t.Fatal("CLI-started turn must be marked pending before the active turn exists")
 	}
-	if canvasapi.GetActiveChatTurn(sess.ID).Active {
+	if turn, err := rig.app.Chat.ActiveTurn(sess.ID); err == nil && turn != nil && turn.Active {
 		t.Fatal("test seam is blocking before SendStream registers the active turn")
 	}
 
@@ -1388,7 +1348,7 @@ func TestCLIChatOpenEnqueuesWhileCLITurnStartIsPending(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -1482,11 +1442,11 @@ func TestCLIChatStreamUnsubscribesOnContextCancel(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoardForRepo: %v", err)
 	}
-	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "[]")
+	sess, err := rig.app.Chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	startBlockedCLIChatTurn(t, sess.ID)
+	startBlockedCLIChatTurn(t, rig, sess.ID)
 	base := cliChatFanSubscribers(t, rig.app)
 
 	w := newCLIChatStreamRecorder()

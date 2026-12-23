@@ -1,5 +1,9 @@
-# Wails Server Mode Dockerfile
-# Multi-stage build for a minimal image.
+# Minimal Wails Server Mode Dockerfile
+# Multi-stage build for a minimal static fabrik-server image.
+#
+# This image contains only the static fabrik-server binary (no bundled `t3` or
+# ACP provider CLIs). For full T3 Code remote deployments with bundled providers
+# and sandbox tooling, use `docker/sandbox/Dockerfile` or `install/fabrik-server.sh`.
 #
 # Defaults produce a pure-Go, fully static binary on a distroless/static base:
 # the smallest, most secure image, and correct for the default (CGO-free) app.

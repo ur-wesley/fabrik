@@ -55,6 +55,8 @@ func CanvasGetMCPHostStatus(repoPath string) ([]MCPHostRegistration, error) {
 			out = append(out, inspectJSONHostRegistration(app, "global", path, "mcpServers"))
 		case apps.DeepSeek:
 			out = append(out, inspectDeepSeekRegistration())
+		case apps.T3Code:
+			out = append(out, inspectT3CodeRegistration(cleanRepo))
 		}
 	}
 	return out, nil
@@ -79,6 +81,9 @@ func CanvasRegisterFabrikMCP(selectedApps []string, repoPath string) ([]MCPHostR
 	cleanRepo := cleanOptionalRepoPath(repoPath)
 	if slices.Contains(normalized, apps.OpenCode) && cleanRepo == "" {
 		return nil, errors.New("OpenCode registration requires an active repository path")
+	}
+	if slices.Contains(normalized, apps.T3Code) && cleanRepo == "" {
+		return nil, errors.New("T3 Code registration requires an active repository path")
 	}
 	if info, ok := liveDaemonForRegistration(); ok {
 		if err := mcpconfig.RegisterWithMode(normalized, cleanRepo, mcpconfig.ModeHTTP, &info); err != nil {
@@ -144,6 +149,20 @@ func inspectOpenCodeRegistration(repoPath string) MCPHostRegistration {
 	}
 	path := filepath.Join(repoPath, "opencode.json")
 	return inspectJSONHostRegistration(apps.OpenCode, "repo", path, "mcp")
+}
+
+func inspectT3CodeRegistration(repoPath string) MCPHostRegistration {
+	if repoPath == "" {
+		return MCPHostRegistration{
+			App:        apps.T3Code,
+			Label:      apps.DisplayName(apps.T3Code),
+			ConfigPath: ".mcp.json",
+			Scope:      "repo",
+			Error:      "Select a repository to inspect or register .mcp.json",
+		}
+	}
+	path := filepath.Join(repoPath, ".mcp.json")
+	return inspectJSONHostRegistration(apps.T3Code, "repo", path, "mcpServers")
 }
 
 func inspectJSONHostRegistration(app, scope, path, rootKey string) MCPHostRegistration {

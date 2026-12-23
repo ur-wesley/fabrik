@@ -271,6 +271,30 @@ function buildProviderEntries(
 ): SettingsSearchEntry[] {
   const entries = mapRows('provider', [
     [
+      'provider:t3-engine',
+      'T3 Engine',
+      'Engine status',
+      'T3 Code runtime, T3 Home, custom T3 binary, MCP wiring, restart/reconnect and install/update',
+      [
+        't3',
+        't3code',
+        't3 code',
+        't3 home',
+        't3 binary',
+        'base_dir',
+        'binary_path',
+        'attached',
+        'managed',
+        'reconnect',
+        'engine',
+        'chat engine',
+        'mcp wiring',
+        'restart',
+        'install',
+        'update',
+      ],
+    ],
+    [
       'provider:default-provider',
       'Global defaults',
       'Default provider',
@@ -298,24 +322,26 @@ function buildProviderEntries(
       'Compact long-lived thread context when you return or before prompt cache expires',
       ['idle', 'compaction', 'cache', 'context', 'tokens'],
     ],
-    [
-      'provider:background-compaction',
-      'Global defaults',
-      'Background compaction',
-      'Pre-compact near-full threads in a background fork (Claude & OpenCode)',
-      ['background', 'compaction', 'fork', 'context', 'tokens'],
-    ],
     ['provider:timeout', 'Global defaults', 'Agent timeout', 'Per-session ACP timeout in seconds'],
     [
       'provider:failover',
       'Provider failover',
       'Automatic failover',
-      'Continue a failed turn on the next chain target',
-      ['failover', 'fallback', 'retry'],
+      'Continue a failed background CLI job or workflow step on the next chain target',
+      ['failover', 'fallback', 'retry', 'background cli', 'workflow'],
     ],
   ]);
 
-  for (const provider of CANVAS_ACP_PROVIDERS) {
+  const providerIds: CanvasACPProvider[] = [...CANVAS_ACP_PROVIDERS];
+  const seenProviders = new Set<string>(CANVAS_ACP_PROVIDERS);
+  for (const item of discovery ?? []) {
+    if (!seenProviders.has(item.provider)) {
+      seenProviders.add(item.provider);
+      providerIds.push(item.provider);
+    }
+  }
+
+  for (const provider of providerIds) {
     const title = acpProviderLabel(provider);
     const disc = discovery?.find((d) => d.provider === provider) ?? null;
     const provCfg = config.acp?.providers?.[provider];

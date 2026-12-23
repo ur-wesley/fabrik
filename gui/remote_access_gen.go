@@ -91,6 +91,8 @@
 //   ChatService.EditQueued | chat | resource | chat_session#0
 //   ChatService.Enqueue | chat | resource | chat_session#0
 //   ChatService.EnsureProjectBoard | chat | resource | path#0
+//   ChatService.EnsureT3MCPWiring | edit | resource | path#0
+//   ChatService.EnsureT3MCPWiringTargets | machine_setup | resource | path#0?
 //   ChatService.FlowEvaluateGate | chat | resource | board#0.board_id, thought#0.root_id
 //   ChatService.Fork | chat | resource | chat_session#0
 //   ChatService.GenerateTitle | chat | resource | chat_session#0
@@ -98,9 +100,12 @@
 //   ChatService.GetFlow | view | resource | chat_session#0
 //   ChatService.GetSession | view | resource | chat_session#0
 //   ChatService.GetSessionTools | view | resource | chat_session#0, path#1?
+//   ChatService.GetT3ServerSettings | view | global | -
 //   ChatService.GetWorktreeStatus | view | resource | board#0, chat_session#1
 //   ChatService.History | view | resource | chat_session#0
+//   ChatService.InspectT3MCPWiring | view | resource | path#0?
 //   ChatService.InstallOrUpdateProvider | machine_setup | global | -
+//   ChatService.InstallOrUpdateT3Engine | machine_setup | global | -
 //   ChatService.Interrupt | chat | resource | chat_session#0
 //   ChatService.ListActiveSessions | view | filtered | -
 //   ChatService.ListArtifacts | view | resource | chat_session#0
@@ -112,6 +117,7 @@
 //   ChatService.ListQueue | view | resource | chat_session#0
 //   ChatService.ListSessions | view | resource | board#0
 //   ChatService.LogoutProvider | machine_setup | global | -
+//   ChatService.MarkVisited | chat | resource | chat_session#0
 //   ChatService.MoveSessionToProject | chat | resource | chat_session#0, path#1
 //   ChatService.QuotaHistory | view | global | -
 //   ChatService.ReadArtifact | view | resource | chat_session#0
@@ -120,6 +126,7 @@
 //   ChatService.ReadHTMLRender | view | resource | chat_session#0
 //   ChatService.RecheckSessionMCP | chat | resource | chat_session#0, path#1?
 //   ChatService.RecommendQuestion | chat | resource | chat_session#0
+//   ChatService.RefreshT3Providers | machine_setup | global | -
 //   ChatService.RejectQuestion | chat | resource | chat_session#0
 //   ChatService.RemoveQueued | chat | resource | chat_session#0
 //   ChatService.RemoveWorktree | edit | resource | board#0, chat_session#1
@@ -130,6 +137,7 @@
 //   ChatService.ReplyPermission | chat | resource | chat_session#0
 //   ChatService.ReplyQuestion | chat | resource | chat_session#0
 //   ChatService.ResizeProviderAuthSession | machine_setup | global | -
+//   ChatService.RestartT3Engine | machine_setup | global | -
 //   ChatService.RestoreFilesFrom | edit | resource | chat_session#0
 //   ChatService.ResumeAutoContinue | chat | resource | chat_session#0
 //   ChatService.ResumeQueue | chat | resource | chat_session#0
@@ -143,6 +151,7 @@
 //   ChatService.SetAgent | chat | resource | chat_session#0
 //   ChatService.SetAutoContinue | chat | resource | board#0, chat_session#1
 //   ChatService.SetFlow | chat | resource | chat_session#0
+//   ChatService.SetPinned | chat | resource | chat_session#0
 //   ChatService.SetProvider | chat | resource | chat_session#0
 //   ChatService.SetScope | chat | resource | chat_session#0
 //   ChatService.SetSessionTools | chat | resource | chat_session#0, path#1?
@@ -160,9 +169,12 @@
 //   ChatService.StartWithToolsOptions | chat | resource | board#0
 //   ChatService.Steer | chat | resource | chat_session#0
 //   ChatService.SteerDirect | chat | resource | chat_session#0
+//   ChatService.T3EngineStatus | view | resource | path#0?
 //   ChatService.TurnChanges | view | resource | chat_session#0
 //   ChatService.UndoTurn | edit | resource | chat_session#0
 //   ChatService.UpdateAllProviders | machine_setup | global | -
+//   ChatService.UpdateT3EngineConfig | machine_setup | global | -
+//   ChatService.UpdateT3ServerSettings | machine_setup | global | -
 //   ChatService.UsageAndErrorAnalytics | view | resource | path#0?
 //   ChatService.UsageInsights | view | global | -
 //   ChatService.Warmup | chat | resource | board#0
@@ -522,6 +534,8 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.EditQueued":                {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.Enqueue":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.EnsureProjectBoard":        {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"ChatService.EnsureT3MCPWiring":         {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath}}},
+	"ChatService.EnsureT3MCPWiringTargets":  {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.FlowEvaluateGate":          {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard, Field: "board_id"}, {Index: 0, Kind: remoteserver.ResThought, Field: "root_id"}}},
 	"ChatService.Fork":                      {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.GenerateTitle":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
@@ -529,9 +543,12 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.GetFlow":                   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.GetSession":                {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.GetSessionTools":           {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
+	"ChatService.GetT3ServerSettings":       {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.GetWorktreeStatus":         {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.History":                   {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.InspectT3MCPWiring":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.InstallOrUpdateProvider":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.InstallOrUpdateT3Engine":   {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Interrupt":                 {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListActiveSessions":        {Cap: remoteserver.CapView, Scope: remoteserver.ScopeFiltered},
 	"ChatService.ListArtifacts":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
@@ -543,6 +560,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.ListQueue":                 {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ListSessions":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.LogoutProvider":            {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.MarkVisited":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.MoveSessionToProject":      {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath}}},
 	"ChatService.QuotaHistory":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.ReadArtifact":              {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
@@ -551,6 +569,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.ReadHTMLRender":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RecheckSessionMCP":         {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.RecommendQuestion":         {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.RefreshT3Providers":        {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.RejectQuestion":            {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RemoveQueued":              {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.RemoveWorktree":            {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
@@ -561,6 +580,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.ReplyPermission":           {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ReplyQuestion":             {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ResizeProviderAuthSession": {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.RestartT3Engine":           {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.RestoreFilesFrom":          {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ResumeAutoContinue":        {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.ResumeQueue":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
@@ -574,6 +594,7 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.SetAgent":                  {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetAutoContinue":           {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}, {Index: 1, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetFlow":                   {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.SetPinned":                 {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetProvider":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetScope":                  {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SetSessionTools":           {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}, {Index: 1, Kind: remoteserver.ResPath, Optional: true}}},
@@ -591,9 +612,12 @@ var remoteAccess = remoteserver.AccessTable{
 	"ChatService.StartWithToolsOptions":     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},
 	"ChatService.Steer":                     {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.SteerDirect":               {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
+	"ChatService.T3EngineStatus":            {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.TurnChanges":               {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.UndoTurn":                  {Cap: remoteserver.CapEdit, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResChatSession}}},
 	"ChatService.UpdateAllProviders":        {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.UpdateT3EngineConfig":      {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
+	"ChatService.UpdateT3ServerSettings":    {Cap: remoteserver.CapMachineSetup, Scope: remoteserver.ScopeGlobal},
 	"ChatService.UsageAndErrorAnalytics":    {Cap: remoteserver.CapView, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResPath, Optional: true}}},
 	"ChatService.UsageInsights":             {Cap: remoteserver.CapView, Scope: remoteserver.ScopeGlobal},
 	"ChatService.Warmup":                    {Cap: remoteserver.CapChat, Scope: remoteserver.ScopeResource, Resources: []remoteserver.ResourceArg{{Index: 0, Kind: remoteserver.ResBoard}}},

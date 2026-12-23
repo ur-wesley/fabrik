@@ -35,6 +35,13 @@ type UserSettings struct {
 	Workflow      WorkflowSettings     `toml:"workflow" json:"workflow"`
 	Git           GitSettings          `toml:"git" json:"git"`
 	Sync          SyncSettings         `toml:"sync" json:"sync"`
+	ChatEngine    ChatEngineSettings   `toml:"chat_engine" json:"chat_engine"`
+}
+
+// ChatEngineSettings configures the persistent t3code chat engine backend.
+type ChatEngineSettings struct {
+	BaseDir    string `toml:"base_dir" json:"base_dir"`       // optional override for T3CODE_HOME ("" = share ~/.t3)
+	BinaryPath string `toml:"binary_path" json:"binary_path"` // optional explicit t3 binary path
 }
 
 // SyncSettings is the machine-wide sync configuration stored in settings.toml.
@@ -161,7 +168,7 @@ func DefaultUserSettings() UserSettings {
 			Ligatures:          true,
 			Density:            "default",
 		},
-		Editor:     EditorSettings{Preset: "auto", CustomCommand: ""},
+		Editor: EditorSettings{Preset: "auto", CustomCommand: ""},
 		PathDisplay: PathDisplaySettings{
 			Style: "unix",
 		},
@@ -211,6 +218,10 @@ func DefaultUserSettings() UserSettings {
 				Branch:  "main",
 				Include: []string{"memory", "canvas", "flows"},
 			},
+		},
+		ChatEngine: ChatEngineSettings{
+			BaseDir:    "",
+			BinaryPath: "",
 		},
 		Models: ModelPickerSettings{
 			Favorites:   []string{},
@@ -353,6 +364,9 @@ func Normalize(in UserSettings) UserSettings {
 	)
 
 	out.Sync.Global = normalizeGlobalSyncSettings(out.Sync.Global, def.Sync.Global)
+
+	out.ChatEngine.BaseDir = strings.TrimSpace(out.ChatEngine.BaseDir)
+	out.ChatEngine.BinaryPath = strings.TrimSpace(out.ChatEngine.BinaryPath)
 
 	return out
 }

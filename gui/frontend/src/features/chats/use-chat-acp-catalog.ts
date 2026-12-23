@@ -4,8 +4,6 @@ import {
   fetchCanvasModels,
 } from '../../lib/queries';
 import {
-  isCanvasACPProvider,
-  normalizeCanvasACPProvider,
   normalizeCanvasAccessMode,
   normalizeCanvasChatAgent,
   type CanvasACPDiscovery,
@@ -13,7 +11,11 @@ import {
   type CanvasChatAgentId,
   type CanvasModel,
 } from '../../types/canvas';
-import { thinkingForCard } from './chat-center-helpers';
+import {
+  discoveryCardForProvider,
+  discoveryProviderId,
+  thinkingForCard,
+} from './chat-center-helpers';
 import { resolveModelForProvider } from './resolve-provider-model';
 import type { ChatCenterModel, ChatCenterStateStore } from './use-chat-center-state';
 
@@ -63,17 +65,18 @@ export function createChatAcpCatalog(
     if (sessionId() !== null) {
       return;
     }
-    state.setThinkingLevel(thinkingForCard(list.find((entry) => entry.provider === active)));
+    state.setThinkingLevel(thinkingForCard(discoveryCardForProvider(list, active)));
   };
 
   const applyDiscovery = (list: readonly CanvasACPDiscovery[]): void => {
     state.setDiscovery(list);
     const enabled = list.filter((entry) => entry.enabled);
     const current = state.provider();
-    if (enabled.length > 0 && !enabled.some((entry) => entry.provider === current)) {
+    const currentEnabled = enabled.some((entry) => discoveryProviderId(entry.provider) === current);
+    if (enabled.length > 0 && !currentEnabled) {
       const pick = enabled.find((entry) => entry.is_default) ?? enabled[0];
-      if (pick !== undefined && isCanvasACPProvider(pick.provider)) {
-        const next = normalizeCanvasACPProvider(pick.provider);
+      const next = pick === undefined ? null : discoveryProviderId(pick.provider);
+      if (next !== null) {
         state.setProvider(next);
         syncThinkingFromCard(list, next);
         return;
@@ -117,7 +120,7 @@ export function createChatAcpCatalog(
   ): Promise<void> => {
     const seq = (modelsSeq.get(next) ?? 0) + 1;
     modelsSeq.set(next, seq);
-    const card = state.discovery().find((entry) => entry.provider === next);
+    const card = discoveryCardForProvider(state.discovery(), next);
     if (card !== undefined && !card.enabled) {
       state.setProviderModelsLoading(next, false);
       state.setModelsForProvider(next, []);

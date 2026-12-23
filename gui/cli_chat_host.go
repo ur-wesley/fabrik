@@ -19,6 +19,7 @@ import (
 
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
+	"github.com/ur-wesley/fabrik/gui/internal/t3engine"
 )
 
 // desktopOpenChatEvent asks the frontend to open a chat board/session. The "desktop:" prefix keeps it host-local.
@@ -172,9 +173,66 @@ type cliChatOpenRequest struct {
 	Title         string `json:"title"`
 }
 
+func resolveCLIT3ProviderModel(
+	ctx context.Context,
+	b *t3engine.Backend,
+	provider, model string,
+	allowUnresolvedDraft bool,
+) (string, string, error) {
+	prov := strings.TrimSpace(provider)
+	mod := strings.TrimSpace(model)
+	if allowUnresolvedDraft && prov != "" && mod != "" {
+		return prov, mod, nil
+	}
+	cards, err := b.ACPDiscovery(ctx)
+	if err != nil {
+		if allowUnresolvedDraft {
+			return prov, mod, nil
+		}
+		return "", "", err
+	}
+	if prov == "" {
+		if settings, serr := b.GetServerSettings(ctx); serr == nil && settings.DefaultModelSelection != nil {
+			if dp := t3engine.NormalizeToFabrikProvider(settings.DefaultModelSelection.InstanceID); dp != "" {
+				prov = dp
+				if mod == "" {
+					mod = strings.TrimSpace(settings.DefaultModelSelection.Model)
+				}
+			}
+		}
+	}
+	if prov == "" {
+		for _, c := range cards {
+			if c.Enabled && c.Installed {
+				prov = c.Provider
+				break
+			}
+		}
+		if prov == "" && len(cards) > 0 {
+			prov = cards[0].Provider
+		}
+	}
+	if mod == "" && prov != "" {
+		for _, c := range cards {
+			if strings.EqualFold(c.Provider, prov) {
+				mod = strings.TrimSpace(c.DefaultModel)
+				if mod == "" && len(c.AvailableModels) > 0 {
+					mod = strings.TrimSpace(c.AvailableModels[0].ID)
+				}
+				break
+			}
+		}
+	}
+	return prov, mod, nil
+}
+
 func (a *App) cliChatOpen(body []byte) (int, any) {
 	if a == nil || a.Chat == nil {
 		return cliChatErrMsg(http.StatusServiceUnavailable, "chat service is unavailable")
+	}
+	b, berr := a.Chat.requireT3()
+	if berr != nil {
+		return cliChatErr(http.StatusServiceUnavailable, berr)
 	}
 	var req cliChatOpenRequest
 	if err := decodeCLIChatBody(body, &req); err != nil {
@@ -190,7 +248,7 @@ func (a *App) cliChatOpen(body []byte) (int, any) {
 		return cliChatErr(http.StatusBadRequest, err)
 	}
 
-	resolvedProvider, resolvedModel, err := canvasapi.ResolveChatProviderModel(ctx, req.Provider, req.Model)
+	resolvedProvider, resolvedModel, err := resolveCLIT3ProviderModel(ctx, b, req.Provider, req.Model, req.Draft)
 	if err != nil {
 		return cliChatErr(http.StatusBadRequest, err)
 	}
@@ -207,15 +265,18 @@ func (a *App) cliChatOpen(body []byte) (int, any) {
 	sidIn := strings.TrimSpace(req.SessionID)
 	switch {
 	case sidIn != "":
-		loaded, lerr := canvasapi.GetACPSession(sidIn)
+		loaded, lerr := b.GetSession(ctx, sidIn)
 		if lerr != nil {
 			return cliChatErr(http.StatusNotFound, lerr)
 		}
-		sess = loaded
+		if loaded == nil {
+			return cliChatErrMsg(http.StatusNotFound, "session not found")
+		}
+		sess = *loaded
 		hasSess = true
-		if b, berr := canvasapi.GetBoard(sess.BoardID); berr == nil {
-			targetBoard = b
-			if p, perr := canvasapi.GetProject(b.ProjectID); perr == nil {
+		if bd, berr := canvasapi.GetBoard(sess.BoardID); berr == nil {
+			targetBoard = bd
+			if p, perr := canvasapi.GetProject(bd.ProjectID); perr == nil {
 				targetProject = p
 				if p.RepoPath != nil && strings.TrimSpace(*p.RepoPath) != "" {
 					targetRepo = strings.TrimSpace(*p.RepoPath)
@@ -223,10 +284,12 @@ func (a *App) cliChatOpen(body []byte) (int, any) {
 			}
 		}
 	case req.ContinueLast:
-		if b, s, ok := latestSessionOnProject(ctx, proj.ID); ok {
+		if bd, s, ok := latestT3SessionOnProject(ctx, b, targetRepo); ok {
 			sess = s
 			hasSess = true
-			targetBoard = b
+			if bd.ID != "" {
+				targetBoard = bd
+			}
 		}
 	}
 
@@ -308,7 +371,7 @@ func (a *App) cliChatOpen(body []byte) (int, any) {
 		prompt := strings.TrimSpace(req.Prompt)
 		if !draft && prompt != "" {
 			hadTitle := title != ""
-			if canvasapi.GetActiveChatTurn(sess.ID).Active || cliChatTurnPending(sess.ID) {
+			if b.ActiveTurn(sess.ID).Active || cliChatTurnPending(sess.ID) {
 				if req.Steer {
 					out, serr := a.Chat.SteerDirect(ctx, sess.ID, req.Prompt, "")
 					if serr != nil {
@@ -411,8 +474,20 @@ func (a *App) emitCLIChatTurnError(sessionID, msg string) {
 	if a == nil || a.emit == nil {
 		return
 	}
-	boardID, repoPath, title := resolveChatSessionContext(sessionID)
-	a.emit.Emit(CanvasEventChatError, chatErrorPayload(sessionID, boardID, repoPath, title, "", msg))
+	var boardID, repoPath, title string
+	if a.Chat != nil {
+		if b, err := a.Chat.requireT3(); err == nil {
+			boardID, repoPath, title = a.Chat.t3SessionContext(b, sessionID)
+		}
+	}
+	a.emit.Emit(CanvasEventChatError, CanvasChatErrorEvent{
+		SessionID: sessionID,
+		BoardID:   boardID,
+		RepoPath:  repoPath,
+		Title:     title,
+		Error:     msg,
+		Rejected:  true,
+	})
 }
 
 // startCLIChatTurn runs a CLI-dispatched prompt in a tracked goroutine.
@@ -460,31 +535,32 @@ func (a *App) waitCLIChatTurns() {
 	}
 }
 
-func latestSessionOnProject(ctx context.Context, projectID string) (canvasapi.Board, canvasapi.ACPSession, bool) {
-	boards, err := canvasapi.ListBoards(projectID)
+func latestT3SessionOnProject(ctx context.Context, b *t3engine.Backend, repoPath string) (canvasapi.Board, canvasapi.ACPSession, bool) {
+	sessions, err := b.ListSessions(ctx, "", repoPath)
 	if err != nil {
 		return canvasapi.Board{}, canvasapi.ACPSession{}, false
 	}
-	var best canvasapi.Board
 	var bestSess canvasapi.ACPSession
 	found := false
-	for _, b := range boards {
-		sessions, serr := canvasapi.ListACPSessions(b.ID)
-		if serr != nil {
+	for _, s := range sessions {
+		if strings.TrimSpace(s.ArchivedAt) != "" {
 			continue
 		}
-		for _, s := range sessions {
-			if strings.TrimSpace(s.ArchivedAt) != "" {
-				continue
-			}
-			if !found || sessionNewer(s, bestSess) {
-				best = b
-				bestSess = s
-				found = true
-			}
+		if !found || sessionNewer(s, bestSess) {
+			bestSess = s
+			found = true
 		}
 	}
-	return best, bestSess, found
+	if !found {
+		return canvasapi.Board{}, canvasapi.ACPSession{}, false
+	}
+	var best canvasapi.Board
+	if strings.TrimSpace(bestSess.BoardID) != "" {
+		if bd, berr := canvasapi.GetBoard(bestSess.BoardID); berr == nil {
+			best = bd
+		}
+	}
+	return best, bestSess, true
 }
 
 func sessionNewer(a, b canvasapi.ACPSession) bool {
@@ -571,38 +647,63 @@ func (e cliChatSessionEntry) repoPath() string {
 	return ""
 }
 
-func collectCLIChatSessions(all bool, repoPath string) ([]cliChatSessionEntry, error) {
+func collectCLIChatSessions(ctx context.Context, b *t3engine.Backend, all bool, repoPath string) ([]cliChatSessionEntry, error) {
 	projects, err := canvasapi.ListProjects()
 	if err != nil {
 		return nil, err
 	}
-	want := normalizeCLIRepoPath(repoPath)
-	var out []cliChatSessionEntry
+	projByID := make(map[string]canvasapi.Project, len(projects))
+	projByRepo := make(map[string]canvasapi.Project, len(projects))
 	for _, p := range projects {
-		if !all {
-			prepo := ""
-			if p.RepoPath != nil {
-				prepo = normalizeCLIRepoPath(*p.RepoPath)
-			}
-			if want == "" || prepo != want {
+		projByID[p.ID] = p
+		if p.RepoPath != nil && strings.TrimSpace(*p.RepoPath) != "" {
+			projByRepo[normalizeCLIRepoPath(*p.RepoPath)] = p
+		}
+	}
+
+	var queryRepos []string
+	if !all {
+		want := normalizeCLIRepoPath(repoPath)
+		if want == "" {
+			return []cliChatSessionEntry{}, nil
+		}
+		queryRepos = []string{strings.TrimSpace(repoPath)}
+	} else {
+		seenRepo := map[string]bool{}
+		for _, p := range projects {
+			if p.RepoPath == nil || strings.TrimSpace(*p.RepoPath) == "" {
 				continue
 			}
+			k := normalizeCLIRepoPath(*p.RepoPath)
+			if !seenRepo[k] {
+				seenRepo[k] = true
+				queryRepos = append(queryRepos, strings.TrimSpace(*p.RepoPath))
+			}
 		}
-		boards, berr := canvasapi.ListBoards(p.ID)
-		if berr != nil {
-			return nil, berr
-		}
-		for _, b := range boards {
-			sessions, serr := canvasapi.ListACPSessions(b.ID)
-			if serr != nil {
+		queryRepos = append(queryRepos, "")
+	}
+
+	seenSess := map[string]bool{}
+	var out []cliChatSessionEntry
+	for _, repo := range queryRepos {
+		sessions, serr := b.ListSessions(ctx, "", repo)
+		if serr != nil {
+			if !all {
 				return nil, serr
 			}
-			for _, s := range sessions {
-				if strings.TrimSpace(s.ArchivedAt) != "" {
-					continue
-				}
-				out = append(out, cliChatSessionEntry{project: p, board: b, session: s})
+			continue
+		}
+		for _, s := range sessions {
+			if strings.TrimSpace(s.ArchivedAt) != "" || seenSess[s.ID] {
+				continue
 			}
+			seenSess[s.ID] = true
+			entry := sessionEntryFor(b, s, projByID, projByRepo)
+			if entry.repoPath() == "" && repo != "" {
+				r := repo
+				entry.project.RepoPath = &r
+			}
+			out = append(out, entry)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -693,12 +794,12 @@ type cliChatSessionInfo struct {
 	UpdatedAt      string `json:"updated_at"`
 }
 
-func buildCLIChatSessionInfo(e cliChatSessionEntry) cliChatSessionInfo {
+func buildCLIChatSessionInfo(ctx context.Context, b *t3engine.Backend, e cliChatSessionEntry) cliChatSessionInfo {
 	s := e.session
-	turn := canvasapi.GetActiveChatTurn(s.ID)
+	turn := b.ActiveTurn(s.ID)
 	questions, permissions := pendingFromActiveTurn(turn)
 	queued := 0
-	if items, err := canvasapi.ListChatQueue(s.ID); err == nil {
+	if items, err := b.ListQueue(ctx, s.ID); err == nil {
 		queued = len(items)
 	}
 	status := "idle"
@@ -739,6 +840,13 @@ type cliChatListRequest struct {
 }
 
 func (a *App) cliChatList(body []byte) (int, any) {
+	if a == nil || a.Chat == nil {
+		return cliChatErrMsg(http.StatusServiceUnavailable, "chat service is unavailable")
+	}
+	b, berr := a.Chat.requireT3()
+	if berr != nil {
+		return cliChatErr(http.StatusServiceUnavailable, berr)
+	}
 	var req cliChatListRequest
 	if err := decodeCLIChatBody(body, &req); err != nil {
 		return cliChatErr(http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
@@ -746,7 +854,8 @@ func (a *App) cliChatList(body []byte) (int, any) {
 	if !req.All && strings.TrimSpace(req.RepoPath) == "" {
 		return cliChatErrMsg(http.StatusBadRequest, "repo_path is required unless all is true")
 	}
-	entries, err := collectCLIChatSessions(req.All, req.RepoPath)
+	ctx := a.cliCtx()
+	entries, err := collectCLIChatSessions(ctx, b, req.All, req.RepoPath)
 	if err != nil {
 		return cliChatErr(http.StatusInternalServerError, err)
 	}
@@ -756,7 +865,7 @@ func (a *App) cliChatList(body []byte) (int, any) {
 	}
 	out := make([]cliChatSessionInfo, 0, len(entries))
 	for _, e := range entries {
-		info := buildCLIChatSessionInfo(e)
+		info := buildCLIChatSessionInfo(ctx, b, e)
 		if req.ActiveOnly && !info.Active {
 			continue
 		}
@@ -788,23 +897,34 @@ type cliChatStatusResponse struct {
 }
 
 func (a *App) cliChatStatus(body []byte) (int, any) {
+	if a == nil || a.Chat == nil {
+		return cliChatErrMsg(http.StatusServiceUnavailable, "chat service is unavailable")
+	}
+	b, berr := a.Chat.requireT3()
+	if berr != nil {
+		return cliChatErr(http.StatusServiceUnavailable, berr)
+	}
 	var req cliChatStatusRequest
 	if err := decodeCLIChatBody(body, &req); err != nil {
 		return cliChatErr(http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 	}
+	ctx := a.cliCtx()
 	sid := strings.TrimSpace(req.SessionID)
 	var entry cliChatSessionEntry
 	if sid != "" {
-		sess, err := canvasapi.GetACPSession(sid)
+		sess, err := b.GetSession(ctx, sid)
 		if err != nil {
 			return cliChatErr(http.StatusNotFound, err)
 		}
-		entry = sessionEntryFor(sess)
+		if sess == nil {
+			return cliChatErrMsg(http.StatusNotFound, "session not found")
+		}
+		entry = sessionEntryFor(b, *sess, nil, nil)
 	} else {
 		if strings.TrimSpace(req.RepoPath) == "" {
 			return cliChatErrMsg(http.StatusBadRequest, "session_id or repo_path is required")
 		}
-		entries, err := collectCLIChatSessions(false, req.RepoPath)
+		entries, err := collectCLIChatSessions(ctx, b, false, req.RepoPath)
 		if err != nil {
 			return cliChatErr(http.StatusInternalServerError, err)
 		}
@@ -813,10 +933,10 @@ func (a *App) cliChatStatus(body []byte) (int, any) {
 		}
 		entry = entries[0]
 	}
-	info := buildCLIChatSessionInfo(entry)
-	turn := canvasapi.GetActiveChatTurn(entry.session.ID)
+	info := buildCLIChatSessionInfo(ctx, b, entry)
+	turn := b.ActiveTurn(entry.session.ID)
 	questions, permissions := pendingFromActiveTurn(turn)
-	role, preview := lastCLIChatMessage(entry.session.ID)
+	role, preview := lastCLIChatMessage(ctx, b, entry.session.ID)
 	return http.StatusOK, cliChatStatusResponse{
 		OK: true,
 		Session: cliChatSessionStatus{
@@ -829,19 +949,47 @@ func (a *App) cliChatStatus(body []byte) (int, any) {
 	}
 }
 
-func sessionEntryFor(sess canvasapi.ACPSession) cliChatSessionEntry {
+func sessionEntryFor(
+	b *t3engine.Backend,
+	sess canvasapi.ACPSession,
+	projByID map[string]canvasapi.Project,
+	projByRepo map[string]canvasapi.Project,
+) cliChatSessionEntry {
 	entry := cliChatSessionEntry{session: sess}
-	if b, err := canvasapi.GetBoard(sess.BoardID); err == nil {
-		entry.board = b
-		if p, perr := canvasapi.GetProject(b.ProjectID); perr == nil {
-			entry.project = p
+	if strings.TrimSpace(sess.BoardID) != "" {
+		if bd, err := canvasapi.GetBoard(sess.BoardID); err == nil {
+			entry.board = bd
+			if projByID != nil {
+				if p, ok := projByID[bd.ProjectID]; ok {
+					entry.project = p
+					return entry
+				}
+			}
+			if p, perr := canvasapi.GetProject(bd.ProjectID); perr == nil {
+				entry.project = p
+				return entry
+			}
+		}
+	}
+	if b != nil {
+		if store := b.MetaStore(); store != nil {
+			if meta, merr := store.Get(sess.ID); merr == nil && strings.TrimSpace(meta.RepoPath) != "" {
+				repo := strings.TrimSpace(meta.RepoPath)
+				if projByRepo != nil {
+					if p, ok := projByRepo[normalizeCLIRepoPath(repo)]; ok {
+						entry.project = p
+						return entry
+					}
+				}
+				entry.project = canvasapi.Project{RepoPath: &repo}
+			}
 		}
 	}
 	return entry
 }
 
-func lastCLIChatMessage(sessionID string) (role, preview string) {
-	msgs, err := canvasapi.ChatHistory(sessionID, -1)
+func lastCLIChatMessage(ctx context.Context, b *t3engine.Backend, sessionID string) (role, preview string) {
+	msgs, err := b.History(ctx, sessionID, -1)
 	if err != nil || len(msgs) == 0 {
 		return "", ""
 	}
@@ -865,6 +1013,9 @@ func (a *App) cliChatCancel(body []byte) (int, any) {
 	if a == nil || a.Chat == nil {
 		return cliChatErrMsg(http.StatusServiceUnavailable, "chat service is unavailable")
 	}
+	if _, berr := a.Chat.requireT3(); berr != nil {
+		return cliChatErr(http.StatusServiceUnavailable, berr)
+	}
 	var req cliChatCancelRequest
 	if err := decodeCLIChatBody(body, &req); err != nil {
 		return cliChatErr(http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
@@ -881,7 +1032,7 @@ func (a *App) cliChatCancel(body []byte) (int, any) {
 	}
 	if err != nil {
 		status := http.StatusInternalServerError
-		if strings.Contains(err.Error(), "unknown session") {
+		if strings.Contains(err.Error(), "unknown session") || strings.Contains(err.Error(), "not found") {
 			status = http.StatusNotFound
 		}
 		return cliChatErr(status, err)
@@ -897,16 +1048,24 @@ type cliChatLogsRequest struct {
 }
 
 func (a *App) cliChatLogs(body []byte) (int, any) {
+	if a == nil || a.Chat == nil {
+		return cliChatErrMsg(http.StatusServiceUnavailable, "chat service is unavailable")
+	}
+	b, berr := a.Chat.requireT3()
+	if berr != nil {
+		return cliChatErr(http.StatusServiceUnavailable, berr)
+	}
 	var req cliChatLogsRequest
 	if err := decodeCLIChatBody(body, &req); err != nil {
 		return cliChatErr(http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 	}
+	ctx := a.cliCtx()
 	sid := strings.TrimSpace(req.SessionID)
 	if sid == "" {
 		if strings.TrimSpace(req.RepoPath) == "" {
 			return cliChatErrMsg(http.StatusBadRequest, "session_id or repo_path is required")
 		}
-		entries, err := collectCLIChatSessions(false, req.RepoPath)
+		entries, err := collectCLIChatSessions(ctx, b, false, req.RepoPath)
 		if err != nil {
 			return cliChatErr(http.StatusInternalServerError, err)
 		}
@@ -919,7 +1078,7 @@ func (a *App) cliChatLogs(body []byte) (int, any) {
 	if limit <= 0 {
 		limit = 50
 	}
-	msgs, err := canvasapi.ChatHistory(sid, limit)
+	msgs, err := b.History(ctx, sid, limit)
 	if err != nil {
 		return cliChatErr(http.StatusNotFound, err)
 	}
@@ -938,13 +1097,71 @@ type cliChatModelsRequest struct {
 }
 
 func (a *App) cliChatModels(body []byte) (int, any) {
+	if a == nil || a.Chat == nil {
+		return cliChatErrMsg(http.StatusServiceUnavailable, "chat service is unavailable")
+	}
+	b, berr := a.Chat.requireT3()
+	if berr != nil {
+		return cliChatErr(http.StatusServiceUnavailable, berr)
+	}
 	var req cliChatModelsRequest
 	if err := decodeCLIChatBody(body, &req); err != nil {
 		return cliChatErr(http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
 	}
-	catalog, err := canvasapi.ListCLIChatCatalog(a.cliCtx(), req.Provider)
+	ctx := a.cliCtx()
+	cards, err := b.ACPDiscovery(ctx)
 	if err != nil {
 		return cliChatErr(http.StatusInternalServerError, err)
+	}
+	catalog := canvasapi.CLIChatCatalog{Providers: []canvasapi.CLIChatProviderOption{}}
+	if settings, serr := b.GetServerSettings(ctx); serr == nil && settings.DefaultModelSelection != nil {
+		if dp := t3engine.NormalizeToFabrikProvider(settings.DefaultModelSelection.InstanceID); dp != "" {
+			catalog.DefaultProvider = dp
+			catalog.DefaultModel = strings.TrimSpace(settings.DefaultModelSelection.Model)
+		}
+	}
+	if catalog.DefaultProvider == "" {
+		for _, card := range cards {
+			if card.Enabled && card.Installed {
+				catalog.DefaultProvider = card.Provider
+				catalog.DefaultModel = strings.TrimSpace(card.DefaultModel)
+				break
+			}
+		}
+		if catalog.DefaultProvider == "" && len(cards) > 0 {
+			catalog.DefaultProvider = cards[0].Provider
+			catalog.DefaultModel = strings.TrimSpace(cards[0].DefaultModel)
+		}
+	}
+	filter := strings.ToLower(strings.TrimSpace(req.Provider))
+	for _, card := range cards {
+		if filter != "" && strings.ToLower(strings.TrimSpace(card.Provider)) != filter {
+			continue
+		}
+		models := make([]canvasapi.CLIChatModelOption, 0, len(card.AvailableModels))
+		for _, m := range card.AvailableModels {
+			id := strings.TrimSpace(m.ID)
+			if id == "" {
+				continue
+			}
+			name := strings.TrimSpace(m.Label)
+			if name == "" {
+				name = id
+			}
+			models = append(models, canvasapi.CLIChatModelOption{ID: id, Name: name})
+		}
+		isDefault := catalog.DefaultProvider != "" && strings.EqualFold(catalog.DefaultProvider, card.Provider)
+		if catalog.DefaultProvider == "" {
+			isDefault = card.IsDefault
+		}
+		catalog.Providers = append(catalog.Providers, canvasapi.CLIChatProviderOption{
+			ID:           card.Provider,
+			Name:         card.Provider,
+			Enabled:      card.Enabled,
+			IsDefault:    isDefault,
+			DefaultModel: strings.TrimSpace(card.DefaultModel),
+			Models:       models,
+		})
 	}
 	catalog.Providers = nonNilSlice(catalog.Providers)
 	return http.StatusOK, map[string]any{
@@ -1077,6 +1294,15 @@ func patchDedupeKey(turnID string, index int) string {
 }
 
 func (a *App) cliChatStream(w http.ResponseWriter, r *http.Request, body []byte) {
+	if a == nil || a.Chat == nil {
+		writeCLIChatStreamError(w, http.StatusServiceUnavailable, "chat service is unavailable")
+		return
+	}
+	b, berr := a.Chat.requireT3()
+	if berr != nil {
+		writeCLIChatStreamError(w, http.StatusServiceUnavailable, berr.Error())
+		return
+	}
 	var req cliChatStreamRequest
 	if err := decodeCLIChatBody(body, &req); err != nil {
 		writeCLIChatStreamError(w, http.StatusBadRequest, "invalid request body: "+err.Error())
@@ -1087,7 +1313,7 @@ func (a *App) cliChatStream(w http.ResponseWriter, r *http.Request, body []byte)
 		writeCLIChatStreamError(w, http.StatusBadRequest, "session_id is required")
 		return
 	}
-	if _, err := canvasapi.GetACPSession(sid); err != nil {
+	if _, err := b.GetSession(r.Context(), sid); err != nil {
 		writeCLIChatStreamError(w, http.StatusNotFound, err.Error())
 		return
 	}
@@ -1130,7 +1356,7 @@ func (a *App) cliChatStream(w http.ResponseWriter, r *http.Request, body []byte)
 	defer remove()
 
 	// Subscribe first, then snapshot: any event between the two shows up in both and is deduped below.
-	turn := canvasapi.GetActiveChatTurn(sid)
+	turn := b.ActiveTurn(sid)
 	seen := map[string]bool{}
 	cutoffTurn := ""
 	cutoffIndex := -1
@@ -1255,7 +1481,7 @@ func (a *App) cliChatStream(w http.ResponseWriter, r *http.Request, body []byte)
 			}
 			liveMode = true
 		case <-ticker.C:
-			if canvasapi.GetActiveChatTurn(sid).Active || cliChatTurnPending(sid) {
+			if b.ActiveTurn(sid).Active || cliChatTurnPending(sid) {
 				liveMode = true
 			}
 		case <-timer.C:
@@ -1279,11 +1505,11 @@ func (a *App) cliChatStream(w http.ResponseWriter, r *http.Request, body []byte)
 				liveMode = true
 				break
 			}
-			if canvasapi.GetActiveChatTurn(sid).Active || cliChatTurnPending(sid) {
+			if b.ActiveTurn(sid).Active || cliChatTurnPending(sid) {
 				liveMode = true
 				break
 			}
-			if lastBody, ok := lastAssistantBody(sid); ok {
+			if lastBody, ok := lastAssistantBody(ctx, b, sid); ok {
 				_ = writeLine(cliChatStreamDoneLine{
 					Type:      "done",
 					SessionID: sid,
@@ -1298,8 +1524,8 @@ func (a *App) cliChatStream(w http.ResponseWriter, r *http.Request, body []byte)
 	waitEvents()
 }
 
-func lastAssistantBody(sessionID string) (string, bool) {
-	msgs, err := canvasapi.ChatHistory(sessionID, 5)
+func lastAssistantBody(ctx context.Context, b *t3engine.Backend, sessionID string) (string, bool) {
+	msgs, err := b.History(ctx, sessionID, 5)
 	if err != nil {
 		return "", false
 	}

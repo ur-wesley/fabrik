@@ -17,8 +17,14 @@ import type {
   CanvasProviderVersion,
   CanvasQuestionRecommendation,
   CanvasQuotaSnapshot,
+  CanvasT3InstallResult,
+  CanvasT3MCPWiringStatus,
   CanvasUsageInsights,
   ProviderAuthSessionInfo,
+  T3EngineStatusInfo,
+  T3MCPReport,
+  T3ServerSettings,
+  T3ServerSettingsPatch,
 } from '../../types/canvas';
 import type { FlowVerdict } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models.js';
 import { GATE_ORDER, type GateVerdict } from '../../features/chats/build-flow/flow-gates';
@@ -646,6 +652,128 @@ export const canvasChatApi = {
       'CanvasChatSetSessionTools',
       () =>
         CANVAS_CHAT_MOCK_HANDLERS.CanvasChatSetSessionTools([sessionID, repoPath, toolsConfigJSON]),
+    );
+  },
+
+  canvasT3EngineStatus(repoPath = ''): ResultAsync<T3EngineStatusInfo, Error> {
+    return callResult<T3EngineStatusInfo>(
+      async () =>
+        requireNonNull(await ChatService.T3EngineStatus(repoPath), 'CanvasT3EngineStatus'),
+      'CanvasT3EngineStatus',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasT3EngineStatus([repoPath]),
+    );
+  },
+
+  canvasUpdateT3EngineConfig(
+    baseDir: string,
+    binaryPath: string,
+  ): ResultAsync<T3EngineStatusInfo, Error> {
+    return callResult<T3EngineStatusInfo>(
+      async () =>
+        requireNonNull(
+          await ChatService.UpdateT3EngineConfig(baseDir, binaryPath),
+          'CanvasUpdateT3EngineConfig',
+        ),
+      'CanvasUpdateT3EngineConfig',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasUpdateT3EngineConfig([baseDir, binaryPath]),
+    );
+  },
+
+  canvasRestartT3Engine(): ResultAsync<T3EngineStatusInfo, Error> {
+    return callResult<T3EngineStatusInfo>(
+      async () => requireNonNull(await ChatService.RestartT3Engine(), 'CanvasRestartT3Engine'),
+      'CanvasRestartT3Engine',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasRestartT3Engine,
+    );
+  },
+
+  canvasInstallOrUpdateT3Engine(): ResultAsync<CanvasT3InstallResult, Error> {
+    return callResult<CanvasT3InstallResult>(
+      async () =>
+        requireNonNull(
+          await ChatService.InstallOrUpdateT3Engine(),
+          'CanvasInstallOrUpdateT3Engine',
+        ),
+      'CanvasInstallOrUpdateT3Engine',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasInstallOrUpdateT3Engine,
+    );
+  },
+
+  canvasEnsureT3MCPWiring(repoPath: string): ResultAsync<CanvasT3MCPWiringStatus, Error> {
+    return callResult<CanvasT3MCPWiringStatus>(
+      async () =>
+        requireNonNull(await ChatService.EnsureT3MCPWiring(repoPath), 'CanvasEnsureT3MCPWiring'),
+      'CanvasEnsureT3MCPWiring',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasEnsureT3MCPWiring([repoPath]),
+    );
+  },
+
+  canvasInspectT3MCPWiring(repoPath: string): ResultAsync<T3MCPReport, Error> {
+    return callResult<T3MCPReport>(
+      async () =>
+        requireNonNull(await ChatService.InspectT3MCPWiring(repoPath), 'CanvasInspectT3MCPWiring'),
+      'CanvasInspectT3MCPWiring',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasInspectT3MCPWiring([repoPath]),
+    );
+  },
+
+  canvasEnsureT3MCPWiringTargets(
+    repoPath: string,
+    targetKinds: readonly string[],
+  ): ResultAsync<T3MCPReport, Error> {
+    return callResult<T3MCPReport>(
+      async () =>
+        requireNonNull(
+          await ChatService.EnsureT3MCPWiringTargets(repoPath, [...targetKinds]),
+          'CanvasEnsureT3MCPWiringTargets',
+        ),
+      'CanvasEnsureT3MCPWiringTargets',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasEnsureT3MCPWiringTargets([repoPath, targetKinds]),
+    );
+  },
+
+  canvasRefreshT3Providers(): ResultAsync<readonly CanvasACPDiscovery[], Error> {
+    return callResult<readonly CanvasACPDiscovery[]>(
+      async () => (await ChatService.RefreshT3Providers()) ?? [],
+      'CanvasRefreshT3Providers',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasRefreshT3Providers,
+    );
+  },
+
+  canvasGetT3ServerSettings(): ResultAsync<T3ServerSettings, Error> {
+    return callResult<T3ServerSettings>(
+      async () =>
+        requireNonNull(await ChatService.GetT3ServerSettings(), 'CanvasGetT3ServerSettings'),
+      'CanvasGetT3ServerSettings',
+      CANVAS_CHAT_MOCK_HANDLERS.CanvasGetT3ServerSettings,
+    );
+  },
+
+  canvasUpdateT3ServerSettings(patch: T3ServerSettingsPatch): ResultAsync<T3ServerSettings, Error> {
+    return callResult<T3ServerSettings>(
+      async () =>
+        requireNonNull(
+          await ChatService.UpdateT3ServerSettings(patch),
+          'CanvasUpdateT3ServerSettings',
+        ),
+      'CanvasUpdateT3ServerSettings',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasUpdateT3ServerSettings([patch]),
+    );
+  },
+
+  canvasSetPinned(sessionID: string, pinned: boolean): ResultAsync<CanvasACPSession, Error> {
+    return callResult<CanvasACPSession>(
+      async () => requireNonNull(await ChatService.SetPinned(sessionID, pinned), 'CanvasSetPinned'),
+      'CanvasSetPinned',
+      () => CANVAS_CHAT_MOCK_HANDLERS.CanvasSetPinned([sessionID, pinned]),
+    );
+  },
+
+  canvasMarkVisited(sessionID: string): ResultAsync<void, Error> {
+    return callResult<void>(
+      () => ChatService.MarkVisited(sessionID),
+      'CanvasMarkVisited',
+      voidMock,
     );
   },
 };

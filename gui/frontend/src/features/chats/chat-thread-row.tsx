@@ -40,6 +40,12 @@ export interface ChatThreadRowProps {
   readonly nowMs: number;
   readonly canStop: boolean;
   readonly diffStat?: SessionDiffStat | null;
+  /** 0 = root, 1 = child, 2+ = nested subagent (visual indent caps at 2). */
+  readonly nestDepth?: number;
+  readonly isSubagent?: boolean;
+  readonly childCount?: number;
+  readonly childrenExpanded?: boolean;
+  readonly onToggleChildren?: (sessionId: string) => void;
   readonly onArmHover: (row: HTMLLIElement, sessionId: string) => void;
   readonly onDismissHover: () => void;
   readonly onSelect: (boardId: string, sessionId: string) => void;
@@ -134,6 +140,22 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
       buildStatus() === 'success' ||
       buildStatus() === 'verified' ||
       buildStatus() === 'shipped');
+  const nestDepth = (): number => props.nestDepth ?? 0;
+  const isSubagent = (): boolean => props.isSubagent === true;
+  const childCount = (): number => props.childCount ?? 0;
+  const childrenExpanded = (): boolean => props.childrenExpanded !== false;
+  const hasNestedChildren = (): boolean => childCount() > 0;
+  const toggleChildren = (event: MouseEvent): void => {
+    event.stopPropagation();
+    props.onToggleChildren?.(props.item.session.id);
+  };
+  const childrenToggleLabel = (): string => {
+    const count = childCount();
+    const threads = count === 1 ? 'thread' : 'threads';
+    return childrenExpanded()
+      ? `Collapse ${count} subagent ${threads}`
+      : `Expand ${count} subagent ${threads}`;
+  };
 
   return (
     <ContextMenuRoot>
@@ -160,7 +182,9 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
           }
         }}
         class={cn(
-          'group relative flex min-h-row w-full items-center gap-1.5 rounded-card px-2.5 py-1 transition-fast',
+          'group relative flex min-h-row w-full min-w-0 items-center gap-1.5 rounded-card px-2.5 py-1 transition-fast',
+          nestDepth() === 1 && 'ml-3 w-auto border-l border-line pl-2',
+          nestDepth() > 1 && 'ml-6 w-auto border-l border-line pl-2',
           props.active
             ? 'bg-surface text-fg shadow-xs ring-1 ring-accent/30'
             : 'text-fg hover:bg-fg/5',
@@ -226,6 +250,26 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
               </Show>
             </span>
           </Show>
+          <Show when={hasNestedChildren()}>
+            {/* guard-allow raw-button: compact tree twisty combines a chevron and child count that IconButton's fixed square cannot fit */}
+            <button
+              type="button"
+              aria-expanded={childrenExpanded()}
+              aria-label={childrenToggleLabel()}
+              class="inline-flex h-control-sm shrink-0 items-center gap-0.5 rounded-control px-1 text-code text-muted transition-fast hover:bg-fg/8 hover:text-fg"
+              onClick={toggleChildren}
+            >
+              <span
+                class={
+                  childrenExpanded()
+                    ? 'i-mdi-chevron-down size-3.5 shrink-0'
+                    : 'i-mdi-chevron-right size-3.5 shrink-0'
+                }
+                aria-hidden="true"
+              />
+              <span class="tabular-nums">{childCount()}</span>
+            </button>
+          </Show>
           <RowButton
             aria-current={props.active ? 'true' : undefined}
             aria-label={`${chatSessionTitle(props.item)}${statusSuffix()}`}
@@ -236,12 +280,23 @@ export function ChatThreadRow(props: ChatThreadRowProps): JSX.Element {
             class="min-w-0 flex-1 flex-col items-stretch gap-0.5 text-left hover:bg-transparent"
           >
             <span class="flex min-w-0 items-center gap-2">
+              <Show when={nestDepth() > 0}>
+                <span
+                  class="i-mdi-subdirectory-arrow-right size-3 shrink-0 text-muted"
+                  aria-hidden="true"
+                />
+              </Show>
               <TruncateTip
                 title={`${chatSessionTitle(props.item)}${statusSuffix()}`}
                 triggerClass="block min-w-0 flex-1 truncate text-left text-body-strong text-fg"
               >
                 {`${chatSessionTitle(props.item)}${statusSuffix()}`}
               </TruncateTip>
+              <Show when={isSubagent()}>
+                <Badge variant="purple" class="shrink-0">
+                  Subagent
+                </Badge>
+              </Show>
               <Show when={roleBadge() !== null}>
                 <Badge variant={roleBadge()?.variant ?? 'neutral'} class="shrink-0">
                   {roleBadge()?.label ?? ''}

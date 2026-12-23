@@ -233,8 +233,6 @@ func commitSessionMove(
 	if err != nil {
 		return canvasstore.ACPSession{}, err
 	}
-	controlBackgroundCompaction().Invalidate(sid)
-	controlIdleCompaction().Cancel(sid)
 	dropLiveChatSession(sid)
 	title := sessionMoveTitle(projectTitle)
 	if _, aerr := canvasstore.AppendChatMessage(

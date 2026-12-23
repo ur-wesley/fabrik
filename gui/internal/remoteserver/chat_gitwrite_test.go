@@ -10,6 +10,7 @@ import (
 // no marker and keeps Git write ability; a remote call is bounded by the grant
 // recorded for that request only.
 func TestRemoteGitWriteCeiling(t *testing.T) {
+	//lint:ignore SA1012 intentionally testing nil context handling
 	if allowed, remote := RemoteGitWrite(nil); !allowed || remote {
 		t.Fatalf("nil ctx = (%v,%v), want (true,false)", allowed, remote)
 	}
@@ -23,6 +24,7 @@ func TestRemoteGitWriteCeiling(t *testing.T) {
 		t.Fatalf("remote denial = (%v,%v), want (false,true)", allowed, remote)
 	}
 	// A nil context still gets a usable marker rather than panicking.
+	//lint:ignore SA1012 intentionally testing nil context handling
 	if allowed, remote := RemoteGitWrite(WithRemoteGitWrite(nil, false)); allowed || !remote {
 		t.Fatalf("nil remote denial = (%v,%v), want (false,true)", allowed, remote)
 	}

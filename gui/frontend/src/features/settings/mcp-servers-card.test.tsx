@@ -208,4 +208,60 @@ describe('McpServersCard', () => {
 
     dispose();
   });
+
+  test('treats t3code as repo-scoped alongside opencode when no repoPath is active', async () => {
+    spies.push(
+      spyOn(api, 'canvasChatGetSessionTools').mockReturnValue(
+        okAsync({
+          session_id: '',
+          tools_config_json: '{}',
+          has_overrides: false,
+          skills: [],
+          mcp: [],
+        }),
+      ),
+    );
+    spies.push(
+      spyOn(api, 'getMCPHostStatus').mockReturnValue(
+        okAsync([
+          {
+            app: 'cursor',
+            label: 'Cursor',
+            config_path: 'C:\\Users\\demo\\.cursor\\mcp.json',
+            registered: false,
+            scope: 'user',
+          },
+          {
+            app: 't3code',
+            label: 'T3 Code',
+            config_path: '.mcp.json',
+            registered: false,
+            scope: 'repo',
+          },
+          {
+            app: 'opencode',
+            label: 'OpenCode',
+            config_path: 'opencode.json',
+            registered: false,
+            scope: 'repo',
+          },
+        ]),
+      ),
+    );
+
+    const dispose = render(() => <McpServersCard repoPath="" />, container);
+    await flushTicks();
+
+    const checkboxes = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+    expect(checkboxes).toHaveLength(3);
+    // Cursor (user) is preselected and enabled; T3 Code and OpenCode (repo) are disabled without repoPath.
+    expect(checkboxes[0]?.checked).toBe(true);
+    expect(checkboxes[0]?.disabled).toBe(false);
+    expect(checkboxes[1]?.checked).toBe(false);
+    expect(checkboxes[1]?.disabled).toBe(true);
+    expect(checkboxes[2]?.checked).toBe(false);
+    expect(checkboxes[2]?.disabled).toBe(true);
+
+    dispose();
+  });
 });

@@ -61,7 +61,7 @@ export function ProviderFailoverCard(props: ProviderFailoverCardProps): JSX.Elem
     <SettingCard>
       <SettingRow
         label="Automatic failover"
-        hint="Continue a failed turn on the next chain target instead of pausing the queue"
+        hint="Continue a failed background CLI job or workflow step on the next chain target instead of pausing the queue"
       >
         <Switch
           checked={props.autoFailover}
@@ -74,7 +74,10 @@ export function ProviderFailoverCard(props: ProviderFailoverCardProps): JSX.Elem
       </SettingRow>
       <div class="border-b border-line px-4 py-3" data-testid="failover-chain-card">
         <p class="text-body font-medium text-fg">Failover chain</p>
-        <p class="text-meta text-muted">Targets tried in order, as provider or provider:model</p>
+        <p class="text-meta text-muted">
+          Targets tried in order for background CLI jobs and workflows, as provider or
+          provider:model
+        </p>
         <Show
           when={props.chain.length > 0}
           fallback={<p class="mt-2 text-meta text-muted">No fallback targets configured.</p>}

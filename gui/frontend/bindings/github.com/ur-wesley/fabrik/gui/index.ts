@@ -181,6 +181,7 @@ export type {
     ShareState,
     SmartResult,
     SnapshotResult,
+    T3EngineStatusInfo,
     TerminalBufferSnapshot,
     TerminalCreateRequest,
     TerminalSessionInfo,

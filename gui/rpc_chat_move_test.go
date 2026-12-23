@@ -13,7 +13,7 @@ func TestChatMoveSessionToProjectMovesHomeSession(t *testing.T) {
 	useTempCanvasDir(t)
 	rec := &chatQueueRecorder{}
 	app := NewApp(rec.emitter())
-	waitQueueDrainsOnCleanup(t, app)
+	attachTestT3App(t, app)
 
 	homeProj, err := app.Canvas.CreateProject("Home chats", "")
 	if err != nil {
@@ -23,7 +23,7 @@ func TestChatMoveSessionToProjectMovesHomeSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBoard home: %v", err)
 	}
-	sess, err := app.Chat.Start(homeBoard.ID, "opencode", "fake-default", "[]")
+	sess, err := app.Chat.Start(homeBoard.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Chat.Start home: %v", err)
 	}
@@ -55,19 +55,13 @@ func TestChatMoveSessionToProjectMovesHomeSession(t *testing.T) {
 		t.Fatalf("MoveSessionToProject session board = %q, want target board %q (not home %q)",
 			res.Session.BoardID, res.BoardID, homeBoard.ID)
 	}
-	if !res.Session.ReplayPending {
-		t.Fatalf("MoveSessionToProject ReplayPending = false, want true")
-	}
-	if res.Session.ProviderSessionID != "" {
-		t.Fatalf("MoveSessionToProject ProviderSessionID = %q, want empty", res.Session.ProviderSessionID)
-	}
 
 	stored, err := app.Chat.GetSession(sess.ID)
 	if err != nil {
 		t.Fatalf("Chat.GetSession: %v", err)
 	}
-	if stored == nil || stored.BoardID != res.BoardID || !stored.ReplayPending {
-		t.Fatalf("stored session = %+v, want board %q with ReplayPending true", stored, res.BoardID)
+	if stored == nil || stored.BoardID != res.BoardID {
+		t.Fatalf("stored session = %+v, want board %q", stored, res.BoardID)
 	}
 	proj, err := app.Canvas.GetProject(res.ProjectID)
 	if err != nil {

@@ -9,8 +9,11 @@ import {
   type JSX,
 } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { useOptionalAppContext } from '../../context/app-context';
+import { api } from '../../lib/api';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
 import { useProviderUsageStore } from '../../stores/provider-usage-store';
 import {
@@ -18,17 +21,20 @@ import {
   normalizeCanvasACPProvider,
   type CanvasACPProviderConfig,
 } from '../../types/canvas';
+import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { ProviderCard, isModelEnabled, providerConfigOf, type ProviderId } from './provider-card';
 import { ProviderFailoverCard } from './provider-failover-card';
 import { ProvidersGlobalDefaults } from './providers-global-defaults';
 import { useProviderAuthStore } from './provider-auth-store';
 import { useProviderVersionsStore } from './provider-versions-store';
 import { ProvidersSegmentedTabs, parseArgsText, parseEnvText } from './providers-pane-tabs';
-import { PROVIDERS, discoveryFor, useSettingsConfigStore } from './settings-config-store';
+import { buildProviderList, discoveryFor, useSettingsConfigStore } from './settings-config-store';
 import { useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, PaneTitle, sectionById } from './settings-ui';
 import { Spinner } from '../../components/ui/spinner';
+import { T3EngineCard } from './t3-engine-card';
+import { useT3EngineStatus } from './use-t3-engine-status';
 
 // The auth dialog pulls `ghostty-web`; only fetch it once a login or logout is actually requested.
 const LazyProviderAuthDialog = lazy(() =>
@@ -36,11 +42,16 @@ const LazyProviderAuthDialog = lazy(() =>
 );
 
 export function ProvidersPane(): JSX.Element {
+  const appCtx = useOptionalAppContext();
   const store = useSettingsConfigStore();
   const usageStore = useProviderUsageStore();
   const versionStore = useProviderVersionsStore();
   const authStore = useProviderAuthStore();
   const search = useSettingsSearch();
+  const perms = useRemotePermissions();
+  const currentRepo = (): string => appCtx?.[0].currentRepo ?? '';
+  const t3Engine = useT3EngineStatus(currentRepo);
+  const providers = createMemo(() => buildProviderList(store.discovery()));
   const [activeProvider, setActiveProvider] = createSignal<ProviderId>(
     normalizeCanvasACPProvider(store.config().acp?.default_provider),
   );
@@ -55,7 +66,7 @@ export function ProvidersPane(): JSX.Element {
     if (q === '') {
       return out;
     }
-    for (const p of PROVIDERS) {
+    for (const p of providers()) {
       const disc = discoveryFor(store.discovery(), p.id);
       const cfg = providerConfigOf(store.config(), p.id);
       const auth = authStore.authFor(p.id);
@@ -91,7 +102,7 @@ export function ProvidersPane(): JSX.Element {
   createEffect(() => {
     const matches = matchingProviders();
     if (matches.size > 0 && !matches.has(activeProvider())) {
-      const first = PROVIDERS.find((p) => matches.has(p.id));
+      const first = providers().find((p) => matches.has(p.id));
       if (first !== undefined) {
         setActiveProvider(first.id);
       }
@@ -100,7 +111,10 @@ export function ProvidersPane(): JSX.Element {
 
   const refreshAll = (): void => {
     void store.refreshConfig();
-    void store.refreshDiscovery();
+    void api.canvasRefreshT3Providers().then(() => {
+      void store.refreshDiscovery();
+    });
+    void t3Engine.refresh();
     void versionStore.checkVersions(true);
     void authStore.checkAuth(true);
     void usageStore.refresh(true, true);
@@ -127,12 +141,19 @@ export function ProvidersPane(): JSX.Element {
     resetGate.trigger('reset');
   };
 
-  const activeEntry = (): { readonly id: ProviderId; readonly title: string } => ({
-    id: activeProvider(),
-    title: acpProviderLabel(activeProvider()),
-  });
+  const activeEntry = (): { readonly id: ProviderId; readonly title: string } => {
+    const match = providers().find((p) => p.id === activeProvider());
+    return match ?? { id: activeProvider(), title: acpProviderLabel(activeProvider()) };
+  };
 
   const outdatedCount = (): number => versionStore.outdatedProviders().length;
+  const readyProviderCount = createMemo<number | undefined>(() => {
+    const disc = store.discovery();
+    if (disc === null) {
+      return undefined;
+    }
+    return disc.filter((entry) => entry.enabled && entry.installed && !entry.fallback).length;
+  });
 
   return (
     <section data-testid="settings-providers">
@@ -194,6 +215,32 @@ export function ProvidersPane(): JSX.Element {
           </>
         }
       />
+      <div class="mb-6">
+        <T3EngineCard
+          status={t3Engine.status()}
+          loading={t3Engine.loading()}
+          busyAction={t3Engine.busyAction()}
+          canManage={perms.can(Capability.CapMachineSetup)}
+          repoPath={currentRepo()}
+          providerReadyCount={readyProviderCount()}
+          onRestart={() => {
+            void t3Engine.restart();
+          }}
+          onInstallOrUpdate={() => {
+            void t3Engine.installOrUpdate();
+          }}
+          onRefresh={() => {
+            void t3Engine.refresh();
+          }}
+          onUpdateConfig={(baseDir, binaryPath) => {
+            void t3Engine.updateConfig(baseDir, binaryPath);
+          }}
+          onWireMCP={() => {
+            void t3Engine.wireMCP();
+          }}
+          onOpenMcpSettings={() => appCtx?.[1].openSettings('cli')}
+        />
+      </div>
       <Show when={store.loadError() !== null}>
         <p
           class="surface-banner mb-4 rounded-floating px-4 py-3 text-body text-danger"

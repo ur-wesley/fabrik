@@ -69,7 +69,20 @@ export type {
   CanvasThought,
   DelegateTranscriptResult as CanvasDelegateTranscriptResult,
   ProviderAuthSessionInfo,
+  T3EngineStatusInfo,
 } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
+
+export type {
+  AgentMcpServer,
+  InstallResult as CanvasT3InstallResult,
+  MCPConfigStatus,
+  MCPWiringStatus as CanvasT3MCPWiringStatus,
+  McpGatewayServer,
+  McpStartupFailure,
+  T3MCPReport,
+  T3ServerSettings,
+  T3ServerSettingsPatch,
+} from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/t3engine/models';
 
 export type {
   ACPConfig as CanvasACPConfig,

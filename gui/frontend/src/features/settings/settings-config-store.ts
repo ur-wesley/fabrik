@@ -15,13 +15,14 @@ import { HOME_EVENT_CHANGED } from '../../types/home';
 import { createSerializedSaveMachine } from './providers-machines';
 import {
   PROVIDERS,
+  buildProviderList,
   createDefaultCanvasConfig,
   discoveryFor,
   toSaveRequest,
   type SaveRequestShape,
 } from './settings-config-schema';
 
-export { PROVIDERS, createDefaultCanvasConfig, discoveryFor };
+export { PROVIDERS, buildProviderList, createDefaultCanvasConfig, discoveryFor };
 
 export interface CompressionSavePatch {
   readonly in_enabled: boolean;

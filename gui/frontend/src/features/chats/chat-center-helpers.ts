@@ -10,6 +10,7 @@ import type { ChatWorkbenchTab } from './chat-center-header';
 import {
   ACP_THINKING_OPTIONS,
   acpProviderLabel,
+  normalizeCanvasACPProvider,
   type CanvasACPDiscovery,
   type CanvasACPProvider,
   type CanvasACPSession,
@@ -117,6 +118,50 @@ export function thinkingForCard(card: CanvasACPDiscovery | undefined): ThinkingL
 
 export function providerLabel(value: CanvasACPProvider): string {
   return acpProviderLabel(value);
+}
+
+/**
+ * Normalizes a discovery card's provider id. A blank id is ignored instead of
+ * collapsing to `opencode`, so malformed cards never masquerade as OpenCode.
+ */
+export function discoveryProviderId(value: string | null | undefined): CanvasACPProvider | null {
+  const clean = (value ?? '').trim();
+  return clean === '' ? null : normalizeCanvasACPProvider(clean);
+}
+
+/**
+ * Finds a discovery card by canonical provider id, matching aliases such as
+ * `claudeAgent` -> `claude` and dynamic provider slugs.
+ */
+export function discoveryCardForProvider(
+  list: readonly CanvasACPDiscovery[],
+  provider: CanvasACPProvider,
+): CanvasACPDiscovery | undefined {
+  const wanted = normalizeCanvasACPProvider(provider);
+  return list.find((entry) => discoveryProviderId(entry.provider) === wanted);
+}
+
+/**
+ * Enabled provider ids from discovery in order, keeping dynamic providers that
+ * are not part of the core list and removing duplicates.
+ */
+export function enabledDiscoveryProviderIds(
+  list: readonly CanvasACPDiscovery[],
+): readonly CanvasACPProvider[] {
+  const out: CanvasACPProvider[] = [];
+  const seen = new Set<string>();
+  for (const entry of list) {
+    if (!entry.enabled) {
+      continue;
+    }
+    const id = discoveryProviderId(entry.provider);
+    if (id === null || seen.has(id)) {
+      continue;
+    }
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
 }
 
 function composerInputElement(): HTMLTextAreaElement | null {

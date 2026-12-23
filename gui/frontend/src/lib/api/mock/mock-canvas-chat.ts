@@ -10,7 +10,17 @@ import {
   runMockProviderAction,
 } from './mock-canvas-chat-tools';
 import { GATE_ORDER, type GateVerdict } from '../../../features/chats/build-flow/flow-gates';
-import type { CanvasDelegatedTask, CanvasStartDelegatedTaskInput } from '../../../types/canvas';
+import type {
+  CanvasDelegatedTask,
+  CanvasStartDelegatedTaskInput,
+  CanvasT3InstallResult,
+  CanvasT3MCPWiringStatus,
+  MCPConfigStatus,
+  T3EngineStatusInfo,
+  T3MCPReport,
+  T3ServerSettings,
+  T3ServerSettingsPatch,
+} from '../../../types/canvas';
 
 function mockProviderDefaults() {
   const emptyStrings: string[] = [];
@@ -125,6 +135,125 @@ const MOCK_CONFIG = () => ({
   compression: { in_enabled: false, in_mode: 'smart_max', out_enabled: false, out_mode: 'full' },
   rtk: { enabled: true, auto_rewrite_workflows: true, ultra_compact: false, binary_path: '' },
 });
+
+const MOCK_T3_ENGINE_STATUS: T3EngineStatusInfo = {
+  state: 'running',
+  binary_path: 'C:\\Users\\dev\\.fabrik\\bin\\t3code.exe',
+  version: '0.1.16',
+  pinned_version: '0.1.16',
+  protocol_version: 2,
+  base_dir: 'C:\\Users\\dev\\.fabrik\\t3',
+  port: 43110,
+  origin: 'http://127.0.0.1:43110',
+  attached: false,
+  config_base_dir: '',
+  config_binary_path: '',
+  last_error: '',
+  crash_count: 0,
+  mcp_wired: true,
+};
+
+const MOCK_T3_WIRED_KINDS = new Set<string>(['project_mcp_json']);
+
+let mockT3ServerSettings: T3ServerSettings = {
+  idleCompaction: 'on_return',
+  autoResumeLimitedThreads: true,
+};
+
+function buildMockT3MCPConfigs(repoPath: string): MCPConfigStatus[] {
+  const configs: MCPConfigStatus[] = [];
+  if (repoPath !== '') {
+    configs.push(
+      {
+        kind: 'project_mcp_json',
+        scope: 'project',
+        path: `${repoPath}\\.mcp.json`,
+        exists: MOCK_T3_WIRED_KINDS.has('project_mcp_json'),
+        wired: MOCK_T3_WIRED_KINDS.has('project_mcp_json'),
+      },
+      {
+        kind: 'project_opencode_json',
+        scope: 'project',
+        path: `${repoPath}\\opencode.json`,
+        exists: MOCK_T3_WIRED_KINDS.has('project_opencode_json'),
+        wired: MOCK_T3_WIRED_KINDS.has('project_opencode_json'),
+      },
+      {
+        kind: 'project_cursor_mcp_json',
+        scope: 'project',
+        path: `${repoPath}\\.cursor\\mcp.json`,
+        exists: MOCK_T3_WIRED_KINDS.has('project_cursor_mcp_json'),
+        wired: MOCK_T3_WIRED_KINDS.has('project_cursor_mcp_json'),
+      },
+    );
+  }
+  configs.push(
+    {
+      kind: 'claude_user',
+      scope: 'user',
+      path: 'C:\\Users\\dev\\.claude.json',
+      exists: MOCK_T3_WIRED_KINDS.has('claude_user'),
+      wired: MOCK_T3_WIRED_KINDS.has('claude_user'),
+    },
+    {
+      kind: 'cursor_user',
+      scope: 'user',
+      path: 'C:\\Users\\dev\\.cursor\\mcp.json',
+      exists: MOCK_T3_WIRED_KINDS.has('cursor_user'),
+      wired: MOCK_T3_WIRED_KINDS.has('cursor_user'),
+    },
+    {
+      kind: 'opencode_user',
+      scope: 'user',
+      path: 'C:\\Users\\dev\\.config\\opencode\\opencode.json',
+      exists: MOCK_T3_WIRED_KINDS.has('opencode_user'),
+      wired: MOCK_T3_WIRED_KINDS.has('opencode_user'),
+    },
+  );
+  return configs;
+}
+
+function buildMockT3MCPReport(repoPath: string): T3MCPReport {
+  const configs = buildMockT3MCPConfigs(repoPath);
+  const projectWired = configs.some((c) => c.scope === 'project' && c.wired);
+  const userWired = configs.some((c) => c.scope === 'user' && c.wired);
+  const wired = projectWired || userWired;
+  return {
+    repo_path: repoPath,
+    binary_found: true,
+    binary_path: MOCK_T3_ENGINE_STATUS.binary_path,
+    binary_command: 'fabrik',
+    binary_source: 'mock',
+    project_wired: projectWired,
+    user_wired: userWired,
+    wired,
+    ready: wired,
+    configs,
+    warnings: [],
+    engine_reachable: MOCK_T3_ENGINE_STATUS.state === 'running',
+    fabrik_detected_by_t3: wired,
+    agent_servers: wired
+      ? [
+          {
+            name: 'fabrik',
+            transport: { type: 'stdio', command: 'fabrik', args: ['mcp'] },
+            sources: [{ agent: 'claude', driver: 'mcp', file: `${repoPath || 'user'}\\.mcp.json` }],
+          },
+        ]
+      : [],
+    gateway_enabled: false,
+    gateway_servers: [],
+    startup_failures: [],
+  };
+}
+
+const MOCK_T3_INSTALL_RESULT: CanvasT3InstallResult = {
+  installed: true,
+  updated: false,
+  binaryPath: MOCK_T3_ENGINE_STATUS.binary_path,
+  version: MOCK_T3_ENGINE_STATUS.version,
+  output: 'Mock T3 engine ready',
+};
 
 const MOCK_CODEX = {
   reasoning_mode: 'variant',
@@ -737,4 +866,80 @@ export const CANVAS_CHAT_MOCK_HANDLERS = {
     reasons: ['mock'],
     model: 'local',
   }),
+  CanvasT3EngineStatus: (_args: readonly unknown[]): T3EngineStatusInfo => ({
+    ...MOCK_T3_ENGINE_STATUS,
+  }),
+  CanvasUpdateT3EngineConfig: (args: readonly unknown[]): T3EngineStatusInfo => {
+    const baseDir = rawStrArg(args, 0);
+    const binaryPath = rawStrArg(args, 1);
+    MOCK_T3_ENGINE_STATUS.config_base_dir = baseDir;
+    MOCK_T3_ENGINE_STATUS.config_binary_path = binaryPath;
+    MOCK_T3_ENGINE_STATUS.base_dir = baseDir !== '' ? baseDir : 'C:\\Users\\dev\\.fabrik\\t3';
+    MOCK_T3_ENGINE_STATUS.binary_path =
+      binaryPath !== '' ? binaryPath : 'C:\\Users\\dev\\.fabrik\\bin\\t3code.exe';
+    return { ...MOCK_T3_ENGINE_STATUS };
+  },
+  CanvasRestartT3Engine: (): T3EngineStatusInfo => {
+    MOCK_T3_ENGINE_STATUS.state = 'running';
+    MOCK_T3_ENGINE_STATUS.last_error = '';
+    MOCK_T3_ENGINE_STATUS.crash_count = 0;
+    return { ...MOCK_T3_ENGINE_STATUS };
+  },
+  CanvasInstallOrUpdateT3Engine: (): CanvasT3InstallResult => {
+    MOCK_T3_ENGINE_STATUS.state = 'running';
+    MOCK_T3_ENGINE_STATUS.version = MOCK_T3_ENGINE_STATUS.pinned_version;
+    MOCK_T3_ENGINE_STATUS.last_error = '';
+    return { ...MOCK_T3_INSTALL_RESULT };
+  },
+  CanvasEnsureT3MCPWiring: (args: readonly unknown[]): CanvasT3MCPWiringStatus => {
+    MOCK_T3_ENGINE_STATUS.mcp_wired = true;
+    MOCK_T3_WIRED_KINDS.add('project_mcp_json');
+    const repoPath = rawStrArg(args, 0);
+    return {
+      repo_path: repoPath,
+      binary_found: true,
+      binary_path: MOCK_T3_ENGINE_STATUS.binary_path,
+      binary_command: 'fabrik',
+      binary_source: 'mock',
+      project_wired: repoPath !== '',
+      user_wired: true,
+      wired: true,
+      ready: true,
+      configs: buildMockT3MCPConfigs(repoPath),
+    };
+  },
+  CanvasInspectT3MCPWiring: (args: readonly unknown[]): T3MCPReport => {
+    const repoPath = rawStrArg(args, 0);
+    return buildMockT3MCPReport(repoPath);
+  },
+  CanvasEnsureT3MCPWiringTargets: (args: readonly unknown[]): T3MCPReport => {
+    const repoPath = rawStrArg(args, 0);
+    const rawTargets = Array.isArray(args[1]) ? args[1] : [];
+    const targets = rawTargets.filter((item): item is string => typeof item === 'string');
+    if (targets.length === 0) {
+      if (repoPath !== '') {
+        MOCK_T3_WIRED_KINDS.add('project_mcp_json');
+      }
+    } else {
+      for (const kind of targets) {
+        MOCK_T3_WIRED_KINDS.add(kind);
+      }
+    }
+    MOCK_T3_ENGINE_STATUS.mcp_wired = true;
+    return buildMockT3MCPReport(repoPath);
+  },
+  CanvasRefreshT3Providers: () => CANVAS_CHAT_MOCK_HANDLERS.CanvasACPDiscovery(),
+  CanvasGetT3ServerSettings: (): T3ServerSettings => ({ ...mockT3ServerSettings }),
+  CanvasUpdateT3ServerSettings: (args: readonly unknown[]): T3ServerSettings => {
+    const patch = (args[0] ?? {}) as T3ServerSettingsPatch;
+    mockT3ServerSettings = {
+      ...mockT3ServerSettings,
+      ...patch,
+    };
+    return { ...mockT3ServerSettings };
+  },
+  CanvasSetPinned: (args: readonly unknown[]) =>
+    mockSessionFields({
+      id: strArg(args, 0, 'cas-mock'),
+    }),
 };

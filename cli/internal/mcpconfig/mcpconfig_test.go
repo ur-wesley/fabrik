@@ -67,6 +67,44 @@ func TestRegisterOpenCodeUsesLocalCommandArray(t *testing.T) {
 	assert.Equal(t, true, fabrik["enabled"])
 }
 
+func TestRegisterT3CodeWritesAdditiveDotMCPJSON(t *testing.T) {
+	stubPathHit(t)
+	repo := t.TempDir()
+	dotMCP := filepath.Join(repo, ".mcp.json")
+	payload := `{"customKey":"keep","mcpServers":{"other":{"command":"other-mcp","args":["serve"]},"engram":{"command":"engram"}}}`
+	require.NoError(t, os.WriteFile(dotMCP, []byte(payload), 0o644))
+
+	require.NoError(t, Register([]string{"t3code"}, repo))
+
+	var root map[string]any
+	require.NoError(t, json.Unmarshal(mustRead(t, dotMCP), &root))
+	assert.Equal(t, "keep", root["customKey"])
+	servers := requireServers(t, root, "mcpServers")
+	assert.NotContains(t, servers, "engram")
+	assert.Contains(t, servers, "other")
+	fabrik := requireFabrik(t, servers)
+	assert.Equal(t, "fabrik", fabrik["command"])
+	assert.Equal(t, []any{"mcp"}, fabrik["args"])
+}
+
+func TestRegisterT3CodeSkipsEmptyRepoGracefully(t *testing.T) {
+	stubPathHit(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("DSH_HOME", "")
+	origHome := userHomeDir
+	userHomeDir = func() (string, error) { return home, nil }
+	t.Cleanup(func() { userHomeDir = origHome })
+
+	wd := t.TempDir()
+	t.Chdir(wd)
+
+	require.NoError(t, Register([]string{"pi", "t3code"}, ""))
+	assert.NoFileExists(t, filepath.Join(wd, ".mcp.json"))
+	assert.FileExists(t, PiMCPConfigPath(home))
+}
+
 func TestRegisterGeminiPatchesSettingsJson(t *testing.T) {
 	stubPathHit(t)
 	home := t.TempDir()

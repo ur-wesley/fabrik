@@ -49,6 +49,9 @@ var remoteGlobalEvents = map[string]bool{
 	remoteserver.RemotePortsChangedEvent: true,
 	// fabrik-team-updated carries only a collection kind (agents/squads/skills) with no project in it.
 	"fabrik-team-updated": true,
+	// t3-engine-status is the machine-wide local t3 engine status snapshot, which T3EngineStatus
+	// already exposes to every view device.
+	"t3-engine-status": true,
 }
 
 // remoteHostLocalPrefixes name events that belong to the host's own desktop: launcher, Quick Reach, share, GUI

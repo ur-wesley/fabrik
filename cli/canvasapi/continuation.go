@@ -184,28 +184,17 @@ func (s *ChatContinuationService) emitEvent(name, boardID, sessionID string, pay
 	s.emit(name, boardID, sessionID, payload)
 }
 
-// SetSessionAutoContinue toggles automatic continuation wakes for a session.
-func SetSessionAutoContinue(boardID, sessionID string, enabled bool) (*ACPSession, error) {
-	ctx := background()
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return nil, fmt.Errorf("fabrik: session id is required")
-	}
-	sess, err := canvasstore.GetACPSession(ctx, sid)
+// effectiveMaxAutoContinue reads the configured circuit-breaker limit: 0 means
+// unlimited, a negative or unreadable config falls back to MaxAutoContinueTurns.
+func effectiveMaxAutoContinue() int {
+	cfg, err := canvasstore.GetCanvasConfig(background())
 	if err != nil {
-		return nil, err
+		return MaxAutoContinueTurns
 	}
-	if strings.TrimSpace(boardID) != "" && strings.TrimSpace(sess.BoardID) != strings.TrimSpace(boardID) {
-		return nil, fmt.Errorf("fabrik: session %s does not belong to board %s", sid, strings.TrimSpace(boardID))
+	if cfg.ACP.MaxAutoContinue < 0 {
+		return MaxAutoContinueTurns
 	}
-	if err = canvasstore.SetACPSessionAutoContinue(ctx, sid, enabled); err != nil {
-		return nil, err
-	}
-	updated, err := canvasstore.GetACPSession(ctx, sid)
-	if err != nil {
-		return nil, err
-	}
-	return &updated, nil
+	return cfg.ACP.MaxAutoContinue
 }
 
 // resetAutoContinueOnHumanSend clears the consecutive auto-turn counter for a

@@ -17,39 +17,10 @@ import (
 
 //nolint:gochecknoglobals // process-wide hooks are intentionally global and mutex-guarded.
 var controlPlaneHooks = struct {
-	emit                 EmitFunc
-	continuation         *ChatContinuationService
-	idleCompaction       *IdleCompactionService
-	backgroundCompaction *BackgroundCompactionService
+	emit         EmitFunc
+	continuation *ChatContinuationService
 	sync.RWMutex
 }{}
-
-// SetCompactionServices installs the host's idle and background compaction
-// services. Either may be nil. Without a host the control-plane accessors
-// return nil and every service method is a safe no-op.
-func SetCompactionServices(idle *IdleCompactionService, bg *BackgroundCompactionService) {
-	controlPlaneHooks.Lock()
-	controlPlaneHooks.idleCompaction = idle
-	controlPlaneHooks.backgroundCompaction = bg
-	controlPlaneHooks.Unlock()
-}
-
-// controlIdleCompaction returns the registered idle compaction service, or nil
-// when no host registered one. All methods on a nil service are safe no-ops.
-func controlIdleCompaction() *IdleCompactionService {
-	controlPlaneHooks.RLock()
-	defer controlPlaneHooks.RUnlock()
-	return controlPlaneHooks.idleCompaction
-}
-
-// controlBackgroundCompaction returns the registered background compaction
-// service, or nil when no host registered one. All methods on a nil service are
-// safe no-ops.
-func controlBackgroundCompaction() *BackgroundCompactionService {
-	controlPlaneHooks.RLock()
-	defer controlPlaneHooks.RUnlock()
-	return controlPlaneHooks.backgroundCompaction
-}
 
 // SetControlPlaneHooks installs the host's emit function and continuation
 // service. Either may be nil (unit tests pass a recording emit and no-op

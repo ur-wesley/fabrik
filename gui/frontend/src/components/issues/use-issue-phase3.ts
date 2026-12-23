@@ -18,6 +18,8 @@ import { useAppContext } from '../../context/app-context';
 
 const PREVIEW_DEBOUNCE_MS = 350;
 
+const DEFAULT_TRIGGER_STATE: TriggerDeliveryState = { skipped: false, mode: 'queued' };
+
 export interface IssuePhase3Options {
   readonly issueId: () => string | null;
   readonly status: () => string;
@@ -204,7 +206,7 @@ export function useIssuePhase3(opts: IssuePhase3Options) {
   const toggleSkip = (targetId: string, skipped: boolean): void => {
     setTriggerStates((prev) => {
       const next = new Map(prev);
-      const current = next.get(targetId) ?? { skipped: false, mode: 'queued' as DeliveryMode };
+      const current = next.get(targetId) ?? DEFAULT_TRIGGER_STATE;
       next.set(targetId, { ...current, skipped });
       return next;
     });
@@ -213,7 +215,7 @@ export function useIssuePhase3(opts: IssuePhase3Options) {
   const setDelivery = (targetId: string, mode: DeliveryMode): void => {
     setTriggerStates((prev) => {
       const next = new Map(prev);
-      const current = next.get(targetId) ?? { skipped: false, mode: 'queued' as DeliveryMode };
+      const current = next.get(targetId) ?? DEFAULT_TRIGGER_STATE;
       next.set(targetId, { ...current, mode });
       return next;
     });

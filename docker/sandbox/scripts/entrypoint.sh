@@ -278,6 +278,70 @@ seed_playwright_mcp() {
 EOF
 }
 
+# Seed a single MCP config file with the "fabrik" entry when absent.
+# Strictly additive: never overwrites existing servers or an existing "fabrik"
+# entry, and skips files containing invalid JSON with a warning on stderr.
+seed_fabrik_mcp_file() {
+	file="$1"
+	parent_key="$2"
+	entry_json="$3"
+
+	if [ -e "${file}" ] || [ -L "${file}" ]; then
+		if ! jq -e . "${file}" >/dev/null 2>&1; then
+			echo "sandbox: warning: ${file} contains invalid JSON; skipping fabrik MCP seed" >&2
+			return 0
+		fi
+		if jq -e --arg pk "${parent_key}" 'has($pk) and (.[$pk] != null) and (.[$pk] | type != "object")' "${file}" >/dev/null 2>&1; then
+			echo "sandbox: warning: ${file} has non-object .${parent_key}; skipping fabrik MCP seed" >&2
+			return 0
+		fi
+		if jq -e --arg pk "${parent_key}" 'has($pk) and (.[$pk] | type == "object") and (.[$pk] | has("fabrik"))' "${file}" >/dev/null 2>&1; then
+			return 0
+		fi
+	else
+		mkdir -p "$(dirname "${file}")" 2>/dev/null || return 0
+	fi
+
+	tmp="${file}.tmp.$$"
+	if [ -e "${file}" ]; then
+		if jq --arg pk "${parent_key}" --argjson entry "${entry_json}" \
+			'.[$pk] = ((.[$pk] // {}) + {"fabrik": $entry})' "${file}" > "${tmp}" 2>/dev/null; then
+			mv -f "${tmp}" "${file}" 2>/dev/null || rm -f "${tmp}"
+		else
+			rm -f "${tmp}"
+		fi
+	else
+		if printf '{}\n' | jq --arg pk "${parent_key}" --argjson entry "${entry_json}" \
+			'.[$pk] = {"fabrik": $entry}' > "${tmp}" 2>/dev/null; then
+			mv -f "${tmp}" "${file}" 2>/dev/null || rm -f "${tmp}"
+		else
+			rm -f "${tmp}"
+		fi
+	fi
+}
+
+# Seed Fabrik MCP config entries for Cursor, Claude Code, and OpenCode when
+# missing. Idempotent and strictly additive so user customizations persist.
+seed_fabrik_mcp() {
+	command -v jq >/dev/null 2>&1 || return 0
+	fabrik_cmd=""
+	if command -v fabrik >/dev/null 2>&1; then
+		fabrik_cmd="fabrik"
+	elif [ -x /usr/local/bin/fabrik ]; then
+		fabrik_cmd="/usr/local/bin/fabrik"
+	else
+		return 0
+	fi
+
+	mcp_entry="$(jq -cn --arg cmd "${fabrik_cmd}" '{"command": $cmd, "args": ["mcp"]}')"
+	opencode_entry="$(jq -cn --arg cmd "${fabrik_cmd}" '{"type": "local", "command": [$cmd, "mcp"], "enabled": true}')"
+
+	seed_fabrik_mcp_file "${HOME_DIR}/.cursor/mcp.json" "mcpServers" "${mcp_entry}"
+	seed_fabrik_mcp_file "${HOME_DIR}/.claude.json" "mcpServers" "${mcp_entry}"
+	seed_fabrik_mcp_file "${HOME_DIR}/.config/opencode/opencode.json" "mcp" "${opencode_entry}"
+	return 0
+}
+
 # Start a headless X display (Xvfb :99) for headed Chromium, plus opt-in
 # loopback-only live browser viewing via x11vnc + noVNC/websockify.
 # noVNC listens strictly on 127.0.0.1:6080, so only authenticated /v1/tunnel
@@ -364,6 +428,7 @@ ensure_writable
 seed_providers
 seed_tools
 seed_playwright_mcp
+seed_fabrik_mcp
 configure_git_auth
 start_display
 wait_for_tailscale

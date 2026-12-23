@@ -38,7 +38,7 @@ func TestSetupCreatesMemoryAndInitsRepo(t *testing.T) {
 	abs, err := filepath.Abs(repo)
 	require.NoError(t, err)
 	assert.Equal(t, abs, called)
-	assert.Equal(t, []string{"cursor", "pi", "antigravity", "gemini", "opencode", "deepseek"}, gotApps)
+	assert.Equal(t, []string{"cursor", "pi", "antigravity", "gemini", "opencode", "deepseek", "t3code"}, gotApps)
 	assert.FileExists(t, filepath.Join(home, ".fabrik", "memory.db"))
 }
 

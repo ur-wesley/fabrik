@@ -11,6 +11,7 @@ import { useAppUpdatesStore } from '../../stores/app-updates-store';
 import { useCliStatusStore } from '../../stores/cli-status-store';
 import { McpServersCard } from './mcp-servers-card';
 import { RtkSettingsCard } from './rtk-settings-card';
+import { T3McpWiringCard } from './t3-mcp-wiring-card';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, PaneTitle, SettingCard, SettingRow, sectionById } from './settings-ui';
@@ -257,6 +258,8 @@ export function CliPane(): JSX.Element {
       </div>
 
       <RtkSettingsCard />
+
+      <T3McpWiringCard repoPath={appState.currentRepo} active={appState.screen === 'settings'} />
 
       <McpServersCard repoPath={appState.currentRepo} active={appState.screen === 'settings'} />
 

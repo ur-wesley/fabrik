@@ -222,6 +222,13 @@ func scanRPCFiles(t *testing.T, services map[string]bool) map[string]rpcFunc {
 	if err != nil {
 		t.Fatalf("glob rpc_*.go: %v", err)
 	}
+	// Keep in step with the generator's extraRPCSourceFiles: the t3 bridge
+	// files own the T3 engine management and MCP wiring RPCs on ChatService.
+	for _, extra := range []string{"chat_t3_bridge.go", "chat_t3_mcp.go"} {
+		if _, statErr := os.Stat(extra); statErr == nil {
+			paths = append(paths, extra)
+		}
+	}
 	sort.Strings(paths)
 
 	fset := token.NewFileSet()

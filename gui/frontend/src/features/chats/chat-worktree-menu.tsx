@@ -46,15 +46,23 @@ export function ChatWorktreeMenu(props: ChatWorktreeMenuProps): JSX.Element {
   const canEdit = (): boolean => perms.can(Capability.CapEdit);
   const canMerge = (): boolean => perms.can(Capability.CapGitWrite);
 
+  let refreshSeq = 0;
+
   const refresh = (): void => {
+    const seq = ++refreshSeq;
     if (!ready()) {
       setStatus(null);
       return;
     }
     void api.getChatWorktreeStatus(props.boardId ?? '', props.sessionId ?? '').then((res) => {
-      if (res.isOk()) {
-        setStatus(res.value);
+      if (seq !== refreshSeq) {
+        return;
       }
+      if (res.isErr()) {
+        setStatus(null);
+        return;
+      }
+      setStatus(res.value);
     });
   };
 

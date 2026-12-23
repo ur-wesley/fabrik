@@ -15,12 +15,13 @@ const (
 	Gemini      = "gemini"
 	OpenCode    = "opencode"
 	DeepSeek    = "deepseek"
+	T3Code      = "t3code"
 )
 
 // All lists all supported applications in canonical display order.
 //
 //nolint:gochecknoglobals // public API list, intentionally package-level and read-only.
-var All = []string{Cursor, Pi, Antigravity, Gemini, OpenCode, DeepSeek}
+var All = []string{Cursor, Pi, Antigravity, Gemini, OpenCode, DeepSeek, T3Code}
 
 // DisplayName returns a human-friendly display name for an app.
 func DisplayName(app string) string {
@@ -37,6 +38,8 @@ func DisplayName(app string) string {
 		return "OpenCode"
 	case DeepSeek:
 		return "DeepSeek Harness"
+	case T3Code:
+		return "T3 Code"
 	default:
 		return app
 	}
@@ -45,7 +48,7 @@ func DisplayName(app string) string {
 // IsValid reports whether app is one of the supported applications.
 func IsValid(app string) bool {
 	switch strings.ToLower(strings.TrimSpace(app)) {
-	case Cursor, Pi, Antigravity, Gemini, OpenCode, DeepSeek:
+	case Cursor, Pi, Antigravity, Gemini, OpenCode, DeepSeek, T3Code:
 		return true
 	default:
 		return false

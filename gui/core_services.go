@@ -4,6 +4,8 @@ import (
 	"context"
 	"log"
 	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,6 +17,8 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/issues"
 	"github.com/ur-wesley/fabrik/gui/internal/memory"
 	"github.com/ur-wesley/fabrik/gui/internal/providerauth"
+	"github.com/ur-wesley/fabrik/gui/internal/settingsfile"
+	"github.com/ur-wesley/fabrik/gui/internal/t3engine"
 	"github.com/ur-wesley/fabrik/gui/internal/terminal"
 	"github.com/ur-wesley/fabrik/gui/internal/workspace"
 )
@@ -30,12 +34,11 @@ type coreServices struct {
 	// the chat continuation service. Nil when startup could not provide them
 	// (best-effort: the GUI still works, MCP subprocesses fall back to
 	// headless CLI mode).
-	changes              *changesWatcher
-	host                 canvasapi.HostServer
-	continuation         *canvasapi.ChatContinuationService
-	emitCtl              canvasapi.EmitFunc
-	idleCompaction       *canvasapi.IdleCompactionService
-	backgroundCompaction *canvasapi.BackgroundCompactionService
+	changes      *changesWatcher
+	host         canvasapi.HostServer
+	continuation *canvasapi.ChatContinuationService
+	emitCtl      canvasapi.EmitFunc
+	t3           *t3engine.Backend
 
 	Workspace *WorkspaceService
 	Issues    *IssueService
@@ -55,15 +58,8 @@ type coreServices struct {
 	Sync          *SyncService
 }
 
-// newChatService builds the chat service. On startup it pauses every session that still has queued messages, so a
-// restart never auto-fires them into the window the user just opened (spec R1.5). The pause is best effort: a failure
-// is logged and never keeps the GUI from starting.
+// newChatService builds the chat service.
 func newChatService(ctx context.Context, hub *events.Hub) *ChatService {
-	if n, err := canvasapi.PauseQueuedSessionsOnStartup(); err != nil {
-		log.Printf("debug: chat: queue pause on startup: %v", err)
-	} else if n > 0 {
-		log.Printf("debug: chat: paused %d session queues on startup", n)
-	}
 	return &ChatService{ctx: ctx, emit: hub}
 }
 
@@ -120,7 +116,7 @@ func newCoreServicesWithOptions(
 	canvasapi.SetFlowSandboxEmitter(hub.Emit)
 	canvasapi.SetWikiProgressEmitter(hub.Emit)
 
-	// Wave 4 host runtime wiring (best-effort, alongside PauseQueuedSessionsOnStartup):
+	// Wave 4 host runtime wiring (best-effort):
 	// crash recovery sweeps orphaned running jobs/delegates first so restarts
 	// never leave stuck spinners or fire surprise turns.
 	if sum, err := canvasapi.ReconcileRuntimeOnStartup(); err != nil {
@@ -132,31 +128,20 @@ func newCoreServicesWithOptions(
 
 	chat := newChatService(ctx, hub)
 	chat.auth = authMgr
+	var t3Backend *t3engine.Backend
+	if !skipBackgroundHostRuntime() {
+		t3Backend = wireT3Engine(ctx, hub, chat, termMgr)
+	}
 
 	emitCtl := controlPlaneEmit(hub)
-	continuation := canvasapi.NewChatContinuationService(emitCtl, func(_, sessionID string) {
-		chat.drainQueueAsync(sessionID)
-	})
+	continuation := canvasapi.NewChatContinuationService(emitCtl, nil)
 	canvasapi.SetControlPlaneHooks(emitCtl, continuation)
 	canvasapi.SetPromptBridge(canvasapi.NewPromptBridge(emitCtl, 0))
-
-	idleCompaction := canvasapi.NewIdleCompactionService()
-	backgroundCompaction := canvasapi.NewBackgroundCompactionService()
-	canvasapi.SetCompactionServices(idleCompaction, backgroundCompaction)
 
 	sched := &SchedulerService{emit: hub, continuation: continuation}
 
 	watcher := newChangesWatcher(emitCtl)
 	if !skipBackgroundHostRuntime() {
-		idleCompaction.Start(ctx)
-		backgroundCompaction.Start(ctx)
-		if ctx != nil {
-			go func() {
-				<-ctx.Done()
-				idleCompaction.Stop()
-				backgroundCompaction.Stop()
-			}()
-		}
 		watcher.Start(ctx)
 		startWakeupTicker(ctx, hub)
 		startMCPDaemonBestEffort(ctx, runner)
@@ -176,14 +161,13 @@ func newCoreServicesWithOptions(
 	}
 
 	core := &coreServices{
-		runner:               runner,
-		terminals:            termMgr,
-		providerAuth:         authMgr,
-		changes:              watcher,
-		continuation:         continuation,
-		emitCtl:              emitCtl,
-		idleCompaction:       idleCompaction,
-		backgroundCompaction: backgroundCompaction,
+		runner:       runner,
+		terminals:    termMgr,
+		providerAuth: authMgr,
+		changes:      watcher,
+		continuation: continuation,
+		emitCtl:      emitCtl,
+		t3:           t3Backend,
 		Workspace: &WorkspaceService{
 			svc:        workspace.NewService(runner),
 			runner:     runner,
@@ -209,6 +193,80 @@ func newCoreServicesWithOptions(
 		core.startHostIPC(opts)
 	}
 	return core
+}
+
+// wireT3Engine opens the Fabrik t3 overlay store, builds the supervised t3
+// engine backend from settings.toml, and attaches it to ChatService. It is
+// skipped when the background host runtime is disabled (unit tests).
+func wireT3Engine(
+	ctx context.Context, hub *events.Hub, chat *ChatService, termMgr *terminal.Manager,
+) *t3engine.Backend {
+	settingsStore := settingsfile.NewStore(nil)
+	chat.settingsStore = settingsStore
+	engineCfg := settingsfile.DefaultUserSettings().ChatEngine
+	if cfg, err := settingsStore.LoadOrInit(); err != nil {
+		log.Printf("debug: t3: load chat engine settings: %v", err)
+	} else {
+		engineCfg = cfg.ChatEngine
+	}
+
+	var metaStore *t3engine.MetaStore
+	if dataDir, err := canvasapi.GlobalDir(); err != nil {
+		log.Printf("debug: t3: resolve data dir for meta store: %v", err)
+	} else if meta, merr := t3engine.OpenMetaStore(filepath.Join(dataDir, "t3-meta.db")); merr != nil {
+		log.Printf("debug: t3: open meta store: %v", merr)
+	} else {
+		metaStore = meta
+	}
+
+	supervisor := t3engine.New(t3engine.Config{
+		BinaryPath: engineCfg.BinaryPath,
+		BaseDir:    engineCfg.BaseDir,
+		Emitter: events.Func(func(name string, data any) {
+			if name == t3engine.EventEngineStatus {
+				if st, ok := data.(t3engine.EngineStatus); ok {
+					hub.Emit(name, chat.t3StatusInfoFromEngine(st, ""))
+					return
+				}
+			}
+			hub.Emit(name, data)
+		}),
+	})
+	backend := t3engine.NewBackend(t3engine.BackendConfig{
+		Supervisor: supervisor,
+		Meta:       metaStore,
+		Emitter:    chat.t3Emitter(hub),
+		OnWorktreeRelease: func(worktreePath string) {
+			if termMgr != nil {
+				termMgr.CloseByDirPrefix(worktreePath)
+			}
+		},
+		ResolveBoardRepo: func(boardID string) (string, error) {
+			board, err := canvasapi.GetBoard(strings.TrimSpace(boardID))
+			if err != nil {
+				return "", err
+			}
+			if strings.TrimSpace(board.ProjectID) == "" {
+				return "", nil
+			}
+			proj, err := canvasapi.GetProject(board.ProjectID)
+			if err != nil {
+				return "", err
+			}
+			if proj.RepoPath == nil {
+				return "", nil
+			}
+			return strings.TrimSpace(*proj.RepoPath), nil
+		},
+	})
+	chat.SetT3Backend(backend)
+	if ctx != nil {
+		go func(b *t3engine.Backend) {
+			<-ctx.Done()
+			_ = b.Close()
+		}(backend)
+	}
+	return backend
 }
 
 // startHostIPC starts the loopback host server for core using the stored control-plane emitter.
@@ -383,17 +441,15 @@ func (c *coreServices) shutdown() {
 		_ = c.host.Close()
 		c.host = nil
 	}
+	if c.t3 != nil {
+		if err := c.t3.Close(); err != nil {
+			log.Printf("debug: t3: close backend: %v", err)
+		}
+		c.t3 = nil
+	}
 	if c.changes != nil {
 		c.changes.Stop()
 		c.changes = nil
-	}
-	if c.idleCompaction != nil {
-		c.idleCompaction.Stop()
-		c.idleCompaction = nil
-	}
-	if c.backgroundCompaction != nil {
-		c.backgroundCompaction.Stop()
-		c.backgroundCompaction = nil
 	}
 	if c.terminals != nil {
 		c.terminals.Shutdown()

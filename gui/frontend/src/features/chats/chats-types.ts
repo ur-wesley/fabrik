@@ -375,6 +375,13 @@ export function sessionParentId(session: { readonly parent_session_id?: unknown 
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
+export function isSubagentThread(session: {
+  readonly thread_kind?: unknown;
+  readonly parent_session_id?: unknown;
+}): boolean {
+  return sessionThreadKind(session) === 'subagent';
+}
+
 const BUILD_STATUS_LABELS: Readonly<Record<string, string>> = {
   review: 'Review',
   ready: 'Review',

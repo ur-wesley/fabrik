@@ -18,6 +18,21 @@ export interface AppearanceSettings {
     "density": string;
 }
 
+/**
+ * ChatEngineSettings configures the persistent t3code chat engine backend.
+ */
+export interface ChatEngineSettings {
+    /**
+     * optional override for T3CODE_HOME ("" = share ~/.t3)
+     */
+    "base_dir": string;
+
+    /**
+     * optional explicit t3 binary path
+     */
+    "binary_path": string;
+}
+
 export interface DiffSettings {
     "mode": string;
     "line_diff_type": string;
@@ -125,6 +140,7 @@ export interface UserSettings {
     "workflow": WorkflowSettings;
     "git": GitSettings;
     "sync": SyncSettings;
+    "chat_engine": ChatEngineSettings;
 }
 
 export interface WorkflowSettings {

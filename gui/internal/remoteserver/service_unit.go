@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 )
@@ -30,7 +31,7 @@ func ServiceUnit(goos, exePath string, args []string) (path string, content stri
 		return path, systemdUnit(exePath, args), nil
 	case "darwin":
 		path = filepath.Join(home, "Library", "LaunchAgents", launchdLabel+".plist")
-		return path, launchdPlist(exePath, args), nil
+		return path, launchdPlist(home, exePath, args), nil
 	case "windows":
 		return "", windowsCommandLine(schtasksCreateArgs(exePath, args)), nil
 	default:
@@ -122,6 +123,8 @@ func systemdWord(s string) string {
 	return strings.NewReplacer("%", "%%", "$", "$$").Replace(s)
 }
 
+const systemdDefaultPath = "%h/.t3/bin:%h/.fabrik/tools/t3/bin:%h/.fabrik/bin:%h/.local/bin:/opt/fabrik/tools/bin:/opt/fabrik/providers/bin:/usr/local/bin:/usr/bin:/bin"
+
 func systemdUnit(exePath string, args []string) string {
 	words := []string{systemdQuote(exePath)}
 	for _, a := range args {
@@ -133,16 +136,31 @@ Description=Fabrik remote server
 After=network-online.target
 
 [Service]
+Environment="PATH=%s"
 ExecStart=%s
 Restart=on-failure
 RestartSec=5
 
 [Install]
 WantedBy=default.target
-`, execStart)
+`, systemdDefaultPath, execStart)
 }
 
-func launchdPlist(exePath string, args []string) string {
+func launchdPathEnv(home string) string {
+	h := filepath.ToSlash(strings.TrimSpace(home))
+	return strings.Join([]string{
+		path.Join(h, ".t3/bin"),
+		path.Join(h, ".fabrik/tools/t3/bin"),
+		path.Join(h, ".fabrik/bin"),
+		path.Join(h, ".local/bin"),
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/usr/bin",
+		"/bin",
+	}, ":")
+}
+
+func launchdPlist(home, exePath string, args []string) string {
 	var prog bytes.Buffer
 	prog.WriteString("\t\t<string>" + xmlText(exePath) + "</string>\n")
 	for _, a := range args {
@@ -157,6 +175,11 @@ func launchdPlist(exePath string, args []string) string {
 	<key>ProgramArguments</key>
 	<array>
 ` + prog.String() + `	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>` + xmlText(launchdPathEnv(home)) + `</string>
+	</dict>
 	<key>RunAtLoad</key>
 	<true/>
 	<key>KeepAlive</key>

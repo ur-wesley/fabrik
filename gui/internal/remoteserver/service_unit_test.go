@@ -2,6 +2,7 @@ package remoteserver
 
 import (
 	"os"
+	posixpath "path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -19,7 +20,13 @@ func TestServiceUnitLinux(t *testing.T) {
 	if want := filepath.Join(home, ".config", "systemd", "user", "fabrik-server.service"); path != want {
 		t.Fatalf("path = %q, want %q", path, want)
 	}
-	for _, want := range []string{exe, " start", "Restart=on-failure", "ExecStart="} {
+	for _, want := range []string{
+		exe,
+		" start",
+		"Restart=on-failure",
+		"ExecStart=",
+		`Environment="PATH=%h/.t3/bin:%h/.fabrik/tools/t3/bin:%h/.fabrik/bin:%h/.local/bin:/opt/fabrik/tools/bin:/opt/fabrik/providers/bin:/usr/local/bin:/usr/bin:/bin"`,
+	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("unit missing %q:\n%s", want, content)
 		}
@@ -36,7 +43,27 @@ func TestServiceUnitDarwin(t *testing.T) {
 	if want := filepath.Join(home, "Library", "LaunchAgents", "io.w4y.fabrik.server.plist"); path != want {
 		t.Fatalf("path = %q, want %q", path, want)
 	}
-	for _, want := range []string{exe, "<string>start</string>", "io.w4y.fabrik.server", "<key>RunAtLoad</key>", "<key>KeepAlive</key>"} {
+	h := filepath.ToSlash(home)
+	wantPath := strings.Join([]string{
+		posixpath.Join(h, ".t3/bin"),
+		posixpath.Join(h, ".fabrik/tools/t3/bin"),
+		posixpath.Join(h, ".fabrik/bin"),
+		posixpath.Join(h, ".local/bin"),
+		"/opt/homebrew/bin",
+		"/usr/local/bin",
+		"/usr/bin",
+		"/bin",
+	}, ":")
+	for _, want := range []string{
+		exe,
+		"<string>start</string>",
+		"io.w4y.fabrik.server",
+		"<key>EnvironmentVariables</key>",
+		"<key>PATH</key>",
+		"<string>" + xmlText(wantPath) + "</string>",
+		"<key>RunAtLoad</key>",
+		"<key>KeepAlive</key>",
+	} {
 		if !strings.Contains(content, want) {
 			t.Fatalf("plist missing %q:\n%s", want, content)
 		}
@@ -188,5 +215,13 @@ func TestServiceUnitLinuxEscapesBackslashInArgs(t *testing.T) {
 	want := `ExecStart="/opt/fabrik/fabrik-server" --root "C:\\shared"`
 	if !strings.Contains(content, want) {
 		t.Fatalf("unit missing %q:\n%s", want, content)
+	}
+}
+
+func TestLaunchdPlistEscapesHomeInPath(t *testing.T) {
+	content := launchdPlist("/Users/alice&bob", "/Applications/Fabrik/fabrik-server", []string{"start"})
+	want := "<string>/Users/alice&amp;bob/.t3/bin:/Users/alice&amp;bob/.fabrik/tools/t3/bin:"
+	if !strings.Contains(content, want) {
+		t.Fatalf("plist missing XML-escaped PATH %q:\n%s", want, content)
 	}
 }

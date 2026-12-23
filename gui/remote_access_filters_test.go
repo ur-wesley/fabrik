@@ -372,7 +372,7 @@ func TestControlPlaneEventsScopeToBoard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBoard B: %v", err)
 	}
-	sessB, err := core.Chat.Start(bB.ID, "opencode", "fake-default", "[]")
+	sessB, err := core.Chat.Start(bB.ID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("Start session B: %v", err)
 	}

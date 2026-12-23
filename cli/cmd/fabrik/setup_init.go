@@ -43,7 +43,7 @@ func newSetupCmd() *cobra.Command {
 	//nolint:staticcheck // SA1019: deprecated no-op flags kept for compatibility.
 	f.BoolVar(&cfg.SkipPiPackages, "skip-pi-packages", false, "deprecated: no-op")
 	f.StringVar(&cfg.RepoPath, "repo", "", "repo to initialize (default: current directory)")
-	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode, deepseek)")
+	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode, deepseek, t3code)")
 	f.BoolVar(&cfg.Yes, "yes", false, "answer yes to all prompts (interactive by default)")
 	f.BoolVar(&nonInteractive, "non-interactive", false, "alias for --yes (CI)")
 	f.BoolVar(&cfg.DryRun, "dry-run", false, "print actions without changing anything")
@@ -75,7 +75,7 @@ func newInitCmd() *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.BoolVar(&cfg.SkipChecks, "skip-checks", false, "skip advisory tool check")
-	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode, deepseek)")
+	f.StringSliceVar(&cfg.Apps, "apps", nil, "apps to configure (cursor, pi, antigravity, gemini, opencode, deepseek, t3code)")
 	f.BoolVar(&cfg.Yes, "yes", false, "answer yes to all prompts (interactive by default)")
 	f.BoolVar(&nonInteractive, "non-interactive", false, "alias for --yes (CI)")
 	f.BoolVar(&cfg.DryRun, "dry-run", false, "print actions without changing anything")

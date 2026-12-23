@@ -38,6 +38,7 @@ func (f *fakeSvc) Boom()          { panic("secret-panic-value") }
 func (f *fakeSvc) Nop()           {}
 func (f *fakeSvc) Nothing() []int { return nil }
 func (f *fakeSvc) Secret() string { return "s" }
+//lint:ignore U1000 unexported method intentionally kept to test reflection filtering
 func (f *fakeSvc) hidden() string { return "h" }
 func (f *fakeSvc) CtxLast(n int, ctx context.Context) int {
 	return n
@@ -50,6 +51,7 @@ func (f *fakeSvc) Triple() (*fakeItem, bool, error) {
 func (f *fakeSvc) TripleFail() (*fakeItem, bool, error) {
 	return nil, false, errors.New("triple failed")
 }
+//lint:ignore ST1008 intentionally non-idiomatic return order to test dispatcher handling
 func (f *fakeSvc) ErrFirst() (error, int) { return nil, 1 }
 func (f *fakeSvc) Variadic(xs ...int) int { return len(xs) }
 
@@ -292,6 +294,7 @@ func TestDispatchNilContextDoesNotPanic(t *testing.T) {
 	d := newFakeDispatcher()
 	// WithCtx calls ctx.Err(), so a nil ctx reaching the method would panic
 	// and surface as an internal error. Result 5 proves a non-nil ctx arrived.
+	//lint:ignore SA1012 intentionally testing nil context handling
 	got, err := d.Call(nil, "Fake.WithCtx", rawArgs(`5`)) //nolint:staticcheck // testing nil ctx
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

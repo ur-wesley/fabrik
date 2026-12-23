@@ -51,7 +51,7 @@ func TestRegisterWithModeHTTPWritesRemoteEntries(t *testing.T) {
 	wantURL := "http://127.0.0.1:4321/mcp?cwd=" + url.QueryEscape(repo)
 
 	require.NoError(t, RegisterWithMode(
-		[]string{apps.OpenCode, apps.Cursor, apps.Gemini, apps.Pi, apps.Antigravity, apps.DeepSeek},
+		[]string{apps.OpenCode, apps.Cursor, apps.Gemini, apps.Pi, apps.Antigravity, apps.DeepSeek, apps.T3Code},
 		repo, ModeHTTP, info,
 	))
 
@@ -109,6 +109,17 @@ func TestRegisterWithModeHTTPWritesRemoteEntries(t *testing.T) {
 	body := string(mustRead(t, deepSeekPatch))
 	assert.Contains(t, body, "args: ['mcp', '--connect']")
 	assert.Contains(t, body, "cwd: '"+repo+"'")
+
+	// T3 Code (.mcp.json) is repo-local: credential-free --connect proxy.
+	t3Path := filepath.Join(repo, ".mcp.json")
+	var t3Root map[string]any
+	require.NoError(t, json.Unmarshal(mustRead(t, t3Path), &t3Root))
+	t3Fabrik := requireFabrik(t, requireServers(t, t3Root, "mcpServers"))
+	assert.Equal(t, "fabrik", t3Fabrik["command"])
+	assert.Equal(t, []any{"mcp", "--connect"}, t3Fabrik["args"])
+	assert.NotContains(t, t3Fabrik, "url")
+	assert.NotContains(t, t3Fabrik, "headers")
+	assert.NotContains(t, string(mustRead(t, t3Path)), "daemon-token")
 }
 
 // TestRegisterWithModeConnectUsesConnectProxy covers the middle transport: every
@@ -121,7 +132,7 @@ func TestRegisterWithModeConnectUsesConnectProxy(t *testing.T) {
 	repo := t.TempDir()
 
 	require.NoError(t, RegisterWithMode(
-		[]string{apps.OpenCode, apps.Cursor, apps.Gemini, apps.Pi, apps.Antigravity, apps.DeepSeek},
+		[]string{apps.OpenCode, apps.Cursor, apps.Gemini, apps.Pi, apps.Antigravity, apps.DeepSeek, apps.T3Code},
 		repo, ModeConnect, nil,
 	))
 
@@ -146,6 +157,12 @@ func TestRegisterWithModeConnectUsesConnectProxy(t *testing.T) {
 	}
 
 	assert.Contains(t, string(mustRead(t, deepSeekPatch)), "args: ['mcp', '--connect']")
+
+	var t3Root map[string]any
+	require.NoError(t, json.Unmarshal(mustRead(t, filepath.Join(repo, ".mcp.json")), &t3Root))
+	t3Fabrik := requireFabrik(t, requireServers(t, t3Root, "mcpServers"))
+	assert.Equal(t, "fabrik", t3Fabrik["command"])
+	assert.Equal(t, []any{"mcp", "--connect"}, t3Fabrik["args"])
 }
 
 // TestRegisterWithModeStdioMatchesRegister keeps the default transport byte for

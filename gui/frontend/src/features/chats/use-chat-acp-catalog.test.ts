@@ -48,12 +48,17 @@ async function flushMicrotasks(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 10));
 }
 
-function discoveryCard(provider: CanvasACPProvider, defaultModel: string): CanvasACPDiscovery {
+function discoveryCard(
+  provider: CanvasACPProvider,
+  defaultModel: string,
+  overrides: Partial<CanvasACPDiscovery> = {},
+): CanvasACPDiscovery {
   return {
     provider,
     enabled: true,
     is_default: provider === 'opencode',
     default_model: defaultModel,
+    ...overrides,
   } as CanvasACPDiscovery;
 }
 
@@ -197,6 +202,90 @@ describe('useChatAcpCatalog provider-keyed models', () => {
     h.state.setProvider('opencode');
     expect(h.state.models().map((entry) => entry.id)).toEqual(['opencode-a']);
     expect(h.state.modelsLoading()).toBe(false);
+  });
+});
+
+describe('useChatAcpCatalog dynamic t3 providers', () => {
+  it('keeps every enabled discovery provider, including dynamic t3 providers', async () => {
+    activeSpies.push(
+      spyOn(api, 'canvasACPDiscovery').mockImplementation(() =>
+        okAsync([
+          discoveryCard('opencode', 'opencode-a', { enabled: false }),
+          discoveryCard('codex', 'gpt-5-codex', { is_default: true }),
+          discoveryCard('zed-agent', 'zed-1'),
+          discoveryCard('disabled-x', 'x', { enabled: false }),
+        ]),
+      ),
+    );
+    const h = mountCatalog();
+    await h.catalog.fetchDiscovery();
+    await flushMicrotasks();
+
+    expect(h.state.discovery().map((entry) => entry.provider)).toEqual([
+      'opencode',
+      'codex',
+      'zed-agent',
+      'disabled-x',
+    ]);
+    expect(h.state.provider()).toBe('codex');
+    expect(h.state.providerOptions()).toEqual([
+      { value: 'codex', label: 'Codex' },
+      { value: 'zed-agent', label: 'Zed Agent' },
+    ]);
+  });
+
+  it('fetches models for a dynamic provider and uses its discovery default', async () => {
+    const listed: string[] = [];
+    activeSpies.push(
+      spyOn(api, 'canvasListModels').mockImplementation((provider: string) => {
+        listed.push(provider);
+        return provider === 'zed-agent'
+          ? okAsync(backendModels(['zed-second', 'zed-default']))
+          : okAsync(backendModels(['opencode-a']));
+      }),
+    );
+    const h = mountCatalog();
+    h.state.setDiscovery([discoveryCard('zed-agent', 'zed-default')]);
+    h.state.setProvider('zed-agent');
+
+    await h.catalog.fetchModels('zed-agent');
+    await flushMicrotasks();
+
+    expect(listed).toEqual(['zed-agent']);
+    expect(h.state.models().map((entry) => entry.id)).toEqual(['zed-second', 'zed-default']);
+    expect(h.state.model()).toBe('zed-default');
+  });
+
+  it('matches discovery cards through provider aliases such as claudeAgent', async () => {
+    const listed: string[] = [];
+    activeSpies.push(
+      spyOn(api, 'canvasListModels').mockImplementation((provider: string) => {
+        listed.push(provider);
+        return okAsync(backendModels(['claude-first', 'claude-default']));
+      }),
+    );
+    const h = mountCatalog();
+    h.state.setDiscovery([discoveryCard('claudeAgent', 'claude-default')]);
+    h.state.setProvider('claude');
+
+    await h.catalog.fetchModels('claude');
+    await flushMicrotasks();
+
+    expect(listed).toEqual(['claude']);
+    expect(h.state.model()).toBe('claude-default');
+  });
+
+  it('normalizes aliases when auto-selecting the default provider', () => {
+    const h = mountCatalog();
+    const list = [
+      discoveryCard('opencode', 'opencode-a', { enabled: false }),
+      discoveryCard('claudeAgent', 'claude-a', { is_default: true }),
+    ];
+    h.catalog.applyDiscovery(list);
+
+    expect(h.state.discovery().map((entry) => entry.provider)).toEqual(['opencode', 'claudeAgent']);
+    expect(h.state.provider()).toBe('claude');
+    expect(h.state.providerOptions().map((entry) => entry.label)).toEqual(['Claude Code']);
   });
 });
 
