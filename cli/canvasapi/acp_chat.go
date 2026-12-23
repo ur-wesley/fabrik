@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 	"time"
@@ -669,42 +668,6 @@ func resolveStartInstanceModel(
 	return enabled[0].ID, nil
 }
 
-// WarmupChat asynchronously pre-initializes the OpenCode server for boardID.
-func WarmupChat(boardID, provider string) {
-	if os.Getenv("FABRIK_CANVAS_FAKE") == "1" {
-		return
-	}
-	bid := strings.TrimSpace(boardID)
-	if bid == "" {
-		return
-	}
-	// Only the opencode adapter has a warmup; instances driven by it benefit
-	// too, everything else simply skips.
-	if _, _, err := resolveProviderOrInstance(background(), provider); err != nil {
-		return
-	}
-	prov, err := providerFor(background(), provider, "")
-	if err != nil {
-		return
-	}
-	oc, ok := prov.(*canvasacp.OpenCodeAdapter)
-	if !ok {
-		return
-	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		var repoPath string
-		if board, err := canvasstore.GetBoard(ctx, bid); err == nil {
-			if proj, err := canvasstore.GetProject(ctx, board.ProjectID); err == nil && proj.RepoPath != nil {
-				repoPath = strings.TrimSpace(*proj.RepoPath)
-			}
-		}
-		//nolint:errcheck,gosec // best-effort: warmup only primes caches; failures surface on real use.
-		oc.Warmup(ctx, bid, repoPath)
-	}()
-}
-
 // ChatHistory returns a session's persisted messages in insertion order.
 func ChatHistory(sessionID string, limit int) ([]ChatMessage, error) {
 	ctx := background()
@@ -736,31 +699,6 @@ func ListACPSessions(boardID string) ([]ACPSession, error) {
 // GetACPSession fetches a session by id.
 func GetACPSession(id string) (ACPSession, error) {
 	return canvasstore.GetACPSession(background(), id)
-}
-
-// CloseChat deletes the persisted session and drops its live handle.
-func CloseChat(sessionID string) (ACPSession, error) {
-	ctx := background()
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return ACPSession{}, fmt.Errorf("fabrik: session id is required")
-	}
-	sess, err := canvasstore.GetACPSession(ctx, sid)
-	if err != nil {
-		return ACPSession{}, err
-	}
-	// Best-effort: the session's checkpoint refs go with it, but a cleanup failure never blocks the close.
-	dropSessionCheckpoints(ctx, sid, resolveSessionRepoPath(ctx, sess, ""))
-	if err := canvasstore.DeleteACPSession(ctx, sid); err != nil {
-		return ACPSession{}, err
-	}
-	forgetEmittedHTMLRenders(sid)
-	if entry, ok := defaultChatStore.get(sid); ok && entry.provider != nil {
-		//nolint:errcheck,gosec // best-effort cleanup when closing persisted chat session
-		entry.provider.Cancel(entry.handle)
-	}
-	defaultChatStore.delete(sid)
-	return sess, nil
 }
 
 // ActiveChatTurnStarts reports every session with an in-flight turn and when that turn started.

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { render } from 'solid-js/web';
+import { toast } from 'solid-sonner';
 import { fromPromise } from '@ur-wesley/ts-prelude/result';
 import { EnvironmentService as BindingEnvironmentService } from '../../../bindings/github.com/ur-wesley/fabrik/gui/index.js';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
@@ -12,6 +13,7 @@ import type {
   CanvasProviderActionResult,
   CanvasProviderAuthStatus,
   CanvasProviderVersion,
+  T3EngineStatusInfo,
 } from '../../types/canvas';
 import {
   resetRemotePermissionsForTest,
@@ -198,6 +200,26 @@ function makeDiscovery(): CanvasACPDiscovery[] {
   ];
 }
 
+function makeT3Status(overrides: Partial<T3EngineStatusInfo> = {}): T3EngineStatusInfo {
+  return {
+    state: 'running',
+    binary_path: 'C:\\Users\\dev\\.fabrik\\bin\\t3code.exe',
+    version: '0.1.16',
+    pinned_version: '0.1.16',
+    protocol_version: 2,
+    base_dir: 'C:\\Users\\dev\\.fabrik\\t3',
+    port: 43110,
+    origin: 'http://127.0.0.1:43110',
+    attached: false,
+    config_base_dir: '',
+    config_binary_path: '',
+    last_error: '',
+    crash_count: 0,
+    mcp_wired: true,
+    ...overrides,
+  };
+}
+
 function makeVersions(): CanvasProviderVersion[] {
   return [
     {
@@ -291,6 +313,178 @@ describe('Providers, Orchestration, and Decision panes', () => {
       sGet.mockRestore();
       sDisc.mockRestore();
       sSave.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+    }
+  });
+
+  test('ProvidersPane mounts T3EngineCard and runs config, restart and install actions', async () => {
+    const cfg = makeConfig();
+    const disc = makeDiscovery();
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
+    let currentStatus = makeT3Status();
+    const sT3 = spyOn(api, 'canvasT3EngineStatus').mockImplementation(() =>
+      okResult(currentStatus),
+    );
+    const sCfg = spyOn(api, 'canvasUpdateT3EngineConfig').mockImplementation(
+      (baseDir, binaryPath) => {
+        currentStatus = makeT3Status({
+          attached: true,
+          config_base_dir: baseDir,
+          config_binary_path: binaryPath,
+        });
+        return okResult(currentStatus);
+      },
+    );
+    const sRestart = spyOn(api, 'canvasRestartT3Engine').mockImplementation(() =>
+      okResult(currentStatus),
+    );
+    const sInstall = spyOn(api, 'canvasInstallOrUpdateT3Engine').mockImplementation(() =>
+      okResult({
+        installed: true,
+        updated: true,
+        binaryPath: currentStatus.binary_path,
+        version: currentStatus.version,
+        output: 'mock install',
+      }),
+    );
+    const toastSuccess = spyOn(toast, 'success').mockImplementation(() => '');
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+
+      expect(host.querySelector('[data-testid="t3-engine-card"]')).not.toBeNull();
+      expect(host.querySelector('[data-testid="t3-engine-state-badge"]')?.textContent?.trim()).toBe(
+        'Running',
+      );
+      expect(
+        host.querySelector('[data-testid="t3-engine-ownership-badge"]')?.textContent?.trim(),
+      ).toBe('Managed');
+      expect(host.querySelector('[data-testid="t3-engine-version-badge"]')?.textContent).toContain(
+        'v0.1.16',
+      );
+      expect(host.querySelector('[data-testid="t3-engine-mcp"]')?.textContent?.trim()).toBe(
+        'Wired',
+      );
+
+      const discBeforeCfg = sDisc.mock.calls.length;
+      const baseInput = host.querySelector(
+        '[data-testid="t3-engine-config-base-dir"]',
+      ) as HTMLInputElement | null;
+      if (baseInput !== null) {
+        baseInput.value = 'D:\\custom-t3';
+        baseInput.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      const saveCfg = host.querySelector(
+        '[data-testid="t3-engine-config-save"]',
+      ) as HTMLButtonElement | null;
+      expect(saveCfg?.disabled).toBe(false);
+      saveCfg?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(sCfg.mock.calls.length).toBe(1);
+      expect(sCfg.mock.calls[0]).toEqual(['D:\\custom-t3', '']);
+      expect(sDisc.mock.calls.length).toBeGreaterThan(discBeforeCfg);
+      expect(
+        host.querySelector('[data-testid="t3-engine-ownership-badge"]')?.textContent?.trim(),
+      ).toBe('Attached (external)');
+
+      const discBeforeRestart = sDisc.mock.calls.length;
+      const restart = host.querySelector(
+        '[data-testid="t3-engine-restart"]',
+      ) as HTMLButtonElement | null;
+      expect(restart?.disabled).toBe(false);
+      expect(restart?.textContent).toContain('Reconnect');
+      restart?.click();
+      await new Promise((r) => setTimeout(r, 80));
+      expect(sRestart.mock.calls.length).toBe(1);
+      expect(sDisc.mock.calls.length).toBeGreaterThan(discBeforeRestart);
+
+      const discBeforeInstall = sDisc.mock.calls.length;
+      const install = host.querySelector(
+        '[data-testid="t3-engine-install"]',
+      ) as HTMLButtonElement | null;
+      expect(install?.disabled).toBe(false);
+      install?.click();
+      await new Promise((r) => setTimeout(r, 100));
+      expect(sInstall.mock.calls.length).toBe(1);
+      expect(sDisc.mock.calls.length).toBeGreaterThan(discBeforeInstall);
+      expect(sT3.mock.calls.length).toBeGreaterThan(1);
+      expect(toastSuccess.mock.calls.length).toBe(3);
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sUsage.mockRestore();
+      sVer.mockRestore();
+      sAuth.mockRestore();
+      sT3.mockRestore();
+      sCfg.mockRestore();
+      sRestart.mockRestore();
+      sInstall.mockRestore();
+      toastSuccess.mockRestore();
+    }
+  });
+
+  test('ProvidersPane unions dynamic T3 discovery providers into tabs and refreshes T3 providers', async () => {
+    const cfg = makeConfig();
+    const base = makeDiscovery()[0];
+    if (base === undefined) {
+      throw new Error('expected mock discovery entry');
+    }
+    const disc: CanvasACPDiscovery[] = [
+      base,
+      { ...base, provider: 'codex', binary: 'codex', is_default: false },
+      { ...base, provider: 'kiro', binary: 'kiro', is_default: false },
+    ];
+    const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
+    const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
+    const sRefreshT3 = spyOn(api, 'canvasRefreshT3Providers').mockImplementation(() =>
+      okResult(disc),
+    );
+    const sT3 = spyOn(api, 'canvasT3EngineStatus').mockImplementation(() =>
+      okResult(makeT3Status()),
+    );
+    const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
+      okResult({ checked_at: '', providers: [] }),
+    );
+    const sVer = spyOn(api, 'canvasCheckProviderVersions').mockImplementation(() => okResult([]));
+    const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() => okResult([]));
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <ProvidersPane />, host);
+    try {
+      await new Promise((r) => setTimeout(r, 60));
+      expect(host.querySelector('[role="tab"][aria-label="Codex"]')).not.toBeNull();
+      expect(host.querySelector('[role="tab"][aria-label="Kiro"]')).not.toBeNull();
+
+      const refreshBtn = Array.from(host.querySelectorAll('button')).find(
+        (b) => b.textContent?.trim() === 'Refresh',
+      );
+      expect(refreshBtn).toBeDefined();
+      refreshBtn?.click();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(sRefreshT3.mock.calls.length).toBe(1);
+      expect(sT3.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      dispose();
+      host.remove();
+      sGet.mockRestore();
+      sDisc.mockRestore();
+      sRefreshT3.mockRestore();
+      sT3.mockRestore();
       sUsage.mockRestore();
       sVer.mockRestore();
       sAuth.mockRestore();
@@ -740,6 +934,9 @@ describe('Providers, Orchestration, and Decision panes', () => {
     const sAuth = spyOn(api, 'canvasCheckProviderAuth').mockImplementation(() =>
       okResult(makeAuthStatuses()),
     );
+    const sT3 = spyOn(api, 'canvasT3EngineStatus').mockImplementation(() =>
+      okResult(makeT3Status()),
+    );
     const sActive = spyOn(EnvironmentService, 'Active').mockImplementation(() =>
       resolvedCall('office'),
     );
@@ -759,6 +956,15 @@ describe('Providers, Orchestration, and Decision panes', () => {
       expect(logoutBtn).not.toBeNull();
       expect(loginBtn?.hasAttribute('disabled')).toBe(true);
       expect(logoutBtn?.hasAttribute('disabled')).toBe(true);
+      expect(host.querySelector('[data-testid="t3-engine-readonly"]')).not.toBeNull();
+      const t3Restart = host.querySelector(
+        '[data-testid="t3-engine-restart"]',
+      ) as HTMLButtonElement | null;
+      const t3Install = host.querySelector(
+        '[data-testid="t3-engine-install"]',
+      ) as HTMLButtonElement | null;
+      expect(t3Restart?.disabled).toBe(true);
+      expect(t3Install?.disabled).toBe(true);
     } finally {
       dispose();
       host.remove();
@@ -767,6 +973,7 @@ describe('Providers, Orchestration, and Decision panes', () => {
       sUsage.mockRestore();
       sVer.mockRestore();
       sAuth.mockRestore();
+      sT3.mockRestore();
       sActive.mockRestore();
       invoke.mockRestore();
       resetRemotePermissionsForTest();
@@ -1000,14 +1207,16 @@ describe('Providers, Orchestration, and Decision panes', () => {
     }
   });
 
-  test('ProvidersPane renders global and Claude compaction settings', async () => {
+  test('ProvidersPane renders global and Claude compaction settings without legacy background compaction', async () => {
     const cfg = makeConfig();
     cfg.acp.idle_compaction = 'before_cache_expires';
-    cfg.acp.background_compaction = false;
     const disc = makeDiscovery();
     const sGet = spyOn(api, 'canvasGetConfig').mockImplementation(() => okResult(cfg));
     const sDisc = spyOn(api, 'canvasACPDiscovery').mockImplementation(() => okResult(disc));
     const sSave = spyOn(api, 'canvasSaveConfig').mockImplementation(() => okResult(cfg));
+    const sT3Settings = spyOn(api, 'canvasGetT3ServerSettings').mockImplementation(() =>
+      okResult({ idleCompaction: 'before_cache_expires' }),
+    );
     const sUsage = spyOn(api, 'canvasACPUsage').mockImplementation(() =>
       okResult({ checked_at: '', providers: [] }),
     );
@@ -1019,9 +1228,10 @@ describe('Providers, Orchestration, and Decision panes', () => {
     const dispose = render(() => <ProvidersPane />, host);
     try {
       await new Promise((r) => setTimeout(r, 60));
+      expect(sT3Settings.mock.calls.length).toBe(1);
       const idleSelect = host.querySelector('[aria-label="Idle thread compaction"]');
       expect(idleSelect).not.toBeNull();
-      expect(host.querySelector('[aria-label="Background compaction"]')).not.toBeNull();
+      expect(host.querySelector('[aria-label="Background compaction"]')).toBeNull();
       expect(host.querySelector('[aria-label="OpenCode idle compaction"]')).toBeNull();
       expect(host.querySelector('[aria-label="OpenCode auto-compact window"]')).toBeNull();
 
@@ -1042,6 +1252,7 @@ describe('Providers, Orchestration, and Decision panes', () => {
       sGet.mockRestore();
       sDisc.mockRestore();
       sSave.mockRestore();
+      sT3Settings.mockRestore();
       sUsage.mockRestore();
       sVer.mockRestore();
       sAuth.mockRestore();
@@ -1117,7 +1328,7 @@ describe('Providers, Orchestration, and Decision panes', () => {
     }
   });
 
-  test('Settings search catalog indexes compaction settings', () => {
+  test('Settings search catalog indexes compaction and T3 MCP wiring settings', () => {
     const catalog = buildSettingsSearchCatalog({
       config: createDefaultCanvasConfig(),
       discovery: null,
@@ -1127,9 +1338,15 @@ describe('Providers, Orchestration, and Decision panes', () => {
     });
     const labels = catalog.map((entry) => entry.label);
     expect(labels).toContain('Idle thread compaction');
-    expect(labels).toContain('Background compaction');
+    expect(labels).not.toContain('Background compaction');
     expect(labels).toContain('Auto-compact window');
+    expect(labels).toContain('Engine status');
+    expect(labels).toContain('T3 MCP wiring');
     const autoWindow = catalog.find((entry) => entry.label === 'Auto-compact window');
     expect(autoWindow?.providerTab).toBe('claude');
+    const t3Entry = catalog.find((entry) => entry.id === 'provider:t3-engine');
+    expect(t3Entry?.section).toBe('provider');
+    const t3McpEntry = catalog.find((entry) => entry.id === 'cli:t3-mcp-wiring');
+    expect(t3McpEntry?.section).toBe('cli');
   });
 });

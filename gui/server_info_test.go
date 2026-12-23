@@ -767,3 +767,25 @@ func rootBaseNames(roots ...string) []string {
 	})
 	return names
 }
+
+func TestHasToolT3Fallback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("FABRIK_T3_BIN", "")
+	if hasTool("t3") {
+		t.Fatal("hasTool(\"t3\") = true with empty PATH and no t3 binary, want false")
+	}
+
+	// Place t3 in ~/.t3/bin (outside PATH) so exec.LookPath misses and DiscoverBinary finds it.
+	t3Dir := filepath.Join(home, ".t3", "bin")
+	mustMkdirAll(t, t3Dir)
+	t3Bin := filepath.Join(t3Dir, "t3")
+	if err := os.WriteFile(t3Bin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if !hasTool("t3") {
+		t.Fatal("hasTool(\"t3\") = false with ~/.t3/bin/t3 present, want true")
+	}
+}

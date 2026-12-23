@@ -1,6 +1,9 @@
 import { describe, expect, it, spyOn } from 'bun:test';
 import { createRoot, createSignal } from 'solid-js';
 import { toast } from 'solid-sonner';
+import { okAsync } from '@ur-wesley/ts-prelude/result';
+import { api } from '../../lib/api';
+import type { ThreadWorktreeStatus } from '../../types/canvas';
 import type { ChatAttachment } from './chat-attachments';
 import type { FollowUpBehavior } from '../../stores/composer-prefs';
 import { BUILD_FLOW_ACTION_NAMES } from './build-flow/build-flow-actions';
@@ -153,6 +156,7 @@ function harness(
     isEditingQueued?: boolean;
     onSteerNextQueued?: () => boolean;
     onEditLatestQueued?: () => boolean;
+    sessionId?: string;
   } = {},
 ) {
   const caret = marked.indexOf('|');
@@ -190,6 +194,7 @@ function harness(
     ctrl = useComposerController({
       boardId: () => 'b-1',
       repoPath: () => 'C:\repo',
+      sessionId: () => options.sessionId ?? null,
       projectFiles: () => [],
       draft,
       onDraftChange: setDraft,
@@ -735,6 +740,77 @@ describe('queue and steer composer shortcuts', () => {
       expect(idleEsc.counts.rewind).toBe(0);
     } finally {
       idleEsc.dispose();
+    }
+  });
+});
+
+function worktreeStatus(overrides: Partial<ThreadWorktreeStatus> = {}): ThreadWorktreeStatus {
+  return {
+    path: '',
+    branch: '',
+    base_branch: 'main',
+    ahead_count: 0,
+    behind_count: 0,
+    changed_files: 0,
+    dirty: false,
+    ...overrides,
+  };
+}
+
+function flush(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 10));
+}
+
+describe('/worktree status toasts', () => {
+  it('reports shared checkout state when the thread has no isolated worktree', async () => {
+    const messages: string[] = [];
+    const messageSpy = spyOn(toast, 'message').mockImplementation((message) => {
+      messages.push(String(message));
+      return '';
+    });
+    const statusSpy = spyOn(api, 'getChatWorktreeStatus');
+    try {
+      const report = async (status: ThreadWorktreeStatus): Promise<string> => {
+        statusSpy.mockImplementation(() => okAsync(status));
+        const h = harness('/worktree status|', { sessionId: 'cas-1' });
+        try {
+          h.ctrl.submitDraft();
+          await flush();
+        } finally {
+          h.dispose();
+        }
+        return messages.at(-1) ?? '';
+      };
+
+      expect(
+        await report(
+          worktreeStatus({
+            path: '',
+            branch: 'main',
+            dirty: true,
+            ahead_count: 2,
+            behind_count: 1,
+          }),
+        ),
+      ).toBe('main (shared checkout) · dirty · +2/-1');
+      expect(await report(worktreeStatus({ path: '', branch: 'main', dirty: false }))).toBe(
+        'main (shared checkout) · clean · +0/-0',
+      );
+      expect(await report(worktreeStatus({ path: '', branch: '' }))).toBe('No isolated worktree');
+      expect(
+        await report(
+          worktreeStatus({
+            path: '/wt/one',
+            branch: 'fabrik/chat-one-a1b2',
+            dirty: true,
+            ahead_count: 1,
+            behind_count: 3,
+          }),
+        ),
+      ).toBe('fabrik/chat-one-a1b2 · dirty · +1/-3');
+    } finally {
+      messageSpy.mockRestore();
+      statusSpy.mockRestore();
     }
   });
 });

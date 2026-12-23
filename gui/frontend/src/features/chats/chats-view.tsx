@@ -24,6 +24,7 @@ import { cn } from '../../lib/utils';
 import type { CanvasACPSession, CanvasChatMCPStatus, SessionDiffStat } from '../../types/canvas';
 import { ChatCenterPane } from './chat-center-pane';
 import { ChatMiniContext } from './chat-mini-context';
+import { ChatT3SetupBanner } from './chat-t3-setup-banner';
 import type { ContextTab } from './context-sidebar/chat-context-tabs';
 import { chatSessionTitle, sessionParentId, type ChatThreadItem } from './chats-types';
 import { MoveChatDialog } from './move-chat-dialog';
@@ -348,6 +349,10 @@ export function ChatsView(props: ChatsViewProps): JSX.Element {
 
   return (
     <div class={cn('flex h-full min-h-0 w-full flex-col overflow-hidden bg-base', local.class)}>
+      <ChatT3SetupBanner
+        repoPath={vm.isHomeSelected() ? null : vm.resolvedRepoPath() || (local.repoPath ?? null)}
+        onOpenSettings={() => appActions.openSettings('provider')}
+      />
       <ResizableSplitPane
         storageKey={splitPaneKey('chats')}
         defaultSizes={[20, 56, 24]}

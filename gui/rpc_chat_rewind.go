@@ -2,10 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
-
-	"github.com/ur-wesley/fabrik/cli/canvasapi"
 )
 
 // CanvasTurnChanges is one finished turn's checkpoint, as the diff panel shows it. Available is false when the turn
@@ -50,17 +49,14 @@ type CanvasRewindPreview struct {
 // TurnChanges returns one finished turn's changed files and diff, from its checkpoint. A turn without a checkpoint
 // reports Available false rather than an error, so the diff panel can say so.
 func (s *ChatService) TurnChanges(sessionID, userMessageID string) (*CanvasTurnChanges, error) {
-	out, err := canvasapi.GetTurnChanges(sessionID, userMessageID)
+	b, err := s.requireT3()
 	if err != nil {
 		return nil, err
 	}
-	return newCanvasTurnChanges(out), nil
-}
-
-// newCanvasTurnChanges maps a canvasapi turn-change payload to the one the window binds to. The checkpoint's file type
-// lives in cli/internal/checkpoint, which this module cannot import, so the files are read field by field instead of
-// being aliased.
-func newCanvasTurnChanges(out canvasapi.TurnChanges) *CanvasTurnChanges {
+	out, err := b.TurnChanges(s.bgCtx(), sessionID, userMessageID)
+	if err != nil {
+		return nil, err
+	}
 	files := make([]CanvasChangedFile, 0, len(out.Files))
 	for _, f := range out.Files {
 		files = append(files, CanvasChangedFile{Path: f.Path, Status: f.Status, Adds: f.Adds, Dels: f.Dels})
@@ -71,29 +67,41 @@ func newCanvasTurnChanges(out canvasapi.TurnChanges) *CanvasTurnChanges {
 		Diff:      out.Diff,
 		Truncated: out.Truncated,
 		RepoRoot:  out.RepoRoot,
-	}
+	}, nil
 }
 
-// UndoTurn puts the turn's own changed files back to their before snapshot. pathsJSON selects a subset; an empty
-// string or "[]" undoes every path the turn changed. It returns the paths it restored and tells every window that
-// files changed, so open file views refresh.
+// UndoTurn rewinds the turn's checkpoint in t3code when pathsJSON is empty or
+// "[]". Per-file partial undo is rejected explicitly because t3code
+// checkpoints are turn-atomic.
 func (s *ChatService) UndoTurn(sessionID, userMessageID, pathsJSON string) ([]string, error) {
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
 	sid := strings.TrimSpace(sessionID)
 	paths, err := parseTurnPaths(pathsJSON)
 	if err != nil {
 		return nil, err
 	}
-	restored, err := canvasapi.UndoTurnFiles(sid, userMessageID, paths)
-	// A partial restore still put files back on disk, so every window refreshes its file views.
-	if len(restored) > 0 {
+	if len(paths) > 0 {
+		return nil, errors.New("fabrik: per-file partial undo is not supported by t3code checkpoints; rewind the turn instead")
+	}
+	if err := b.Rewind(s.bgCtx(), sid, userMessageID, true); err != nil {
+		return nil, err
+	}
+	boardID := ""
+	if sess, gerr := b.GetSession(s.bgCtx(), sid); gerr == nil && sess != nil {
+		boardID = sess.BoardID
+	}
+	if s.emit != nil {
 		s.emit.Emit(HomeEventChanged, HomeChangedEvent{Namespaces: []string{"*"}})
+		s.emit.Emit(CanvasEventChatHistoryChanged, CanvasChatHistoryChangedEvent{
+			SessionID: sid,
+			BoardID:   boardID,
+			Reason:    "rewind",
+		})
 	}
-	if err != nil {
-		return nonNilSlice(restored), err
-	}
-	// The undo held the session's turn slot, so a message queued behind the undone turn may still be waiting.
-	s.drainQueuedAfterChange(sid)
-	return nonNilSlice(restored), nil
+	return []string{}, nil
 }
 
 // RewindPreview dry-runs a rewind: it validates the session and user message,
@@ -101,7 +109,11 @@ func (s *ChatService) UndoTurn(sessionID, userMessageID, pathsJSON string) ([]st
 // files a restore would touch. The files list is never nil, so the review
 // dialog can range over it without a nil check.
 func (s *ChatService) RewindPreview(sessionID, userMessageID string) (*CanvasRewindPreview, error) {
-	out, err := canvasapi.PreviewRewind(sessionID, userMessageID)
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	out, err := b.RewindPreview(s.bgCtx(), sessionID, userMessageID)
 	if err != nil {
 		return nil, err
 	}
@@ -117,85 +129,85 @@ func (s *ChatService) RewindPreview(sessionID, userMessageID string) (*CanvasRew
 	}, nil
 }
 
-// RestoreFilesFrom restores the files of userMessageID and all later turns
-// without deleting chat messages or resetting the provider session. It tells
-// every window that files changed when it restored files, and the chat history
-// stays intact.
+// RestoreFilesFrom restores files via t3code checkpoint rollback for userMessageID
+// and tells every window that files changed.
 func (s *ChatService) RestoreFilesFrom(sessionID, userMessageID string) ([]string, error) {
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
 	sid := strings.TrimSpace(sessionID)
-	restored, err := canvasapi.RestoreRewindFilesOnly(sid, userMessageID)
-	if len(restored) > 0 {
+	if err := b.Rewind(s.bgCtx(), sid, userMessageID, true); err != nil {
+		return nil, err
+	}
+	if s.emit != nil {
 		s.emit.Emit(HomeEventChanged, HomeChangedEvent{Namespaces: []string{"*"}})
 	}
-	if err != nil {
-		return nonNilSlice(restored), err
-	}
-	return nonNilSlice(restored), nil
+	return []string{}, nil
 }
 
 // Rewind removes userMessageID and everything after it, and restores that turn's before snapshot over the paths the
-// rewound turns changed when restoreFiles is set. It returns the truncated session and the removed message for the
-// composer, tells every window that files changed when it restored files, and announces the truncated session so other
-// windows and remote viewers refresh.
+// rewound turns changed when restoreFiles is set.
 func (s *ChatService) Rewind(sessionID, userMessageID string, restoreFiles bool) (*CanvasRewindResult, error) {
-	sid := strings.TrimSpace(sessionID)
-	out, err := canvasapi.RewindChat(sid, userMessageID, restoreFiles)
-	// A partial restore still put files back on disk, even though the rewind itself then failed.
-	if restoreFiles || len(out.RestoredPaths) > 0 {
-		s.emit.Emit(HomeEventChanged, HomeChangedEvent{Namespaces: []string{"*"}})
-	}
+	b, err := s.requireT3()
 	if err != nil {
 		return nil, err
 	}
-	// Announce the truncated session so other windows and remote viewers refresh, like Fork does.
-	if _, aerr := s.announceSession(&out.Session, nil); aerr != nil {
-		return nil, aerr
+	sid := strings.TrimSpace(sessionID)
+	if err := b.Rewind(s.bgCtx(), sid, userMessageID, restoreFiles); err != nil {
+		return nil, err
 	}
-	// Open artifact cards and sidebars hold the cut turns' artifacts: tell them the artifact list changed.
-	s.emit.Emit(CanvasEventChatArtifactsChanged, CanvasChatArtifactsChangedEvent{
-		SessionID: sid,
-	})
-	// Sidebars and other windows hold the cut turns' transcript: tell them the history changed.
-	s.emit.Emit(CanvasEventChatHistoryChanged, CanvasChatHistoryChangedEvent{
-		SessionID: sid,
-		BoardID:   out.Session.BoardID,
-		Reason:    "rewind",
-	})
-	// The rewind already paused a non-empty queue in canvasapi. Announce the pause so the chips show it, but do not
-	// auto-drain: the parked message stays queued until the user sends or resumes it.
-	if paused, perr := canvasapi.PauseChatQueueIfNonEmpty(sid); perr == nil && paused {
-		s.emitQueue(sid, "")
+	var sess CanvasACPSession
+	if got, gerr := b.GetSession(s.bgCtx(), sid); gerr == nil && got != nil {
+		sess = *got
+	}
+	if restoreFiles && s.emit != nil {
+		s.emit.Emit(HomeEventChanged, HomeChangedEvent{Namespaces: []string{"*"}})
+	}
+	if s.emit != nil {
+		s.emit.Emit(CanvasEventChatHistoryChanged, CanvasChatHistoryChangedEvent{
+			SessionID: sid,
+			BoardID:   sess.BoardID,
+			Reason:    "rewind",
+		})
 	}
 	return &CanvasRewindResult{
-		Session:         out.Session,
-		Body:            out.Body,
-		AttachmentsJSON: out.AttachmentsJSON,
-		RestoredPaths:   nonNilSlice(out.RestoredPaths),
-		DroppedTurns:    out.DroppedTurns,
+		Session:       sess,
+		RestoredPaths: []string{},
 	}, nil
 }
 
-// Fork copies the transcript up to and including the reply after messageID into a new session. The fork replays the
-// copied transcript on its first turn.
+// Fork copies the transcript up to and including the reply after messageID into a new session.
 func (s *ChatService) Fork(sessionID, messageID string) (*CanvasACPSession, error) {
-	return s.announceSession(derefResult(canvasapi.ForkChat(sessionID, messageID)))
-}
-
-// SetProvider switches a session to another provider or model and asks its next turn to replay the transcript. The
-// switch changes a session other windows already show, so it is announced like a fork, and a message queued behind the
-// switch is drained.
-func (s *ChatService) SetProvider(sessionID, provider, model string) (*CanvasACPSession, error) {
-	sid := strings.TrimSpace(sessionID)
-	sess, err := s.announceSession(derefResult(canvasapi.SetChatProvider(sid, provider, model)))
+	b, err := s.requireT3()
 	if err != nil {
 		return nil, err
 	}
-	s.drainQueuedAfterChange(sid)
+	sess, err := b.Fork(s.bgCtx(), sessionID, messageID)
+	if err != nil {
+		return nil, err
+	}
+	s.announceT3Session(b, sess)
+	return sess, nil
+}
+
+// SetProvider switches a session to another provider or model.
+func (s *ChatService) SetProvider(sessionID, provider, model string) (*CanvasACPSession, error) {
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	sid := strings.TrimSpace(sessionID)
+	sess, err := b.SetModel(s.bgCtx(), sid, provider, model)
+	if err != nil {
+		return nil, err
+	}
+	s.announceT3Session(b, sess)
 	return sess, nil
 }
 
 // parseTurnPaths reads the optional path selection of an undo. An empty body or "[]" selects every path the turn
-// changed, which canvasapi reads as nil.
+// changed, which t3code treats as a full turn rewind.
 func parseTurnPaths(pathsJSON string) ([]string, error) {
 	trimmed := strings.TrimSpace(pathsJSON)
 	if trimmed == "" {

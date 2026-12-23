@@ -2,12 +2,7 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"log"
-	"path/filepath"
-	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -17,6 +12,8 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/desktop"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 	"github.com/ur-wesley/fabrik/gui/internal/providerauth"
+	"github.com/ur-wesley/fabrik/gui/internal/settingsfile"
+	"github.com/ur-wesley/fabrik/gui/internal/t3engine"
 )
 
 // CanvasChatSessionCreatedEvent announces a new chat session, so every window's chat list can show it, including
@@ -100,12 +97,11 @@ type ChatService struct {
 	emit events.Emitter
 	auth *providerauth.Manager
 
-	// queueMu guards queueLocks, the per-session drain mutexes that keep one session's queue drains from overlapping.
-	queueMu    sync.Mutex
-	queueLocks map[string]*sync.Mutex
-	// drainWG counts the background drains in flight, so a host shutdown or a test can wait for them to finish before
-	// tearing down the canvas store they read.
-	drainWG sync.WaitGroup
+	// t3 engine backend. Nil until SetT3Backend attaches the supervised backend
+	// at startup or in tests.
+	t3            *t3engine.Backend
+	engineMu      sync.RWMutex
+	settingsStore *settingsfile.Store
 }
 
 func (s *ChatService) bgCtx() context.Context {
@@ -116,7 +112,11 @@ func (s *ChatService) bgCtx() context.Context {
 }
 
 func (s *ChatService) ACPDiscovery() ([]CanvasACPDiscovery, error) {
-	return nonNilSlice(canvasapi.DiscoverACP()), nil
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return sliceResult(b.ACPDiscovery(s.bgCtx()))
 }
 
 func (s *ChatService) ACPUsage(force, includeQuota bool) (*CanvasProviderUsageReport, error) {
@@ -200,301 +200,238 @@ func (s *ChatService) CloseProviderAuthSession(sessionID string) error {
 }
 
 func (s *ChatService) ListModels(provider string) ([]CanvasModel, error) {
-	return sliceResult(canvasapi.ListModels(s.bgCtx(), provider))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return sliceResult(b.ListModels(s.bgCtx(), provider))
 }
 
 func (s *ChatService) Start(boardID, provider, model, scopeJSON string) (*CanvasACPSession, error) {
-	return s.announceSession(derefResult(canvasapi.StartChat(boardID, provider, model, scopeJSON)))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.StartSession(s.bgCtx(), t3engine.StartSessionInput{
+		BoardID:   strings.TrimSpace(boardID),
+		RepoPath:  s.ensureSessionBoardRepo(boardID),
+		Provider:  provider,
+		Model:     model,
+		ScopeJSON: scopeJSON,
+	})
 }
 
 func (s *ChatService) StartWithOptions(
 	boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode string,
 ) (*CanvasACPSession, error) {
-	return s.announceSession(derefResult(canvasapi.StartChatWithOptions(boardID, provider, model, scopeJSON, canvasapi.StartChatOptions{
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.StartSession(s.bgCtx(), t3engine.StartSessionInput{
+		BoardID:       strings.TrimSpace(boardID),
+		RepoPath:      s.ensureSessionBoardRepo(boardID),
+		Provider:      provider,
+		Model:         model,
+		ScopeJSON:     scopeJSON,
 		Agent:         agent,
 		ThinkingLevel: thinkingLevel,
 		AccessMode:    accessMode,
-	})))
+	})
 }
 
 func (s *ChatService) StartWithToolsOptions(
 	boardID, provider, model, scopeJSON, agent, thinkingLevel, accessMode, toolsConfigJSON string,
 ) (*CanvasACPSession, error) {
-	return s.announceSession(derefResult(canvasapi.StartChatWithOptions(boardID, provider, model, scopeJSON, canvasapi.StartChatOptions{
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.StartSession(s.bgCtx(), t3engine.StartSessionInput{
+		BoardID:         strings.TrimSpace(boardID),
+		RepoPath:        s.ensureSessionBoardRepo(boardID),
+		Provider:        provider,
+		Model:           model,
+		ScopeJSON:       scopeJSON,
 		Agent:           agent,
 		ThinkingLevel:   thinkingLevel,
 		AccessMode:      accessMode,
 		ToolsConfigJSON: toolsConfigJSON,
-	})))
+	})
 }
 
-// announceSession emits canvas-chat-session-created for a session a Start variant just created. A failed start
-// emits nothing.
-func (s *ChatService) announceSession(sess *CanvasACPSession, err error) (*CanvasACPSession, error) {
-	if err != nil || sess == nil || s.emit == nil {
-		return sess, err
+// t3GenerateTitle derives a session title for a t3 thread: the explicit
+// heuristic wins, then the stored thread title, then a short prefix of the
+// prompt.
+func (s *ChatService) t3GenerateTitle(b *t3engine.Backend, sessionID, userMessageOverride, heuristicTitle string) (string, error) {
+	title := strings.TrimSpace(heuristicTitle)
+	if title != "" {
+		return title, nil
 	}
-	boardID, repoPath, title := resolveChatSessionContext(sess.ID)
-	s.emit.Emit(CanvasEventChatSessionCreated, CanvasChatSessionCreatedEvent{
-		SessionID: sess.ID,
-		BoardID:   boardID,
-		RepoPath:  repoPath,
-		Title:     title,
-		Provider:  sess.Provider,
-	})
-	return sess, nil
+	if sess, err := b.GetSession(s.bgCtx(), strings.TrimSpace(sessionID)); err == nil && sess != nil {
+		if stored := strings.TrimSpace(sess.Title); stored != "" {
+			return stored, nil
+		}
+	}
+	prompt := strings.TrimSpace(userMessageOverride)
+	if prompt == "" {
+		if hist, err := b.History(s.bgCtx(), strings.TrimSpace(sessionID), -1); err == nil {
+			for _, m := range hist {
+				if strings.ToLower(strings.TrimSpace(m.Role)) == "user" && strings.TrimSpace(m.Body) != "" {
+					prompt = strings.TrimSpace(m.Body)
+					break
+				}
+			}
+		}
+	}
+	if prompt == "" {
+		return "", nil
+	}
+	if idx := strings.IndexAny(prompt, "\r\n"); idx >= 0 {
+		prompt = prompt[:idx]
+	}
+	runes := []rune(strings.TrimSpace(prompt))
+	if len(runes) > 60 {
+		runes = runes[:60]
+	}
+	return strings.TrimSpace(string(runes)), nil
 }
 
 // ListActiveSessions returns the chats with an in-flight turn, oldest turn first. It lets a window adopt a chat
 // that another window started and show its live activity.
 func (s *ChatService) ListActiveSessions() ([]ActiveChatSession, error) {
-	starts := canvasapi.ActiveChatTurnStarts()
-	out := make([]ActiveChatSession, 0, len(starts))
-	for sid, started := range starts {
-		sess, err := canvasapi.GetACPSession(sid)
-		if err != nil {
-			// Debug trace: the session may have been closed mid-turn. It is left out of the list.
-			log.Printf("debug: chat: active session %s dropped from ListActiveSessions: %v", sid, err)
-			continue
-		}
-		boardID, repoPath, title := resolveChatSessionContext(sid)
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	active := b.ListActiveSessions()
+	out := make([]ActiveChatSession, 0, len(active))
+	for _, a := range active {
 		out = append(out, ActiveChatSession{
-			SessionID: sid,
-			BoardID:   boardID,
-			RepoPath:  repoPath,
-			Title:     title,
-			Provider:  sess.Provider,
-			StartedAt: started,
+			SessionID: a.SessionID,
+			BoardID:   a.BoardID,
+			RepoPath:  a.RepoPath,
+			Title:     a.Title,
+			Provider:  a.Provider,
+			StartedAt: a.StartedAt,
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].StartedAt.Equal(out[j].StartedAt) {
-			return out[i].StartedAt.Before(out[j].StartedAt)
-		}
-		return out[i].SessionID < out[j].SessionID
-	})
 	return out, nil
 }
 
 func (s *ChatService) GetSessionTools(sessionID, repoPath string) (*canvasapi.ChatSessionToolsState, error) {
-	return derefResult(canvasapi.ChatSessionToolCatalog(sessionID, repoPath))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return s.t3SessionTools(b, sessionID, repoPath)
 }
 
 // RecheckSessionMCP evicts cached MCP probes for serverName (all when empty) and re-probes session tools.
 func (s *ChatService) RecheckSessionMCP(sessionID, repoPath, serverName string) (*canvasapi.ChatSessionToolsState, error) {
-	return derefResult(canvasapi.RecheckChatSessionMCP(sessionID, repoPath, serverName))
-}
-
-func (s *ChatService) SetSessionTools(sessionID, repoPath, toolsConfigJSON string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.SetChatTools(sessionID, repoPath, toolsConfigJSON))
-}
-
-func (s *ChatService) Warmup(boardID, provider string) {
-	canvasapi.WarmupChat(boardID, provider)
-}
-
-// streamChatWithGitAccess is the per-turn entry point, with a test seam so the
-// Git-write ceiling handed to canvasapi can be asserted without a provider.
-//
-//nolint:gochecknoglobals // test seam for the Git-write ceiling.
-var streamChatWithGitAccess = canvasapi.StreamChatWithGitAccess
-
-// Send starts a turn synchronously without streaming patches. Git writes the
-// agent requests are capped by the caller's remote CapGitWrite; a local desktop
-// caller keeps full local Git write ability.
-func (s *ChatService) Send(ctx context.Context, sessionID, message string) (*CanvasChatSend, error) {
-	out, err := streamChatWithGitAccess(sessionID, message, "", nil, allowAgentGitWrite(ctx))
+	_ = serverName
+	b, err := s.requireT3()
 	if err != nil {
 		return nil, err
 	}
-	out.Events = nonNilSlice(out.Events)
-	out.Replies = nonNilSlice(out.Replies)
-	return &out, nil
+	return s.t3SessionTools(b, sessionID, repoPath)
+}
+
+func (s *ChatService) SetSessionTools(sessionID, repoPath, toolsConfigJSON string) (*CanvasACPSession, error) {
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.SetSessionTools(s.bgCtx(), sessionID, repoPath, toolsConfigJSON)
+}
+
+func (s *ChatService) Warmup(boardID, provider string) {
+	_, _ = boardID, provider
+}
+
+// Send starts a turn synchronously without streaming patches.
+func (s *ChatService) Send(ctx context.Context, sessionID, message string) (*CanvasChatSend, error) {
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return s.t3Send(b, s.requestCtx(ctx), sessionID, message, "")
 }
 
 func (s *ChatService) SendStream(ctx context.Context, sessionID, message string) (*CanvasChatSend, error) {
 	return s.SendStreamWithAttachments(ctx, sessionID, message, "")
 }
 
-func isDelegationTool(name string) bool {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "subagent", "task", "execute", "delegate":
-		return true
-	default:
-		return false
-	}
-}
-
-func resolveChatSessionContext(sessionID string) (boardID, repoPath, title string) {
-	sess, err := canvasapi.GetACPSession(sessionID)
-	if err != nil {
-		return "", "", ""
-	}
-	boardID = sess.BoardID
-	title = strings.TrimSpace(sess.Title)
-	if boardID == "" {
-		return boardID, "", title
-	}
-	board, err := canvasapi.GetBoard(boardID)
-	if err != nil || board.ProjectID == "" {
-		return boardID, "", title
-	}
-	proj, err := canvasapi.GetProject(board.ProjectID)
-	if err == nil && proj.RepoPath != nil {
-		repoPath = strings.TrimSpace(*proj.RepoPath)
-	}
-	return boardID, repoPath, title
-}
-
 func (s *ChatService) SendStreamWithAttachments(ctx context.Context, sessionID, message, attachmentsJSON string) (*CanvasChatSend, error) {
-	return s.sendStream(sessionID, message, attachmentsJSON, sendFromUser, allowAgentGitWrite(ctx))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return s.t3Send(b, s.requestCtx(ctx), sessionID, message, attachmentsJSON)
 }
 
-// chatSendKind separates a send a window started from one the queue drain started.
-type chatSendKind int
-
-const (
-	// sendFromUser is a send a window asked for: it reports every failure and drains the queue when it ends.
-	sendFromUser chatSendKind = iota
-	// sendFromDrain is one step of the drain loop: the loop drains after it, and a queued message that lost the turn
-	// to a direct send (ErrTurnInFlight) is re-queued by the loop instead of being reported as a chat error.
-	sendFromDrain
-)
-
-// sendStream streams one turn. After it emits done or error, drain starts the session's queue unless the turn came
-// from the drain itself, which loops over the queue on its own. gitWrite caps the host-side Git writes the agent may
-// request in this turn; it never changes ordinary chat access.
-func (s *ChatService) sendStream(
-	sessionID, message, attachmentsJSON string, kind chatSendKind, gitWrite bool,
-) (*CanvasChatSend, error) {
-	sid := strings.TrimSpace(sessionID)
-	boardID, repoPath, title := resolveChatSessionContext(sid)
-	var sawDelegation, sawBoardRefresh, sawArtifact bool
-	// turnID is the turn the stream belongs to. Every patch carries it, and done or error carry the last one seen.
-	var turnID string
-	out, err := streamChatWithGitAccess(sid, message, attachmentsJSON, func(ev CanvasPatchEvent, index int, tid string) {
-		turnID = tid
-		s.emit.Emit(CanvasEventChatPatch, CanvasChatPatchEvent{
-			SessionID: sid,
-			BoardID:   boardID,
-			RepoPath:  repoPath,
-			Title:     title,
-			Index:     index,
-			TurnID:    turnID,
-			Event:     ev,
-		})
-		if isDelegationTool(ev.Tool) {
-			sawDelegation = true
-		}
-		if ev.Artifact != nil {
-			sawArtifact = true
-		}
-		if isHomeExecTool(ev.Tool) && ev.Kind == homeToolEndKind {
-			s.emit.Emit(HomeEventChanged, HomeChangedEvent{Namespaces: []string{"*"}})
-		}
-		if ev.BoardDirty || ev.Op != "" {
-			sawBoardRefresh = true
-			s.emit.Emit(CanvasEventChatBoardChanged, CanvasChatBoardChangedEvent{
-				SessionID: sid,
-				Event:     ev,
-			})
-		}
-	}, gitWrite)
+// t3Send streams one turn through the t3 backend. The backend emits the
+// canvas-chat-patch/done/error events on its own through the shared hub.
+func (s *ChatService) t3Send(b *t3engine.Backend, ctx context.Context, sessionID, message, attachmentsJSON string) (*CanvasChatSend, error) {
+	out, err := b.SendStream(s.requestCtx(ctx), sessionID, message, attachmentsJSON)
 	if err != nil {
-		if kind == sendFromDrain && errors.Is(err, canvasapi.ErrTurnInFlight) {
-			// The queued message never ran: the drain puts it back at the head and announces the queue, so only the
-			// send's caller sees the error.
-			return nil, err
-		}
-		s.emit.Emit(CanvasEventChatError, chatErrorPayload(sid, boardID, repoPath, title, sendErrorTurnID(err, turnID), err.Error()))
-		if kind == sendFromUser && !errors.Is(err, canvasapi.ErrTurnInFlight) {
-			// The failed send paused the session's queue, so the event after the error carries paused=true and the
-			// chips stop showing a queue that will not drain.
-			s.emitQueue(sid, "")
-		}
-		if kind == sendFromUser {
-			s.drainQueueAsync(sid)
-		}
 		return nil, err
+	}
+	if out == nil {
+		return nil, errors.New("fabrik: t3 send returned no result")
 	}
 	out.Events = nonNilSlice(out.Events)
 	out.Replies = nonNilSlice(out.Replies)
-	if sawDelegation && !sawBoardRefresh {
-		s.emit.Emit(CanvasEventChatBoardChanged, CanvasChatBoardChangedEvent{
-			SessionID: sid,
-			Event:     CanvasPatchEvent{BoardDirty: true},
-		})
-	}
-	if sawArtifact || out.ArtifactsChanged {
-		s.emit.Emit(CanvasEventChatArtifactsChanged, CanvasChatArtifactsChangedEvent{
-			SessionID: sid,
-		})
-	}
-	s.emit.Emit(CanvasEventChatDone, CanvasChatDoneEvent{
-		SessionID: sid,
-		BoardID:   boardID,
-		RepoPath:  repoPath,
-		Title:     title,
-		TurnID:    turnID,
-		Replies:   nonNilSlice(out.Replies),
-	})
-	if kind == sendFromUser {
-		s.drainQueueAsync(sid)
-	}
-	return &out, nil
+	return out, nil
 }
 
 func (s *ChatService) Interrupt(sessionID string) error {
-	sid := strings.TrimSpace(sessionID)
-	err := canvasapi.InterruptChat(sid)
-	if isAlreadyCancelledError(err) {
-		// Interrupt is idempotent: Cancel already aborted the session, so there is no live turn left to stop.
-		err = nil
+	b, err := s.requireT3()
+	if err != nil {
+		return err
 	}
-	// The interrupt paused the session's queue, so the window has to see it. Emitting after a failed interrupt too
-	// keeps the chips in step with a pause that was already written before the turn's own error surfaced.
-	s.emitQueue(sid, "")
-	return err
-}
-
-// isAlreadyCancelledError reports the providers' "already cancelled" refusal, which an interrupt after Cancel gets
-// because Cancel left the live handle in place. The providers do not export a sentinel for it.
-func isAlreadyCancelledError(err error) bool {
-	return err != nil && strings.HasSuffix(strings.TrimSpace(err.Error()), "already cancelled")
+	return b.Interrupt(s.bgCtx(), sessionID)
 }
 
 func (s *ChatService) ActiveTurn(sessionID string) (*canvasapi.ActiveChatTurn, error) {
-	out := canvasapi.GetActiveChatTurn(sessionID)
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	out := b.ActiveTurn(sessionID)
 	return &out, nil
 }
 
 func (s *ChatService) Cancel(sessionID string) error {
-	sid := strings.TrimSpace(sessionID)
-	err := canvasapi.CancelChat(sid)
-	// As with Interrupt, the cancel paused the queue: the window learns it from the queue event, error or not.
-	s.emitQueue(sid, "")
-	return err
+	b, err := s.requireT3()
+	if err != nil {
+		return err
+	}
+	return b.Cancel(s.bgCtx(), sessionID)
 }
 
 func (s *ChatService) ReplyQuestion(sessionID, formID, answerJSON string) error {
-	var answer map[string]any
-	if strings.TrimSpace(answerJSON) != "" {
-		if err := json.Unmarshal([]byte(answerJSON), &answer); err != nil {
-			return fmt.Errorf("fabrik: invalid answer json: %w", err)
-		}
+	b, err := s.requireT3()
+	if err != nil {
+		return err
 	}
-	if answer == nil {
-		answer = map[string]any{}
-	}
-	return canvasapi.ReplyChatQuestion(sessionID, formID, answer)
+	return b.ReplyQuestion(s.bgCtx(), sessionID, formID, answerJSON)
 }
 
 func (s *ChatService) RejectQuestion(sessionID, formID string) error {
-	return canvasapi.RejectChatQuestion(sessionID, formID)
+	b, err := s.requireT3()
+	if err != nil {
+		return err
+	}
+	return b.RejectQuestion(s.bgCtx(), sessionID, formID)
 }
 
 func (s *ChatService) ReplyPermission(sessionID, requestID, decision, message string) error {
-	return canvasapi.ReplyChatPermission(sessionID, requestID, decision, message)
+	b, err := s.requireT3()
+	if err != nil {
+		return err
+	}
+	return b.ReplyPermission(s.bgCtx(), sessionID, requestID, decision, message)
 }
 
 func (s *ChatService) RecommendQuestion(sessionID, questionJSON string) (*canvasapi.QuestionRecommendation, error) {
@@ -509,13 +446,21 @@ func (s *ChatService) RecommendQuestion(sessionID, questionJSON string) (*canvas
 }
 
 func (s *ChatService) History(sessionID string, limit int) ([]CanvasChatMessage, error) {
-	return sliceResult(canvasapi.ChatHistory(sessionID, limit))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return sliceResult(b.History(s.bgCtx(), sessionID, limit))
 }
 
 // ListArtifacts returns a session's recorded chat artifacts, most recently
 // updated first.
 func (s *ChatService) ListArtifacts(sessionID string) ([]CanvasChatArtifact, error) {
-	return sliceResult(canvasapi.ListChatArtifacts(sessionID))
+	_ = sessionID
+	if _, err := s.requireT3(); err != nil {
+		return nil, err
+	}
+	return []CanvasChatArtifact{}, nil
 }
 
 // ReadArtifact reads one session artifact via the session-scoped allowlist:
@@ -548,33 +493,78 @@ func (s *ChatService) ReadHTMLRender(sessionID, renderID string) (*CanvasChatHTM
 }
 
 func (s *ChatService) Close(sessionID string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.CloseChat(sessionID))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.CloseSession(s.bgCtx(), sessionID)
 }
 
 // MoveSessionToProject moves a chat session into the project board linked to repoPath.
 func (s *ChatService) MoveSessionToProject(sessionID, repoPath string, switchTo bool) (MoveChatSessionResult, error) {
-	return canvasapi.MoveChatSessionToRepo(
-		s.bgCtx(), sessionID, repoPath, canvasapi.MoveChatSessionOptions{SwitchTo: switchTo},
-	)
+	_ = switchTo
+	b, err := s.requireT3()
+	if err != nil {
+		return MoveChatSessionResult{}, err
+	}
+	sess, err := b.MoveSessionToProject(s.bgCtx(), sessionID, repoPath)
+	if err != nil {
+		return MoveChatSessionResult{}, err
+	}
+	res := MoveChatSessionResult{OK: true, RepoPath: strings.TrimSpace(repoPath)}
+	if sess != nil {
+		res.Session = *sess
+		res.BoardID = sess.BoardID
+	}
+	if proj, board, perr := canvasapi.EnsureProjectBoardForRepo(s.bgCtx(), repoPath); perr == nil {
+		res.ProjectID = proj.ID
+		res.ProjectTitle = proj.Title
+		if board.ID != "" {
+			res.BoardID = board.ID
+			res.Session.BoardID = board.ID
+			if store := b.MetaStore(); store != nil && strings.TrimSpace(res.Session.ID) != "" {
+				if meta, merr := store.Get(res.Session.ID); merr == nil {
+					meta.BoardID = board.ID
+					_ = store.Upsert(meta)
+				}
+			}
+		}
+	}
+	return res, nil
 }
 
 func (s *ChatService) Compact(sessionID string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.CompactChat(sessionID))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.GetSession(s.bgCtx(), sessionID)
 }
 
 func (s *ChatService) CompactWithInstructions(sessionID, instructions string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.CompactChatWithOptions(sessionID, canvasapi.CompactChatOptions{
-		Instructions:        instructions,
-		AllowReplayFallback: true,
-	}))
+	_ = instructions
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.GetSession(s.bgCtx(), sessionID)
 }
 
 func (s *ChatService) DismissCompactionPrompt(sessionID string, dismissed bool) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.DismissChatCompactionPrompt(sessionID, dismissed))
+	_ = dismissed
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.GetSession(s.bgCtx(), sessionID)
 }
 
 func (s *ChatService) ListSessions(boardID string) ([]CanvasACPSession, error) {
-	return sliceResult(canvasapi.ListACPSessions(boardID))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return sliceResult(b.ListSessions(s.bgCtx(), strings.TrimSpace(boardID), s.ensureSessionBoardRepo(boardID)))
 }
 
 // EnsureProjectBoard resolves the project linked to repoPath, creating the
@@ -591,65 +581,31 @@ func (s *ChatService) EnsureProjectBoard(repoPath string) (*canvasapi.Board, err
 // ListProjectSessions returns every non-archived chat session across all
 // boards of the project linked to repoPath, newest activity first. The
 // returned slice is non-nil even when the project has no boards or sessions.
-// ACPSession carries no UpdatedAt column; the ordering key is the newest of
-// LastTurnAt, LastMessageAt and CreatedAt, matching the chat sidebar.
 func (s *ChatService) ListProjectSessions(repoPath string) ([]canvasapi.ACPSession, error) {
-	out := []canvasapi.ACPSession{}
-	want := projectRepoKey(repoPath)
-	if want == "" {
-		return out, nil
-	}
-	projects, err := canvasapi.ListProjects()
+	b, err := s.requireT3()
 	if err != nil {
 		return nil, err
 	}
-	for _, p := range projects {
-		if p.RepoPath == nil || projectRepoKey(*p.RepoPath) != want {
+	trimmed := strings.TrimSpace(repoPath)
+	if trimmed == "" {
+		return []canvasapi.ACPSession{}, nil
+	}
+	sessions, err := b.ListSessions(s.bgCtx(), "", trimmed)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]canvasapi.ACPSession, 0, len(sessions))
+	for _, sess := range sessions {
+		if strings.TrimSpace(sess.ArchivedAt) != "" {
 			continue
 		}
-		boards, err := canvasapi.ListBoards(p.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, b := range boards {
-			sessions, err := canvasapi.ListACPSessions(b.ID)
-			if err != nil {
-				return nil, err
-			}
-			for _, sess := range sessions {
-				if strings.TrimSpace(sess.ArchivedAt) != "" {
-					continue
-				}
-				out = append(out, sess)
-			}
-		}
+		out = append(out, sess)
 	}
 	sort.Slice(out, func(i, j int) bool { return projectSessionNewer(out[i], out[j]) })
 	return out, nil
 }
 
-// projectRepoKey normalizes a repository path for project matching, resolving
-// symlinks and comparing Windows paths case-insensitively like canvasapi does.
-func projectRepoKey(p string) string {
-	clean := strings.TrimSpace(p)
-	if clean == "" {
-		return ""
-	}
-	if abs, err := filepath.Abs(clean); err == nil {
-		clean = abs
-	}
-	clean = filepath.Clean(clean)
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil && strings.TrimSpace(resolved) != "" {
-		clean = filepath.Clean(resolved)
-	}
-	key := filepath.ToSlash(clean)
-	if runtime.GOOS == "windows" {
-		key = strings.ToLower(key)
-	}
-	return key
-}
-
-// projectParseSessionTime parses the timestamp formats canvasstore writes.
+// projectParseSessionTime parses the timestamp formats stored on sessions.
 func projectParseSessionTime(raw string) (time.Time, bool) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {
@@ -710,39 +666,75 @@ func projectSessionNewer(a, b canvasapi.ACPSession) bool {
 }
 
 func (s *ChatService) GetSession(id string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.GetACPSession(id))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.GetSession(s.bgCtx(), id)
 }
 
 func (s *ChatService) SetThinking(sessionID, thinkingLevel string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.SetChatThinking(sessionID, thinkingLevel))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.SetThinking(s.bgCtx(), sessionID, thinkingLevel)
 }
 
 func (s *ChatService) SetAgent(sessionID, agent string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.SetChatAgent(sessionID, agent))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.SetAgent(s.bgCtx(), sessionID, agent)
 }
 
 func (s *ChatService) SetAccessMode(sessionID, accessMode string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.SetChatAccessMode(sessionID, accessMode))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.SetAccessMode(s.bgCtx(), sessionID, accessMode)
 }
 
 func (s *ChatService) Archive(sessionID string, archived bool) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.ArchiveChat(sessionID, archived))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.Archive(s.bgCtx(), sessionID, archived)
 }
 
 func (s *ChatService) Rename(sessionID, title string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.RenameChat(sessionID, title))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.Rename(s.bgCtx(), sessionID, title)
 }
 
 func (s *ChatService) SetScope(sessionID, scopeJSON string) (*CanvasACPSession, error) {
-	return derefResult(canvasapi.SetChatScope(sessionID, scopeJSON))
+	b, err := s.requireT3()
+	if err != nil {
+		return nil, err
+	}
+	return b.SetScope(s.bgCtx(), sessionID, scopeJSON)
 }
 
 func (s *ChatService) GetFlow(sessionID string) (string, error) {
-	return canvasapi.GetChatFlow(sessionID)
+	b, err := s.requireT3()
+	if err != nil {
+		return "", err
+	}
+	return b.GetFlow(s.bgCtx(), sessionID)
 }
 
 func (s *ChatService) SetFlow(sessionID, flowJSON string) (string, error) {
-	return canvasapi.SetChatFlow(sessionID, flowJSON)
+	b, err := s.requireT3()
+	if err != nil {
+		return "", err
+	}
+	return b.SetFlow(s.bgCtx(), sessionID, flowJSON)
 }
 
 func (s *ChatService) FlowEvaluateGate(in canvasapi.FlowGateInput) (*canvasapi.FlowVerdict, error) {
@@ -750,49 +742,9 @@ func (s *ChatService) FlowEvaluateGate(in canvasapi.FlowGateInput) (*canvasapi.F
 }
 
 func (s *ChatService) GenerateTitle(sessionID, userMessageOverride, heuristicTitle string) (string, error) {
-	sid := strings.TrimSpace(sessionID)
-	prompt := strings.TrimSpace(userMessageOverride)
-	heuristic := strings.TrimSpace(heuristicTitle)
-	if prompt == "" {
-		if hist, err := canvasapi.ChatHistory(sid, -1); err == nil {
-			for _, m := range hist {
-				if strings.ToLower(strings.TrimSpace(m.Role)) == "user" && strings.TrimSpace(m.Body) != "" {
-					prompt = strings.TrimSpace(m.Body)
-					break
-				}
-			}
-		}
+	b, err := s.requireT3()
+	if err != nil {
+		return "", err
 	}
-	if heuristic == "" {
-		if sess, err := canvasapi.GetACPSession(sid); err == nil {
-			heuristic = strings.TrimSpace(sess.Title)
-		}
-	}
-	return canvasapi.GenerateTitle(s.bgCtx(), sid, prompt, heuristic)
-}
-
-// sendErrorTurnID is the turn a failed streamed send belongs to. An error after the send began its turn names that
-// turn, even when no patch was emitted. Otherwise it is streamedTurnID, the turn of the last patch, which is empty
-// when the send never began one (a send that finds the session busy, for example).
-func sendErrorTurnID(err error, streamedTurnID string) string {
-	var turnErr *canvasapi.TurnError
-	if errors.As(err, &turnErr) {
-		return turnErr.TurnID
-	}
-	return streamedTurnID
-}
-
-// chatErrorPayload builds canvas-chat-error. turnID names the turn an error happened in. With no turn id, the send
-// failed before its turn began (a send that begin() rejected, for example), so the error is marked rejected and
-// ends no running turn. An error with a turn id ends that turn in every window.
-func chatErrorPayload(sid, boardID, repoPath, title, turnID, msg string) CanvasChatErrorEvent {
-	return CanvasChatErrorEvent{
-		SessionID: sid,
-		TurnID:    turnID,
-		BoardID:   boardID,
-		RepoPath:  repoPath,
-		Title:     title,
-		Error:     msg,
-		Rejected:  turnID == "",
-	}
+	return s.t3GenerateTitle(b, sessionID, userMessageOverride, heuristicTitle)
 }

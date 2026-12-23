@@ -2,7 +2,8 @@ import {
   acpProviderIcon,
   acpProviderLabel,
   CANVAS_ACP_PROVIDERS,
-  isCanvasACPProvider,
+  isKnownCanvasACPProvider,
+  normalizeCanvasACPProvider,
 } from '../../types/canvas';
 import { isErrorStatus, isRunningStatus, type StreamWorkStep } from './stream-coalescer';
 import { trimmed } from './stream-coalescer/types';
@@ -136,10 +137,10 @@ export function subagentProviderLabel(provider: string | undefined): string {
   return clean === '' ? 'Subagent' : acpProviderLabel(clean);
 }
 
-/** Known ACP provider id (lowercased), or undefined. */
+/** Known ACP provider id (canonical, lowercased), or undefined. */
 function knownProvider(value: string | undefined): string | undefined {
-  const clean = trimmed(value).toLowerCase();
-  return isCanvasACPProvider(clean) ? clean : undefined;
+  const clean = trimmed(value);
+  return isKnownCanvasACPProvider(clean) ? normalizeCanvasACPProvider(clean) : undefined;
 }
 
 /** `cursor:composer-1`, `opencode:opencode-go/glm-5`, or a bare provider id. */

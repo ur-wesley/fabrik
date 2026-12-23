@@ -4,6 +4,7 @@
 export type {
     AlertEventSettings,
     AppearanceSettings,
+    ChatEngineSettings,
     DiffSettings,
     EditorSettings,
     GitSettings,

@@ -5,12 +5,14 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,6 +30,7 @@ import (
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 	"github.com/ur-wesley/fabrik/gui/internal/proc"
 	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
+	"github.com/ur-wesley/fabrik/gui/internal/t3engine"
 )
 
 const (
@@ -67,6 +70,9 @@ var (
 	checkProvidersForFirstStart  = canvasapi.CheckProviderVersions
 	installProviderForFirstStart = canvasapi.InstallOrUpdateProvider
 	installProvider              = canvasapi.InstallOrUpdateProvider
+	installT3Engine              = func(ctx context.Context) (t3engine.InstallResult, error) {
+		return t3engine.New(t3engine.Config{}).InstallOrUpdate(ctx)
+	}
 )
 
 // providerNames are the ACP provider CLIs the sandbox installs and logs in.
@@ -113,6 +119,8 @@ commands:
   providers login [claude|opencode|cursor|antigravity]
         run the provider's interactive sign-in command; without a name, each
         provider in turn
+  t3 status [--json]   show T3 Code binary path, install state and engine status
+  t3 install           install or update the T3 Code engine binary
   doctor               print a sandbox and environment diagnostic report
   status               show config, fingerprint, engine state and device count
   service install      install a per-user service that runs "start" at login
@@ -142,6 +150,8 @@ func runServerCLI(args []string) int {
 		return cmdCert(rest)
 	case "providers":
 		return cmdProviders(rest)
+	case "t3":
+		return cmdT3(rest)
 	case "doctor":
 		return cmdDoctor()
 	case "status":
@@ -347,6 +357,9 @@ func runStart(parent context.Context, args []string) int {
 	fmt.Fprintln(cliOut, "Pair requests print an SAS code here: press y to approve or n to deny "+
 		"(or run `fabrik-server approve <sas>`); on the phone enter the 6-digit short code or scan the QR, "+
 		"and `fabrik-server pair` also works.")
+	if t3engine.DiscoverBinary("") == "" {
+		fmt.Fprintln(cliErr, "hint: t3 binary not found; install T3 Code with `fabrik-server t3 install` to enable AI chat")
+	}
 
 	if isInteractiveStdin() {
 		go runApprovalLoop(ctx, cliIn, cliOut, dir, preset)
@@ -1427,6 +1440,31 @@ func cmdDoctor() int {
 		_ = tw.Flush()
 	}
 
+	t3Snap := t3StatusSnapshot()
+	fmt.Fprintln(cliOut, "\nT3 Code engine:")
+	fmt.Fprintf(cliOut, "  Binary:      %s\n", valueOr(t3Snap.BinaryPath, "not found (run fabrik-server t3 install)"))
+	fmt.Fprintf(cliOut, "  State:       %s\n", t3Snap.State)
+	if t3Snap.Version != "" {
+		fmt.Fprintf(cliOut, "  Version:     %s\n", t3Snap.Version)
+	}
+	if t3Snap.Origin != "" {
+		fmt.Fprintf(cliOut, "  Origin:      %s\n", t3Snap.Origin)
+	}
+	mcpStatus := t3engine.InspectFabrikMCPWiring("")
+	fmt.Fprintln(cliOut, "  Fabrik MCP:")
+	for _, mcfg := range mcpStatus.Configs {
+		label := "missing"
+		switch {
+		case mcfg.Wired:
+			label = "wired"
+		case mcfg.Error != "":
+			label = "error (" + mcfg.Error + ")"
+		case mcfg.Exists:
+			label = "not wired"
+		}
+		fmt.Fprintf(cliOut, "    %-15s %s (%s)\n", mcfg.Kind+":", label, ghHostsLabel(mcfg.Path))
+	}
+
 	fmt.Fprintln(cliOut, "\nListening ports:")
 	if ports, err := remoteserver.ListListeningPorts(0); err != nil {
 		fmt.Fprintf(cliOut, "  unavailable: %v\n", err)
@@ -1645,4 +1683,180 @@ func runCommands(cmds [][]string) int {
 		}
 	}
 	return 0
+}
+
+type t3CLIStatus struct {
+	Installed       bool   `json:"installed"`
+	State           string `json:"state"`
+	BinaryPath      string `json:"binary_path,omitempty"`
+	Version         string `json:"version,omitempty"`
+	PinnedVersion   string `json:"pinned_version"`
+	ProtocolVersion int    `json:"protocol_version"`
+	BaseDir         string `json:"base_dir,omitempty"`
+	Origin          string `json:"origin,omitempty"`
+	Attached        bool   `json:"attached"`
+	LastError       string `json:"last_error,omitempty"`
+}
+
+func cmdT3(args []string) int {
+	if len(args) == 0 {
+		fmt.Fprintln(cliErr, "usage: fabrik-server t3 status [--json] | t3 install")
+		return 2
+	}
+	switch args[0] {
+	case "status":
+		return cmdT3Status(args[1:])
+	case "install":
+		return cmdT3Install(args[1:])
+	default:
+		fmt.Fprintf(cliErr, "fabrik-server: unknown t3 command %q\n", args[0])
+		return 2
+	}
+}
+
+func cmdT3Status(args []string) int {
+	fs := flag.NewFlagSet("t3 status", flag.ContinueOnError)
+	fs.SetOutput(cliErr)
+	jsonOut := fs.Bool("json", false, "output JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintln(cliErr, "usage: fabrik-server t3 status [--json]")
+		return 2
+	}
+	snap := t3StatusSnapshot()
+	if *jsonOut {
+		enc := json.NewEncoder(cliOut)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(snap); err != nil {
+			return fail(err)
+		}
+		return 0
+	}
+	fmt.Fprintf(cliOut, "Installed:   %t\n", snap.Installed)
+	fmt.Fprintf(cliOut, "State:       %s\n", snap.State)
+	fmt.Fprintf(cliOut, "Binary:      %s\n", valueOr(snap.BinaryPath, "not found (run fabrik-server t3 install)"))
+	if snap.Version != "" {
+		fmt.Fprintf(cliOut, "Version:     %s\n", snap.Version)
+	}
+	fmt.Fprintf(cliOut, "Pinned:      %s\n", snap.PinnedVersion)
+	fmt.Fprintf(cliOut, "Protocol:    %d\n", snap.ProtocolVersion)
+	fmt.Fprintf(cliOut, "Base dir:    %s\n", valueOr(snap.BaseDir, "(default)"))
+	if snap.Origin != "" {
+		fmt.Fprintf(cliOut, "Origin:      %s\n", snap.Origin)
+	}
+	if snap.Attached {
+		fmt.Fprintf(cliOut, "Attached:    %t\n", snap.Attached)
+	}
+	if snap.LastError != "" && snap.Installed {
+		fmt.Fprintf(cliOut, "Last error:  %s\n", snap.LastError)
+	}
+	return 0
+}
+
+func cmdT3Install(args []string) int {
+	fs := flag.NewFlagSet("t3 install", flag.ContinueOnError)
+	fs.SetOutput(cliErr)
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintln(cliErr, "usage: fabrik-server t3 install")
+		return 2
+	}
+	res, err := installT3Engine(context.Background())
+	if err != nil {
+		return fail(err)
+	}
+	action := "installed"
+	if res.Updated {
+		action = "updated"
+	}
+	fmt.Fprintf(cliOut, "t3: %s %s (version %s)\n", action,
+		valueOr(res.BinaryPath, "(unknown)"), valueOr(res.Version, "(unknown)"))
+	return 0
+}
+
+func t3StatusSnapshot() t3CLIStatus {
+	sup := t3engine.New(t3engine.Config{})
+	st := sup.Status()
+	bin := t3engine.DiscoverBinary("")
+	if bin == "" {
+		bin = st.BinaryPath
+	}
+	installed := bin != "" && st.State != t3engine.StateNotInstalled
+	snap := t3CLIStatus{
+		Installed:       installed,
+		State:           string(st.State),
+		BinaryPath:      bin,
+		Version:         st.Version,
+		PinnedVersion:   st.PinnedVersion,
+		ProtocolVersion: st.ProtocolVersion,
+		BaseDir:         st.BaseDir,
+		Origin:          st.Origin,
+		Attached:        st.Attached,
+		LastError:       st.LastError,
+	}
+	if !installed {
+		snap.State = string(t3engine.StateNotInstalled)
+		snap.BinaryPath = ""
+		return snap
+	}
+	if origin, version, ok := probeT3Runtime(st.BaseDir); ok {
+		snap.State = string(t3engine.StateRunning)
+		snap.Attached = true
+		snap.Origin = origin
+		if version != "" {
+			snap.Version = version
+		}
+	}
+	return snap
+}
+
+func probeT3Runtime(baseDir string) (origin, version string, ok bool) {
+	if strings.TrimSpace(baseDir) == "" {
+		return "", "", false
+	}
+	raw, err := os.ReadFile(filepath.Join(baseDir, "userdata", "server-runtime.json"))
+	if err != nil {
+		return "", "", false
+	}
+	var rt struct {
+		Port          int    `json:"port"`
+		Origin        string `json:"origin"`
+		ServerVersion string `json:"serverVersion"`
+	}
+	if json.Unmarshal(raw, &rt) != nil {
+		return "", "", false
+	}
+	origin = strings.TrimSpace(rt.Origin)
+	if origin == "" && rt.Port > 0 {
+		origin = fmt.Sprintf("http://127.0.0.1:%d", rt.Port)
+	}
+	if origin == "" {
+		return "", "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(origin, "/")+"/.well-known/t3/environment", nil)
+	if err != nil {
+		return "", "", false
+	}
+	resp, err := (&http.Client{Timeout: 500 * time.Millisecond}).Do(req)
+	if err != nil {
+		return "", "", false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", "", false
+	}
+	var env struct {
+		ServerVersion string `json:"serverVersion"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&env)
+	if v := strings.TrimSpace(env.ServerVersion); v != "" {
+		return origin, v, true
+	}
+	return origin, strings.TrimSpace(rt.ServerVersion), true
 }

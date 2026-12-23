@@ -65,12 +65,8 @@ func TestLoopFactoryOutcomeLifecycle(t *testing.T) {
 	fx := newLoopFixture(t)
 	app, b := fx.app, fx.b
 
-	sess, opErr := app.Chat.Start(b.ID, "opencode", "fake-default", `[]`)
-	if opErr != nil {
-		t.Fatalf("Chat.Start: %v", opErr)
-	}
 	o, opErr := app.Scheduler.CreateOutcome(b.ID, CanvasOutcomeInput{
-		ThoughtID: fx.discuss.ID, SessionID: sess.ID, Summary: "sum",
+		ThoughtID: fx.discuss.ID, Summary: "sum",
 	})
 	if opErr != nil {
 		t.Fatalf("CreateOutcome: %v", opErr)

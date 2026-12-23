@@ -21,7 +21,9 @@ func newResolverCore(t *testing.T) *coreServices {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	core := newCoreServices(ctx, events.NewHub(events.NewMulti()), "test")
+	hub := events.NewHub(events.NewMulti())
+	core := newCoreServices(ctx, hub, "test")
+	attachTestT3Core(t, core, hub)
 	t.Cleanup(core.shutdown)
 	return core
 }
@@ -59,9 +61,9 @@ func TestAccessResolverResolvesOwningRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateEdge: %v", err)
 	}
-	sess, err := canvasapi.StartChat(b.ID, canvasapi.ACPProviderOpenCode, "fake-default", "[]")
+	sess, err := core.Chat.Start(b.ID, "opencode", "fake-default", "{}")
 	if err != nil {
-		t.Fatalf("StartChat: %v", err)
+		t.Fatalf("Chat.Start: %v", err)
 	}
 	job, err := canvasapi.CreateQueueJob(b.ID, canvasapi.QueueJobInput{Title: "job", Kind: "verify"})
 	if err != nil {

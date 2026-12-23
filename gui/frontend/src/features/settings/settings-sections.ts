@@ -74,7 +74,7 @@ export const SECTIONS: readonly SectionMeta[] = [
     icon: 'i-mdi-console-line',
     title: 'CLI & MCP Runtime',
     blurb:
-      'Fabrik CLI & RTK binary resolution, version parity, MCP readiness, and managed installation.',
+      'Fabrik CLI & RTK binary resolution, T3 Code MCP wiring, MCP discovery, and managed installation.',
     scope: 'environment',
   },
   {
@@ -82,7 +82,8 @@ export const SECTIONS: readonly SectionMeta[] = [
     label: 'Providers',
     icon: 'i-mdi-robot-outline',
     title: 'Providers & Models',
-    blurb: 'Global ACP defaults, CLI configuration, usage limits, and enabled models.',
+    blurb:
+      'T3 Engine runtime, global defaults, provider configuration, usage limits, and enabled models.',
     scope: 'environment',
   },
   {

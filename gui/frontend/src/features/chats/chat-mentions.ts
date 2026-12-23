@@ -76,6 +76,8 @@ export interface HintMentionOption {
   readonly handle: string;
   readonly title: string;
   readonly desc: string;
+  /** Extra query words that surface this hint (e.g. `ticket` for `@issue:`). */
+  readonly aliases?: readonly string[];
 }
 
 /** Discoverable rich-context hints: type `@` to surface diff, issue, memory and symbol scopes. */
@@ -90,7 +92,8 @@ export const HINT_MENTIONS: readonly HintMentionOption[] = [
     id: 'issue',
     handle: '@issue:',
     title: 'Fabrik issue',
-    desc: 'Reference an issue by id, e.g. @issue:abc123',
+    desc: 'Reference an issue or ticket by id, e.g. @issue:abc123',
+    aliases: ['ticket', 'tickets'],
   },
   {
     id: 'memory',
@@ -183,7 +186,7 @@ export function extractMentionedFiles(
     const handle = `@${raw.toLowerCase()}`;
     if (
       raw !== '' &&
-      !/^(?:mcp|issue|symbol|memory|url|https?):/iu.test(raw) &&
+      !/^(?:mcp|issue|ticket|symbol|memory|url|https?):/iu.test(raw) &&
       !agentHandles.has(handle) &&
       (raw.includes('/') || raw.includes('.') || knownPaths.has(raw))
     ) {
@@ -244,7 +247,10 @@ export function filterMentionOptions(
           return (
             hint.id.toLowerCase().includes(head) ||
             hint.handle.toLowerCase().includes(head) ||
-            hint.title.toLowerCase().includes(q)
+            hint.title.toLowerCase().includes(q) ||
+            (hint.aliases ?? []).some(
+              (alias) => alias.toLowerCase().includes(head) || head.includes(alias.toLowerCase()),
+            )
           );
         })
   ).map((hint) => ({ kind: 'hint', hint, handle: hint.handle }));

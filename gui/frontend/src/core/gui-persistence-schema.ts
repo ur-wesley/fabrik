@@ -94,6 +94,12 @@ const UserSettingsSchema: z.ZodType<UserSettings> = z.object({
         auto_sync: false,
       }),
   }),
+  chat_engine: z
+    .object({
+      base_dir: z.string().default(''),
+      binary_path: z.string().default(''),
+    })
+    .default({ base_dir: '', binary_path: '' }),
 });
 
 export function parseUserSettingsPayload(raw: unknown): UserSettings | null {

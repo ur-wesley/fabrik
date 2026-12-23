@@ -338,3 +338,154 @@ func TestAppearanceRoundTripsAllFields(t *testing.T) {
 		t.Fatalf("expected reduce transparency true to survive round-trip")
 	}
 }
+
+func TestDefaultChatEngineSettings(t *testing.T) {
+	ce := DefaultUserSettings().ChatEngine
+	if ce.BaseDir != "" {
+		t.Fatalf("expected default chat engine base_dir empty, got %q", ce.BaseDir)
+	}
+	if ce.BinaryPath != "" {
+		t.Fatalf("expected default chat engine binary_path empty, got %q", ce.BinaryPath)
+	}
+}
+
+func TestNormalizeChatEngineSettings(t *testing.T) {
+	cases := []struct {
+		name       string
+		baseDir    string
+		binaryPath string
+		wantBase   string
+		wantBin    string
+	}{
+		{name: "empty paths stay empty"},
+		{
+			name:       "paths trimmed",
+			baseDir:    "  /home/user/.t3  ",
+			binaryPath: "\t/usr/local/bin/t3\n",
+			wantBase:   "/home/user/.t3",
+			wantBin:    "/usr/local/bin/t3",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := DefaultUserSettings()
+			in.ChatEngine = ChatEngineSettings{
+				BaseDir:    tc.baseDir,
+				BinaryPath: tc.binaryPath,
+			}
+			out := Normalize(in)
+			if out.ChatEngine.BaseDir != tc.wantBase {
+				t.Fatalf("expected base_dir %q, got %q", tc.wantBase, out.ChatEngine.BaseDir)
+			}
+			if out.ChatEngine.BinaryPath != tc.wantBin {
+				t.Fatalf("expected binary_path %q, got %q", tc.wantBin, out.ChatEngine.BinaryPath)
+			}
+		})
+	}
+}
+
+func TestChatEngineDefaultsWhenAbsent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.toml")
+	st := NewStore(func() (string, error) { return path, nil })
+
+	// Existing settings.toml without [chat_engine] keeps chat engine defaults.
+	if err := os.WriteFile(path, []byte("[appearance]\ntheme = \"dark\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := st.LoadOrInit()
+	if err != nil {
+		t.Fatalf("LoadOrInit: %v", err)
+	}
+	if loaded.ChatEngine.BaseDir != "" || loaded.ChatEngine.BinaryPath != "" {
+		t.Fatalf("expected default chat engine settings, got %+v", loaded.ChatEngine)
+	}
+	if loaded.Appearance.Theme != "dark" {
+		t.Fatalf("expected existing appearance theme preserved, got %q", loaded.Appearance.Theme)
+	}
+}
+
+func TestChatEngineLegacyModeIgnoredOnDecode(t *testing.T) {
+	for _, mode := range []string{"t3", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "settings.toml")
+			st := NewStore(func() (string, error) { return path, nil })
+
+			tomlBody := "[chat_engine]\nmode = \"" + mode + "\"\nbase_dir = \"/data/t3\"\nbinary_path = \"/usr/local/bin/t3\"\n"
+			if err := os.WriteFile(path, []byte(tomlBody), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := st.LoadOrInit()
+			if err != nil {
+				t.Fatalf("LoadOrInit with legacy mode=%q: %v", mode, err)
+			}
+			if loaded.ChatEngine.BaseDir != "/data/t3" || loaded.ChatEngine.BinaryPath != "/usr/local/bin/t3" {
+				t.Fatalf("unexpected chat engine settings: %+v", loaded.ChatEngine)
+			}
+			if _, err := st.Save(loaded); err != nil {
+				t.Fatalf("Save: %v", err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, chatEngineSection, found := strings.Cut(string(raw), "[chat_engine]")
+			if !found {
+				t.Fatalf("expected [chat_engine] section in saved TOML:\n%s", raw)
+			}
+			if strings.Contains(chatEngineSection, "mode =") {
+				t.Fatalf("expected Save to omit removed mode field from [chat_engine]:\n%s", chatEngineSection)
+			}
+		})
+	}
+}
+
+func TestChatEngineRoundTripsInTOML(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.toml")
+	st := NewStore(func() (string, error) { return path, nil })
+
+	cfg, err := st.LoadOrInit()
+	if err != nil {
+		t.Fatalf("LoadOrInit: %v", err)
+	}
+	cfg.Appearance.Theme = "dark"
+	cfg.Workflow.DefaultMode = "autopilot"
+	cfg.Sync.Global.Remote = "git@example.com:me/fabrik-sync.git"
+	cfg.ChatEngine = ChatEngineSettings{
+		BaseDir:    " /data/t3-home ",
+		BinaryPath: " /opt/t3/bin/t3 ",
+	}
+	saved, err := st.Save(cfg)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"[chat_engine]",
+		`base_dir = "/data/t3-home"`,
+		`binary_path = "/opt/t3/bin/t3"`,
+	} {
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("expected %q in settings.toml:\n%s", want, raw)
+		}
+	}
+
+	reloaded, err := st.LoadOrInit()
+	if err != nil {
+		t.Fatalf("LoadOrInit after save: %v", err)
+	}
+	if reloaded.ChatEngine != saved.ChatEngine {
+		t.Fatalf("expected chat engine round-trip %+v, got %+v", saved.ChatEngine, reloaded.ChatEngine)
+	}
+	if reloaded.Appearance.Theme != "dark" ||
+		reloaded.Workflow.DefaultMode != "autopilot" ||
+		reloaded.Sync.Global.Remote != cfg.Sync.Global.Remote {
+		t.Fatalf("expected existing settings preserved across round-trip: %+v", reloaded)
+	}
+}

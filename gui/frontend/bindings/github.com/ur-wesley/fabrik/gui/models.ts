@@ -878,6 +878,82 @@ export type SmartResult = codegraph$0.SmartResult;
 export type SnapshotResult = codegraph$0.SnapshotResult;
 
 /**
+ * T3EngineStatusInfo is the Wails-facing engine status snapshot. JSON tags
+ * mirror T3EngineStatusView in the settings T3 engine card.
+ */
+export interface T3EngineStatusInfo {
+    /**
+     * "running" | "starting" | "stopped" | "not_installed" | "error"
+     */
+    "state": string;
+
+    /**
+     * resolved t3 binary path
+     */
+    "binary_path": string;
+
+    /**
+     * version reported by the running engine
+     */
+    "version": string;
+
+    /**
+     * version expected by this build
+     */
+    "pinned_version": string;
+
+    /**
+     * orchestration protocol version
+     */
+    "protocol_version": number;
+
+    /**
+     * engine state directory
+     */
+    "base_dir": string;
+
+    /**
+     * local engine port
+     */
+    "port": number;
+
+    /**
+     * local engine origin URL
+     */
+    "origin": string;
+
+    /**
+     * whether attached to an external t3 serve
+     */
+    "attached": boolean;
+
+    /**
+     * configured ChatEngine.BaseDir in settings.toml
+     */
+    "config_base_dir": string;
+
+    /**
+     * configured ChatEngine.BinaryPath in settings.toml
+     */
+    "config_binary_path": string;
+
+    /**
+     * last engine error, if any
+     */
+    "last_error": string;
+
+    /**
+     * recent engine crashes
+     */
+    "crash_count": number;
+
+    /**
+     * whether Fabrik MCP is wired for the repo
+     */
+    "mcp_wired": boolean;
+}
+
+/**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type TerminalBufferSnapshot = terminal$0.BufferSnapshot;

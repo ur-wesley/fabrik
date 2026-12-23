@@ -53,11 +53,6 @@ func liveEntryForRequest(ctx context.Context, sess ACPSession, turnID string, re
 //nolint:gochecknoglobals // test seam for the provider a live turn starts on.
 var liveProviderFor = providerFor
 
-// SendChat sends a message synchronously without a streaming emit callback.
-func SendChat(sessionID, message string) (ChatSendOut, error) {
-	return StreamChat(sessionID, message, nil)
-}
-
 // StreamChat appends the user message, drains provider events invoking emit
 // per event, persists the assistant message, and returns everything.
 func StreamChat(sessionID, message string, emit func(ev PatchEvent, index int)) (ChatSendOut, error) {
@@ -157,12 +152,6 @@ func StreamChatWithGitAccess(
 		return ChatSendOut{}, err
 	}
 	defaultActiveTurns.setGitWrite(sid, activeTurn, gitWrite)
-	controlIdleCompaction().Cancel(sid)
-	if controlBackgroundCompaction().MaybeApplyBeforeTurn(ctx, sid, sess, message) {
-		if updated, gerr := canvasstore.GetACPSession(ctx, sid); gerr == nil {
-			sess = updated
-		}
-	}
 	if request.buildStatus() {
 		markBuildStatusRunning(ctx, sid)
 	}
@@ -902,7 +891,6 @@ func finalizeChatTurn(
 	// deferred endTurnCheckpoint re-runs harmlessly.
 	endTurnCheckpoint(ctx, sid, userMsgID, turnRepo)
 	backfillTurnArtifacts(ctx, sid, userMsgID, turnRepo, seenArtifactPaths, artifactsChanged)
-	prevContextTokens := sess.LastContextTokens
 	sess = persistChatTurnUsage(ctx, sid, sess, message, body, events)
 	res := ChatSendOut{Session: sess, Events: events, Replies: replies, ArtifactsChanged: *artifactsChanged}
 	if streamErr != nil {
@@ -910,8 +898,6 @@ func finalizeChatTurn(
 	}
 	// The turn ran without error, so the transcript is delivered and the next turn must not repeat it.
 	res = clearReplayPending(ctx, sid, sess, res)
-	controlIdleCompaction().OnTurnCompleted(ctx, res.Session, message)
-	controlBackgroundCompaction().OnTurnCompleted(ctx, res.Session, prevContextTokens)
 	return res, nil
 }
 

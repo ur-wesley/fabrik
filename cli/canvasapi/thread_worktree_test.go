@@ -83,20 +83,6 @@ func TestRemoveRefusesDirtyUnlessForced(t *testing.T) {
 	require.NoError(t, RemoveThreadWorktree(ctx, boardID, sess.ID, true))
 }
 
-func TestForkClearsWorktree(t *testing.T) {
-	boardID, sess, _ := setupWorktreeRepo(t)
-	ctx := background()
-	_, err := CreateThreadWorktree(ctx, boardID, sess.ID, "forkme")
-	require.NoError(t, err)
-	msg, err := canvasstore.AppendChatMessage(ctx, sess.ID, "user", "hello", "", "")
-	require.NoError(t, err)
-	fork, err := ForkChat(sess.ID, msg.ID)
-	require.NoError(t, err)
-	assert.Empty(t, fork.WorktreePath, "forks must never alias the parent worktree (E10)")
-	assert.Empty(t, fork.WorktreeBranch)
-	assert.Empty(t, fork.BaseBranch)
-}
-
 func TestHomeBoardRefusesWorktree(t *testing.T) {
 	t.Setenv("FABRIK_CANVAS_DIR", t.TempDir())
 	ResetForTest()

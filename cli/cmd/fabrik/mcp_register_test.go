@@ -80,10 +80,15 @@ func TestMCPRegisterConnectWritesProxy(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, out, "connect")
 	assert.Contains(t, out, apps.Gemini)
+	assert.Contains(t, out, apps.T3Code)
 
 	var oc map[string]any
 	require.NoError(t, json.Unmarshal(readRegisterFile(t, filepath.Join(repo, "opencode.json")), &oc))
 	assert.Equal(t, []any{mcpconfig.Command(), "mcp", "--connect"}, ocFabrikEntry(t, oc)["command"])
+
+	var t3 map[string]any
+	require.NoError(t, json.Unmarshal(readRegisterFile(t, filepath.Join(repo, ".mcp.json")), &t3))
+	assert.Equal(t, []any{"mcp", "--connect"}, cursorFabrikEntry(t, t3)["args"])
 
 	var gemini map[string]any
 	require.NoError(t, json.Unmarshal(readRegisterFile(t, filepath.Join(
@@ -122,12 +127,32 @@ func TestResolveRegisterApps(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, apps.All, selected)
 
-	selected, err = resolveRegisterApps([]string{"pi,gemini"}, false)
+	selected, err = resolveRegisterApps([]string{"pi,gemini,t3code"}, false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{apps.Pi, apps.Gemini}, selected)
+	assert.Equal(t, []string{apps.Pi, apps.Gemini, apps.T3Code}, selected)
 
 	_, err = resolveRegisterApps([]string{"nope"}, false)
 	require.Error(t, err)
+}
+
+func TestMCPRegisterT3CodeStdioWritesDotMCPJSON(t *testing.T) {
+	isolateRegisterHome(t)
+	repo := t.TempDir()
+	dotMCP := filepath.Join(repo, ".mcp.json")
+	require.NoError(t, os.WriteFile(dotMCP, []byte(`{"mcpServers":{"other":{"command":"other"}}}`), 0o644))
+
+	out, err := run(t, "mcp", "register",
+		"--transport", "stdio", "--app", "t3code", "--repo", repo)
+	require.NoError(t, err)
+	assert.Contains(t, out, "t3code")
+
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal(readRegisterFile(t, dotMCP), &doc))
+	servers := doc["mcpServers"].(map[string]any)
+	assert.Contains(t, servers, "other")
+	t3Fabrik := cursorFabrikEntry(t, doc)
+	assert.Equal(t, mcpconfig.Command(), t3Fabrik["command"])
+	assert.Equal(t, []any{"mcp"}, t3Fabrik["args"])
 }
 
 // TestResolveRegisterTransport covers transport resolution against a live

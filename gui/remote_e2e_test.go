@@ -122,7 +122,9 @@ func startE2EHostConfig(t *testing.T, approver remoteserver.Approver, base remot
 	t.Cleanup(cancel)
 
 	fan := events.NewMulti()
-	core := newCoreServices(ctx, events.NewHub(fan), e2eAppVersion)
+	hub := events.NewHub(fan)
+	core := newCoreServices(ctx, hub, e2eAppVersion)
+	attachTestT3Core(t, core, hub)
 	t.Cleanup(core.shutdown)
 
 	root := t.TempDir()
@@ -553,7 +555,7 @@ func e2eJSONFragment(t *testing.T, s string) string {
 // startChatE2E starts a chat on a board through an invoked RPC (fake provider) and returns its session ID.
 func startChatE2E(t *testing.T, conn *remoteclient.Conn, boardID string) string {
 	t.Helper()
-	raw, err := invokeE2E(t, conn, "ChatService.Start", boardID, "opencode", "fake-default", "[]")
+	raw, err := invokeE2E(t, conn, "ChatService.Start", boardID, "opencode", "fake-default", "{}")
 	if err != nil {
 		t.Fatalf("ChatService.Start(%s): %v", boardID, err)
 	}

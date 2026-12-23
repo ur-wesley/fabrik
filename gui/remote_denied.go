@@ -20,4 +20,6 @@ var remoteDeniedMethods = map[string]bool{
 	"WorkspaceService.CreateProject":            true,
 	"WorkspaceService.DefaultProjectsDir":       true,
 	"SchedulerService.RecoverOrphans":           true,
+	// SetT3Backend is a startup/test wiring seam, not an RPC.
+	"ChatService.SetT3Backend": true,
 }

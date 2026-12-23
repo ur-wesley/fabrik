@@ -10,6 +10,7 @@ import {
   formatDiffStat,
   formatRelativeChatTime,
   isBuildThread,
+  isSubagentThread,
   parsePins,
   providerBadgeVariant,
   serializePins,
@@ -331,6 +332,18 @@ describe('buildStatusLabel', () => {
   it('returns null for blank or unknown statuses', () => {
     expect(buildStatusLabel('')).toBeNull();
     expect(buildStatusLabel('unknown-state')).toBeNull();
+  });
+});
+
+describe('isSubagentThread', () => {
+  it('matches only the subagent thread kind', () => {
+    expect(isSubagentThread({ thread_kind: 'subagent' })).toBe(true);
+    expect(isSubagentThread({ thread_kind: '  SubAgent  ' })).toBe(true);
+    expect(isSubagentThread({ thread_kind: 'discuss', parent_session_id: 'cas-parent' })).toBe(
+      false,
+    );
+    expect(isSubagentThread({ thread_kind: 'build' })).toBe(false);
+    expect(isSubagentThread({})).toBe(false);
   });
 });
 

@@ -188,6 +188,14 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.EnsureProjectBoard',
     () => Bindings.ChatService.EnsureProjectBoard,
   ),
+  EnsureT3MCPWiring: routed(
+    'ChatService.EnsureT3MCPWiring',
+    () => Bindings.ChatService.EnsureT3MCPWiring,
+  ),
+  EnsureT3MCPWiringTargets: routed(
+    'ChatService.EnsureT3MCPWiringTargets',
+    () => Bindings.ChatService.EnsureT3MCPWiringTargets,
+  ),
   FlowEvaluateGate: routed(
     'ChatService.FlowEvaluateGate',
     () => Bindings.ChatService.FlowEvaluateGate,
@@ -201,14 +209,26 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.GetSessionTools',
     () => Bindings.ChatService.GetSessionTools,
   ),
+  GetT3ServerSettings: routed(
+    'ChatService.GetT3ServerSettings',
+    () => Bindings.ChatService.GetT3ServerSettings,
+  ),
   GetWorktreeStatus: routed(
     'ChatService.GetWorktreeStatus',
     () => Bindings.ChatService.GetWorktreeStatus,
   ),
   History: routed('ChatService.History', () => Bindings.ChatService.History),
+  InspectT3MCPWiring: routed(
+    'ChatService.InspectT3MCPWiring',
+    () => Bindings.ChatService.InspectT3MCPWiring,
+  ),
   InstallOrUpdateProvider: routed(
     'ChatService.InstallOrUpdateProvider',
     () => Bindings.ChatService.InstallOrUpdateProvider,
+  ),
+  InstallOrUpdateT3Engine: routed(
+    'ChatService.InstallOrUpdateT3Engine',
+    () => Bindings.ChatService.InstallOrUpdateT3Engine,
   ),
   Interrupt: routed('ChatService.Interrupt', () => Bindings.ChatService.Interrupt),
   ListActiveSessions: routed(
@@ -233,6 +253,7 @@ export const ChatService: typeof Bindings.ChatService = {
   ListQueue: routed('ChatService.ListQueue', () => Bindings.ChatService.ListQueue),
   ListSessions: routed('ChatService.ListSessions', () => Bindings.ChatService.ListSessions),
   LogoutProvider: routed('ChatService.LogoutProvider', () => Bindings.ChatService.LogoutProvider),
+  MarkVisited: routed('ChatService.MarkVisited', () => Bindings.ChatService.MarkVisited),
   MoveSessionToProject: routed(
     'ChatService.MoveSessionToProject',
     () => Bindings.ChatService.MoveSessionToProject,
@@ -256,6 +277,10 @@ export const ChatService: typeof Bindings.ChatService = {
     'ChatService.RecommendQuestion',
     () => Bindings.ChatService.RecommendQuestion,
   ),
+  RefreshT3Providers: routed(
+    'ChatService.RefreshT3Providers',
+    () => Bindings.ChatService.RefreshT3Providers,
+  ),
   RejectQuestion: routed('ChatService.RejectQuestion', () => Bindings.ChatService.RejectQuestion),
   RemoveQueued: routed('ChatService.RemoveQueued', () => Bindings.ChatService.RemoveQueued),
   RemoveWorktree: routed('ChatService.RemoveWorktree', () => Bindings.ChatService.RemoveWorktree),
@@ -277,6 +302,10 @@ export const ChatService: typeof Bindings.ChatService = {
   ResizeProviderAuthSession: routed(
     'ChatService.ResizeProviderAuthSession',
     () => Bindings.ChatService.ResizeProviderAuthSession,
+  ),
+  RestartT3Engine: routed(
+    'ChatService.RestartT3Engine',
+    () => Bindings.ChatService.RestartT3Engine,
   ),
   RestoreFilesFrom: routed(
     'ChatService.RestoreFilesFrom',
@@ -306,6 +335,7 @@ export const ChatService: typeof Bindings.ChatService = {
     () => Bindings.ChatService.SetAutoContinue,
   ),
   SetFlow: routed('ChatService.SetFlow', () => Bindings.ChatService.SetFlow),
+  SetPinned: routed('ChatService.SetPinned', () => Bindings.ChatService.SetPinned),
   SetProvider: routed('ChatService.SetProvider', () => Bindings.ChatService.SetProvider),
   SetScope: routed('ChatService.SetScope', () => Bindings.ChatService.SetScope),
   SetSessionTools: routed(
@@ -341,11 +371,20 @@ export const ChatService: typeof Bindings.ChatService = {
   ),
   Steer: routed('ChatService.Steer', () => Bindings.ChatService.Steer),
   SteerDirect: routed('ChatService.SteerDirect', () => Bindings.ChatService.SteerDirect),
+  T3EngineStatus: routed('ChatService.T3EngineStatus', () => Bindings.ChatService.T3EngineStatus),
   TurnChanges: routed('ChatService.TurnChanges', () => Bindings.ChatService.TurnChanges),
   UndoTurn: routed('ChatService.UndoTurn', () => Bindings.ChatService.UndoTurn),
   UpdateAllProviders: routed(
     'ChatService.UpdateAllProviders',
     () => Bindings.ChatService.UpdateAllProviders,
+  ),
+  UpdateT3EngineConfig: routed(
+    'ChatService.UpdateT3EngineConfig',
+    () => Bindings.ChatService.UpdateT3EngineConfig,
+  ),
+  UpdateT3ServerSettings: routed(
+    'ChatService.UpdateT3ServerSettings',
+    () => Bindings.ChatService.UpdateT3ServerSettings,
   ),
   UsageAndErrorAnalytics: routed(
     'ChatService.UsageAndErrorAnalytics',

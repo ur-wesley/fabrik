@@ -257,7 +257,7 @@ degrades to a working stdio server, so a host never loses the Fabrik tools.`,
 		},
 	}
 	cmd.Flags().StringArrayVar(&appFlags, "app", nil,
-		"app to configure (repeatable or comma-separated): cursor,opencode,pi,antigravity,gemini,deepseek")
+		"app to configure (repeatable or comma-separated): cursor,opencode,pi,antigravity,gemini,deepseek,t3code")
 	cmd.Flags().StringVar(&transport, "transport", registerTransportAuto, "transport: auto, http, connect, or stdio")
 	cmd.Flags().StringVar(&repoPath, "repo", "", "repository root for project configs (default: current directory)")
 	cmd.Flags().BoolVar(&allApps, "all", false, "configure every supported app")

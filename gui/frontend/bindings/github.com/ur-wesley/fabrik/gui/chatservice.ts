@@ -13,6 +13,9 @@ import { Call as $Call, CancellablePromise as $CancellablePromise } from "@wails
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
 import * as canvasapi$0 from "../cli/canvasapi/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
+import * as t3engine$0 from "./internal/t3engine/models.js";
 
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -82,16 +85,14 @@ export function DismissCompactionPrompt(sessionID: string, dismissed: boolean): 
 }
 
 /**
- * EditQueued rewrites a queued message body, keeping its place in the queue. The edit can only keep or narrow the
- * item's stored Git ceiling: a trusted local edit keeps it, a remote edit without CapGitWrite lowers it.
+ * EditQueued rewrites a queued message body, keeping its place in the queue.
  */
 export function EditQueued(sessionID: string, queueID: string, message: string): $CancellablePromise<$models.CanvasChatQueueItem | null> {
     return $Call.ByID(2669821750, sessionID, queueID, message);
 }
 
 /**
- * Enqueue appends a message to a session's queue and starts draining it when no turn is running. The request's
- * trusted Git ceiling is stored with the row, so this message keeps it no matter which sender's drain pops it later.
+ * Enqueue appends a message to a session's queue via the t3 engine.
  */
 export function Enqueue(sessionID: string, message: string, attachmentsJSON: string): $CancellablePromise<$models.CanvasChatQueueItem | null> {
     return $Call.ByID(3020119739, sessionID, message, attachmentsJSON);
@@ -106,13 +107,28 @@ export function EnsureProjectBoard(repoPath: string): $CancellablePromise<canvas
     return $Call.ByID(487671378, repoPath);
 }
 
+/**
+ * EnsureT3MCPWiring additively wires Fabrik's MCP server into the repository's
+ * MCP configs so t3 sessions can reach Fabrik tools.
+ */
+export function EnsureT3MCPWiring(repoPath: string): $CancellablePromise<t3engine$0.MCPWiringStatus | null> {
+    return $Call.ByID(2078917390, repoPath);
+}
+
+/**
+ * EnsureT3MCPWiringTargets additively wires Fabrik's MCP server into the
+ * selected project/user MCP config targets and returns a live T3 MCP report.
+ */
+export function EnsureT3MCPWiringTargets(repoPath: string, targetKinds: string[] | null): $CancellablePromise<t3engine$0.T3MCPReport | null> {
+    return $Call.ByID(2861450276, repoPath, targetKinds);
+}
+
 export function FlowEvaluateGate($in: canvasapi$0.FlowGateInput): $CancellablePromise<canvasapi$0.FlowVerdict | null> {
     return $Call.ByID(479989735, $in);
 }
 
 /**
- * Fork copies the transcript up to and including the reply after messageID into a new session. The fork replays the
- * copied transcript on its first turn.
+ * Fork copies the transcript up to and including the reply after messageID into a new session.
  */
 export function Fork(sessionID: string, messageID: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(2946883927, sessionID, messageID);
@@ -142,6 +158,13 @@ export function GetSessionTools(sessionID: string, repoPath: string): $Cancellab
 }
 
 /**
+ * GetT3ServerSettings fetches t3's native server settings.
+ */
+export function GetT3ServerSettings(): $CancellablePromise<t3engine$0.T3ServerSettings | null> {
+    return $Call.ByID(3501812590);
+}
+
+/**
  * GetWorktreeStatus reports the thread worktree's branch, ahead/behind and
  * dirty state.
  */
@@ -153,8 +176,24 @@ export function History(sessionID: string, limit: number): $CancellablePromise<$
     return $Call.ByID(2781216029, sessionID, limit);
 }
 
+/**
+ * InspectT3MCPWiring inspects local MCP config wiring and (when the t3 engine is
+ * attached) live T3 MCP server discovery and startup failures.
+ */
+export function InspectT3MCPWiring(repoPath: string): $CancellablePromise<t3engine$0.T3MCPReport | null> {
+    return $Call.ByID(592339746, repoPath);
+}
+
 export function InstallOrUpdateProvider(provider: string): $CancellablePromise<$models.CanvasProviderActionResult | null> {
     return $Call.ByID(742046427, provider);
+}
+
+/**
+ * InstallOrUpdateT3Engine installs or updates the t3 binary and returns the
+ * installer result.
+ */
+export function InstallOrUpdateT3Engine(): $CancellablePromise<t3engine$0.InstallResult | null> {
+    return $Call.ByID(3524708969);
 }
 
 export function Interrupt(sessionID: string): $CancellablePromise<void> {
@@ -207,8 +246,6 @@ export function ListModels(provider: string): $CancellablePromise<$models.Canvas
  * ListProjectSessions returns every non-archived chat session across all
  * boards of the project linked to repoPath, newest activity first. The
  * returned slice is non-nil even when the project has no boards or sessions.
- * ACPSession carries no UpdatedAt column; the ordering key is the newest of
- * LastTurnAt, LastMessageAt and CreatedAt, matching the chat sidebar.
  */
 export function ListProjectSessions(repoPath: string): $CancellablePromise<canvasapi$0.ACPSession[] | null> {
     return $Call.ByID(91738933, repoPath);
@@ -227,6 +264,13 @@ export function ListSessions(boardID: string): $CancellablePromise<$models.Canva
 
 export function LogoutProvider(provider: string, target: string): $CancellablePromise<$models.CanvasProviderAuthActionResult | null> {
     return $Call.ByID(3084004748, provider, target);
+}
+
+/**
+ * MarkVisited marks a t3 thread as visited/opened.
+ */
+export function MarkVisited(sessionID: string): $CancellablePromise<void> {
+    return $Call.ByID(3375593516, sessionID);
 }
 
 /**
@@ -288,6 +332,14 @@ export function RecommendQuestion(sessionID: string, questionJSON: string): $Can
     return $Call.ByID(731906715, sessionID, questionJSON);
 }
 
+/**
+ * RefreshT3Providers triggers a live provider re-probe in t3 and returns the
+ * updated provider discovery cards.
+ */
+export function RefreshT3Providers(): $CancellablePromise<$models.CanvasACPDiscovery[] | null> {
+    return $Call.ByID(2494194343);
+}
+
 export function RejectQuestion(sessionID: string, formID: string): $CancellablePromise<void> {
     return $Call.ByID(3302318884, sessionID, formID);
 }
@@ -346,26 +398,31 @@ export function ResizeProviderAuthSession(sessionID: string, cols: number, rows:
 }
 
 /**
- * RestoreFilesFrom restores the files of userMessageID and all later turns
- * without deleting chat messages or resetting the provider session. It tells
- * every window that files changed when it restored files, and the chat history
- * stays intact.
+ * RestartT3Engine restarts the supervised local t3 engine and returns the
+ * updated status snapshot.
+ */
+export function RestartT3Engine(): $CancellablePromise<$models.T3EngineStatusInfo | null> {
+    return $Call.ByID(829371669);
+}
+
+/**
+ * RestoreFilesFrom restores files via t3code checkpoint rollback for userMessageID
+ * and tells every window that files changed.
  */
 export function RestoreFilesFrom(sessionID: string, userMessageID: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(4240176542, sessionID, userMessageID);
 }
 
 /**
- * ResumeAutoContinue resets the auto-continue circuit breaker and enqueues one
- * manual continuation turn, draining it when the session is idle (E9).
+ * ResumeAutoContinue resets the auto-continue circuit breaker. T3 manages
+ * continuation natively, so this is a no-op once the backend is available.
  */
 export function ResumeAutoContinue(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(2033348966, sessionID);
 }
 
 /**
- * ResumeQueue clears the queue pause and drains the queue when the session is idle. ctx is the caller's request context
- * only: every drained message keeps the Git ceiling it was queued with.
+ * ResumeQueue clears the queue pause so queued messages can run.
  */
 export function ResumeQueue(sessionID: string): $CancellablePromise<void> {
     return $Call.ByID(2607313815, sessionID);
@@ -373,9 +430,7 @@ export function ResumeQueue(sessionID: string): $CancellablePromise<void> {
 
 /**
  * Rewind removes userMessageID and everything after it, and restores that turn's before snapshot over the paths the
- * rewound turns changed when restoreFiles is set. It returns the truncated session and the removed message for the
- * composer, tells every window that files changed when it restored files, and announces the truncated session so other
- * windows and remote viewers refresh.
+ * rewound turns changed when restoreFiles is set.
  */
 export function Rewind(sessionID: string, userMessageID: string, restoreFiles: boolean): $CancellablePromise<$models.CanvasRewindResult | null> {
     return $Call.ByID(1834886656, sessionID, userMessageID, restoreFiles);
@@ -392,9 +447,7 @@ export function RewindPreview(sessionID: string, userMessageID: string): $Cancel
 }
 
 /**
- * Send starts a turn synchronously without streaming patches. Git writes the
- * agent requests are capped by the caller's remote CapGitWrite; a local desktop
- * caller keeps full local Git write ability.
+ * Send starts a turn synchronously without streaming patches.
  */
 export function Send(sessionID: string, message: string): $CancellablePromise<$models.CanvasChatSend | null> {
     return $Call.ByID(2164379061, sessionID, message);
@@ -425,6 +478,7 @@ export function SetAgent(sessionID: string, agent: string): $CancellablePromise<
 
 /**
  * SetAutoContinue toggles automatic continuation wakes for a chat thread.
+ * T3 manages continuation natively; this returns the current session snapshot.
  */
 export function SetAutoContinue(boardID: string, sessionID: string, enabled: boolean): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(1006522355, boardID, sessionID, enabled);
@@ -435,9 +489,14 @@ export function SetFlow(sessionID: string, flowJSON: string): $CancellablePromis
 }
 
 /**
- * SetProvider switches a session to another provider or model and asks its next turn to replay the transcript. The
- * switch changes a session other windows already show, so it is announced like a fork, and a message queued behind the
- * switch is drained.
+ * SetPinned pins or unpins a t3 thread.
+ */
+export function SetPinned(sessionID: string, pinned: boolean): $CancellablePromise<$models.CanvasACPSession | null> {
+    return $Call.ByID(436028683, sessionID, pinned);
+}
+
+/**
+ * SetProvider switches a session to another provider or model.
  */
 export function SetProvider(sessionID: string, provider: string, model: string): $CancellablePromise<$models.CanvasACPSession | null> {
     return $Call.ByID(2917132424, sessionID, provider, model);
@@ -522,18 +581,24 @@ export function StartWithToolsOptions(boardID: string, provider: string, model: 
 }
 
 /**
- * Steer moves a queued message to the head and interrupts the running turn without pausing the queue. ctx is the
- * caller's request context only: the drain runs each message with its own stored Git ceiling.
+ * Steer moves a queued message to the head and steers or starts the running turn.
  */
 export function Steer(sessionID: string, queueID: string): $CancellablePromise<void> {
     return $Call.ByID(2814745672, sessionID, queueID);
 }
 
 /**
- * SteerDirect steers a message directly, injecting it into a live turn when possible or queueing it otherwise.
+ * SteerDirect steers a message directly, injecting it into a live turn when possible or starting it otherwise.
  */
 export function SteerDirect(sessionID: string, message: string, attachmentsJSON: string): $CancellablePromise<canvasapi$0.SteerOutcome | null> {
     return $Call.ByID(2424889241, sessionID, message, attachmentsJSON);
+}
+
+/**
+ * T3EngineStatus reports the local t3 engine status for the settings card.
+ */
+export function T3EngineStatus(repoPath: string): $CancellablePromise<$models.T3EngineStatusInfo | null> {
+    return $Call.ByID(71096906, repoPath);
 }
 
 /**
@@ -545,9 +610,9 @@ export function TurnChanges(sessionID: string, userMessageID: string): $Cancella
 }
 
 /**
- * UndoTurn puts the turn's own changed files back to their before snapshot. pathsJSON selects a subset; an empty
- * string or "[]" undoes every path the turn changed. It returns the paths it restored and tells every window that
- * files changed, so open file views refresh.
+ * UndoTurn rewinds the turn's checkpoint in t3code when pathsJSON is empty or
+ * "[]". Per-file partial undo is rejected explicitly because t3code
+ * checkpoints are turn-atomic.
  */
 export function UndoTurn(sessionID: string, userMessageID: string, pathsJSON: string): $CancellablePromise<string[] | null> {
     return $Call.ByID(3964291618, sessionID, userMessageID, pathsJSON);
@@ -555,6 +620,22 @@ export function UndoTurn(sessionID: string, userMessageID: string, pathsJSON: st
 
 export function UpdateAllProviders(): $CancellablePromise<$models.CanvasProviderActionResult[] | null> {
     return $Call.ByID(3289841289);
+}
+
+/**
+ * UpdateT3EngineConfig persists ChatEngine.BaseDir and ChatEngine.BinaryPath to
+ * settings.toml, reconfigures the supervised t3 engine, emits t3-engine-status,
+ * and returns the updated status snapshot.
+ */
+export function UpdateT3EngineConfig(baseDir: string, binaryPath: string): $CancellablePromise<$models.T3EngineStatusInfo | null> {
+    return $Call.ByID(120113615, baseDir, binaryPath);
+}
+
+/**
+ * UpdateT3ServerSettings applies a partial patch to t3's native server settings.
+ */
+export function UpdateT3ServerSettings(patch: t3engine$0.T3ServerSettingsPatch): $CancellablePromise<t3engine$0.T3ServerSettings | null> {
+    return $Call.ByID(535224333, patch);
 }
 
 /**

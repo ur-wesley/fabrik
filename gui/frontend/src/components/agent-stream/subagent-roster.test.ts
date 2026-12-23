@@ -196,9 +196,11 @@ describe('subagentProviderIcon / subagentProviderLabel', () => {
     expect(subagentProviderLabel('opencode')).toBe('OpenCode');
   });
 
-  it('normalizes unknown providers to the OpenCode glyph', () => {
-    expect(subagentProviderIcon('something-else')).toBe('i-simple-icons-opencode');
-    expect(subagentProviderLabel('something-else')).toBe('OpenCode');
+  it('maps unknown dynamic providers to the robot glyph and title-cased label', () => {
+    expect(subagentProviderIcon('something-else')).toBe('i-mdi-robot-outline');
+    expect(subagentProviderLabel('something-else')).toBe('Something Else');
+    expect(subagentProviderIcon('codex')).toBe('i-simple-icons-openai');
+    expect(subagentProviderLabel('codex')).toBe('Codex');
   });
 });
 

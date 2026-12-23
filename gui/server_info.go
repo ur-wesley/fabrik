@@ -14,6 +14,7 @@ import (
 	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/remoteserver"
 	"github.com/ur-wesley/fabrik/gui/internal/repopath"
+	"github.com/ur-wesley/fabrik/gui/internal/t3engine"
 	"github.com/ur-wesley/fabrik/gui/internal/workspace"
 )
 
@@ -134,20 +135,26 @@ func detectTools(names []string) []string {
 // hasTool reports whether name resolves to an installed tool. Chromium is
 // special: the sandbox container does not ship a `chromium` executable on
 // PATH. Playwright installs Chromium under PLAYWRIGHT_BROWSERS_PATH instead,
-// so a missing PATH lookup falls back to detectPlaywrightChromium.
+// so a missing PATH lookup falls back to detectPlaywrightChromium. Similarly,
+// `t3` may be installed in user/system tool directories outside PATH, so a
+// missing PATH lookup falls back to t3engine.DiscoverBinary.
 func hasTool(name string) bool {
 	if _, err := exec.LookPath(name); err == nil {
 		return true
 	}
-	if name != "chromium" {
+	switch name {
+	case "t3":
+		return t3engine.DiscoverBinary("") != ""
+	case "chromium":
+		for _, alt := range []string{"chromium-browser", "google-chrome"} {
+			if _, err := exec.LookPath(alt); err == nil {
+				return true
+			}
+		}
+		return detectPlaywrightChromium() != ""
+	default:
 		return false
 	}
-	for _, alt := range []string{"chromium-browser", "google-chrome"} {
-		if _, err := exec.LookPath(alt); err == nil {
-			return true
-		}
-	}
-	return detectPlaywrightChromium() != ""
 }
 
 // detectPlaywrightChromium returns the Chromium executable installed by

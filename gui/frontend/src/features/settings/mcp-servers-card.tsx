@@ -18,6 +18,10 @@ import { GroupLabel, SettingCard } from './settings-ui';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
 
+function isRepoScopedHost(app: string): boolean {
+  return app === 'opencode' || app === 't3code';
+}
+
 export interface McpServersCardProps {
   readonly repoPath?: string | null;
   /** False pauses the repo probes while Settings is not on screen. Defaults to true. */
@@ -127,7 +131,7 @@ export function McpServersCard(props: McpServersCardProps): JSX.Element {
       }
       const next: Record<string, boolean> = {};
       for (const host of res.value) {
-        if (!host.registered && (host.app !== 'opencode' || repo() !== '')) {
+        if (!host.registered && (!isRepoScopedHost(host.app) || repo() !== '')) {
           next[host.app] = true;
         }
       }
@@ -468,7 +472,7 @@ export function McpServersCard(props: McpServersCardProps): JSX.Element {
                         <Checkbox
                           size="sm"
                           checked={selectedApps()[host.app] === true}
-                          disabled={host.app === 'opencode' && repo() === ''}
+                          disabled={isRepoScopedHost(host.app) && repo() === ''}
                           onChange={(checked) =>
                             setSelectedApps((prev) => ({ ...prev, [host.app]: checked }))
                           }

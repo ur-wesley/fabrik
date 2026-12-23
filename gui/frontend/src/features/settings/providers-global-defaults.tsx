@@ -1,19 +1,28 @@
-import { Show, createEffect, createSignal, type JSX } from 'solid-js';
+import {
+  Show,
+  createEffect,
+  createMemo,
+  createSignal,
+  onCleanup,
+  onMount,
+  type JSX,
+} from 'solid-js';
 import { toast } from 'solid-sonner';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { SelectField } from '../../components/ui/select';
-import { Switch } from '../../components/ui/switch';
+import { api } from '../../lib/api';
 import {
   CANVAS_ACCESS_MODES,
   CANVAS_CHAT_AGENTS,
+  acpProviderLabel,
   normalizeCanvasACPProvider,
   normalizeCanvasAccessMode,
   normalizeCanvasChatAgent,
   type IdleCompactionMode,
 } from '../../types/canvas';
 import { providerConfigOf, type ProviderId } from './provider-config-helpers';
-import { PROVIDERS, useSettingsConfigStore } from './settings-config-store';
+import { buildProviderList, useSettingsConfigStore } from './settings-config-store';
 import { GroupLabel, SettingCard, SettingRow } from './settings-ui';
 
 interface ProvidersGlobalDefaultsProps {
@@ -37,12 +46,30 @@ function normalizeIdleCompaction(value: string): IdleCompactionMode {
   return 'on_return';
 }
 
-/** Global provider defaults: default provider/agent/access mode and the agent timeout. */
+/** Global provider defaults: default provider/agent/access mode, idle compaction, and agent timeout. */
 export function ProvidersGlobalDefaults(props: ProvidersGlobalDefaultsProps): JSX.Element {
   const store = useSettingsConfigStore();
   const [timeoutDraft, setTimeoutDraft] = createSignal(
     String(store.config().acp?.timeout_seconds ?? 600),
   );
+  const [t3IdleCompaction, setT3IdleCompaction] = createSignal<IdleCompactionMode | null>(null);
+  let disposed = false;
+
+  onCleanup(() => {
+    disposed = true;
+  });
+
+  onMount(() => {
+    void api.canvasGetT3ServerSettings().then((res) => {
+      if (disposed || res.isErr()) {
+        return;
+      }
+      const raw = (res.value.idleCompaction ?? '').trim();
+      if (raw !== '') {
+        setT3IdleCompaction(normalizeIdleCompaction(raw));
+      }
+    });
+  });
 
   createEffect(() => {
     setTimeoutDraft(String(store.config().acp?.timeout_seconds ?? 600));
@@ -72,10 +99,18 @@ export function ProvidersGlobalDefaults(props: ProvidersGlobalDefaultsProps): JS
   const defaultAccessMode = (): string =>
     normalizeCanvasAccessMode(store.config().acp?.default_access_mode);
   const idleCompaction = (): IdleCompactionMode =>
-    normalizeIdleCompaction(store.config().acp?.idle_compaction ?? '');
-  const backgroundCompaction = (): boolean => store.config().acp?.background_compaction ?? true;
+    t3IdleCompaction() ?? normalizeIdleCompaction(store.config().acp?.idle_compaction ?? '');
   const defaultProviderEnabled = (): boolean =>
     providerConfigOf(store.config(), normalizeCanvasACPProvider(defaultProvider())).enabled;
+
+  const providerOptions = createMemo(() => {
+    const list = [...buildProviderList(store.discovery())];
+    const current = normalizeCanvasACPProvider(defaultProvider());
+    if (!list.some((p) => p.id === current)) {
+      list.push({ id: current, title: acpProviderLabel(current) });
+    }
+    return list.map((p) => ({ value: p.id, label: p.title }));
+  });
 
   return (
     <div>
@@ -84,7 +119,9 @@ export function ProvidersGlobalDefaults(props: ProvidersGlobalDefaultsProps): JS
         <SettingRow
           label="Default provider"
           hint="Provider used for new sessions"
-          searchKeywords={PROVIDERS.map((p) => p.title).join(' ')}
+          searchKeywords={providerOptions()
+            .map((p) => p.label)
+            .join(' ')}
         >
           <SelectField
             value={defaultProvider()}
@@ -93,7 +130,7 @@ export function ProvidersGlobalDefaults(props: ProvidersGlobalDefaultsProps): JS
               props.onSelectProvider(next);
               void store.persistAcp((acp) => ({ ...acp, default_provider: next }));
             }}
-            options={PROVIDERS.map((p) => ({ value: p.id, label: p.title }))}
+            options={providerOptions()}
             disabled={store.saving()}
             aria-label="Default provider"
             class="w-64"
@@ -153,28 +190,15 @@ export function ProvidersGlobalDefaults(props: ProvidersGlobalDefaultsProps): JS
             value={idleCompaction()}
             onChange={(value) => {
               const next = normalizeIdleCompaction(value);
+              setT3IdleCompaction(next);
               void store.persistAcp((acp) => ({ ...acp, idle_compaction: next }));
+              void api.canvasUpdateT3ServerSettings({ idleCompaction: next });
             }}
             options={IDLE_COMPACTION_OPTIONS}
             disabled={store.saving()}
             aria-label="Idle thread compaction"
             data-testid="idle-compaction-select"
             class="w-64"
-          />
-        </SettingRow>
-        <SettingRow
-          label="Background compaction"
-          hint="Pre-compact near-full threads in a background fork (Claude & OpenCode)"
-          searchKeywords="background compaction fork context tokens"
-        >
-          <Switch
-            checked={backgroundCompaction()}
-            disabled={store.saving()}
-            aria-label="Background compaction"
-            data-testid="background-compaction-toggle"
-            onChange={(next) => {
-              void store.persistAcp((acp) => ({ ...acp, background_compaction: next }));
-            }}
           />
         </SettingRow>
         <SettingRow

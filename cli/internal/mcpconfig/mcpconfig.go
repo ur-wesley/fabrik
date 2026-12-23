@@ -155,6 +155,10 @@ func RegisterWithMode(selected []string, repoRoot string, mode RegisterMode, dae
 			if err := registerDeepSeek(repoRoot, spec); err != nil {
 				return err
 			}
+		case apps.T3Code:
+			if err := registerT3Code(repoRoot, spec); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -243,6 +247,13 @@ func registerOpenCode(repoRoot string, spec registerSpec) error {
 	mcp["fabrik"] = spec.openCodeEntry(repoRoot)
 	root["mcp"] = mcp
 	return writeJSON(path, root)
+}
+
+func registerT3Code(repoRoot string, spec registerSpec) error {
+	if strings.TrimSpace(repoRoot) == "" {
+		return nil
+	}
+	return patchMCPJSON(filepath.Join(repoRoot, ".mcp.json"), spec.t3CodeEntry())
 }
 
 func registerPi(repoRoot string, spec registerSpec) error {

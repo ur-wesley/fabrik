@@ -19,6 +19,7 @@ import (
 func TestChatEnsureProjectBoardAndListProjectSessions(t *testing.T) {
 	useTempCanvasDir(t)
 	chat := &ChatService{ctx: context.Background()}
+	attachTestT3(t, chat, nil)
 
 	repo := t.TempDir()
 	board, err := chat.EnsureProjectBoard(repo)
@@ -46,22 +47,22 @@ func TestChatEnsureProjectBoardAndListProjectSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateBoard: %v", err)
 	}
-	older, err := canvasapi.StartChat(board.ID, "opencode", "fake-default", "[]")
+	older, err := chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
-		t.Fatalf("StartChat older: %v", err)
+		t.Fatalf("Start older: %v", err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	newer, err := canvasapi.StartChat(secondBoard.ID, "opencode", "fake-default", "[]")
+	newer, err := chat.Start(secondBoard.ID, "opencode", "fake-default", "{}")
 	if err != nil {
-		t.Fatalf("StartChat newer: %v", err)
+		t.Fatalf("Start newer: %v", err)
 	}
 	time.Sleep(5 * time.Millisecond)
-	archived, err := canvasapi.StartChat(board.ID, "opencode", "fake-default", "[]")
+	archived, err := chat.Start(board.ID, "opencode", "fake-default", "{}")
 	if err != nil {
-		t.Fatalf("StartChat archived: %v", err)
+		t.Fatalf("Start archived: %v", err)
 	}
-	if _, err := canvasapi.ArchiveChat(archived.ID, true); err != nil {
-		t.Fatalf("ArchiveChat: %v", err)
+	if _, err := chat.Archive(archived.ID, true); err != nil {
+		t.Fatalf("Archive: %v", err)
 	}
 
 	// A session in another repository must never appear in this repo's list.
@@ -70,8 +71,8 @@ func TestChatEnsureProjectBoardAndListProjectSessions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureProjectBoard other: %v", err)
 	}
-	if _, err := canvasapi.StartChat(otherBoard.ID, "opencode", "fake-default", "[]"); err != nil {
-		t.Fatalf("StartChat other: %v", err)
+	if _, err := chat.Start(otherBoard.ID, "opencode", "fake-default", "{}"); err != nil {
+		t.Fatalf("Start other: %v", err)
 	}
 
 	sessions, err := chat.ListProjectSessions(repo)

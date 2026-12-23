@@ -4,6 +4,8 @@ import {
   normalizeBuildSubagents,
 } from '../../lib/build-orchestration';
 import {
+  acpProviderLabel,
+  normalizeCanvasACPProvider,
   normalizeCanvasAccessMode,
   normalizeCanvasChatAgent,
   type CanvasACPDiscovery,
@@ -20,6 +22,21 @@ export const PROVIDERS: readonly { readonly id: ProviderId; readonly title: stri
   { id: 'claude', title: 'Claude Code' },
   { id: 'acp', title: 'ACP (Generic)' },
 ] as const;
+
+export function buildProviderList(
+  discovery: readonly CanvasACPDiscovery[] | null,
+): readonly { readonly id: ProviderId; readonly title: string }[] {
+  const out: { readonly id: ProviderId; readonly title: string }[] = [...PROVIDERS];
+  const seen = new Set<string>(PROVIDERS.map((p) => p.id));
+  for (const item of discovery ?? []) {
+    const id = normalizeCanvasACPProvider(item.provider);
+    if (!seen.has(id)) {
+      seen.add(id);
+      out.push({ id, title: acpProviderLabel(id) });
+    }
+  }
+  return out;
+}
 
 function defaultProviderConfig(): CanvasACPProviderConfig {
   return {
@@ -220,10 +237,14 @@ export interface SaveRequestShape {
 
 export function toSaveRequest(config: CanvasConfigPublic): SaveRequestShape {
   const acpProviders: Record<string, CanvasACPProviderConfig> = {};
-  for (const p of PROVIDERS) {
-    const normalized = providerConfigOf(config, p.id);
-    const raw = config.acp?.providers?.[p.id];
-    acpProviders[p.id] = raw === undefined ? normalized : { ...raw, ...normalized };
+  const providerKeys = new Set<string>(PROVIDERS.map((p) => p.id));
+  for (const key of Object.keys(config.acp?.providers ?? {})) {
+    providerKeys.add(key);
+  }
+  for (const id of providerKeys) {
+    const normalized = providerConfigOf(config, id);
+    const raw = config.acp?.providers?.[id];
+    acpProviders[id] = raw === undefined ? normalized : { ...raw, ...normalized };
   }
   const decisionModels: SaveRequestShape['config']['decision']['models'] = {};
   const rawModels = config.decision?.models ?? {};

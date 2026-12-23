@@ -92,6 +92,10 @@ export function createDefaultUserSettings(): UserSettings {
         auto_sync: false,
       },
     },
+    chat_engine: {
+      base_dir: '',
+      binary_path: '',
+    },
   };
 }
 

@@ -1,5 +1,5 @@
 /* oxlint-disable eslint/max-lines -- Thread list owns the Active fleet group, pinned/project/Home sections and hover preview in one lifecycle. */
-import { For, Show, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, splitProps, type JSX } from 'solid-js';
 import { Portal } from 'solid-js/web';
 import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
@@ -14,6 +14,15 @@ import { CHAT_THREAD_LIST_PANE_ID } from './chat-sidebars';
 import { ChatThreadHoverCard } from './chat-thread-hover-card';
 import { ChatThreadListHeader } from './chat-thread-list-header';
 import { ChatThreadRow } from './chat-thread-row';
+import {
+  buildNestedThreadRows,
+  filterItemsByRootIds,
+  partitionNestedSections,
+  rootThreadItems,
+  threadAncestorIds,
+  type NestedThreadGroup,
+  type NestedThreadRow,
+} from './chat-thread-tree';
 import { chatSessionTitle, sessionBuildStatus, type ChatThreadItem } from './chats-types';
 import type { ChatViewFilter } from './chats-types';
 import type { SessionDiffStat } from '../../types/canvas';
@@ -56,34 +65,9 @@ export interface ChatThreadListProps {
   readonly onOpenInGraph?: (boardId: string, thoughtId: string) => void;
 }
 
-interface ThreadGroup {
-  readonly boardId: string;
-  readonly boardTitle: string;
-  readonly projectTitle: string;
-  readonly items: readonly ChatThreadItem[];
-}
-
-function groupThreads(threads: readonly ChatThreadItem[]): readonly ThreadGroup[] {
-  const byBoard = new Map<string, ThreadGroup>();
-  for (const item of threads) {
-    const existing = byBoard.get(item.boardId);
-    if (existing === undefined) {
-      byBoard.set(item.boardId, {
-        boardId: item.boardId,
-        boardTitle: item.boardTitle,
-        projectTitle: item.projectTitle,
-        items: [item],
-      });
-    } else {
-      byBoard.set(item.boardId, {
-        boardId: existing.boardId,
-        boardTitle: existing.boardTitle,
-        projectTitle: existing.projectTitle,
-        items: [...existing.items, item],
-      });
-    }
-  }
-  return [...byBoard.values()];
+interface GroupedThreadRows {
+  readonly group: NestedThreadGroup;
+  readonly rows: readonly NestedThreadRow[];
 }
 
 function indexOfSelected(threads: readonly ChatThreadItem[], selectedId: string | null): number {
@@ -127,15 +111,20 @@ export function visibleHomeThreads(
     readonly selectedSessionId: string | null;
   },
 ): readonly ChatThreadItem[] {
-  if (opts.expanded || opts.searching || items.length <= HOME_PREVIEW_COUNT) {
+  const roots = rootThreadItems(items);
+  if (opts.expanded || opts.searching || roots.length <= HOME_PREVIEW_COUNT) {
     return items;
   }
-  const preview = items.slice(0, HOME_PREVIEW_COUNT);
-  const selected = items.find((item) => item.session.id === opts.selectedSessionId);
-  if (selected !== undefined && !preview.includes(selected)) {
-    return [...preview, selected];
+  const visibleRootIds = new Set(roots.slice(0, HOME_PREVIEW_COUNT).map((root) => root.session.id));
+  if (
+    opts.selectedSessionId !== null &&
+    items.some((item) => item.session.id === opts.selectedSessionId)
+  ) {
+    const ancestors = threadAncestorIds(items, opts.selectedSessionId);
+    const rootId = ancestors[0] ?? opts.selectedSessionId;
+    visibleRootIds.add(rootId);
   }
-  return preview;
+  return filterItemsByRootIds(items, visibleRootIds);
 }
 
 function emptyTitle(searchQuery: string, viewFilter: ChatViewFilter): string {
@@ -231,31 +220,21 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
     }
     return notificationCenter.sessionAttention(item.session.id) === 'inputRequired';
   };
-  const activeItems = createMemo<readonly ChatThreadItem[]>(() => {
-    if (local.viewFilter === 'archived') {
-      return [];
-    }
-    return local.threads.filter((item) => isAttentionThread(item));
-  });
-  const activeIds = createMemo<ReadonlySet<string>>(
-    () => new Set(activeItems().map((item) => item.session.id)),
+  const sections = createMemo(() =>
+    partitionNestedSections(local.threads, {
+      viewFilter: local.viewFilter,
+      pinnedIds: pinnedSet(),
+      isAttentionThread,
+    }),
   );
-  const restItems = createMemo<readonly ChatThreadItem[]>(() =>
-    local.threads.filter((item) => !activeIds().has(item.session.id)),
+  const activeItems = createMemo<readonly ChatThreadItem[]>(() => sections().activeItems);
+  const pinnedItems = createMemo<readonly ChatThreadItem[]>(() => sections().pinnedItems);
+  const groups = createMemo<readonly NestedThreadGroup[]>(() => sections().groups);
+  const homeItems = createMemo<readonly ChatThreadItem[]>(() => sections().homeItems);
+  const nonHomeItems = createMemo<readonly ChatThreadItem[]>(() => sections().nonHomeItems);
+  const [collapsedParents, setCollapsedParents] = createSignal<ReadonlySet<string>>(
+    new Set<string>(),
   );
-  const homeItems = createMemo<readonly ChatThreadItem[]>(() =>
-    restItems().filter((item) => item.isHome),
-  );
-  const nonHomeItems = createMemo<readonly ChatThreadItem[]>(() =>
-    restItems().filter((item) => !item.isHome),
-  );
-  const pinnedItems = createMemo<readonly ChatThreadItem[]>(() =>
-    nonHomeItems().filter((item) => pinnedSet().has(item.session.id)),
-  );
-  const unpinnedItems = createMemo<readonly ChatThreadItem[]>(() =>
-    nonHomeItems().filter((item) => !pinnedSet().has(item.session.id)),
-  );
-  const groups = createMemo<readonly ThreadGroup[]>(() => groupThreads(unpinnedItems()));
   const [homeExpanded, setHomeExpanded] = createSignal(false);
   const visibleHomeItems = createMemo<readonly ChatThreadItem[]>(() =>
     visibleHomeThreads(homeItems(), {
@@ -264,14 +243,65 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
       selectedSessionId: local.selectedSessionId,
     }),
   );
-  const hiddenHomeCount = createMemo<number>(() => homeItems().length - visibleHomeItems().length);
+  const homeRootCount = createMemo<number>(() => rootThreadItems(homeItems()).length);
+  const visibleHomeRootCount = createMemo<number>(() => rootThreadItems(visibleHomeItems()).length);
+  const hiddenHomeCount = createMemo<number>(() => homeRootCount() - visibleHomeRootCount());
   const projectTitle = createMemo<string>(() => nonHomeItems()[0]?.projectTitle ?? 'Project');
-  // Keyboard order matches the rendered order: active, pinned, board groups, then Home at the bottom.
+
+  const toggleChildren = (sessionId: string): void => {
+    setCollapsedParents((prev) => {
+      const next = new Set(prev);
+      if (next.has(sessionId)) {
+        next.delete(sessionId);
+      } else {
+        next.add(sessionId);
+      }
+      return next;
+    });
+  };
+
+  createEffect(() => {
+    const selectedId = local.selectedSessionId;
+    if (selectedId === null) {
+      return;
+    }
+    const ancestorIds = threadAncestorIds(local.threads, selectedId);
+    if (ancestorIds.length === 0) {
+      return;
+    }
+    setCollapsedParents((prev) => {
+      if (!ancestorIds.some((id) => prev.has(id))) {
+        return prev;
+      }
+      const next = new Set(prev);
+      for (const id of ancestorIds) {
+        next.delete(id);
+      }
+      return next;
+    });
+  });
+
+  const activeRows = createMemo<readonly NestedThreadRow[]>(() =>
+    buildNestedThreadRows(activeItems(), collapsedParents()),
+  );
+  const pinnedRows = createMemo<readonly NestedThreadRow[]>(() =>
+    buildNestedThreadRows(pinnedItems(), collapsedParents()),
+  );
+  const groupedRows = createMemo<readonly GroupedThreadRows[]>(() =>
+    groups().map((group) => ({
+      group,
+      rows: buildNestedThreadRows(group.items, collapsedParents()),
+    })),
+  );
+  const homeRows = createMemo<readonly NestedThreadRow[]>(() =>
+    buildNestedThreadRows(visibleHomeItems(), collapsedParents()),
+  );
+  // Keyboard order matches the rendered visible tree order: active, pinned, board groups, then Home.
   const displayOrder = createMemo<readonly ChatThreadItem[]>(() => [
-    ...activeItems(),
-    ...pinnedItems(),
-    ...groups().flatMap((group) => group.items),
-    ...visibleHomeItems(),
+    ...activeRows().map((row) => row.item),
+    ...pinnedRows().map((row) => row.item),
+    ...groupedRows().flatMap((entry) => entry.rows.map((row) => row.item)),
+    ...homeRows().map((row) => row.item),
   ]);
 
   const startRename = (item: ChatThreadItem): void => {
@@ -294,35 +324,43 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
     }
   };
 
-  const renderThreadRow = (item: ChatThreadItem): JSX.Element => (
-    <ChatThreadRow
-      item={item}
-      activity={activity()}
-      active={local.selectedSessionId === item.session.id}
-      pinned={pinnedSet().has(item.session.id)}
-      confirmingDelete={pendingDeleteId() === item.session.id}
-      editing={renamingId() === item.session.id}
-      renameDraft={renameDraft()}
-      nowMs={local.nowMs}
-      canStop={local.onStop !== undefined}
-      diffStat={local.diffStatsBySessionId?.[item.session.id]}
-      onArmHover={hover.armHoverPreview}
-      onDismissHover={hover.dismissHoverPreview}
-      onSelect={local.onSelect}
-      onOpenInGraph={local.onOpenInGraph}
-      onMoveToProject={local.onMoveToProject}
-      onStop={local.onStop}
-      onTogglePin={local.onTogglePin}
-      onStartRename={startRename}
-      onRenameDraftChange={setRenameDraft}
-      onCommitRename={commitRename}
-      onCancelRename={cancelRename}
-      onArchive={local.onArchive}
-      onArmDelete={(id) => deleteThreadGate.arm(id)}
-      onClearDelete={() => deleteThreadGate.disarm()}
-      onConfirmDelete={local.onDelete}
-    />
-  );
+  const renderThreadRow = (row: NestedThreadRow): JSX.Element => {
+    const item = row.item;
+    return (
+      <ChatThreadRow
+        item={item}
+        nestDepth={row.depth}
+        isSubagent={row.isSubagent}
+        childCount={row.childCount}
+        childrenExpanded={!collapsedParents().has(item.session.id)}
+        onToggleChildren={toggleChildren}
+        activity={activity()}
+        active={local.selectedSessionId === item.session.id}
+        pinned={pinnedSet().has(item.session.id)}
+        confirmingDelete={pendingDeleteId() === item.session.id}
+        editing={renamingId() === item.session.id}
+        renameDraft={renameDraft()}
+        nowMs={local.nowMs}
+        canStop={local.onStop !== undefined}
+        diffStat={local.diffStatsBySessionId?.[item.session.id]}
+        onArmHover={hover.armHoverPreview}
+        onDismissHover={hover.dismissHoverPreview}
+        onSelect={local.onSelect}
+        onOpenInGraph={local.onOpenInGraph}
+        onMoveToProject={local.onMoveToProject}
+        onStop={local.onStop}
+        onTogglePin={local.onTogglePin}
+        onStartRename={startRename}
+        onRenameDraftChange={setRenameDraft}
+        onCommitRename={commitRename}
+        onCancelRename={cancelRename}
+        onArchive={local.onArchive}
+        onArmDelete={(id) => deleteThreadGate.arm(id)}
+        onClearDelete={() => deleteThreadGate.disarm()}
+        onConfirmDelete={local.onDelete}
+      />
+    );
+  };
 
   const selectStep = (delta: number): void => {
     const next = stepThread(displayOrder(), local.selectedSessionId, delta);
@@ -403,7 +441,7 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
                   <span class="text-code tabular-nums">{activeItems().length}</span>
                 </p>
                 <ul aria-label="Active threads" class="flex flex-col gap-0.5">
-                  <For each={activeItems()}>{(item) => renderThreadRow(item)}</For>
+                  <For each={activeRows()}>{(row) => renderThreadRow(row)}</For>
                 </ul>
               </section>
             </Show>
@@ -467,29 +505,29 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
                         <span class="font-mono tabular-nums">{pinnedItems().length}</span>
                       </p>
                       <ul aria-label="Pinned threads" class="flex flex-col gap-0.5">
-                        <For each={pinnedItems()}>{(item) => renderThreadRow(item)}</For>
+                        <For each={pinnedRows()}>{(row) => renderThreadRow(row)}</For>
                       </ul>
                     </section>
                   </Show>
-                  <For each={groups()}>
-                    {(group) => (
-                      <section aria-label={group.boardTitle} class="flex flex-col gap-0.5">
-                        <Show when={groups().length > 1}>
+                  <For each={groupedRows()}>
+                    {(entry) => (
+                      <section aria-label={entry.group.boardTitle} class="flex flex-col gap-0.5">
+                        <Show when={groupedRows().length > 1}>
                           <p class="min-w-0 px-2 pb-0.5 pt-1 text-meta">
                             <TruncateTip
-                              title={`${group.boardTitle} · ${group.projectTitle}`}
+                              title={`${entry.group.boardTitle} · ${entry.group.projectTitle}`}
                               triggerClass="block truncate"
                             >
                               <>
-                                <span>{group.boardTitle}</span>
+                                <span>{entry.group.boardTitle}</span>
                                 <span aria-hidden="true"> · </span>
-                                <span>{group.projectTitle}</span>
+                                <span>{entry.group.projectTitle}</span>
                               </>
                             </TruncateTip>
                           </p>
                         </Show>
                         <ul aria-label="Chat threads" class="flex flex-col gap-0.5">
-                          <For each={group.items}>{(item) => renderThreadRow(item)}</For>
+                          <For each={entry.rows}>{(row) => renderThreadRow(row)}</For>
                         </ul>
                       </section>
                     )}
@@ -518,9 +556,9 @@ export function ChatThreadList(props: ChatThreadListProps): JSX.Element {
                 }
               >
                 <ul aria-label="Home chats" class="flex flex-col gap-0.5">
-                  <For each={visibleHomeItems()}>{(item) => renderThreadRow(item)}</For>
+                  <For each={homeRows()}>{(row) => renderThreadRow(row)}</For>
                 </ul>
-                <Show when={homeItems().length > HOME_PREVIEW_COUNT && local.searchQuery === ''}>
+                <Show when={homeRootCount() > HOME_PREVIEW_COUNT && local.searchQuery === ''}>
                   <Button
                     variant="ghost"
                     size="sm"

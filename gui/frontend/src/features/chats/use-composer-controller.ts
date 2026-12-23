@@ -433,6 +433,14 @@ export function useComposerController(opts: UseComposerControllerOptions) {
               return;
             }
             const status = res.value;
+            if (status.path === '') {
+              toast.message(
+                status.branch !== ''
+                  ? `${status.branch} (shared checkout)${status.dirty ? ' · dirty' : ' · clean'} · +${status.ahead_count}/-${status.behind_count}`
+                  : 'No isolated worktree',
+              );
+              return;
+            }
             toast.message(
               `${status.branch}${status.dirty ? ' · dirty' : ' · clean'} · +${status.ahead_count}/-${status.behind_count}`,
             );

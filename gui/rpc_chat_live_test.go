@@ -4,14 +4,11 @@ package main
 
 import (
 	"encoding/json"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 
-	"github.com/ur-wesley/fabrik/cli/canvasapi"
 	"github.com/ur-wesley/fabrik/gui/internal/events"
 )
 
@@ -33,6 +30,7 @@ func TestChatStartEmitsSessionCreatedForEveryVariant(t *testing.T) {
 		mu.Unlock()
 	})
 	app := NewApp(emitter)
+	attachTestT3App(t, app)
 	repo := filepath.Join(t.TempDir(), "created")
 	if err := os.MkdirAll(repo, 0o750); err != nil {
 		t.Fatal(err)
@@ -48,13 +46,13 @@ func TestChatStartEmitsSessionCreatedForEveryVariant(t *testing.T) {
 
 	starts := map[string]func() (*CanvasACPSession, error){
 		"Start": func() (*CanvasACPSession, error) {
-			return app.Chat.Start(b.ID, "opencode", "fake-default", "[]")
+			return app.Chat.Start(b.ID, "opencode", "fake-default", "{}")
 		},
 		"StartWithOptions": func() (*CanvasACPSession, error) {
-			return app.Chat.StartWithOptions(b.ID, "opencode", "fake-default", "[]", "", "", "")
+			return app.Chat.StartWithOptions(b.ID, "opencode", "fake-default", "{}", "", "", "")
 		},
 		"StartWithToolsOptions": func() (*CanvasACPSession, error) {
-			return app.Chat.StartWithToolsOptions(b.ID, "opencode", "fake-default", "[]", "", "", "", "{}")
+			return app.Chat.StartWithToolsOptions(b.ID, "opencode", "fake-default", "{}", "", "", "", "{}")
 		},
 	}
 	for _, name := range []string{"Start", "StartWithOptions", "StartWithToolsOptions"} {
@@ -107,41 +105,5 @@ func TestChatSessionCreatedAttributedToItsRepo(t *testing.T) {
 	}
 	if allowed := repoAllowedBy(gotRepo, allowOnly(repoA)); allowed {
 		t.Fatal("device scoped to A must not receive a session created in B")
-	}
-}
-
-// TestChatErrorPayloadMarksRejectedSends: an error before any patch of a send carries no turn id and is marked
-// rejected, so it does not read as the end of a running turn. An error mid-turn carries the turn's id.
-func TestChatErrorPayloadMarksRejectedSends(t *testing.T) {
-	rejected := chatErrorPayload("sess-1", "board-1", "/repo", "t", "", "a send is already running")
-	if !rejected.Rejected || rejected.TurnID != "" {
-		t.Fatalf("id-less error = %+v, want rejected with no turn id", rejected)
-	}
-	midTurn := chatErrorPayload("sess-1", "board-1", "/repo", "t", "2026-12-02T10:00:00Z", "boom")
-	if midTurn.Rejected || midTurn.TurnID != "2026-12-02T10:00:00Z" {
-		t.Fatalf("mid-turn error = %+v, want its turn id and not rejected", midTurn)
-	}
-}
-
-// TestSendErrorTurnIDNamesOnlyTurnErrors: a failure after the send began its turn is stamped with that turn and is
-// not rejected, so the window following it ends the turn. A send that found the session busy names no turn and is
-// rejected, so it cannot end the running one (ruling R32).
-func TestSendErrorTurnIDNamesOnlyTurnErrors(t *testing.T) {
-	turnErr := &canvasapi.TurnError{TurnID: "2026-12-02T10:00:00Z", Err: errors.New("disk full")}
-	if got := sendErrorTurnID(fmt.Errorf("send: %w", turnErr), ""); got != turnErr.TurnID {
-		t.Fatalf("turn error id = %q, want %q", got, turnErr.TurnID)
-	}
-	failed := chatErrorPayload("sess-1", "board-1", "/repo", "t", sendErrorTurnID(turnErr, ""), turnErr.Error())
-	if failed.Rejected || failed.TurnID != turnErr.TurnID {
-		t.Fatalf("append failure = %+v, want its turn id and not rejected", failed)
-	}
-
-	busy := canvasapi.ErrTurnInFlight
-	if got := sendErrorTurnID(busy, ""); got != "" {
-		t.Fatalf("in-flight conflict named turn %q, want none", got)
-	}
-	refused := chatErrorPayload("sess-1", "board-1", "/repo", "t", sendErrorTurnID(busy, ""), busy.Error())
-	if !refused.Rejected || refused.TurnID != "" {
-		t.Fatalf("in-flight conflict = %+v, want rejected with no turn id", refused)
 	}
 }

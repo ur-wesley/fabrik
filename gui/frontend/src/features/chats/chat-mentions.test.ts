@@ -43,6 +43,15 @@ describe('server mention hints', () => {
     expect(matches.map((item) => (item.kind === 'hint' ? item.handle : ''))).toContain('@issue:');
   });
 
+  it('surfaces the issue hint when typing @ticket', () => {
+    const ticket = filterMentionOptions('ticket', [], []).filter((item) => item.kind === 'hint');
+    expect(ticket.map((item) => (item.kind === 'hint' ? item.handle : ''))).toEqual(['@issue:']);
+    const ticketRef = filterMentionOptions('ticket:abc', [], []).filter(
+      (item) => item.kind === 'hint',
+    );
+    expect(ticketRef.map((item) => (item.kind === 'hint' ? item.handle : ''))).toContain('@issue:');
+  });
+
   it('replaces a partial @ query with the picked server hint', () => {
     expect(replaceActiveMention('@di', '@diff').nextDraft).toBe('@diff ');
     expect(replaceActiveMention('review @memo', '@memory:').nextDraft).toBe('review @memory: ');
@@ -50,5 +59,6 @@ describe('server mention hints', () => {
 
   it('never mistakes server hints for file mentions', () => {
     expect(extractMentionedFiles('see @diff and @issue:abc and @memory:project')).toEqual([]);
+    expect(extractMentionedFiles('see @ticket:abc and @diff')).toEqual([]);
   });
 });

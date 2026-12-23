@@ -1,4 +1,4 @@
-import { For, Show, splitProps, type JSX } from 'solid-js';
+import { For, Show, createMemo, splitProps, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { createTabHotkeys, isDeepestTabScope, slotToIndex, stepIndex } from '../../lib/tab-hotkeys';
 import { cn } from '../../lib/utils';
@@ -10,7 +10,7 @@ import type {
   CanvasProviderVersion,
 } from '../../types/canvas';
 import { enabledCount, providerConfigOf, type ProviderId } from './provider-card';
-import { PROVIDERS, discoveryFor } from './settings-config-store';
+import { buildProviderList, discoveryFor } from './settings-config-store';
 import { HighlightText, useSettingsSearch } from './settings-highlight';
 
 export function parseArgsText(text: string): string[] {
@@ -78,21 +78,24 @@ export function ProvidersSegmentedTabs(props: {
   ]);
   const search = useSettingsSearch();
   const hasQuery = (): boolean => search.query().trim() !== '';
+  const providers = createMemo(() => buildProviderList(local.discovery));
 
   createTabHotkeys({
     mode: 'browser',
     isEnabled: (e) => isDeepestTabScope('settings-providers', e?.target),
     onStepTab: (delta) => {
-      const idx = PROVIDERS.findIndex((p) => p.id === local.active);
-      const nextIdx = stepIndex(idx, PROVIDERS.length, delta);
-      const target = nextIdx >= 0 ? PROVIDERS[nextIdx] : undefined;
+      const list = providers();
+      const idx = list.findIndex((p) => p.id === local.active);
+      const nextIdx = stepIndex(idx, list.length, delta);
+      const target = nextIdx >= 0 ? list[nextIdx] : undefined;
       if (target !== undefined) {
         local.onSelect(target.id);
       }
     },
     onSelectSlot: (slot) => {
-      const idx = slotToIndex(slot, PROVIDERS.length);
-      const target = idx >= 0 ? PROVIDERS[idx] : undefined;
+      const list = providers();
+      const idx = slotToIndex(slot, list.length);
+      const target = idx >= 0 ? list[idx] : undefined;
       if (target !== undefined) {
         local.onSelect(target.id);
       }
@@ -103,14 +106,14 @@ export function ProvidersSegmentedTabs(props: {
     <Tabs
       value={local.active}
       onChange={(next) => {
-        const target = PROVIDERS.find((entry) => entry.id === next);
+        const target = providers().find((entry) => entry.id === next);
         if (target !== undefined) {
           local.onSelect(target.id);
         }
       }}
     >
       <TabsList aria-label="Providers" class="max-w-full overflow-x-auto no-scrollbar">
-        <For each={PROVIDERS}>
+        <For each={providers()}>
           {(entry) => {
             const cfg = (): CanvasACPProviderConfig => providerConfigOf(local.config, entry.id);
             const disc = (): CanvasACPDiscovery | null => discoveryFor(local.discovery, entry.id);

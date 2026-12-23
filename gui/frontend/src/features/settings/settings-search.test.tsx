@@ -150,6 +150,14 @@ describe('settings-search pure helpers', () => {
 
     const densityCounts = countMatchesBySection(catalog, 'density');
     expect(densityCounts.workspace).toBeGreaterThan(0);
+
+    for (const query of ['t3', 't3code', 'engine', 't3 home', 't3 binary']) {
+      expect(countMatchesBySection(catalog, query).provider).toBeGreaterThan(0);
+    }
+
+    for (const query of ['t3 mcp wiring', 'mcp gateway']) {
+      expect(countMatchesBySection(catalog, query).cli).toBeGreaterThan(0);
+    }
   });
 });
 

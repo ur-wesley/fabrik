@@ -16,12 +16,6 @@ type SteerOutcome struct {
 	StartNow bool   `json:"start_now"`
 }
 
-// isSlashCommandBody reports whether body is a slash command, which must not be
-// injected into a running turn.
-func isSlashCommandBody(body string) bool {
-	return strings.HasPrefix(strings.TrimSpace(body), "/")
-}
-
 // injectLiveSteerToEntry injects a mid-run supplement into the live provider
 // entry and records the synthetic Steered activity event on the active turn.
 func injectLiveSteerToEntry(ctx context.Context, sid string, entry chatEntry, body string) error {
@@ -68,32 +62,6 @@ func chatQueueStartNow(ctx context.Context, sid string) (bool, error) {
 	return !sess.QueuePaused, nil
 }
 
-// requireQueuedChatInSession fails when queueID is not a queued message of session sid.
-func requireQueuedChatInSession(ctx context.Context, sid, queueID string) error {
-	if queueID == "" {
-		return fmt.Errorf("fabrik: queued message id is required")
-	}
-	items, err := canvasstore.ListChatQueue(ctx, sid)
-	if err != nil {
-		return err
-	}
-	for _, item := range items {
-		if item.ID == queueID {
-			return nil
-		}
-	}
-	return fmt.Errorf("fabrik: queued message %s not found in session %s", queueID, sid)
-}
-
-// chatQueueID trims a queue item id.
-func chatQueueID(queueID string) (string, error) {
-	qid := strings.TrimSpace(queueID)
-	if qid == "" {
-		return "", fmt.Errorf("fabrik: queued message id is required")
-	}
-	return qid, nil
-}
-
 // EnqueueChat stores the message at the tail of a session's queue. startNow is true when no turn is active and
 // the queue is not paused: the caller must start draining immediately. It is a trusted local user message, so its
 // per-send Git ceiling defaults to enabled.
@@ -135,47 +103,6 @@ func ListChatQueue(sessionID string) ([]ChatQueueItem, error) {
 	return canvasstore.ListChatQueue(background(), sid)
 }
 
-// EditQueuedChat rewrites a queued message body, keeping its place in the queue and its original Git ceiling.
-func EditQueuedChat(sessionID, queueID, message string) (ChatQueueItem, error) {
-	return EditQueuedChatWithGitAccess(sessionID, queueID, message, true)
-}
-
-// EditQueuedChatWithGitAccess rewrites a queued message body and narrows its per-send Git ceiling. An edit can only
-// keep or lower the ceiling: passing gitWrite=true never raises the ceiling the message was enqueued with, so an edit
-// must not widen a queued message's access.
-func EditQueuedChatWithGitAccess(sessionID, queueID, message string, gitWrite bool) (ChatQueueItem, error) {
-	ctx := background()
-	sid, err := chatQueueSessionID(sessionID)
-	if err != nil {
-		return ChatQueueItem{}, err
-	}
-	qid, err := chatQueueID(queueID)
-	if err != nil {
-		return ChatQueueItem{}, err
-	}
-	if err := requireQueuedChatInSession(ctx, sid, qid); err != nil {
-		return ChatQueueItem{}, err
-	}
-	return canvasstore.UpdateChatQueueItemWithGitAccess(ctx, qid, message, gitWrite)
-}
-
-// RemoveQueuedChat drops a single queued message.
-func RemoveQueuedChat(sessionID, queueID string) error {
-	ctx := background()
-	sid, err := chatQueueSessionID(sessionID)
-	if err != nil {
-		return err
-	}
-	qid, err := chatQueueID(queueID)
-	if err != nil {
-		return err
-	}
-	if err := requireQueuedChatInSession(ctx, sid, qid); err != nil {
-		return err
-	}
-	return canvasstore.DeleteChatQueueItem(ctx, qid)
-}
-
 // hasAttachmentsJSON reports whether attachmentsJSON encodes at least one attachment.
 // Empty strings and empty JSON arrays ("[]", "null") count as no attachments.
 func hasAttachmentsJSON(attachmentsJSON string) bool {
@@ -188,169 +115,6 @@ func hasAttachmentsJSON(attachmentsJSON string) bool {
 		return len(items) > 0
 	}
 	return true
-}
-
-// TryLiveSteer attempts to steer a running turn with body without interrupting it.
-// It reports the mode ("live_injected" or "deferred") and whether the steer was handled.
-func TryLiveSteer(
-	ctx context.Context, sid, body, attachmentsJSON, queueID string, gitWrite bool,
-) (mode string, handled bool) {
-	sess, err := canvasstore.GetACPSession(ctx, sid)
-	if err != nil || !ActiveSteeringForProvider(sess.Provider) {
-		return "", false
-	}
-	if strings.TrimSpace(body) == "" || hasAttachmentsJSON(attachmentsJSON) || isSlashCommandBody(body) {
-		return "", false
-	}
-	active, ready, stopping, turnGitWrite := defaultActiveTurns.turnSteerState(sid)
-	if !active || stopping || (!gitWrite && turnGitWrite) {
-		return "", false
-	}
-	if !ready {
-		if defaultActiveTurns.tryParkDeferredSteer(sid, deferredSteer{
-			body: body, queueID: queueID, gitWrite: gitWrite,
-		}) {
-			return "deferred", true
-		}
-		return "", false
-	}
-	entry, ok := defaultChatStore.get(sid)
-	if !ok {
-		return "", false
-	}
-	if err := injectLiveSteerToEntry(ctx, sid, entry, body); err != nil {
-		return "", false
-	}
-	return "live_injected", true
-}
-
-// SteerChatSmart chooses the best way to steer a queued message: start it when
-// idle, move slash commands to the front, inject into a live steerable turn, or
-// fall back to interrupt-and-drain.
-func SteerChatSmart(ctx context.Context, sessionID, queueID string) (SteerOutcome, error) {
-	sid, err := chatQueueSessionID(sessionID)
-	if err != nil {
-		return SteerOutcome{}, err
-	}
-	qid, err := chatQueueID(queueID)
-	if err != nil {
-		return SteerOutcome{}, err
-	}
-	items, err := canvasstore.ListChatQueue(ctx, sid)
-	if err != nil {
-		return SteerOutcome{}, err
-	}
-	var item *ChatQueueItem
-	firstUserID := ""
-	for i := range items {
-		if firstUserID == "" && items[i].Source == "user" {
-			firstUserID = items[i].ID
-		}
-		if items[i].ID == qid {
-			item = &items[i]
-		}
-	}
-	if item == nil {
-		return SteerOutcome{}, fmt.Errorf("fabrik: queued message %s not found in session %s", qid, sid)
-	}
-	alreadyFirstUser := firstUserID == qid
-	if err := canvasstore.SetChatQueuePaused(ctx, sid, false); err != nil {
-		return SteerOutcome{}, err
-	}
-	if !GetActiveChatTurn(sid).Active {
-		if err := canvasstore.MoveChatQueueItemToFront(ctx, qid); err != nil {
-			return SteerOutcome{}, err
-		}
-		return SteerOutcome{Mode: "started", StartNow: true}, nil
-	}
-	if isSlashCommandBody(item.Body) {
-		if alreadyFirstUser {
-			if err := canvasstore.MoveChatQueueItemToFront(ctx, qid); err != nil {
-				return SteerOutcome{}, err
-			}
-			if err := interruptTurn(ctx, sid); err != nil {
-				return SteerOutcome{}, err
-			}
-			return SteerOutcome{Mode: "interrupted", StartNow: false}, nil
-		}
-		if err := canvasstore.MoveChatQueueItemToFront(ctx, qid); err != nil {
-			return SteerOutcome{}, err
-		}
-		return SteerOutcome{Mode: "moved_to_front", StartNow: false}, nil
-	}
-	if mode, handled := TryLiveSteer(ctx, sid, item.Body, item.AttachmentsJSON, qid, item.GitWrite); handled {
-		if mode == "live_injected" {
-			if err := canvasstore.DeleteChatQueueItem(ctx, qid); err != nil {
-				return SteerOutcome{}, err
-			}
-			return SteerOutcome{Mode: "live_injected", StartNow: false}, nil
-		}
-		return SteerOutcome{Mode: mode, StartNow: false}, nil
-	}
-	if err := canvasstore.MoveChatQueueItemToFront(ctx, qid); err != nil {
-		return SteerOutcome{}, err
-	}
-	if err := interruptTurn(ctx, sid); err != nil {
-		return SteerOutcome{}, err
-	}
-	return SteerOutcome{Mode: "interrupted", StartNow: false}, nil
-}
-
-// SteerChat moves queueID to the head and interrupts the running turn. Send now is an explicit go, so it clears the
-// queue pause first: the steered message runs next and the drain carries on with the rest of the queue. Returns
-// startNow=true when no turn was running.
-func SteerChat(sessionID, queueID string) (bool, error) {
-	outcome, err := SteerChatSmart(background(), sessionID, queueID)
-	return outcome.StartNow, err
-}
-
-// SteerDirectWithGitAccess steers a message that was not queued yet. A live
-// steerable turn receives it in place; otherwise it is queued and steered.
-func SteerDirectWithGitAccess(
-	ctx context.Context, sessionID, message, attachmentsJSON string, gitWrite bool,
-) (SteerOutcome, error) {
-	sid, err := chatQueueSessionID(sessionID)
-	if err != nil {
-		return SteerOutcome{}, err
-	}
-	if GetActiveChatTurn(sid).Active {
-		if mode, handled := TryLiveSteer(ctx, sid, message, attachmentsJSON, "", gitWrite); handled {
-			return SteerOutcome{Mode: mode, StartNow: false}, nil
-		}
-	}
-	queued, _, err := EnqueueChatWithGitAccess(sid, message, attachmentsJSON, gitWrite)
-	if err != nil {
-		return SteerOutcome{}, err
-	}
-	return SteerChatSmart(ctx, sid, queued.ID)
-}
-
-// ReorderQueuedChat moves a user-queued message before another user-queued
-// message (or to the end when beforeQueueID is empty).
-func ReorderQueuedChat(sessionID, queueID, beforeQueueID string) error {
-	ctx := background()
-	sid, err := chatQueueSessionID(sessionID)
-	if err != nil {
-		return err
-	}
-	qid, err := chatQueueID(queueID)
-	if err != nil {
-		return err
-	}
-	return canvasstore.ReorderChatQueueItem(ctx, sid, qid, beforeQueueID)
-}
-
-// ResumeChatQueue clears the queue pause; startNow is true when the session is also idle.
-func ResumeChatQueue(sessionID string) (bool, error) {
-	ctx := background()
-	sid, err := chatQueueSessionID(sessionID)
-	if err != nil {
-		return false, err
-	}
-	if err := canvasstore.SetChatQueuePaused(ctx, sid, false); err != nil {
-		return false, err
-	}
-	return chatQueueStartNow(ctx, sid)
 }
 
 // RequeueChatAtFront puts an item a drain popped but could not start back at the head of its session's queue, so the

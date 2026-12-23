@@ -3,58 +3,138 @@
   CanvasProviderCapabilities as ProviderCapabilities,
 } from './bindings';
 
-export type CanvasACPProvider = 'opencode' | 'cursor' | 'antigravity' | 'claude' | 'acp';
-
-export const CANVAS_ACP_PROVIDERS: readonly CanvasACPProvider[] = [
+/**
+ * Core t3code providers in display order. Dynamic providers returned by
+ * `api.canvasACPDiscovery()` are valid too, so `CanvasACPProvider` also
+ * accepts any provider slug.
+ */
+export const KNOWN_CANVAS_ACP_PROVIDERS = [
   'opencode',
+  'claude',
+  'codex',
   'cursor',
   'antigravity',
-  'claude',
+  'grok',
   'acp',
-];
+  'kiro',
+  'pi',
+  'fx',
+  'muse',
+] as const;
+
+export type KnownCanvasACPProvider = (typeof KNOWN_CANVAS_ACP_PROVIDERS)[number];
+
+/** Known provider ids plus any dynamic provider slug returned by t3code discovery. */
+export type CanvasACPProvider = KnownCanvasACPProvider | (string & {});
+
+/** Back-compat alias: the core known providers in display order. */
+export const CANVAS_ACP_PROVIDERS: readonly KnownCanvasACPProvider[] = KNOWN_CANVAS_ACP_PROVIDERS;
+
+const PROVIDER_SLUG = /^[a-z0-9][a-z0-9._-]*$/u;
+
+function normalizeProviderText(value: string | null | undefined): string {
+  return (value ?? '').trim().toLowerCase();
+}
+
+/** `claudeAgent`, `claude-agent`, `claude_agent` and `claude-code` all map to `claude`. */
+function canonicalProviderAlias(value: string): string {
+  const compact = value.replace(/[-_\s]+/gu, '');
+  if (compact === 'claudeagent' || compact === 'claudecode') {
+    return 'claude';
+  }
+  return value;
+}
+
+const KNOWN_PROVIDER_SET: ReadonlySet<string> = new Set(KNOWN_CANVAS_ACP_PROVIDERS);
+
+export function isKnownCanvasACPProvider(value: string): value is KnownCanvasACPProvider {
+  if (typeof value !== 'string') {
+    return false;
+  }
+  const canonical = canonicalProviderAlias(normalizeProviderText(value));
+  return KNOWN_PROVIDER_SET.has(canonical);
+}
 
 export function isCanvasACPProvider(value: string): value is CanvasACPProvider {
-  return (
-    value === 'opencode' ||
-    value === 'cursor' ||
-    value === 'antigravity' ||
-    value === 'claude' ||
-    value === 'acp'
-  );
+  if (typeof value !== 'string') {
+    return false;
+  }
+  return PROVIDER_SLUG.test(normalizeProviderText(value));
 }
 
 export function normalizeCanvasACPProvider(value: string | null | undefined): CanvasACPProvider {
-  const clean = (value ?? '').trim().toLowerCase();
-  return isCanvasACPProvider(clean) ? clean : 'opencode';
+  const clean = normalizeProviderText(value);
+  if (clean === '') {
+    return 'opencode';
+  }
+  const canonical = canonicalProviderAlias(clean);
+  return PROVIDER_SLUG.test(canonical) ? canonical : 'opencode';
+}
+
+function titleCaseProviderSlug(value: string): string {
+  const words = value.split(/[-_.\s]+/u).filter((part) => part !== '');
+  if (words.length === 0) {
+    return value;
+  }
+  return words.map((part) => `${part.charAt(0).toUpperCase()}${part.slice(1)}`).join(' ');
 }
 
 export function acpProviderLabel(value: string): string {
-  switch (normalizeCanvasACPProvider(value)) {
+  const provider = normalizeCanvasACPProvider(value);
+  switch (provider) {
+    case 'opencode':
+      return 'OpenCode';
+    case 'claude':
+      return 'Claude Code';
+    case 'codex':
+      return 'Codex';
     case 'cursor':
       return 'Cursor';
     case 'antigravity':
       return 'Antigravity';
-    case 'claude':
-      return 'Claude Code';
+    case 'grok':
+      return 'Grok';
     case 'acp':
       return 'ACP (Generic)';
+    case 'kiro':
+      return 'Kiro';
+    case 'pi':
+      return 'Pi';
+    case 'fx':
+      return 'fx';
+    case 'muse':
+      return 'Muse Code';
     default:
-      return 'OpenCode';
+      return titleCaseProviderSlug(provider);
   }
 }
 
 export function acpProviderIcon(value: string): string {
   switch (normalizeCanvasACPProvider(value)) {
+    case 'opencode':
+      return 'i-simple-icons-opencode';
+    case 'claude':
+      return 'i-simple-icons-claude';
+    case 'codex':
+      return 'i-simple-icons-openai';
     case 'cursor':
       return 'i-simple-icons-cursor';
     case 'antigravity':
       return 'i-bxl-google-antigravity';
-    case 'claude':
-      return 'i-simple-icons-claude';
+    case 'grok':
+      return 'i-mdi-robot-outline';
     case 'acp':
       return 'i-mdi-lan-connect';
+    case 'kiro':
+      return 'i-mdi-sparkles';
+    case 'pi':
+      return 'i-mdi-console';
+    case 'fx':
+      return 'i-mdi-flash-outline';
+    case 'muse':
+      return 'i-mdi-auto-fix';
     default:
-      return 'i-simple-icons-opencode';
+      return 'i-mdi-robot-outline';
   }
 }
 
@@ -65,16 +145,30 @@ export function acpProviderIcon(value: string): string {
  */
 export function acpProviderIconColor(value: string): string {
   switch (normalizeCanvasACPProvider(value)) {
+    case 'opencode':
+      return 'text-emerald-500';
     case 'claude':
       return 'text-orange-500';
+    case 'codex':
+      return 'text-fg';
+    case 'cursor':
+      return 'text-fg';
     case 'antigravity':
       return 'text-blue-500';
-    case 'cursor':
+    case 'grok':
       return 'text-fg';
     case 'acp':
       return 'text-accent';
+    case 'kiro':
+      return 'text-amber-500';
+    case 'pi':
+      return 'text-purple-500';
+    case 'fx':
+      return 'text-sky-500';
+    case 'muse':
+      return 'text-pink-500';
     default:
-      return 'text-emerald-500';
+      return 'text-fg';
   }
 }
 
