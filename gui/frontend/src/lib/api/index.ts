@@ -5,6 +5,7 @@ import { canvasThinkDecideApi } from './canvas-think-decide';
 import { graphApi } from './graph';
 import { guiStateApi } from './gui-state';
 import { homeApi } from './home';
+import { ideasApi } from './ideas';
 import { issuesMemoryApi } from './issues-memory';
 import { issuePhase3Api, quickActionsApi } from './issue-phase3-api';
 import { phase4Api } from './phase4-api';
@@ -149,6 +150,7 @@ export const api = {
   ...schedulerApi,
   ...terminalFlowsApi,
   ...quickReachApi,
+  ...ideasApi,
   ...homeApi,
   ...notificationsApi,
   ...guiStateApi,

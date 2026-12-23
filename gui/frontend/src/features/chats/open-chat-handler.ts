@@ -46,6 +46,11 @@ const [pendingCliDraft, setPendingCliDraft] = createSignal<CliDraftPrefill | nul
 /** The CLI draft waiting for the matching chat pane to show it. Null when there is none. */
 export { pendingCliDraft };
 
+/** Prefills the composer of a new thread on this board. */
+export function prefillNewThread(boardId: string, prompt: string): void {
+  setPendingCliDraft({ boardId, sessionId: null, prompt, provider: '', model: '', agent: '' });
+}
+
 /** Takes the pending CLI draft and clears it, so the pane applies a prefill once. */
 export function consumeCliDraft(): CliDraftPrefill | null {
   const current = pendingCliDraft();

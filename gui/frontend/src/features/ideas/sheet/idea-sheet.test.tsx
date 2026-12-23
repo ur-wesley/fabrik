@@ -2,13 +2,13 @@ import { afterEach, describe, expect, it, jest } from 'bun:test';
 import { createSignal } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { render } from 'solid-js/web';
-import type { Idea, IdeaSheet as IdeaSheetData, SaveIdeaSheetInput } from '../../../types/ideas';
-import {
-  CLOSE_FLUSH_TIMEOUT_MS,
-  IdeaSheet,
-  SAVE_FAILED_TEXT,
-  type IdeaSaveOutcome,
-} from './idea-sheet';
+import type {
+  Idea,
+  IdeaSheet as IdeaSheetData,
+  SaveIdeaSheetInput,
+  IdeaSaveOutcome,
+} from '../../../types/ideas';
+import { CLOSE_FLUSH_TIMEOUT_MS, IdeaSheet, SAVE_FAILED_TEXT } from './idea-sheet';
 
 function makeIdea(id: string, body: string, overrides: Partial<Idea> = {}): Idea {
   return {

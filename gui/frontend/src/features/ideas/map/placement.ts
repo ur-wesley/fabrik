@@ -1,5 +1,6 @@
 import type { Idea, IdeaLink, IdeaPosition, IdeaSnapshot } from '../../../types/ideas';
 import {
+  boundsOf,
   foldText,
   firstTagName,
   ideaDegrees,
@@ -8,9 +9,10 @@ import {
   type MapRect,
 } from './map-model';
 
-const GAP_X = 32;
-const GAP_Y = 26;
+const GAP_X = 56;
+const GAP_Y = 52;
 const MAX_GROWTH_STEPS = 4;
+const TARGET_ASPECT = 1.6;
 
 interface Size {
   readonly width: number;
@@ -48,27 +50,29 @@ function collides(spot: MapPoint, size: Size, occupied: readonly MapRect[]): boo
   return occupied.some((rect) => overlaps(candidate, rect));
 }
 
+/** Closest free spot on one ring of the grid around `preferred`. */
 function ringSpot(
   preferred: MapPoint,
   ring: number,
   size: Size,
   occupied: readonly MapRect[],
 ): MapPoint | null {
+  let best: MapPoint | null = null;
+  let bestDistance = Number.POSITIVE_INFINITY;
   for (let dy = -ring; dy <= ring; dy += 1) {
     for (let dx = -ring; dx <= ring; dx += 1) {
       if (Math.max(Math.abs(dx), Math.abs(dy)) !== ring) {
         continue;
       }
-      const spot = {
-        x: preferred.x + dx * STEP_X,
-        y: preferred.y + dy * STEP_Y,
-      };
-      if (!collides(spot, size, occupied)) {
-        return spot;
+      const spot = { x: preferred.x + dx * STEP_X, y: preferred.y + dy * STEP_Y };
+      const distance = Math.hypot(dx * STEP_X, dy * STEP_Y);
+      if (distance < bestDistance && !collides(spot, size, occupied)) {
+        best = spot;
+        bestDistance = distance;
       }
     }
   }
-  return null;
+  return best;
 }
 
 /** Nearest spot to `preferred` that keeps clear of every occupied box. */
@@ -94,32 +98,30 @@ export function findFreeSpot(
   return { x: maxRight + GAP_X, y: preferred.y };
 }
 
+/** The middle of the anchors; the free-spot search then moves the idea right beside them. */
 function preferredNear(anchors: readonly MapRect[], size: Size): MapPoint {
-  let minY = Number.POSITIVE_INFINITY;
-  let maxY = Number.NEGATIVE_INFINITY;
-  let maxRight = Number.NEGATIVE_INFINITY;
+  let x = 0;
+  let y = 0;
   for (const rect of anchors) {
-    minY = Math.min(minY, rect.y);
-    maxY = Math.max(maxY, rect.y + rect.height);
-    maxRight = Math.max(maxRight, rect.x + rect.width);
+    x += rect.x + rect.width / 2;
+    y += rect.y + rect.height / 2;
   }
   return roundPoint({
-    x: maxRight + GAP_X,
-    y: (minY + maxY) / 2 - size.height / 2,
+    x: x / anchors.length - size.width / 2,
+    y: y / anchors.length - size.height / 2,
   });
 }
 
+/** Unrelated ideas go to the edge that keeps the map roughly as wide as a screen. */
 function outerEdge(occupied: readonly MapRect[]): MapPoint {
-  if (occupied.length === 0) {
+  const bounds = boundsOf(occupied);
+  if (bounds === null) {
     return { x: 0, y: 0 };
   }
-  let minY = Number.POSITIVE_INFINITY;
-  let maxRight = Number.NEGATIVE_INFINITY;
-  for (const rect of occupied) {
-    minY = Math.min(minY, rect.y);
-    maxRight = Math.max(maxRight, rect.x + rect.width);
+  if (bounds.width > bounds.height * TARGET_ASPECT) {
+    return roundPoint({ x: bounds.x, y: bounds.y + bounds.height + GAP_Y });
   }
-  return roundPoint({ x: maxRight + GAP_X, y: minY });
+  return roundPoint({ x: bounds.x + bounds.width + GAP_X, y: bounds.y });
 }
 
 function linkedAnchors(

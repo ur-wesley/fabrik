@@ -7,7 +7,7 @@ export type IdeaLayoutPositions = LayoutResponse['positions'];
 export type IdeaLayoutRunner = (request: LayoutRequest) => Promise<IdeaLayoutPositions>;
 
 /** ForceAtlas2 treats nodes as points a few units apart; idea cards need far more room. */
-const LAYOUT_UNIT = 12;
+const LAYOUT_UNIT = 9;
 
 /** Seeds ForceAtlas2 with the current map and marks hand-moved ideas as fixed. */
 export function buildRearrangeRequest(snapshot: IdeaSnapshot): LayoutRequest {

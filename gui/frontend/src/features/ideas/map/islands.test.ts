@@ -56,6 +56,10 @@ describe('convexHull', () => {
   });
 });
 
+function focusIdeaAt(id: string, x: number): Idea {
+  return makeIdea({ id, x, y: 0, tags: [{ name: 'fokus', source: 'user' }] });
+}
+
 describe('ideaIslands', () => {
   test('builds one hull per first tag with at least two placed ideas', () => {
     const ideas: readonly Idea[] = [
@@ -88,6 +92,16 @@ describe('ideaIslands', () => {
     expect(island?.count).toBe(2);
     expect((island?.hull.length ?? 0) >= 4).toBe(true);
     expect(island?.center.x).toBeGreaterThan(0);
+  });
+
+  test('distant ideas with one tag do not form an island across the map', () => {
+    const islands = ideaIslands([
+      focusIdeaAt('a', 0),
+      focusIdeaAt('far', 3000),
+      focusIdeaAt('b', 250),
+      focusIdeaAt('c', 500),
+    ]);
+    expect(islands.map((island) => island.count)).toEqual([3]);
   });
 
   test('only looks at the first tag and skips unplaced or untagged ideas', () => {

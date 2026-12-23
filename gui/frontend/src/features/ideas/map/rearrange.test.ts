@@ -69,8 +69,8 @@ describe('applyRearrangePositions', () => {
     });
     expect(positions.find((p) => p.id === 'b')).toEqual({
       id: 'b',
-      x: 267,
-      y: 400,
+      x: 200,
+      y: 300,
       pinned: false,
     });
     expect(positions.find((p) => p.id === 'c')?.pinned).toBe(false);
@@ -111,7 +111,7 @@ describe('rearrangeIdeas', () => {
     });
     expect(seen.length).toBe(1);
     expect(seen[0]?.nodes.find((n) => n.id === 'a')?.fixed).toBe(true);
-    expect(result.find((p) => p.id === 'b')).toEqual({ id: 'b', x: 840, y: 960, pinned: false });
+    expect(result.find((p) => p.id === 'b')).toEqual({ id: 'b', x: 630, y: 720, pinned: false });
     expect(result.find((p) => p.id === 'a')).toEqual({ id: 'a', x: 10, y: 20, pinned: true });
   });
 

@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Idea, IdeaLink, IdeaSnapshot } from '../../../types/ideas';
-import { ideaNodeDimensions, IDEA_NODE_WIDTH } from './map-model';
+import { boundsOf, ideaNodeDimensions, IDEA_NODE_HEIGHT, IDEA_NODE_WIDTH } from './map-model';
 import { placeNewIdeas } from './placement';
 
 function makeIdea(overrides: Partial<Idea> = {}): Idea {
@@ -71,9 +71,8 @@ describe('placeNewIdeas', () => {
     const anchorBox = boxOf(100, 100, 1);
     const newBox = boxOf(pos.x, pos.y, 1);
     expect(overlaps(newBox, anchorBox)).toBe(false);
-    // Near: right beside the anchor, not at the outer edge of a huge canvas.
-    expect(Math.abs(pos.x - (100 + IDEA_NODE_WIDTH))).toBeLessThanOrEqual(80);
-    expect(Math.abs(pos.y - 100)).toBeLessThanOrEqual(80);
+    // Near: in the next grid cell on any side of the anchor.
+    expect(Math.hypot(pos.x - 100, pos.y - 100)).toBeLessThanOrEqual(IDEA_NODE_WIDTH + 100);
   });
 
   test('falls back to ideas with the same first tag when there is no link', () => {
@@ -113,7 +112,17 @@ describe('placeNewIdeas', () => {
     if (pos === undefined) {
       return;
     }
-    expect(pos.x).toBeGreaterThan(200 + IDEA_NODE_WIDTH);
+    const outsideX = pos.x > 200 + IDEA_NODE_WIDTH;
+    const outsideY = pos.y > 100 + IDEA_NODE_HEIGHT;
+    expect(outsideX || outsideY).toBe(true);
+  });
+
+  test('keeps a growing pile of unrelated ideas roughly screen-shaped', () => {
+    const ideas = Array.from({ length: 40 }, (_, i) => makeIdea({ id: `n${String(i)}` }));
+    const area = boundsOf(placeNewIdeas({ ideas, links: [] }).map((pos) => boxOf(pos.x, pos.y, 0)));
+    const aspect = (area?.width ?? 0) / (area?.height ?? 1);
+    expect(aspect).toBeGreaterThan(0.6);
+    expect(aspect).toBeLessThan(3);
   });
 
   test('is deterministic', () => {

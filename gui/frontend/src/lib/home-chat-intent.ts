@@ -1,10 +1,15 @@
 import { dispatchPaletteCommand } from './palette-events';
 
 let pendingHomeChat = false;
+let pendingPrompt = '';
 
-/** Asks the mounted Chats view to create a Home chat, now or when it next mounts. */
-export function requestNewHomeChat(): void {
+/**
+ * Asks the mounted Chats view to create a Home chat, now or when it next mounts.
+ * `prompt` is put into the new chat's composer; the user still has to send it.
+ */
+export function requestNewHomeChat(prompt = ''): void {
   pendingHomeChat = true;
+  pendingPrompt = prompt;
   dispatchPaletteCommand({ type: 'chats-new-home-thread' });
 }
 
@@ -15,8 +20,16 @@ export function consumeNewHomeChatRequest(): boolean {
   return pending;
 }
 
+/** Returns the composer text for the Home chat being created, once. */
+export function takeHomeChatPrompt(): string {
+  const prompt = pendingPrompt;
+  pendingPrompt = '';
+  return prompt;
+}
+
 export function resetHomeChatIntentForTest(): void {
   pendingHomeChat = false;
+  pendingPrompt = '';
 }
 
 let creatingHomeChat = false;

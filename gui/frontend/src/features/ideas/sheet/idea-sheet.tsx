@@ -1,11 +1,13 @@
 import { Show, createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { Textarea } from '../../../components/ui/textarea';
-import type { IdeaSheet as IdeaSheetData, SaveIdeaSheetInput } from '../../../types/ideas';
+import type {
+  IdeaSaveOutcome,
+  IdeaSheet as IdeaSheetData,
+  SaveIdeaSheetInput,
+} from '../../../types/ideas';
 import { SheetMargin } from './sheet-margin';
-import { createSheetSession, type IdeaSaveOutcome, type SheetSessionState } from './sheet-session';
-
-export type { IdeaSaveOutcome } from './sheet-session';
+import { createSheetSession, type SheetSessionState } from './sheet-session';
 
 /** Closing waits this long for a pending flush, then closes anyway; unmount keeps saving. */
 export const CLOSE_FLUSH_TIMEOUT_MS = 1000;

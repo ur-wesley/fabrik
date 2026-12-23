@@ -40,7 +40,7 @@ export function IslandLayer(props: IslandLayerProps): JSX.Element {
         </For>
       </svg>
       <Show when={local.level === 'themes'}>
-        <div class="pointer-events-none absolute inset-0">
+        <div class="pointer-events-none absolute inset-0 z-20">
           <For each={local.islands}>
             {(island) => {
               const pos = (): MapPoint => screen(island.center);

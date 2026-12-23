@@ -126,22 +126,26 @@ export function IdeaMap(props: IdeaMapProps): JSX.Element {
     return { x: mid.x * view.zoom() + view.pan().x, y: mid.y * view.zoom() + view.pan().y };
   });
 
-  let overviewShown = false;
+  // Until the user touches the map it always shows everything, also after a resize.
+  let userMoved = false;
+  const markMoved = (): void => {
+    userMoved = true;
+  };
   createEffect(() => {
-    const boxes = layout().boxes;
-    if (overviewShown || boxes.size === 0) {
-      return;
-    }
-    overviewShown = true;
-    const area = boundsOf([...boxes.values()]);
-    if (area !== null) {
+    view.viewportPixels();
+    const area = boundsOf([...layout().boxes.values()]);
+    if (!userMoved && area !== null) {
       untrack(() => view.fit(area));
     }
   });
 
   createEffect(() => {
     const key = props.focusIds.join('\u0000');
-    if (key === '' || key === lastFocusKey) {
+    if (key === '') {
+      lastFocusKey = '';
+      return;
+    }
+    if (key === lastFocusKey) {
       return;
     }
     const boxes = layout().boxes;
@@ -151,6 +155,7 @@ export function IdeaMap(props: IdeaMapProps): JSX.Element {
       return;
     }
     lastFocusKey = key;
+    markMoved();
     untrack(() => view.fit(area));
   });
 
@@ -323,7 +328,12 @@ export function IdeaMap(props: IdeaMapProps): JSX.Element {
 
   return (
     <div
-      ref={view.bindViewport}
+      ref={(el) => {
+        view.bindViewport(el);
+        for (const type of ['pointerdown', 'wheel', 'keydown', 'focusin']) {
+          el.addEventListener(type, markMoved, { capture: true, passive: true });
+        }
+      }}
       role="application"
       aria-label="Ideas map"
       class={cn(

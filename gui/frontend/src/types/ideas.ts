@@ -90,3 +90,9 @@ export interface IdeaAIStatusView {
   readonly runs_today: number;
   readonly last_error: string;
 }
+
+/** Result of saving a sheet. `conflict` means the save was based on an outdated revision. */
+export type IdeaSaveOutcome =
+  | { readonly kind: 'saved'; readonly sheet: IdeaSheet }
+  | { readonly kind: 'conflict' }
+  | { readonly kind: 'failed' };

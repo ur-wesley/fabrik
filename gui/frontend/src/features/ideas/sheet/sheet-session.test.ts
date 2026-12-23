@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import type { Idea, IdeaSheet, SaveIdeaSheetInput } from '../../../types/ideas';
+import type { Idea, IdeaSheet, SaveIdeaSheetInput, IdeaSaveOutcome } from '../../../types/ideas';
 import {
   AUTOSAVE_DELAY_MS,
   MAX_AUTOSAVE_WAIT_MS,
@@ -7,7 +7,6 @@ import {
   RETRY_MAX_MS,
   createSheetSession,
   retryDelayMs,
-  type IdeaSaveOutcome,
   type SheetTimers,
 } from './sheet-session';
 

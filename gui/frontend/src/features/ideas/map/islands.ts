@@ -10,10 +10,8 @@ export interface IdeaIsland {
 
 const ISLAND_PADDING = 16;
 
-interface IslandGroup {
-  readonly centers: MapPoint[];
-  readonly corners: MapPoint[];
-}
+/** Ideas of one tag further apart than this get separate islands, so no island spans the map. */
+const ISLAND_REACH = 160;
 
 function cross(o: MapPoint, a: MapPoint, b: MapPoint): number {
   return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x);
@@ -79,49 +77,61 @@ function average(points: readonly MapPoint[]): MapPoint {
   return { x: x / points.length, y: y / points.length };
 }
 
-function addIdeaToGroup(group: IslandGroup, x: number, y: number): void {
-  group.centers.push({ x: x + IDEA_NODE_WIDTH / 2, y: y + IDEA_NODE_HEIGHT / 2 });
-  const left = x - ISLAND_PADDING;
-  const top = y - ISLAND_PADDING;
-  const right = x + IDEA_NODE_WIDTH + ISLAND_PADDING;
-  const bottom = y + IDEA_NODE_HEIGHT + ISLAND_PADDING;
-  group.corners.push(
+function cornersOf(point: MapPoint): readonly MapPoint[] {
+  const left = point.x - ISLAND_PADDING;
+  const top = point.y - ISLAND_PADDING;
+  const right = point.x + IDEA_NODE_WIDTH + ISLAND_PADDING;
+  const bottom = point.y + IDEA_NODE_HEIGHT + ISLAND_PADDING;
+  return [
     { x: left, y: top },
     { x: right, y: top },
     { x: right, y: bottom },
     { x: left, y: bottom },
+  ];
+}
+
+function areClose(a: MapPoint, b: MapPoint): boolean {
+  return (
+    Math.abs(a.x - b.x) <= IDEA_NODE_WIDTH + ISLAND_REACH &&
+    Math.abs(a.y - b.y) <= IDEA_NODE_HEIGHT + ISLAND_REACH
   );
 }
 
+function clusterByDistance(points: readonly MapPoint[]): readonly (readonly MapPoint[])[] {
+  let clusters: MapPoint[][] = [];
+  for (const point of points) {
+    const near = clusters.filter((cluster) => cluster.some((other) => areClose(point, other)));
+    const merged = [...near.flat(), point];
+    clusters = [...clusters.filter((cluster) => !near.includes(cluster)), merged];
+  }
+  return clusters;
+}
+
+/** One area per group of neighbouring ideas that share their first tag. */
 export function ideaIslands(ideas: readonly Idea[]): readonly IdeaIsland[] {
-  const groups = new Map<string, IslandGroup>();
+  const byTag = new Map<string, MapPoint[]>();
   for (const idea of ideas) {
-    const x = idea.x;
-    const y = idea.y;
-    if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) {
-      continue;
-    }
+    const { x, y } = idea;
     const tag = firstTagName(idea);
-    if (tag === '') {
+    if (tag === '' || x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) {
       continue;
     }
-    let group = groups.get(tag);
-    if (group === undefined) {
-      group = { centers: [], corners: [] };
-      groups.set(tag, group);
-    }
-    addIdeaToGroup(group, x, y);
+    byTag.set(tag, [...(byTag.get(tag) ?? []), { x, y }]);
   }
   const islands: IdeaIsland[] = [];
-  for (const [tag, group] of groups) {
-    if (group.centers.length < 2) {
-      continue;
+  for (const [tag, points] of byTag) {
+    for (const cluster of clusterByDistance(points)) {
+      if (cluster.length < 2) {
+        continue;
+      }
+      const middle = average(cluster);
+      islands.push({
+        tag,
+        count: cluster.length,
+        center: { x: middle.x + IDEA_NODE_WIDTH / 2, y: middle.y + IDEA_NODE_HEIGHT / 2 },
+        hull: convexHull(cluster.flatMap(cornersOf)),
+      });
     }
-    const hull = convexHull(group.corners);
-    if (hull.length < 3) {
-      continue;
-    }
-    islands.push({ tag, count: group.centers.length, center: average(group.centers), hull });
   }
   return islands.toSorted((a, b) => a.tag.localeCompare(b.tag));
 }

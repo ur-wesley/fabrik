@@ -1,14 +1,10 @@
 import type {
   IdeaParagraph,
+  IdeaSaveOutcome,
   IdeaSheet as IdeaSheetData,
   SaveIdeaSheetInput,
 } from '../../../types/ideas';
 import { alignPrivacy, joinParagraphs, paragraphIndexAt, splitParagraphs } from './paragraphs';
-
-export type IdeaSaveOutcome =
-  | { readonly kind: 'saved'; readonly sheet: IdeaSheetData }
-  | { readonly kind: 'conflict' }
-  | { readonly kind: 'failed' };
 
 /** Autosave waits this long after the last keystroke. */
 export const AUTOSAVE_DELAY_MS = 500;
