@@ -1,9 +1,15 @@
 import { createEffect, onCleanup } from 'solid-js';
 import { createShortcut, useKeyDownEvent } from '@solid-primitives/keyboard';
+import { ideasMapActive } from '../stores/ideas-focus';
 import { useHotkeyPrefs } from '../stores/hotkey-prefs';
 import type { Screen } from '../types/workspace';
 import { NAV_ACTION_FOR_SCREEN, parseHotkey } from './hotkey-format';
-import { chordToKbdKeyLists, isHotkeyEventConsumed, isHotkeyRecording } from './hotkeys';
+import {
+  chordToKbdKeyLists,
+  isHotkeyEventConsumed,
+  isHotkeyRecording,
+  markHotkeyEventConsumed,
+} from './hotkeys';
 import { isEditable } from './shortcuts';
 
 /** How long (ms) the pending sequence prefix waits for its second key. */
@@ -18,6 +24,7 @@ export const NAV_KEY_FOR_SCREEN: Record<Screen, string> = {
   team: 'e',
   chats: 'h',
   improve: 'i',
+  ideas: 'd',
   memory: 'm',
   lookup: 'l',
   settings: 's',
@@ -32,6 +39,7 @@ const ALL_SCREENS: readonly Screen[] = [
   'team',
   'chats',
   'improve',
+  'ideas',
   'memory',
   'lookup',
   'settings',
@@ -39,6 +47,29 @@ const ALL_SCREENS: readonly Screen[] = [
 
 export function navigationHint(screen: Screen): string {
   return useHotkeyPrefs().format(NAV_ACTION_FOR_SCREEN[screen], { emptyAsBlank: true });
+}
+
+/**
+ * While the Ideas map owns the keyboard, `/` (Quick focus search) must not fire.
+ * The listener is installed at module load so it runs before the shared
+ * `useKeyDownEvent` listener and can mark the event consumed. Modifier chords
+ * are left alone; Shift is not one, because `/` is Shift+7 on German keyboards.
+ */
+function markMapSlashConsumed(event: KeyboardEvent): void {
+  if (!ideasMapActive()) {
+    return;
+  }
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) {
+    return;
+  }
+  if (isEditable(event.target)) {
+    return;
+  }
+  markHotkeyEventConsumed(event);
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('keydown', markMapSlashConsumed, true);
 }
 
 /**
@@ -89,7 +120,7 @@ export function createNavigationHotkeys(
       clear();
       return;
     }
-    if (isBlocked() || document.querySelector('[role="dialog"]') !== null) {
+    if (isBlocked() || ideasMapActive() || document.querySelector('[role="dialog"]') !== null) {
       clear();
       return;
     }

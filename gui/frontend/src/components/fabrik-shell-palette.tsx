@@ -1,7 +1,9 @@
-import { createMemo, type Accessor, type JSX } from 'solid-js';
+import { createEffect, createMemo, type Accessor, type JSX } from 'solid-js';
 import { localOnly } from '../lib/local-only';
-import { toast, Toaster } from 'solid-sonner';
+import { toast, Toaster, useSonner, type ToastT } from 'solid-sonner';
 import type { AppActions, AppState } from '../context/app-context';
+import { ideasWriting } from '../stores/ideas-focus';
+import { cn } from '../lib/utils';
 import { dispatchPaletteCommand } from '../lib/palette-events';
 import type { createGraphStore } from '../stores/graph-store';
 import type { useNotificationPrefs } from '../stores/notification-prefs';
@@ -54,6 +56,68 @@ export interface FabrikShellOverlaysProps {
   readonly onSpinDiscuss: (query: string) => void;
   readonly onToggleQueue: () => void;
   readonly onSwitchProvider: (provider: string) => void;
+}
+
+/** Toasts are suppressed while writing; only errors that arrived meanwhile are replayed afterwards. */
+interface HeldErrorToast {
+  readonly title: ToastT['title'];
+  readonly description: ToastT['description'];
+}
+
+function IdeasToastGate(): null {
+  const { toasts } = useSonner();
+  const seen = new Map<ToastT['id'], ToastT['type']>();
+  let held: HeldErrorToast[] = [];
+  let wasWriting = false;
+
+  const holdOrDrop = (item: ToastT): void => {
+    if (seen.get(item.id) === item.type) {
+      return;
+    }
+    seen.set(item.id, item.type);
+    if (item.type === 'error') {
+      held.push({ title: item.title, description: item.description });
+    }
+    toast.dismiss(item.id);
+  };
+
+  createEffect(() => {
+    const writing = ideasWriting();
+    if (writing === wasWriting) {
+      return;
+    }
+    wasWriting = writing;
+    if (writing) {
+      seen.clear();
+      for (const item of toast.getToasts()) {
+        holdOrDrop(item);
+      }
+      return;
+    }
+    const pending = held;
+    held = [];
+    seen.clear();
+    for (const item of pending) {
+      if (item.title === undefined) {
+        continue;
+      }
+      toast.error(
+        item.title,
+        item.description === undefined ? undefined : { description: item.description },
+      );
+    }
+  });
+
+  createEffect(() => {
+    if (!ideasWriting()) {
+      return;
+    }
+    for (const item of toasts()) {
+      holdOrDrop(item);
+    }
+  });
+
+  return null;
 }
 
 export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Element {
@@ -378,7 +442,9 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
       {/* egui toast.rs parity: bottom-right, max 3 stacked (MAX_TOASTS),
         auto-dismiss ~4s (INFO_TTL). egui keeps errors sticky until
         cleared; Wails auto-dismisses them too (no global tick loop). */}
+      <IdeasToastGate />
       <Toaster
+        class={cn(ideasWriting() && 'hidden')}
         theme={resolvedTheme()}
         position="bottom-right"
         richColors

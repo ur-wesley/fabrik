@@ -53,6 +53,7 @@ const SCREEN_LABELS: Record<Screen, string> = {
   team: 'Team',
   next: 'Next',
   improve: 'Improve',
+  ideas: 'Ideas',
   memory: 'Memory',
   lookup: 'Lookup',
   settings: 'Settings',

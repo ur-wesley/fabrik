@@ -30,6 +30,7 @@ export const ROUTE_SCREEN_LIST: readonly RouteScreenMeta[] = [
   { id: 'overview', label: 'Overview', icon: 'i-mdi-view-dashboard-outline' },
   { id: 'next', label: 'Next', icon: 'i-mdi-star-four-points' },
   { id: 'improve', label: 'Improve', icon: 'i-mdi-auto-fix' },
+  { id: 'ideas', label: 'Ideas', icon: 'i-mdi-lightbulb-outline' },
   { id: 'memory', label: 'Memory', icon: 'i-mdi-brain' },
   { id: 'lookup', label: 'Lookup', icon: 'i-mdi-compass-outline' },
   { id: 'settings', label: 'Settings', icon: 'i-mdi-cog-outline' },

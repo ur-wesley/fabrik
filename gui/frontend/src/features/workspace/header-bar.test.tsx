@@ -244,6 +244,7 @@ describe('HeaderBar', () => {
         'Flows',
         'Next',
         'Improve',
+        'Ideas',
       ]);
       const chatBtn = primary?.querySelector('button[aria-label="Chat"]');
       expect(chatBtn).not.toBeNull();
@@ -412,6 +413,7 @@ describe('HeaderBar', () => {
         'Flows',
         'Next',
         'Improve',
+        'Ideas',
       ]);
 
       const kids = Array.from(primary?.children ?? []);

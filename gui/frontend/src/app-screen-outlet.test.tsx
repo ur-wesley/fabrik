@@ -2,9 +2,20 @@ import { describe, expect, it } from 'bun:test';
 import { createSignal, onMount } from 'solid-js';
 import { render } from 'solid-js/web';
 import { RouterProvider, rootRouteId } from '@tanstack/solid-router';
-import { AppScreenOutlet, preloadScreenModule, updateMountedScreens } from './app-screen-outlet';
+import {
+  AppScreenOutlet,
+  preloadScreenModule,
+  screenPaneActive,
+  updateMountedScreens,
+} from './app-screen-outlet';
 import type { LatticeWorkspaceState } from './components/lattice';
 import { AppProvider, useAppContext } from './context/app-context';
+import {
+  ideasMapActive,
+  ideasWriting,
+  setIdeasMapActive,
+  setIdeasWriting,
+} from './stores/ideas-focus';
 import { MainLayoutPropsProvider } from './context/main-layout-props';
 import { emptyCanvasLink } from './types/canvas';
 import { fabrikRouter } from './router';
@@ -249,4 +260,69 @@ describe('updateMountedScreens bounded keep-alive', () => {
     expect(res.mounted.has('overview')).toBe(true);
     expect(res.mounted.has('tasks')).toBe(true);
   });
+});
+
+describe('Ideas writing mode in the outlet', () => {
+  it('keeps only the ideas pane active while writing', () => {
+    expect(screenPaneActive('ideas', true, true)).toBe(true);
+    expect(screenPaneActive('chats', true, true)).toBe(false);
+    expect(screenPaneActive('chats', true, false)).toBe(true);
+    expect(screenPaneActive('chats', false, false)).toBe(false);
+  });
+
+  it('renders the ideas pane and resets writing mode when leaving the screen', async () => {
+    const win = globalThis as { scrollTo?: (opts?: unknown) => void };
+    if (typeof win.scrollTo !== 'function') {
+      win.scrollTo = () => {};
+    }
+
+    const ctxHolder: { current?: AppCtx } = {};
+    const rootRoute = fabrikRouter.routesById[rootRouteId];
+    const originalComponent = rootRoute.options.component;
+    rootRoute.update({
+      component: () => (
+        <AppProvider>
+          <OutletHarness
+            onReady={(ctx) => {
+              ctxHolder.current = ctx;
+            }}
+          />
+        </AppProvider>
+      ),
+    });
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const dispose = render(() => <RouterProvider router={fabrikRouter} />, host);
+
+    try {
+      await fabrikRouter.navigate({ to: '/settings', search: {} });
+      await Promise.resolve();
+
+      const ctx = ctxHolder.current;
+      expect(ctx).toBeDefined();
+      if (!ctx) return;
+      const [, actions] = ctx;
+
+      actions.setScreen('ideas');
+      const ideasPane = host.querySelector<HTMLElement>('[data-screen-pane="ideas"]');
+      expect(ideasPane !== null).toBe(true);
+      expect(ideasPane?.classList.contains('hidden')).toBe(false);
+
+      setIdeasWriting(true);
+      setIdeasMapActive(true);
+      actions.setScreen('memory');
+      await Promise.resolve();
+      expect(ideasWriting()).toBe(false);
+      expect(ideasMapActive()).toBe(false);
+      expect(ideasPane?.classList.contains('hidden')).toBe(true);
+      expect(ideasPane?.getAttribute('aria-hidden')).toBe('true');
+    } finally {
+      setIdeasWriting(false);
+      setIdeasMapActive(false);
+      dispose();
+      host.remove();
+      rootRoute.update({ component: originalComponent });
+    }
+  }, 15_000);
 });

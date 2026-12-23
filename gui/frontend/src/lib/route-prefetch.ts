@@ -146,6 +146,8 @@ function prefetchScreenData(screen: Screen, ctx: RoutePrefetchContext): void {
         void fetchImproveItems(boardId).catch(() => undefined);
       }
       return;
+    case 'ideas':
+      return;
     case 'lookup':
       if (repo !== '') {
         void fetchGraphStatus(repo)

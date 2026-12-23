@@ -38,6 +38,7 @@ export interface HeaderBarBadges {
   readonly graph?: number;
   readonly flows?: number;
   readonly improve?: number;
+  readonly ideas?: number;
   readonly drop?: number;
   readonly memory?: number;
   readonly lookup?: number;
@@ -206,6 +207,7 @@ const primaryNav: readonly PrimaryNavItem[] = [
   { id: 'flows', label: 'Flows', icon: 'i-mdi-sitemap-outline' },
   { id: 'next', label: 'Next', icon: 'i-mdi-star-four-points' },
   { id: 'improve', label: 'Improve', icon: 'i-mdi-auto-fix' },
+  { id: 'ideas', label: 'Ideas', icon: 'i-mdi-lightbulb-outline' },
 ];
 
 /** Chat stays in slot #1; the lenses after the divider mirror the Visualization & Control order. */

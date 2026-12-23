@@ -24,6 +24,7 @@ export const PALETTE_SCREENS: readonly PaletteScreenEntry[] = [
   { screen: 'team', label: 'Team', icon: 'i-mdi-account-group-outline', shortcut: 'g e' },
   { screen: 'next', label: 'Next', icon: 'i-mdi-star-four-points', shortcut: 'g n' },
   { screen: 'improve', label: 'Improve', icon: 'i-mdi-auto-fix', shortcut: 'g i' },
+  { screen: 'ideas', label: 'Ideas', icon: 'i-mdi-lightbulb-outline', shortcut: 'g d' },
   { screen: 'memory', label: 'Memory', icon: 'i-mdi-database-outline', shortcut: 'g m' },
   { screen: 'lookup', label: 'Lookup', icon: 'i-mdi-compass-outline', shortcut: 'g l' },
   { screen: 'settings', label: 'Settings', icon: 'i-mdi-cog-outline', shortcut: 'g s' },
