@@ -123,4 +123,32 @@ describe('IdeasSettingsCard', () => {
     await waitFor(() => saved.length === 2);
     expect(saved[1]?.daily_limit).toBe(1000);
   });
+
+  test('offers consent while the notice was not confirmed', async () => {
+    const saved: IdeaSettings[] = [];
+    const waiting = status();
+    spies.push(
+      spyOn(api, 'ideasAIStatus').mockImplementation(() =>
+        okResult({ ...waiting, settings: { ...waiting.settings, notice_seen: false } }),
+      ),
+      spyOn(api, 'ideasSaveSettings').mockImplementation((settings: IdeaSettings) => {
+        saved.push(settings);
+        return okResult(settings);
+      }),
+    );
+    dispose = render(
+      () => (
+        <SettingsSearchProvider>
+          <IdeasSettingsCard />
+        </SettingsSearchProvider>
+      ),
+      host,
+    );
+    await waitFor(() => (host.textContent ?? '').includes('Allow sending ideas'));
+    [...host.querySelectorAll('button')]
+      .find((button) => button.textContent?.trim() === 'Allow sending ideas')
+      ?.click();
+    await waitFor(() => saved.length === 1);
+    expect(saved[0]?.notice_seen).toBe(true);
+  });
 });

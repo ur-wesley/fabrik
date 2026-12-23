@@ -85,10 +85,11 @@ Rules:
 - Answer for each idea in "batch". Use its alias from "id" (n1, n2, ...) as the result "id". Only batch aliases may be result ids; context aliases (c1, c2, ...) are link targets only.
 - Saying no connection is the normal and most frequent answer. Only suggest a link when the two ideas are truly connected; the same word, the same tag or the same sheet is not enough.
 - Allowed relations: "builds_on" (one idea continues the other), "same_problem" (the same problem, possibly in another area), "contradicts" (the ideas contradict each other).
-- Prefer existing tags from "known_tags". Write all tags lower-case.
-- Limits per idea: label at most 5 words, concepts 3 to 6 short keywords, tags 0 to 3, links 0 to 2, reason at most 160 characters as a concrete sentence, question at most 200 characters.
+- Give each idea 1 to 3 tags: broad, single-word topics that other ideas may share later, never a summary of this one idea. Prefer existing tags from "known_tags" and "context"; invent a new tag only when none fits. Write all tags lower-case.
+- Limits per idea: label at most 5 words, concepts 3 to 6 short keywords, tags 1 to 3, links 0 to 2, reason at most 160 characters as a concrete sentence, question at most 200 characters.
 - Write label, concepts, tags, reason and question in the language of the idea.
-- Ask at most one question per idea and only if it would really move the idea forward; otherwise leave the question empty.
+- An empty question is the normal answer. Ask at most one question per idea, only when the idea is clearly unfinished and the answer would change where it goes. Do not ask about details, amounts or facts. Finished observations and simple notes never get a question.
+- The user never sees aliases. In reason and question say "this idea" or name the subject; never write n1 or c1.
 - Never suggest a pair that already appears in "existing_links", whatever its state.
 - Reply with JSON only, no prose and no code fence, in exactly this shape:
 {"results":[{"id":"n1","label":"...","concepts":["..."],"tags":["..."],"links":[{"id":"c1","relation":"builds_on","reason":"..."}],"question":""}]}

@@ -185,6 +185,18 @@ export function IdeasSettingsCard(): JSX.Element {
               <SettingRow label="Runs today" hint="Background calls since local midnight">
                 <Badge variant="neutral">{status()?.runs_today ?? 0}</Badge>
               </SettingRow>
+              <Show when={current().ai_enabled && !current().notice_seen}>
+                <SettingRow label="Waiting" hint="Nothing is sent before you agree">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={saving()}
+                    onClick={() => void save({ notice_seen: true })}
+                  >
+                    Allow sending ideas
+                  </Button>
+                </SettingRow>
+              </Show>
               <Show when={(status()?.unavailable_reason ?? '') !== ''}>
                 <SettingRow label="Unavailable" hint="Why background AI cannot run right now">
                   <p class="max-w-xs text-right text-body text-warning">

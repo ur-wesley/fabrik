@@ -174,3 +174,18 @@ func TestParseAnswerOnGermanFixture(t *testing.T) {
 	assert.Equal(t, RelationSameProblem, e.Links[0].Relation)
 	assert.Equal(t, []string{"ablenkung"}, e.Tags)
 }
+
+func TestParseAnswerNamesIdeasInsteadOfAliases(t *testing.T) {
+	in := PromptInput{
+		Batch:   []Idea{{ID: "a", Body: "Handy bleibt beim Schreiben im Flur liegen"}},
+		Context: []Idea{{ID: "b", Body: "Etwas gegen Ablenkung bauen", Label: "Gegen Ablenkung"}},
+	}
+	raw := `{"results":[{"id":"n1","label":"Handy im Flur","question":"Passt n1 zu c9?","links":[
+		{"id":"c1","relation":"same_problem","reason":"c1 sucht eine Lösung, n1 ist eine."}]}]}`
+	got, err := ParseAnswer(raw, in)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, `Passt "Handy im Flur" zu c9?`, got[0].Question)
+	require.Len(t, got[0].Links, 1)
+	assert.Equal(t, `"Gegen Ablenkung" sucht eine Lösung, "Handy im Flur" ist eine.`, got[0].Links[0].Reason)
+}

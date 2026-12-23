@@ -20,6 +20,15 @@ type IdeasService struct {
 	pickDir func() (string, error)
 }
 
+// emitChanged tells the frontend the background runner changed ideas. It goes
+// only through the UI hub and carries no idea text.
+func (s *IdeasService) emitChanged() {
+	if s == nil || s.emit == nil {
+		return
+	}
+	s.emit.Emit(IdeasEventChanged, map[string]any{})
+}
+
 func (s *IdeasService) bgCtx() context.Context {
 	if s.ctx != nil {
 		return s.ctx

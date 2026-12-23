@@ -77,7 +77,7 @@ async function exportIdeasMarkdown(): Promise<void> {
     return;
   }
   if (result.value === 0) {
-    toast('Export cancelled');
+    toast('Nothing exported');
     return;
   }
   toast.success(`Exported ${result.value} ${result.value === 1 ? 'sheet' : 'sheets'}`);

@@ -3,6 +3,7 @@ package ideas
 import (
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -11,6 +12,9 @@ var (
 	errInvalidAnswer = errors.New("ideas: invalid AI answer JSON")
 	errNoKnownIdea   = errors.New("ideas: AI answer names no known idea")
 )
+
+// aliasPattern finds prompt aliases that slipped into text meant for the user.
+var aliasPattern = regexp.MustCompile(`\b[nc][0-9]+\b`)
 
 type answerDoc struct {
 	Results []answerResult `json:"results"`
@@ -45,6 +49,7 @@ func ParseAnswer(raw string, in PromptInput) ([]Enrichment, error) {
 	}
 
 	aliases := buildAliases(in)
+	replaceAliases(doc.Results, aliases)
 	existing := existingPairs(in.Links)
 	seenPairs := make(map[string]bool, len(existing))
 	answered := map[string]bool{}
@@ -61,6 +66,37 @@ func ParseAnswer(raw string, in PromptInput) ([]Enrichment, error) {
 		return nil, errNoKnownIdea
 	}
 	return out, nil
+}
+
+// replaceAliases swaps aliases in reasons and questions for the quoted name of
+// the idea they stand for.
+func replaceAliases(results []answerResult, aliases promptAliases) {
+	names := make(map[string]string, len(aliases.byAlias))
+	for alias, idea := range aliases.byAlias {
+		names[alias] = idea.Label
+		if idea.Label == "" {
+			names[alias] = limitWords(idea.Body, MaxLabelWords)
+		}
+	}
+	for _, result := range results {
+		if label := limitWords(result.Label, MaxLabelWords); label != "" {
+			names[result.ID] = label
+		}
+	}
+	readable := func(text string) string {
+		return aliasPattern.ReplaceAllStringFunc(text, func(alias string) string {
+			if _, known := aliases.byAlias[alias]; !known {
+				return alias
+			}
+			return "\"" + names[alias] + "\""
+		})
+	}
+	for i := range results {
+		results[i].Question = readable(results[i].Question)
+		for j := range results[i].Links {
+			results[i].Links[j].Reason = readable(results[i].Links[j].Reason)
+		}
+	}
 }
 
 func knownBatchIdea(aliases promptAliases, alias string) (Idea, bool) {

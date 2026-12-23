@@ -179,7 +179,7 @@ func TestIdeaSheetBodyChangeResetsAI(t *testing.T) {
 	assert.Equal(t, 2, changed.Revision)
 	assert.Equal(t, ideas.AIPending, a2.AIStatus)
 	assert.Empty(t, a2.Question)
-	assert.Equal(t, "Fokus", a2.Label)
+	assert.Empty(t, a2.Label, "the label named the old text")
 	assert.Equal(t, []string{"fokus", "ruhe"}, a2.Concepts)
 	assert.Equal(t, 0, ideaTestAttempts(t, ctx, a2.ID))
 

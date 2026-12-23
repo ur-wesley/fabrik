@@ -2,8 +2,8 @@ package canvasapi
 
 import (
 	"context"
-	"errors"
 
+	"github.com/ur-wesley/fabrik/cli/internal/canvasstore"
 	"github.com/ur-wesley/fabrik/cli/internal/ideas"
 )
 
@@ -30,67 +30,98 @@ type IdeaAIStatus struct {
 	RunsToday         int          `json:"runs_today"`
 }
 
-var errIdeasNotImplemented = errors.New("fabrik: ideas are not implemented yet")
-
 // ListIdeas returns every live idea and visible link for the map.
-func ListIdeas(_ context.Context) (IdeaSnapshot, error) {
-	return IdeaSnapshot{}, errIdeasNotImplemented
+func ListIdeas(ctx context.Context) (IdeaSnapshot, error) {
+	return canvasstore.ListIdeas(nonNilContext(ctx))
 }
 
 // GetIdeaSheet returns one sheet with its live ideas in reading order.
-func GetIdeaSheet(_ context.Context, _ string) (IdeaSheet, error) {
-	return IdeaSheet{}, errIdeasNotImplemented
+func GetIdeaSheet(ctx context.Context, id string) (IdeaSheet, error) {
+	return canvasstore.GetIdeaSheet(nonNilContext(ctx), id)
 }
 
-// SaveIdeaSheet stores the whole sheet text and keeps idea identities.
-func SaveIdeaSheet(_ context.Context, _ SaveIdeaSheetData) (IdeaSheet, error) {
-	return IdeaSheet{}, errIdeasNotImplemented
+// SaveIdeaSheet stores the whole sheet text and keeps idea identities. A stale
+// base revision returns the store's conflict error, whose text starts with
+// "fabrik: idea sheet conflict". A successful save restarts the quiet timers.
+func SaveIdeaSheet(ctx context.Context, in SaveIdeaSheetData) (IdeaSheet, error) {
+	sheet, err := canvasstore.SaveIdeaSheet(nonNilContext(ctx), in)
+	if err != nil {
+		return IdeaSheet{}, err
+	}
+	ideasActivity()
+	return sheet, nil
 }
 
 // SetIdeaPositions stores map positions.
-func SetIdeaPositions(_ context.Context, _ []IdeaPosition) error { return errIdeasNotImplemented }
+func SetIdeaPositions(ctx context.Context, positions []IdeaPosition) error {
+	return canvasstore.SetIdeaPositions(nonNilContext(ctx), positions)
+}
 
-// SetIdeaPrivate keeps an idea away from the AI, or allows it again.
-func SetIdeaPrivate(_ context.Context, _ string, _ bool) error { return errIdeasNotImplemented }
+// SetIdeaPrivate keeps an idea away from the AI, or allows it again. Making an
+// idea public is the only direction that wakes the runner; going private never
+// leads to a send.
+func SetIdeaPrivate(ctx context.Context, id string, private bool) error {
+	if err := canvasstore.SetIdeaPrivate(nonNilContext(ctx), id, private); err != nil {
+		return err
+	}
+	if !private {
+		ideasWake()
+	}
+	return nil
+}
 
 // AddIdeaTag adds a user tag.
-func AddIdeaTag(_ context.Context, _, _ string) error { return errIdeasNotImplemented }
+func AddIdeaTag(ctx context.Context, id, tag string) error {
+	return canvasstore.AddIdeaTag(nonNilContext(ctx), id, tag)
+}
 
 // RemoveIdeaTag removes a tag and stops the AI from adding it to this idea again.
-func RemoveIdeaTag(_ context.Context, _, _ string) error { return errIdeasNotImplemented }
+func RemoveIdeaTag(ctx context.Context, id, tag string) error {
+	return canvasstore.RemoveIdeaTag(nonNilContext(ctx), id, tag)
+}
 
 // LinkIdeas draws a user link, or accepts the AI suggestion for that pair.
-func LinkIdeas(_ context.Context, _, _ string) error { return errIdeasNotImplemented }
+func LinkIdeas(ctx context.Context, a, b string) error {
+	return canvasstore.LinkIdeas(nonNilContext(ctx), a, b)
+}
 
 // UnlinkIdeas removes a link and stops the AI from suggesting the pair again.
-func UnlinkIdeas(_ context.Context, _, _ string) error { return errIdeasNotImplemented }
+func UnlinkIdeas(ctx context.Context, a, b string) error {
+	return canvasstore.UnlinkIdeas(nonNilContext(ctx), a, b)
+}
 
 // DeleteIdea soft-deletes an idea.
-func DeleteIdea(_ context.Context, _ string) error { return errIdeasNotImplemented }
+func DeleteIdea(ctx context.Context, id string) error {
+	return canvasstore.DeleteIdea(nonNilContext(ctx), id)
+}
 
 // RestoreIdea undoes DeleteIdea.
-func RestoreIdea(_ context.Context, _ string) error { return errIdeasNotImplemented }
+func RestoreIdea(ctx context.Context, id string) error {
+	return canvasstore.RestoreIdea(nonNilContext(ctx), id)
+}
 
 // VisitIdea records that the user looked at an idea.
-func VisitIdea(_ context.Context, _ string) error { return errIdeasNotImplemented }
+func VisitIdea(ctx context.Context, id string) error {
+	return canvasstore.VisitIdea(nonNilContext(ctx), id)
+}
 
 // DismissIdeaQuestion clears the open question and stops it from coming back.
-func DismissIdeaQuestion(_ context.Context, _ string) error { return errIdeasNotImplemented }
+func DismissIdeaQuestion(ctx context.Context, id string) error {
+	return canvasstore.DismissIdeaQuestion(nonNilContext(ctx), id)
+}
 
 // SetIdeaPromoted remembers the task or canvas thought created from an idea.
-func SetIdeaPromoted(_ context.Context, _, _, _ string) error { return errIdeasNotImplemented }
-
-// GetIdeaAIStatus reports settings and background AI state.
-func GetIdeaAIStatus(_ context.Context) (IdeaAIStatus, error) {
-	return IdeaAIStatus{}, errIdeasNotImplemented
+func SetIdeaPromoted(ctx context.Context, id, kind, ref string) error {
+	return canvasstore.SetIdeaPromoted(nonNilContext(ctx), id, kind, ref)
 }
 
-// SaveIdeaSettings stores the background AI choices.
-func SaveIdeaSettings(_ context.Context, _ IdeaSettings) (IdeaSettings, error) {
-	return IdeaSettings{}, errIdeasNotImplemented
-}
-
-// ExportIdeasMarkdown writes one Markdown file per sheet into dir and returns the file count.
-func ExportIdeasMarkdown(_ context.Context, _ string) (int, error) {
-	return 0, errIdeasNotImplemented
+// SaveIdeaSettings stores the background AI choices and wakes the runner so a
+// newly enabled AI is picked up without waiting for the next sheet save.
+func SaveIdeaSettings(ctx context.Context, in IdeaSettings) (IdeaSettings, error) {
+	saved, err := canvasstore.SaveIdeaSettings(nonNilContext(ctx), in)
+	if err != nil {
+		return IdeaSettings{}, err
+	}
+	ideasWake()
+	return saved, nil
 }

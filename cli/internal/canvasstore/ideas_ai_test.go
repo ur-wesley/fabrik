@@ -81,7 +81,7 @@ func TestIdeaEnrichmentGuards(t *testing.T) {
 	assert.False(t, ok, "an answer for an older revision is discarded")
 	got, err = GetIdeaSheet(ctx, sheet.ID)
 	require.NoError(t, err)
-	assert.Equal(t, "Fokus", got.Ideas[0].Label)
+	assert.Empty(t, got.Ideas[0].Label)
 	assert.Equal(t, ideas.AIPending, got.Ideas[0].AIStatus)
 
 	require.NoError(t, SetIdeaPrivate(ctx, b.ID, true))

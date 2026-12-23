@@ -216,6 +216,7 @@ func saveMatchedIdeaQ(ctx context.Context, tx *sql.Tx, rec ideaRecord, p ideaPla
 		attempts = 0
 		nextAt = ""
 		question = ""
+		label = "" // it named the old text
 	}
 	if becamePublic && !bodyChanged {
 		status = ideas.AIPending

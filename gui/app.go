@@ -43,19 +43,21 @@ type App struct {
 	// engineConflict is the engine holder when acquireEngine was refused.
 	engineConflict *remoteserver.LockInfo
 
-	Workspace     *WorkspaceService
-	Issues        *IssueService
-	Memory        *MemoryService
-	Graph         *GraphService
-	Git           *GitService
-	Terminal      *TerminalService
-	Desktop       *DesktopService
-	Canvas        *CanvasService
-	Chat          *ChatService
-	Scheduler     *SchedulerService
-	Workflows     *WorkflowService
-	QuickReach    *QuickReachService
-	Ideas         *IdeasService
+	Workspace  *WorkspaceService
+	Issues     *IssueService
+	Memory     *MemoryService
+	Graph      *GraphService
+	Git        *GitService
+	Terminal   *TerminalService
+	Desktop    *DesktopService
+	Canvas     *CanvasService
+	Chat       *ChatService
+	Scheduler  *SchedulerService
+	Workflows  *WorkflowService
+	QuickReach *QuickReachService
+	Ideas      *IdeasService
+	// ideasRunner owns the background Ideas AI loop while this GUI owns the engine.
+	ideasRunner   *canvasapi.IdeasRunner
 	Home          *HomeService
 	GuiState      *GuiStateService
 	Environments  *EnvironmentService
@@ -217,6 +219,35 @@ func (a *App) startEngine() {
 	if os.Getenv("FABRIK_CANVAS_FAKE") != "1" {
 		//nolint:errcheck // best-effort: flow trigger runtime failure must not block desktop startup.
 		_ = canvasapi.CanvasStartFlowTriggerManager(a.ctx, "gui", 0)
+	}
+	a.startIdeasRunner()
+}
+
+// startIdeasRunner starts the background ideas AI loop next to the other engine-owned work.
+func (a *App) startIdeasRunner() {
+	if skipBackgroundHostRuntime() || a.ideasRunner != nil {
+		return
+	}
+	r := canvasapi.NewIdeasRunner(canvasapi.IdeasRunnerDeps{OnChanged: a.emitIdeasChanged})
+	a.ideasRunner = r
+	canvasapi.SetIdeasRunner(r)
+	r.Start(a.ctx)
+}
+
+// stopIdeasRunner cancels a running ideas call and waits for the loop to end.
+func (a *App) stopIdeasRunner() {
+	r := a.ideasRunner
+	a.ideasRunner = nil
+	canvasapi.SetIdeasRunner(nil)
+	if r != nil {
+		r.Stop()
+	}
+}
+
+// emitIdeasChanged sends ideas:changed through the UI hub only, never the shared hub.
+func (a *App) emitIdeasChanged() {
+	if a.Ideas != nil {
+		a.Ideas.emitChanged()
 	}
 }
 
@@ -511,6 +542,7 @@ func (a *App) Shutdown() {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	a.stopIdeasRunner()
 	a.notifier.Shutdown()
 	if a.PortForward != nil {
 		a.PortForward.shutdown()
