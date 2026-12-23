@@ -221,7 +221,8 @@ func TestIssueChatOpenOrCreateMissingIssue(t *testing.T) {
 }
 
 // TestIssueChatCreateRequestKeyIsIdempotent retries the GUI ticket create with
-// one request key: the CLI must hand back the original issue, not a duplicate.
+// one request key: identical retries hand back the original issue, while a
+// conflicting payload with the same key returns a conflict error.
 func TestIssueChatCreateRequestKeyIsIdempotent(t *testing.T) {
 	useTempCanvasDir(t)
 	bin := issueChatCLI(t)
@@ -233,9 +234,7 @@ func TestIssueChatCreateRequestKeyIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateTicket first: %v", err)
 	}
-	retry := in
-	retry.Title = "Chat-created ticket (retry)"
-	second, err := svc.CreateTicket(repo, retry)
+	second, err := svc.CreateTicket(repo, in)
 	if err != nil {
 		t.Fatalf("CreateTicket retry: %v", err)
 	}
@@ -244,6 +243,16 @@ func TestIssueChatCreateRequestKeyIsIdempotent(t *testing.T) {
 	}
 	if second.Title != first.Title {
 		t.Fatalf("retry title = %q, want original %q", second.Title, first.Title)
+	}
+
+	conflict := in
+	conflict.Title = "Chat-created ticket (retry)"
+	_, err = svc.CreateTicket(repo, conflict)
+	if err == nil {
+		t.Fatal("CreateTicket conflict: want error for reused request key with different title")
+	}
+	if !strings.Contains(err.Error(), "conflicts with existing issue") || !strings.Contains(err.Error(), first.ID) {
+		t.Fatalf("CreateTicket conflict error = %v, want conflict referencing %s", err, first.ID)
 	}
 
 	list, err := svc.List(repo)

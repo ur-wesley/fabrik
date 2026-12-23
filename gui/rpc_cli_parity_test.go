@@ -244,7 +244,8 @@ func TestParityGraphV3DetectChanges(t *testing.T) {
 		t.Fatalf("Graph.Snapshot warmup: %v", err)
 	}
 
-	dc, err := app.Graph.DetectChanges(repo, "HEAD", 4000, 5)
+	// Diff against HEAD~1 so this parity check has changed files even on a clean checkout.
+	dc, err := app.Graph.DetectChanges(repo, "HEAD~1", 4000, 5)
 	if err != nil {
 		t.Fatalf("Graph.DetectChanges: %v", err)
 	}
