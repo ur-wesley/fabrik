@@ -483,6 +483,8 @@ export const HomeService: typeof Bindings.HomeService = {
   UndoChangeSet: routed('HomeService.UndoChangeSet', () => Bindings.HomeService.UndoChangeSet),
 };
 
+export const IdeasService = Bindings.IdeasService;
+
 export const IssueService: typeof Bindings.IssueService = {
   AddComment: routed('IssueService.AddComment', () => Bindings.IssueService.AddComment),
   AddDependency: routed('IssueService.AddDependency', () => Bindings.IssueService.AddDependency),

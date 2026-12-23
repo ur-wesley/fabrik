@@ -52,6 +52,7 @@ const REMOTE_SERVICES: readonly string[] = [
 const LOCAL_SERVICES: ReadonlySet<string> = new Set([
   'DesktopService',
   'QuickReachService',
+  'IdeasService',
   'GuiStateService',
   'EnvironmentService',
   'ShareService',

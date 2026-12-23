@@ -10,6 +10,7 @@ import * as GitService from "./gitservice.js";
 import * as GraphService from "./graphservice.js";
 import * as GuiStateService from "./guistateservice.js";
 import * as HomeService from "./homeservice.js";
+import * as IdeasService from "./ideasservice.js";
 import * as IssueService from "./issueservice.js";
 import * as MemoryService from "./memoryservice.js";
 import * as PortForwardService from "./portforwardservice.js";
@@ -32,6 +33,7 @@ export {
     GraphService,
     GuiStateService,
     HomeService,
+    IdeasService,
     IssueService,
     MemoryService,
     PortForwardService,

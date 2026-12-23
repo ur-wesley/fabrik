@@ -55,6 +55,7 @@ type App struct {
 	Scheduler     *SchedulerService
 	Workflows     *WorkflowService
 	QuickReach    *QuickReachService
+	Ideas         *IdeasService
 	Home          *HomeService
 	GuiState      *GuiStateService
 	Environments  *EnvironmentService
@@ -133,6 +134,7 @@ func NewApp(emitter events.Emitter) *App {
 		Scheduler:       core.Scheduler,
 		Workflows:       core.Workflows,
 		QuickReach:      &QuickReachService{ctx: ctx, store: qrStore, launcher: launchMgr, emit: hub},
+		Ideas:           &IdeasService{ctx: ctx, emit: ui},
 		Home:            core.Home,
 		Files:           core.Files,
 		ProjectConfig:   core.ProjectConfig,
@@ -260,6 +262,7 @@ func (a *App) Services() []application.Service {
 		application.NewService(a.Scheduler),
 		application.NewService(a.Workflows),
 		application.NewService(a.QuickReach),
+		application.NewService(a.Ideas),
 		application.NewService(a.Home),
 		application.NewService(a.GuiState),
 		application.NewService(a.Environments),
@@ -412,6 +415,9 @@ func (a *App) bindWailsServices(wailsApp *application.App, win *application.Webv
 	}
 	a.Workspace.pickDir = func(initialDir string) (string, error) {
 		return promptSinglePath(wailsApp, win, "Open Project Folder", true, initialDir)
+	}
+	a.Ideas.pickDir = func() (string, error) {
+		return promptSinglePath(wailsApp, win, "Export Ideas", true, "")
 	}
 	a.Workspace.pickCLIFile = func(initialDir string) (string, error) {
 		return promptSinglePath(wailsApp, win, "Locate Fabrik CLI Binary", false, initialDir)
