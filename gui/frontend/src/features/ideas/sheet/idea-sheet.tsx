@@ -1,4 +1,4 @@
-import { Show, createSignal, onCleanup, onMount, untrack } from 'solid-js';
+import { createSignal, onCleanup, onMount, untrack } from 'solid-js';
 import type { JSX } from 'solid-js';
 import { Textarea } from '../../../components/ui/textarea';
 import type {
@@ -6,12 +6,12 @@ import type {
   IdeaSheet as IdeaSheetData,
   SaveIdeaSheetInput,
 } from '../../../types/ideas';
+import { SheetFooter, SheetHeader } from './sheet-chrome';
 import { SheetMargin } from './sheet-margin';
 import { createSheetSession, type SheetSessionState } from './sheet-session';
 
 /** Closing waits this long for a pending flush, then closes anyway; unmount keeps saving. */
 export const CLOSE_FLUSH_TIMEOUT_MS = 1000;
-export const SAVE_FAILED_TEXT = 'Not saved yet. Trying again.';
 const TEXTAREA_LABEL = 'Ideas sheet';
 
 export interface IdeaSheetProps {
@@ -186,13 +186,14 @@ export function IdeaSheet(props: IdeaSheetProps): JSX.Element {
 
   return (
     <div class="relative flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-base">
+      <SheetHeader ideaCount={view().paragraphs.length} onShowMap={() => void attemptClose()} />
       <div
         ref={(el) => {
           scroller = el;
         }}
         class="min-h-0 flex-1 overflow-y-auto"
       >
-        <div class="mx-auto w-full max-w-[calc(65ch_+_4.5rem)] px-6 pt-16 pb-24">
+        <div class="mx-auto w-full max-w-[calc(65ch_+_4.5rem)] px-6 pt-10 pb-16">
           <SheetMargin text={view().text} paragraphs={view().paragraphs}>
             <Textarea
               ref={(el) => {
@@ -216,15 +217,7 @@ export function IdeaSheet(props: IdeaSheetProps): JSX.Element {
           </SheetMargin>
         </div>
       </div>
-      <Show when={view().kind === 'failed'}>
-        <p
-          role="status"
-          aria-live="polite"
-          class="pointer-events-none absolute inset-x-0 bottom-6 px-6 text-center text-meta"
-        >
-          {SAVE_FAILED_TEXT}
-        </p>
-      </Show>
+      <SheetFooter saveFailed={view().kind === 'failed'} />
       <span class="sr-only" aria-live="polite">
         {announcement()}
       </span>

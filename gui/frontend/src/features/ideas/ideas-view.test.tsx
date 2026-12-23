@@ -173,4 +173,25 @@ describe('IdeasView', () => {
         ?.value,
     ).toBe('m');
   });
+
+  test('the sheet keeps a small bar with the way back, and Mod+Enter returns to it', async () => {
+    renderView();
+    await waitFor(() => ideasMapActive());
+    const key = { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true };
+    window.dispatchEvent(new KeyboardEvent('keydown', key));
+    const overlay = (): HTMLElement | null =>
+      host.querySelector<HTMLElement>('[data-testid="ideas-sheet-overlay"]');
+    await waitFor(() => overlay() !== null);
+    expect(overlay()?.querySelector('textarea')?.value).toBe(makeIdea().body);
+    expect(overlay()?.textContent).toContain('1 idea on this sheet');
+    expect(overlay()?.textContent).toContain('Empty line starts a new idea');
+    expect(overlay()?.querySelector('.wails-nc-caption')).not.toBeNull();
+
+    [...(overlay()?.querySelectorAll('button') ?? [])]
+      .find((button) => button.textContent?.includes('Back to ideas'))
+      ?.click();
+    await waitFor(() => overlay() === null);
+    expect(overlay()).toBeNull();
+    expect(host.textContent).toContain('Continue writing');
+  });
 });

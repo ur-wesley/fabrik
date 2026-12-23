@@ -10,7 +10,7 @@ import { IdeaReview } from './idea-review';
 import { IdeasToolbar } from './ideas-toolbar';
 import { IdeaMap } from './map/idea-map';
 import { IdeaSheet } from './sheet/idea-sheet';
-import { sheetKeyFor } from './sheet-key';
+import { isContinueKey, sheetKeyFor } from './sheet-key';
 import { useIdeasController } from './use-ideas-controller';
 
 function focusedElement(target: EventTarget | null): Element | null {
@@ -37,7 +37,15 @@ export function IdeasView(): JSX.Element {
   });
 
   const handleKeyDown = (event: KeyboardEvent): void => {
-    if (event.defaultPrevented || controller.sheet() !== null || controller.viewMode() !== 'map') {
+    if (event.defaultPrevented || controller.sheet() !== null) {
+      return;
+    }
+    if (isContinueKey(event, focusedElement(event.target))) {
+      event.preventDefault();
+      void controller.continueWriting();
+      return;
+    }
+    if (controller.viewMode() !== 'map') {
       return;
     }
     const key = sheetKeyFor(
@@ -92,6 +100,8 @@ export function IdeasView(): JSX.Element {
         viewMode={controller.viewMode()}
         onViewModeChange={controller.setViewMode}
         onWrite={() => controller.openNewSheet('')}
+        canContinue={controller.canContinue()}
+        onContinue={() => void controller.continueWriting()}
         onRearrange={() => void controller.rearrange()}
         onUndoRearrange={() => void controller.undoRearrange()}
         canUndoRearrange={controller.rearrangeUndo() !== null}

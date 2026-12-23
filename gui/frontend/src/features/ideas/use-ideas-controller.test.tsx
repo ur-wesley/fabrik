@@ -201,6 +201,34 @@ describe('useIdeasController', () => {
     expect(mounted.current().focusIds()).toEqual(['a', 'new']);
   });
 
+  test('continues the sheet just left, otherwise the one written on last', async () => {
+    const snapshotRef = {
+      value: {
+        ideas: [
+          makeIdea({ id: 'a', sheet_id: 'is-old', updated_at: '2026-01-01T00:00:00.000Z' }),
+          makeIdea({ id: 'b', sheet_id: 'is-new', updated_at: '2026-02-01T00:00:00.000Z' }),
+        ],
+        links: [],
+      },
+    };
+    stubBase(snapshotRef);
+    const opened: string[] = [];
+    spies.push(
+      spyOn(api, 'ideasGetSheet').mockImplementation((id: string) => {
+        opened.push(id);
+        return okResult({ id, revision: 1, ideas: [] });
+      }),
+    );
+    const mounted = mountController();
+    await waitFor(() => mounted.current().canContinue());
+    await mounted.current().continueWriting();
+    expect(mounted.current().sheet()?.focusIdeaId).toBeNull();
+    mounted.current().closeSheet(['a']);
+    await waitFor(() => mounted.current().focusIds().length === 1);
+    await mounted.current().continueWriting();
+    expect(opened).toEqual(['is-new', 'is-old']);
+  });
+
   test('a late save after the sheet closed refreshes the snapshot', async () => {
     const snapshotRef = { value: { ideas: [makeIdea()], links: [] } };
     stubBase(snapshotRef);

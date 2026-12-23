@@ -190,6 +190,17 @@ function visitStamp(idea: Idea): string {
   return idea.visited_at || idea.created_at || idea.updated_at;
 }
 
+/** The sheet written on last, or null when there are no ideas. */
+export function lastSheetId(ideas: readonly Idea[]): string | null {
+  let latest: Idea | null = null;
+  for (const idea of ideas) {
+    if (latest === null || Date.parse(idea.updated_at) > Date.parse(latest.updated_at)) {
+      latest = idea;
+    }
+  }
+  return latest?.sheet_id ?? null;
+}
+
 /** The ideas visited longest ago, oldest first. */
 export function reviewIdeas(ideas: readonly Idea[], limit = REVIEW_LIMIT): readonly Idea[] {
   return [...ideas]

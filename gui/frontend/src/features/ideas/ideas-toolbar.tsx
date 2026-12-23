@@ -6,6 +6,7 @@ import {
   DropdownMenuRoot,
   DropdownMenuTrigger,
 } from '../../components/ui/dropdown-menu';
+import { Kbd } from '../../components/ui/kbd';
 import { Input } from '../../components/ui/input';
 import { SegmentedControl } from '../../components/ui/segmented-control';
 import type { IdeasViewMode } from './use-ideas-controller';
@@ -20,6 +21,8 @@ export interface IdeasToolbarProps {
   readonly viewMode: IdeasViewMode;
   readonly onViewModeChange: (mode: IdeasViewMode) => void;
   readonly onWrite: () => void;
+  readonly canContinue: boolean;
+  readonly onContinue: () => void;
   readonly onRearrange: () => void;
   readonly onUndoRearrange: () => void;
   readonly canUndoRearrange: boolean;
@@ -40,6 +43,12 @@ export function IdeasToolbar(props: IdeasToolbarProps): JSX.Element {
           <span class="i-mdi-pencil-outline size-3.5" aria-hidden="true" />
           Write
         </Button>
+        <Show when={props.canContinue}>
+          <Button size="sm" variant="ghost" onClick={() => props.onContinue()}>
+            Continue writing
+            <Kbd combo="Mod+Enter" />
+          </Button>
+        </Show>
         <Input
           type="search"
           aria-label="Search ideas"

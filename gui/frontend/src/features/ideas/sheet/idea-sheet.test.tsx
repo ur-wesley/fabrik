@@ -8,7 +8,8 @@ import type {
   SaveIdeaSheetInput,
   IdeaSaveOutcome,
 } from '../../../types/ideas';
-import { CLOSE_FLUSH_TIMEOUT_MS, IdeaSheet, SAVE_FAILED_TEXT } from './idea-sheet';
+import { CLOSE_FLUSH_TIMEOUT_MS, IdeaSheet } from './idea-sheet';
+import { SAVE_FAILED_TEXT } from './sheet-chrome';
 
 function makeIdea(id: string, body: string, overrides: Partial<Idea> = {}): Idea {
   return {
@@ -352,7 +353,7 @@ describe('IdeaSheet Escape', () => {
     expect(textarea().value).toBe('draft');
     expect(document.body.textContent).toContain(SAVE_FAILED_TEXT);
     const line = host?.querySelector('[role="status"]');
-    expect(line?.classList.contains('absolute')).toBe(true);
+    expect(line?.closest('footer')).not.toBeNull();
 
     textarea().dispatchEvent(keyEvent({ key: 'Escape' }));
     await settle();

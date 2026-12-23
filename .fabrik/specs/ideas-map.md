@@ -84,11 +84,14 @@ und Boards, wird vom Sync exportiert und von der Triage verarbeitet. Nichts davo
 - Eine zentrierte Textspalte, höchstens ca. 65 Zeichen breit. Ein normales Textfeld, kein neuer Editor.
 - Kopfleiste, Tabs, Seitenleisten, Badges und Toasts sind ausgeblendet. Normale
   Benachrichtigungen landen weiter in der Benachrichtigungsliste.
-- **Einzige Ausnahme:** Schlägt das Speichern fehl, erscheint eine ruhige Zeile am unteren Rand.
+- **Schmaler Rahmen bleibt sichtbar** (Wunsch des Nutzers, 2026-12-23): oben „Back to ideas“ mit `Esc`,
+  Anzahl der Gedanken und Fenstertasten, unten kurze Schreibtipps. Nichts davon blinkt beim Tippen.
+- Schlägt das Speichern fehl, ersetzt eine ruhige Zeile die Tipps am unteren Rand.
   Der Text bleibt im Feld, gespeichert wird weiter versucht.
 - Autosave 500 ms nach der letzten Eingabe, außerdem bei `Esc`, Fokusverlust und Schließen.
 - Ein leeres Blatt wird nicht gespeichert.
-- `Esc` führt zur Map, zentriert auf die Gedanken dieses Blatts.
+- `Esc` führt zur Map, zentriert auf die Gedanken dieses Blatts. „Continue writing“ oder `Mod+Enter`
+  führt zurück in das letzte Blatt.
 
 ### Text und Knoten abgleichen
 

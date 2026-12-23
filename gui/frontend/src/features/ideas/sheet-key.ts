@@ -39,3 +39,19 @@ export function sheetKeyFor(event: SheetKeyEvent, focus: Element | null): string
   }
   return event.key;
 }
+
+/** Mod+Enter goes back to the last sheet, unless a field, menu or dialog owns the key. */
+export function isContinueKey(
+  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat'>,
+  focus: Element | null,
+): boolean {
+  return (
+    event.key === 'Enter' &&
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    !event.shiftKey &&
+    !event.repeat &&
+    !closestMatch(focus, EDITABLE_SELECTOR) &&
+    !closestMatch(focus, OVERLAY_SELECTOR)
+  );
+}

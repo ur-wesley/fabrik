@@ -18,7 +18,7 @@ import type {
   IdeaSaveOutcome,
 } from '../../types/ideas';
 import { buildThinkFurtherPrompt, thinkFurtherNeighbours } from './idea-chat';
-import { applyPositions, reviewIdeas } from './ideas-model';
+import { applyPositions, lastSheetId, reviewIdeas } from './ideas-model';
 import { ideaTitle } from './map/map-model';
 import { placeNewIdeas } from './map/placement';
 import { rearrangeIdeas } from './map/rearrange';
@@ -110,7 +110,15 @@ export function useIdeasController() {
   const [promoteProjects, setPromoteProjects] = createSignal<readonly CanvasProject[] | null>(null);
   const [rearrangeUndo, setRearrangeUndo] = createSignal<readonly IdeaPosition[] | null>(null);
   const [rearranging, setRearranging] = createSignal(false);
+  const [closedSheetId, setClosedSheetId] = createSignal<string | null>(null);
   let disposed = false;
+
+  /** The sheet "Continue writing" opens: the one just left, otherwise the latest one. */
+  const continueSheetId = createMemo(() => {
+    const ideas = data.snapshot().ideas;
+    const closed = closedSheetId();
+    return ideas.some((idea) => idea.sheet_id === closed) ? closed : lastSheetId(ideas);
+  });
 
   /** Fixed when "Look back" opens: handling one idea must not pull in the next. */
   const reviewList = createMemo(() => {
@@ -168,25 +176,36 @@ export function useIdeasController() {
     void loadAIStatus();
   });
 
-  const openSheetForIdea = async (id: string): Promise<void> => {
+  /** Opens a stored sheet; without an idea the caret goes to the end. False when it stayed shut. */
+  const openStoredSheet = async (sheetId: string, focusIdeaId: string | null): Promise<boolean> => {
     if (sheet() !== null) {
-      return;
+      return false;
     }
-    const idea = data.snapshot().ideas.find((item) => item.id === id);
-    if (idea === undefined) {
-      return;
-    }
-    const result = await api.ideasGetSheet(idea.sheet_id);
+    const result = await api.ideasGetSheet(sheetId);
     if (result.isErr()) {
       toast.error(`Could not open sheet: ${result.error.message}`);
-      return;
+      return false;
     }
     if (disposed || sheet() !== null) {
-      return;
+      return false;
     }
-    data.visit(id);
     setFocusIds([]);
-    setSheet({ sheet: result.value, initialText: '', focusIdeaId: id });
+    setSheet({ sheet: result.value, initialText: '', focusIdeaId });
+    return true;
+  };
+
+  const openSheetForIdea = async (id: string): Promise<void> => {
+    const idea = data.snapshot().ideas.find((item) => item.id === id);
+    if (idea !== undefined && (await openStoredSheet(idea.sheet_id, id))) {
+      data.visit(id);
+    }
+  };
+
+  const continueWriting = async (): Promise<void> => {
+    const sheetId = continueSheetId();
+    if (sheetId !== null) {
+      await openStoredSheet(sheetId, null);
+    }
   };
 
   /** Passed straight to IdeaSheet; safe after unmount because a late flush still needs the backend. */
@@ -208,6 +227,8 @@ export function useIdeasController() {
     void (async () => {
       await data.load(true);
       if (!disposed) {
+        const written = data.snapshot().ideas.find((idea) => ideaIds.includes(idea.id));
+        setClosedSheetId(written?.sheet_id ?? null);
         setFocusIds([...ideaIds]);
       }
     })();
@@ -433,6 +454,8 @@ export function useIdeasController() {
     select: data.select,
     openNewSheet,
     openSheetForIdea,
+    canContinue: () => continueSheetId() !== null,
+    continueWriting,
     saveSheet,
     reloadSheet: reloadIdeaSheet,
     closeSheet,
