@@ -1,6 +1,7 @@
 import { For, Show, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { IconButton } from '../../components/ui/icon-button';
+import { isChatAvailable } from '../../lib/embed';
 import { cn } from '../../lib/utils';
 import { useNotificationCenter } from '../../stores/notification-center-store';
 import { chatActivityFor, type ChatActivityState } from '../chats/chat-activity';
@@ -116,16 +117,18 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
         </For>
       </DocTabList>
 
-      <IconButton
-        label="New chat tab"
-        aria-label="New canvas chat"
-        onClick={() => props.onNewBoardChat()}
-        class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
-      >
-        <span class="i-mdi-plus size-4" aria-hidden="true" />
-      </IconButton>
+      <Show when={isChatAvailable()}>
+        <IconButton
+          label="New chat tab"
+          aria-label="New canvas chat"
+          onClick={() => props.onNewBoardChat()}
+          class="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-control text-muted transition-colors hover:bg-panel hover:text-fg"
+        >
+          <span class="i-mdi-plus size-4" aria-hidden="true" />
+        </IconButton>
+      </Show>
 
-      <Show when={props.hasActiveChatTab}>
+      <Show when={props.hasActiveChatTab && isChatAvailable()}>
         <IconButton
           label={props.showChatContext ? 'Back to chat' : 'Inspect chat context'}
           aria-label="Toggle chat context"
@@ -142,7 +145,7 @@ export function CanvasSidePanelTabs(props: CanvasSidePanelTabsProps): JSX.Elemen
         </IconButton>
       </Show>
 
-      <Show when={props.activeSessionId}>
+      <Show when={isChatAvailable() ? props.activeSessionId : null}>
         {(sid) => (
           <IconButton
             label="Open in full Chats view"

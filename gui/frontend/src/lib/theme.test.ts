@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { STORAGE_THEME_PREF_KEY } from '../core/constants';
 import {
+  applySessionTheme,
   applyTheme,
   initTheme,
   isThemePref,
@@ -60,6 +61,17 @@ afterEach(() => {
 });
 
 describe('theme preference persistence', () => {
+  test('applySessionTheme switches the session theme without writing storage', () => {
+    setThemePref('light');
+    window.localStorage.setItem(STORAGE_THEME_PREF_KEY, 'light');
+    applySessionTheme('dark');
+    expect(themePref()).toBe('dark');
+    expect(resolvedTheme()).toBe('dark');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(window.localStorage.getItem(STORAGE_THEME_PREF_KEY)).toBe('light');
+    expect(readStoredThemePref()).toBe('light');
+  });
+
   test('defaults to system when nothing is stored', () => {
     expect(readStoredThemePref()).toBe('system');
   });

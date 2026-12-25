@@ -1,4 +1,5 @@
 import type { HotkeyActionId } from '../../lib/hotkey-format';
+import { isChatAvailable } from '../../lib/embed';
 import { resolveQuickReachIcon } from '../../lib/launcher';
 import { setThemePref, type ThemePref } from '../../lib/theme';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
@@ -200,7 +201,7 @@ function appendChatActions(out: ActionEntry[], input: BuildPaletteActionsInput):
 function appendCanvasActions(out: ActionEntry[], input: BuildPaletteActionsInput): void {
   const screen = input.activeScreen;
   const graphGroup = screen === 'graph' ? 'context' : 'action';
-  if (input.onOpenBoardChat !== undefined) {
+  if (input.onOpenBoardChat !== undefined && isChatAvailable()) {
     out.push({
       id: 'canvas-board-chat',
       label: 'Canvas: Open Board Chat',
@@ -319,7 +320,9 @@ function appendIssueTeamActions(out: ActionEntry[], input: BuildPaletteActionsIn
 
 export function buildPaletteActions(input: BuildPaletteActionsInput): readonly ActionEntry[] {
   const out: ActionEntry[] = [];
-  appendChatActions(out, input);
+  if (isChatAvailable()) {
+    appendChatActions(out, input);
+  }
   appendCanvasActions(out, input);
   appendIssueTeamActions(out, input);
 

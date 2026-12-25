@@ -3,6 +3,9 @@ import { PaneHeader } from '../../components/ui/pane-header';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs';
 import { api } from '../../lib/api';
 import { useAppContext } from '../../context/app-context';
+import { routeNewChat } from '../../lib/chat-open-route';
+import { isChatAvailable } from '../../lib/embed';
+import { isT3ChatActive } from '../../lib/t3-chat/settings';
 import { normalizeTeamTab, subscribeTeamUpdated, type TeamTabId } from './team-model';
 import { AgentsTab } from './agents-tab';
 import { SquadsTab } from './squads-tab';
@@ -10,13 +13,20 @@ import { SkillsTab } from './skills-tab';
 import { QuickActionsTab } from './quick-actions-tab';
 
 export function TeamView(): JSX.Element {
-  const [, actions] = useAppContext();
+  const [state, actions] = useAppContext();
   const [tab, setTab] = createSignal<TeamTabId>('agents');
   const [revision, setRevision] = createSignal(0);
 
   subscribeTeamUpdated(() => setRevision((n) => n + 1));
 
   const openChatsWith = (prompt: string): void => {
+    if (isT3ChatActive()) {
+      routeNewChat({
+        projectPath: state.currentRepo,
+        navigate: () => actions.setScreen('chats'),
+      });
+      return;
+    }
     actions.setScreen('chats');
     window.dispatchEvent(new CustomEvent('fabrik:team-chat', { detail: { prompt } }));
   };
@@ -39,7 +49,7 @@ export function TeamView(): JSX.Element {
           <TabsTrigger value="quick-actions">Quick Actions</TabsTrigger>
         </TabsList>
         <TabsContent value="agents" class="min-h-0 flex-1 overflow-hidden">
-          <AgentsTab revision={revision()} onChat={openChatsWith} />
+          <AgentsTab revision={revision()} onChat={isChatAvailable() ? openChatsWith : undefined} />
         </TabsContent>
         <TabsContent value="squads" class="min-h-0 flex-1 overflow-hidden">
           <Show when={tab() === 'squads'}>

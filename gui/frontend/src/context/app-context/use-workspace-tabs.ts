@@ -1,22 +1,18 @@
-import { Events } from '@wailsio/runtime';
-import { createEffect, createSignal, onCleanup, untrack, type Accessor } from 'solid-js';
+import { createEffect, createSignal, type Accessor } from 'solid-js';
 import { toast } from 'solid-sonner';
 import { STORAGE_ACTIVE_SCREEN_KEY } from '../../core/constants';
 import { writeString } from '../../core/storage';
 import { invalidateOverviewCache } from '../../features/overview/overview-cache';
 import { api } from '../../lib/api';
 import { repoDisplayName } from '../../lib/canvas-project';
-import { eventBool, eventDataRecord, eventString } from '../../lib/event-payload';
+import { ensureT3ProjectForUserOpen, mergeProjectPaths } from '../../lib/t3-chat/projects';
 import { notifyIssuesChanged } from '../../lib/issue-events';
 import { invalidateIssueQueries } from '../../lib/queries';
 import { normalizeRepoPath, repoPathKey, toRecentRepo } from '../../lib/repo';
 import { notifyRepoInitialized } from '../../lib/repo-events';
 import { useTerminalStore } from '../../stores/terminal-store';
-import {
-  CANVAS_EVENT_CHAT_SESSION_MOVED,
-  CANVAS_EVENT_WORKSPACE_PROJECT_ADDED,
-} from '../../types/canvas';
 import type { RecentRepo, Screen } from '../../types/workspace';
+import type { SetCurrentRepoOptions } from './types';
 import {
   hasPersistedWorkspace,
   resolveInitialSelectedRepo,
@@ -24,12 +20,13 @@ import {
   type PersistedWorkspace,
 } from '../workspace-persistence';
 import { MAX_RECENTS, MAX_TABS, MAX_TAB_SLOT } from './types';
+import { useWorkspaceLiveEvents, type ChatSessionMovedInfo } from './use-workspace-live-events';
 
-export interface ChatSessionMovedInfo {
-  readonly boardId: string;
-  readonly sessionId: string;
-  readonly repoPath: string;
-  readonly switchTo: boolean;
+export type { ChatSessionMovedInfo };
+
+/** User opened this project in Fabrik: ask T3 to create it when missing, never blocking. */
+function ensureT3ProjectForPath(path: string): void {
+  void ensureT3ProjectForUserOpen(path, 'user-open');
 }
 
 export interface UseWorkspaceTabsOptions {
@@ -61,6 +58,11 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
   const [repoIsGit, setRepoIsGit] = createSignal(true);
   const [initInProgress, setInitInProgress] = createSignal(false);
   const [isLoading, setIsLoading] = createSignal<boolean>(false);
+  const [reposHydrated, setReposHydrated] = createSignal(false);
+  const [repoPickSeq, setRepoPickSeq] = createSignal(0);
+  const noteManualRepoPick = (): void => {
+    setRepoPickSeq((n) => n + 1);
+  };
   const [error, setError] = createSignal<string | null>(null);
   const [memFilterProject, setMemFilterProjectSignal] = createSignal<boolean>(
     initial.memFilterProject,
@@ -115,11 +117,12 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     }
   };
 
-  const setCurrentRepo = (repo: string): void => {
+  const setCurrentRepo = (repo: string, options?: SetCurrentRepoOptions): void => {
     const normalized = normalizeRepoPath(repo);
     if (normalized === '') {
       return;
     }
+    noteManualRepoPick();
     const existingTab = openTabs().find((t) => repoPathKey(t) === repoPathKey(normalized));
     const targetRepo = existingTab ?? normalized;
     const prev = currentRepo();
@@ -135,6 +138,9 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
       onRepoSwitched?.(targetRepo);
     }
     void checkRepo(targetRepo);
+    if (options?.ensureT3 !== false) {
+      ensureT3ProjectForPath(targetRepo);
+    }
   };
 
   const applyTabRemoval = (
@@ -165,6 +171,7 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
       const fallback = nextTabs[nextTabs.length - 1] ?? null;
       const changed = prevKey !== repoPathKey(fallback ?? '');
       if (changed) {
+        noteManualRepoPick();
         onRepoReset();
       }
       setCurrentRepoSignal(fallback);
@@ -265,6 +272,20 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     setRecentRepos([]);
   };
 
+  /** Merges T3's shared projects into recents/picker without opening any tabs. */
+  const mergeKnownProjects = (paths: readonly string[]): void => {
+    if (paths.length === 0) {
+      return;
+    }
+    setRecentRepos((prev) => {
+      const merged = mergeProjectPaths(
+        prev.map((repo) => repo.path),
+        paths,
+      );
+      return merged.slice(0, MAX_RECENTS).map(toRecentRepo);
+    });
+  };
+
   const stepTab = (delta: number): void => {
     const tabs = openTabs();
     if (tabs.length < 2) {
@@ -277,11 +298,13 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     const next = (((current + delta) % tabs.length) + tabs.length) % tabs.length;
     const path = tabs[next];
     if (path !== undefined && path !== currentRepo()) {
+      noteManualRepoPick();
       onRepoReset();
       setCurrentRepoSignal(path);
       onRepoSwitched?.(path);
       pushRecent(path);
       void checkRepo(path);
+      ensureT3ProjectForPath(path);
     }
   };
 
@@ -295,11 +318,13 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     if (path === undefined || path === currentRepo()) {
       return;
     }
+    noteManualRepoPick();
     onRepoReset();
     setCurrentRepoSignal(path);
     onRepoSwitched?.(path);
     pushRecent(path);
     void checkRepo(path);
+    ensureT3ProjectForPath(path);
   };
 
   const reopenTab = (): void => {
@@ -323,6 +348,7 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     setOpenTabs(next);
     const changed = currentRepo() !== closed.path;
     if (changed) {
+      noteManualRepoPick();
       onRepoReset();
     }
     setCurrentRepoSignal(closed.path);
@@ -331,6 +357,9 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     }
     pushRecent(closed.path);
     void checkRepo(closed.path);
+    if (changed) {
+      ensureT3ProjectForPath(closed.path);
+    }
   };
 
   const setPicker = (open: boolean): void => {
@@ -394,6 +423,7 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
       setError(result.error.message);
     }
     setIsLoading(false);
+    setReposHydrated(true);
   };
 
   const initProject = async (): Promise<void> => {
@@ -421,71 +451,13 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     }
   };
 
-  // Live workspace/chat control-plane events: a new project folder created anywhere adds
-  // its workspace tab (and switches when asked), and a moved chat follows its session to the
-  // target project's tab so the chat viewer keeps showing it.
-  createEffect(() => {
-    const offs: (() => void)[] = [];
-    try {
-      offs.push(
-        // oxlint-disable-next-line solid/reactivity -- Wails event callbacks run outside a tracking scope
-        Events.On(CANVAS_EVENT_WORKSPACE_PROJECT_ADDED, (payload: unknown) => {
-          const data = eventDataRecord(payload);
-          const repo = normalizeRepoPath(
-            eventString(data, 'repo_path') || eventString(data, 'path'),
-          );
-          if (repo === '') {
-            return;
-          }
-          pushTab(repo);
-          pushRecent(repo);
-          void refreshRepos();
-          const title = eventString(data, 'title') || repoDisplayName(repo);
-          toast.success(`Created project ${title}`);
-          if (eventBool(data, 'switch_to')) {
-            setCurrentRepo(repo);
-          }
-        }),
-      );
-      offs.push(
-        // oxlint-disable-next-line solid/reactivity -- Wails event callbacks run outside a tracking scope
-        Events.On(CANVAS_EVENT_CHAT_SESSION_MOVED, (payload: unknown) => {
-          const data = eventDataRecord(payload);
-          const repo = normalizeRepoPath(eventString(data, 'repo_path'));
-          if (repo === '') {
-            return;
-          }
-          const sessionId = eventString(data, 'session_id');
-          const boardId = eventString(data, 'board_id');
-          const switchTo = eventBool(data, 'switch_to');
-          const active = untrack(() => opts.activeChatSessionId?.() ?? null);
-          const followsActive = sessionId !== '' && active === sessionId;
-          pushTab(repo);
-          pushRecent(repo);
-          void refreshRepos();
-          const title =
-            eventString(data, 'project_title') ||
-            eventString(data, 'title') ||
-            repoDisplayName(repo);
-          toast.success(`Moved chat to ${title}`);
-          if (switchTo || followsActive) {
-            setCurrentRepo(repo);
-            opts.onChatSessionMoved?.({ boardId, sessionId, repoPath: repo, switchTo });
-          }
-        }),
-      );
-    } catch {
-      /* vite dev: no Wails event bus */
-    }
-    onCleanup(() => {
-      for (const off of offs) {
-        try {
-          off();
-        } catch {
-          /* already unsubscribed */
-        }
-      }
-    });
+  useWorkspaceLiveEvents({
+    pushTab,
+    pushRecent,
+    refreshRepos,
+    setCurrentRepo,
+    activeChatSessionId: opts.activeChatSessionId,
+    onChatSessionMoved: opts.onChatSessionMoved,
   });
 
   // Persist workspace state (recents12/tabs8/selected) to SQLite gui_state.
@@ -512,6 +484,8 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     repoIsGit,
     initInProgress,
     isLoading,
+    reposHydrated,
+    repoPickSeq,
     error,
     memFilterProject,
     setCurrentRepo,
@@ -531,6 +505,7 @@ export function useWorkspaceTabs(opts: UseWorkspaceTabsOptions) {
     toggleMemFilterProject,
     removeRecentRepo,
     clearRecentRepos,
+    mergeKnownProjects,
     refreshRepos,
     initProject,
   };

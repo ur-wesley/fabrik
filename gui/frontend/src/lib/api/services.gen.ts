@@ -152,6 +152,8 @@ export const CanvasService: typeof Bindings.CanvasService = {
   ),
 };
 
+export const ChatGateService = Bindings.ChatGateService;
+
 export const ChatService: typeof Bindings.ChatService = {
   ACPDiscovery: routed('ChatService.ACPDiscovery', () => Bindings.ChatService.ACPDiscovery),
   ACPUsage: routed('ChatService.ACPUsage', () => Bindings.ChatService.ACPUsage),

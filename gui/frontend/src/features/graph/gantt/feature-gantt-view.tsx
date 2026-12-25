@@ -8,6 +8,7 @@ import { GanttTimeline } from './gantt-timeline';
 import { FeatureGanttToolbar } from './gantt-toolbar';
 import { useFeatureGantt } from './use-feature-gantt';
 import { Spinner } from '../../../components/ui/spinner';
+import { routeChatOpen } from '../../../lib/chat-open-route';
 
 export interface FeatureGanttViewProps {
   readonly boardId: string;
@@ -176,7 +177,12 @@ export function FeatureGanttView(props: FeatureGanttViewProps): JSX.Element {
             }}
             onOpenIssue={(issueId) => void vm.appActions.openEntity({ kind: 'issue', id: issueId })}
             onOpenChat={(sessionId) =>
-              void vm.appActions.openEntity({ kind: 'chat', id: sessionId })
+              routeChatOpen({
+                threadId: sessionId,
+                navigate: () => {
+                  void vm.appActions.openEntity({ kind: 'chat', id: sessionId });
+                },
+              })
             }
           />
 

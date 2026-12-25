@@ -16,7 +16,8 @@ export interface IdeaReviewProps {
   readonly ideas: readonly Idea[];
   readonly onClose: () => void;
   readonly onKeep: (id: string) => void;
-  readonly onThinkFurther: (id: string) => void;
+  /** Hidden when the host provides its own chat (embedded mode). */
+  readonly onThinkFurther?: (id: string) => void;
   readonly onLetGo: (id: string) => void;
 }
 
@@ -55,13 +56,15 @@ export function IdeaReview(props: IdeaReviewProps): JSX.Element {
                       <Button size="sm" variant="secondary" onClick={() => props.onKeep(idea.id)}>
                         Keep
                       </Button>
-                      <Button
-                        size="sm"
-                        variant="default"
-                        onClick={() => props.onThinkFurther(idea.id)}
-                      >
-                        Think further
-                      </Button>
+                      <Show when={props.onThinkFurther !== undefined}>
+                        <Button
+                          size="sm"
+                          variant="default"
+                          onClick={() => props.onThinkFurther?.(idea.id)}
+                        >
+                          Think further
+                        </Button>
+                      </Show>
                       <Button size="sm" variant="danger" onClick={() => props.onLetGo(idea.id)}>
                         Let go
                       </Button>

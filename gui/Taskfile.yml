@@ -101,6 +101,15 @@ tasks:
     cmds:
       - CGO_ENABLED=0 go build -tags headless -trimpath -buildvcs=false -ldflags="-s -w" -o bin/fabrik-server .
 
+  build:embed:
+    summary: Builds the embedded loopback server (Wails server tag behind the embed gate)
+    desc: |
+      Produces bin/fabrik-embed(.exe): Wails v3 server mode embedded into Fabrik is
+      served on 127.0.0.1 behind a per-install secret login and session cookie.
+      Uses the checked-in frontend/dist bundle (no frontend rebuild).
+    cmds:
+      - go build -tags "server,production" -trimpath -buildvcs=false -ldflags="-s -w" -o bin/fabrik-embed{{exeExt}} .
+
   run:server:
     summary: Runs the application in server mode
     cmds:

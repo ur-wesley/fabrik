@@ -12,6 +12,7 @@ export {
   type AppContextValue,
   type AppState,
   type NavEntityTarget,
+  type SetCurrentRepoOptions,
 } from './types';
 
 const noopVoid = (): void => undefined;
@@ -130,6 +131,12 @@ export function AppProvider(props: ParentProps): JSX.Element {
     get openTabs() {
       return tabs.openTabs();
     },
+    get reposHydrated() {
+      return tabs.reposHydrated();
+    },
+    get repoPickSeq() {
+      return tabs.repoPickSeq();
+    },
     get canReopenTab() {
       return tabs.canReopenTab();
     },
@@ -241,6 +248,7 @@ export function AppProvider(props: ParentProps): JSX.Element {
     toggleMemFilterProject: tabs.toggleMemFilterProject,
     removeRecentRepo: tabs.removeRecentRepo,
     clearRecentRepos: tabs.clearRecentRepos,
+    mergeKnownProjects: tabs.mergeKnownProjects,
     refreshRepos: tabs.refreshRepos,
     initProject: tabs.initProject,
     toggleDropDrawer: nav.toggleDropDrawer,

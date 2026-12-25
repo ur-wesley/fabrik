@@ -1,9 +1,35 @@
-import { describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { Screen } from '../types/workspace';
+import { EMBED_CONFIG_KEY } from './embed';
+import { resetEnvRuntimeForTest, setActiveEnvForTest } from './api/env-runtime';
+import { clearChatSurfacePrefForTest, setChatSurfacePref } from './t3-chat/settings';
+import {
+  pendingT3Request,
+  registerT3ChatNavigation,
+  resetT3ChatStoreForTest,
+} from './t3-chat/store';
 import {
   navigateToNotificationTarget,
   type NotificationNavigationDeps,
 } from './notification-navigation';
+
+const testWindow = globalThis as unknown as { window: Record<string, unknown> };
+
+function setEmbedded(embedded: boolean): void {
+  if (embedded) {
+    Reflect.set(testWindow.window, EMBED_CONFIG_KEY, {
+      host: 't3',
+      v: 1,
+      parentOrigins: ['t3code://app'],
+    });
+  } else {
+    Reflect.deleteProperty(testWindow.window, EMBED_CONFIG_KEY);
+  }
+}
+
+afterEach(() => {
+  setEmbedded(false);
+});
 
 function createRecorder(currentRepo = 'C:\\Arbeit\\alpha') {
   const switchedRepos: string[] = [];
@@ -117,5 +143,68 @@ describe('navigateToNotificationTarget', () => {
       { source: 'queue', repo: 'C:\\Arbeit\\alpha' },
       { source: 'flow', repo: 'C:\\Arbeit\\beta' },
     ]);
+  });
+
+  test('embedded chat targets open the T3 thread and stay on the current screen', () => {
+    setEmbedded(true);
+    const post = spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    try {
+      const rec = createRecorder('C:\\Arbeit\\alpha');
+      navigateToNotificationTarget(
+        {
+          id: 'notif-1',
+          source: 'chat',
+          screen: 'chats',
+          repoPath: 'C:\\Arbeit\\beta',
+          boardId: 'cb-beta',
+          sessionId: 'sess-beta',
+        },
+        rec.deps,
+      );
+      expect(rec.screens).toEqual([]);
+      expect(rec.canvasPatches).toEqual([]);
+      expect(rec.readSessions).toEqual(['sess-beta']);
+      expect(post).toHaveBeenCalledWith(
+        { source: 'fabrik', v: 1, type: 'open-thread', threadId: 'sess-beta' },
+        't3code://app',
+      );
+    } finally {
+      post.mockRestore();
+    }
+  });
+
+  test('embedded queue targets stay on the current screen instead of navigating to chats', () => {
+    setEmbedded(true);
+    const rec = createRecorder('C:\\Arbeit\\alpha');
+    navigateToNotificationTarget({ source: 'queue', repoPath: 'C:\\Arbeit\\alpha' }, rec.deps);
+    expect(rec.screens).toEqual([]);
+  });
+});
+
+describe('navigateToNotificationTarget with T3 chat active', () => {
+  test('chat notifications open the T3 thread and go to chats', () => {
+    Reflect.set(globalThis.window as unknown as Record<string, unknown>, '_wails', {
+      environment: {},
+    });
+    setActiveEnvForTest('local');
+    setChatSurfacePref('t3');
+    resetT3ChatStoreForTest();
+    const navigated: string[] = [];
+    registerT3ChatNavigation(() => navigated.push('chats'));
+    const rec = createRecorder('C:\\Arbeit\\alpha');
+    try {
+      navigateToNotificationTarget(
+        { source: 'chat', sessionId: 'thread-77', boardId: 'board-1' },
+        rec.deps,
+      );
+      expect(pendingT3Request()).toEqual({ type: 'open-thread', threadId: 'thread-77' });
+      expect(navigated).toEqual(['chats']);
+    } finally {
+      registerT3ChatNavigation(null);
+      clearChatSurfacePrefForTest();
+      resetEnvRuntimeForTest();
+      resetT3ChatStoreForTest();
+      Reflect.deleteProperty(globalThis.window as unknown as Record<string, unknown>, '_wails');
+    }
   });
 });

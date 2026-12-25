@@ -24,6 +24,7 @@ import { workspaceApi } from './workspace';
 export {
   WAILS_RUNTIME_CONFIG_READY_EVENT,
   callBackend,
+  hasNativeWindow,
   isMockData,
   isWailsRuntime,
   onMockChange,

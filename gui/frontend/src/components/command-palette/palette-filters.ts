@@ -1,3 +1,4 @@
+import { isChatAvailable } from '../../lib/embed';
 import { NAV_ACTION_FOR_SCREEN } from '../../lib/hotkey-format';
 import { repoPathKey } from '../../lib/repo';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
@@ -74,7 +75,10 @@ export function filterPaletteScreens(
     return [];
   }
   const hotkeys = useHotkeyPrefs();
-  const dynamicScreens = PALETTE_SCREENS.map((entry) => ({
+  const available = isChatAvailable()
+    ? PALETTE_SCREENS
+    : PALETTE_SCREENS.filter((entry) => entry.screen !== 'chats');
+  const dynamicScreens = available.map((entry) => ({
     ...entry,
     shortcut: hotkeys.format(NAV_ACTION_FOR_SCREEN[entry.screen], {
       compact: true,
@@ -142,6 +146,9 @@ export function filterPaletteThreads(
     readonly recents: readonly string[];
   },
 ): readonly CommandPaletteThread[] {
+  if (!isChatAvailable()) {
+    return [];
+  }
   if (opts.capture !== null || (opts.mode !== 'all' && opts.mode !== 'threads')) {
     return [];
   }

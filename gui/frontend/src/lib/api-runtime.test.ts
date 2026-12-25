@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
   callBackend,
+  hasNativeWindow,
   isMockData,
   isWailsRuntime,
   onWailsRuntimeReady,
@@ -59,6 +60,66 @@ describe('isWailsRuntime', () => {
   test('returns true when userAgent contains wails', () => {
     installFakeGlobals({}, 'Mozilla/5.0 wails.io');
     expect(isWailsRuntime()).toBe(true);
+  });
+});
+
+describe('isWailsRuntime / hasNativeWindow matrix', () => {
+  const embedConfig = { host: 't3', v: 1, parentOrigins: ['t3code://app'] };
+
+  test('plain browser: live backend false, native window false', () => {
+    installFakeGlobals({ _wails: {} }, 'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36');
+    expect(isWailsRuntime()).toBe(false);
+    expect(hasNativeWindow()).toBe(false);
+  });
+
+  test('desktop app: live backend true, native window true', () => {
+    installFakeGlobals({ _wails: { environment: { OS: 'windows' } } }, 'Mozilla/5.0');
+    expect(isWailsRuntime()).toBe(true);
+    expect(hasNativeWindow()).toBe(true);
+  });
+
+  test('desktop WebView2 before environment injection: native window true', () => {
+    installFakeGlobals(
+      { _wails: {}, chrome: { webview: { postMessage: () => {} } } },
+      'Mozilla/5.0 Edg/130.0.0.0',
+    );
+    expect(isWailsRuntime()).toBe(true);
+    expect(hasNativeWindow()).toBe(true);
+  });
+
+  test('embedded: live backend true, native window false', () => {
+    installFakeGlobals(
+      { _wails: {}, __FABRIK_EMBED__: embedConfig },
+      'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36',
+    );
+    expect(isWailsRuntime()).toBe(true);
+    expect(hasNativeWindow()).toBe(false);
+  });
+
+  test('embedded never exposes a native window even with a webview bridge', () => {
+    installFakeGlobals(
+      {
+        _wails: { environment: { OS: 'windows' } },
+        chrome: { webview: { postMessage: () => {} } },
+        __FABRIK_EMBED__: embedConfig,
+      },
+      'Mozilla/5.0 wails.io',
+    );
+    expect(isWailsRuntime()).toBe(true);
+    expect(hasNativeWindow()).toBe(false);
+  });
+
+  test('malformed embed config is treated as not embedded', () => {
+    installFakeGlobals(
+      {
+        _wails: {},
+        chrome: { webview: { postMessage: () => {} } },
+        __FABRIK_EMBED__: { host: 't3', v: 1, parentOrigins: ['*'] },
+      },
+      'Mozilla/5.0 Chrome/130.0.0.0 Safari/537.36',
+    );
+    expect(isWailsRuntime()).toBe(true);
+    expect(hasNativeWindow()).toBe(true);
   });
 });
 

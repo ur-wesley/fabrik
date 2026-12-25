@@ -1,4 +1,6 @@
 import { api } from './api';
+import { isT3ChatActive } from './t3-chat/settings';
+import { openT3Thread } from './t3-chat/store';
 import type { AppEntityRef } from './entity-links';
 import { entityKindLabel, screenForEntityKind } from './entity-links';
 import type { CanvasDeepLink, CanvasNavPatch } from '../types/canvas';
@@ -81,4 +83,12 @@ export async function resolveThoughtBoard(thoughtId: string): Promise<string | n
     return null;
   }
   return res.value.board_id ?? null;
+}
+
+/** A fabrik:// chat link: open the thread in the T3 frame when that surface is active. */
+export function openChatEntityInT3(entityId: string): boolean {
+  if (!isT3ChatActive()) {
+    return false;
+  }
+  return openT3Thread(entityId);
 }

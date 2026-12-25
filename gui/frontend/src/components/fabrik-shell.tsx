@@ -12,6 +12,8 @@ import {
   type ParentProps,
 } from 'solid-js';
 import { useDropActions } from '../app/use-drop-actions';
+import { useEmbedBridge } from '../app/use-embed-bridge';
+import { useT3ChatHost, PersistentT3ChatHost } from '../app/use-t3-chat-host';
 import { useShellActions } from '../app/use-shell-actions';
 import { useShellBoardSync } from '../app/use-shell-board-sync';
 import { useShellPaletteData } from '../app/use-shell-palette-data';
@@ -48,6 +50,9 @@ import { DropScratchpadDrawer } from './drop-scratchpad/drop-scratchpad-drawer';
 import { FabrikShellOverlays } from './fabrik-shell-palette';
 import { RightWorkbenchSidebar } from './right-sidebar/right-workbench-sidebar';
 import { RuntimeErrorsDialog } from './runtime-errors-dialog';
+import { T3ChatWorkspace } from '../features/t3-chat/t3-chat-workspace';
+import { T3ChatDefaultHint } from '../features/t3-chat/t3-chat-default-hint';
+import { isT3ChatActive } from '../lib/t3-chat/settings';
 import { ScopedErrorBoundary } from './scoped-error-boundary';
 
 // Heavy overlays/docks are fetched only when they are actually opened, keeping
@@ -87,12 +92,19 @@ function ChromeGate(props: ChromeGateProps): JSX.Element {
   );
 }
 
+function t3ChatActive(): boolean {
+  return isT3ChatActive();
+}
+
 export function FabrikShell(): JSX.Element {
   const [state, actions] = useAppContext();
   const notificationStore = useNotificationPrefs();
   const terminalStore = useTerminalStore();
   const cliStatusStore = useCliStatusStore();
   const appUpdatesStore = useAppUpdatesStore();
+  const embedBridge = useEmbedBridge();
+  useT3ChatHost();
+  const t3ChatVisible = (): boolean => t3ChatActive() && state.screen === 'chats';
 
   onMount(() => {
     // App-update checks run on the store's own single schedule (10 s after start, then every 6 h).
@@ -190,6 +202,30 @@ export function FabrikShell(): JSX.Element {
               <span>Mock data — run under Wails for live data</span>
             </div>
           </Show>
+          <Show when={embedBridge.notice()}>
+            {(message) => (
+              <div
+                role="status"
+                class="flex shrink-0 items-center gap-2 border-b border-line bg-panel px-4 py-1 text-meta text-fg"
+              >
+                <span
+                  class="i-mdi-link-variant-off size-3.5 shrink-0 text-muted"
+                  aria-hidden="true"
+                />
+                <span class="min-w-0 flex-1 truncate">{message()}</span>
+                {/* guard-allow raw-button: compact dismiss affordance inside the thin embed notice bar */}
+                <button
+                  type="button"
+                  class="inline-flex size-5 shrink-0 items-center justify-center rounded-control text-muted hover:bg-base hover:text-fg"
+                  aria-label="Dismiss notice"
+                  onClick={embedBridge.dismissNotice}
+                >
+                  <span class="i-mdi-close size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )}
+          </Show>
+          <T3ChatDefaultHint />
         </ChromeGate>
         <ChromeGate hidden={ideasWriting()}>
           <ScopedErrorBoundary scope="chrome:header" title="Header error" variant="compact">
@@ -264,8 +300,18 @@ export function FabrikShell(): JSX.Element {
               />
             </ScopedErrorBoundary>
           </ChromeGate>
-          <div class="flex min-h-0 flex-1 overflow-hidden">
-            <Outlet />
+          <div class="relative flex min-h-0 flex-1 overflow-hidden">
+            <div
+              class={cn('flex min-h-0 flex-1 overflow-hidden', t3ChatVisible() && 'hidden')}
+              aria-hidden={t3ChatVisible() ? 'true' : undefined}
+              inert={t3ChatVisible() ? true : undefined}
+              data-testid="classic-screen-region"
+            >
+              <Outlet />
+            </div>
+            <PersistentT3ChatHost active={t3ChatActive()} visible={t3ChatVisible()}>
+              <T3ChatWorkspace active={t3ChatVisible() && !ideasWriting()} />
+            </PersistentT3ChatHost>
           </div>
           <ChromeGate hidden={ideasWriting()}>
             <ScopedErrorBoundary

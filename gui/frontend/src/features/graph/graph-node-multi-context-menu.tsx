@@ -9,6 +9,7 @@ import {
 } from '../../components/ui/context-menu';
 import type { GraphNodeMenuMove } from './graph-node-context-menu';
 import type { SelectionCapabilities } from './graph-selection';
+import { isChatAvailable } from '../../lib/embed';
 import { STAGE_KINDS } from './inspector-header-actions';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
@@ -115,7 +116,7 @@ export function GraphNodeMultiContextMenu(props: GraphNodeMultiContextMenuProps)
 
   return (
     <ContextMenuContent class="min-w-56">
-      <Show when={local.onOpenChat !== undefined}>
+      <Show when={local.onOpenChat !== undefined && isChatAvailable()}>
         <ContextMenuItem iconClass="i-mdi-forum-outline" onSelect={() => local.onOpenChat?.(ids())}>
           Open Chat ({String(count())} nodes)
         </ContextMenuItem>

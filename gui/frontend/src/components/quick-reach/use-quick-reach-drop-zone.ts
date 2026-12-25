@@ -1,7 +1,7 @@
 import { Events } from '@wailsio/runtime';
 import { createSignal, onCleanup, onMount } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { isWailsRuntime } from '../../lib/api';
+import { hasNativeWindow } from '../../lib/api';
 import {
   extractDroppedEntriesFromDataTransfer,
   FABRIK_NATIVE_DRAG_EVENT,
@@ -91,7 +91,7 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
     window.addEventListener(FABRIK_NATIVE_DRAG_EVENT, handleNativeHover);
 
     let unsubWails: (() => void) | undefined;
-    if (isWailsRuntime()) {
+    if (hasNativeWindow()) {
       unsubWails = Events.On(WAILS_FILES_DROPPED_EVENT, (ev) => {
         const raw: unknown = Array.isArray(ev.data) ? ev.data[0] : ev.data;
         const payload = parseWailsFilesDroppedEvent(raw);
@@ -185,7 +185,7 @@ export function createExternalDropZone(opts: QuickReachDropZoneOptions) {
       return;
     }
     const types = dt !== null ? Array.from(dt.types ?? []) : [];
-    if (isWailsRuntime() && types.includes('Files')) {
+    if (hasNativeWindow() && types.includes('Files')) {
       // Allow the native `Files` drop event to bubble to Wails `@wailsio/runtime`
       // on documentElement, which resolves full OS paths via WebView2 and emits WAILS_FILES_DROPPED_EVENT.
       event.preventDefault();

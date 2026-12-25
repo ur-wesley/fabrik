@@ -1,6 +1,7 @@
 import { For, Show, splitProps, type JSX } from 'solid-js';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
+import { isChatAvailable } from '../../lib/embed';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
 import {
   PopoverBody,
@@ -161,7 +162,7 @@ export function GraphToolbar(props: GraphToolbarProps): JSX.Element {
             Idea
           </Button>
         </FastTip>
-        <Show when={local.onOpenBoardChat !== undefined}>
+        <Show when={local.onOpenBoardChat !== undefined && isChatAvailable()}>
           <FastTip label="Open chat on Canvas">
             <Button
               variant="ghost"

@@ -2,6 +2,7 @@ import { Show, type JSX } from 'solid-js';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { FastTip } from '../../components/ui/action-tooltip';
 import { Button } from '../../components/ui/button';
+import { isChatAvailable } from '../../lib/embed';
 import type { CanvasThought } from '../../types/canvas';
 import { hasIssue } from './graph-card-meta';
 import type { SwarmTarget } from './graph-swarm-links';
@@ -131,7 +132,7 @@ export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
                 </Button>
               </FastTip>
             </Show>
-            <Show when={props.onDebugFailed !== undefined}>
+            <Show when={props.onDebugFailed !== undefined && isChatAvailable()}>
               <FastTip label="Debug failed build in chat">
                 <Button
                   size="sm"
@@ -171,7 +172,7 @@ export function GraphCardActions(props: GraphCardActionsProps): JSX.Element {
         </div>
       </Show>
       <div class="flex flex-wrap items-center gap-1 pt-0.5" aria-label="Quick handles">
-        <Show when={props.onOpenChat !== undefined}>
+        <Show when={props.onOpenChat !== undefined && isChatAvailable()}>
           <FastTip label="Open Chat (Ping-Pong)">
             <Button
               size="sm"

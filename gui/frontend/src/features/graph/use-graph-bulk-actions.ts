@@ -2,6 +2,7 @@ import type { Accessor, Setter } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AppActions } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { routeChatOpen } from '../../lib/chat-open-route';
 import { notifyIssuesChanged, notifyIssuesChangedIfAnyClosed } from '../../lib/issue-events';
 import { readPreferredBuildModel } from '../../lib/use-acp-model-selection';
 import { normalizeCardType, type CanvasThought } from '../../types/canvas';
@@ -124,8 +125,13 @@ export function useGraphBulkActions(opts: UseGraphBulkActionsOptions) {
       emitGraphChanged();
       await opts.refreshBoard(board, true);
       emitGraphChanged();
-      opts.appActions.navigateCanvas({ boardId: board, sessionId: res.value.session.id });
-      opts.appActions.setScreen('chats');
+      routeChatOpen({
+        threadId: res.value.session.id,
+        navigate: () => {
+          opts.appActions.navigateCanvas({ boardId: board, sessionId: res.value.session.id });
+          opts.appActions.setScreen('chats');
+        },
+      });
     })();
   };
 
@@ -163,8 +169,13 @@ export function useGraphBulkActions(opts: UseGraphBulkActionsOptions) {
       emitGraphChanged();
       await opts.refreshBoard(board, true);
       emitGraphChanged();
-      opts.appActions.navigateCanvas({ boardId: board, sessionId: spawned[0] });
-      opts.appActions.setScreen('chats');
+      routeChatOpen({
+        threadId: spawned[0],
+        navigate: () => {
+          opts.appActions.navigateCanvas({ boardId: board, sessionId: spawned[0] });
+          opts.appActions.setScreen('chats');
+        },
+      });
       if (failed > 0) {
         toast.error(`Build spawn failed on ${String(failed)} node(s)`);
       }
@@ -195,8 +206,13 @@ export function useGraphBulkActions(opts: UseGraphBulkActionsOptions) {
       emitGraphChanged();
       await opts.refreshBoard(board, true);
       emitGraphChanged();
-      opts.appActions.navigateCanvas({ boardId: board, sessionId: res.value.session.id });
-      opts.appActions.setScreen('chats');
+      routeChatOpen({
+        threadId: res.value.session.id,
+        navigate: () => {
+          opts.appActions.navigateCanvas({ boardId: board, sessionId: res.value.session.id });
+          opts.appActions.setScreen('chats');
+        },
+      });
     })();
   };
 

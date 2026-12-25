@@ -10,7 +10,7 @@ import type {
   CanvasNotificationScope,
 } from '../../../bindings/github.com/ur-wesley/fabrik/cli/canvasapi/models.js';
 import { NOTIFICATIONS_MOCK_HANDLERS } from './mock/mock-notifications';
-import { callResult, isWailsRuntime, requireNonNull, toApiError } from './runtime';
+import { callResult, hasNativeWindow, isWailsRuntime, requireNonNull, toApiError } from './runtime';
 
 export type DesktopNotificationPayload = DesktopNotificationRequest;
 export type {
@@ -19,6 +19,65 @@ export type {
   CanvasNotificationScope,
   DesktopOSNotificationStatus,
 };
+
+/** Minimal shape of the Web Notification API used when embedded (no native window). */
+interface BrowserNotificationApi {
+  readonly permission: string;
+  readonly requestPermission?: () => Promise<string>;
+  new (title: string, options?: { readonly body?: string; readonly silent?: boolean }): unknown;
+}
+
+function browserNotificationApi(): BrowserNotificationApi | null {
+  const candidate: unknown = Reflect.get(globalThis, 'Notification');
+  if (typeof candidate !== 'function') {
+    return null;
+  }
+  // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- validated by typeof function above
+  return candidate as BrowserNotificationApi;
+}
+
+function browserNotificationStatus(): DesktopOSNotificationStatus {
+  const api = browserNotificationApi();
+  if (api === null) {
+    return {
+      available: false,
+      authorized: false,
+      can_request_auth: false,
+      muted_by_os: false,
+      platform: 'web',
+      backend: 'browser',
+      detail: 'Browser notifications are not available in this environment.',
+    };
+  }
+  const granted = api.permission === 'granted';
+  return {
+    available: true,
+    authorized: granted,
+    can_request_auth: api.permission === 'default' && typeof api.requestPermission === 'function',
+    muted_by_os: false,
+    platform: 'web',
+    backend: 'browser',
+    detail: granted
+      ? 'Browser notifications are enabled.'
+      : 'Browser notification permission has not been granted.',
+  };
+}
+
+function sendBrowserNotification(req: DesktopNotificationPayload): boolean {
+  const api = browserNotificationApi();
+  if (api === null || api.permission !== 'granted') {
+    return false;
+  }
+  try {
+    const created: unknown = new api(req.title, {
+      body: req.body ?? req.subtitle ?? '',
+      silent: req.silent,
+    });
+    return created !== undefined;
+  } catch {
+    return false;
+  }
+}
 
 export const notificationsApi = {
   listNotifications(limit = 100): ResultAsync<CanvasNotification[], Error> {
@@ -90,6 +149,9 @@ export const notificationsApi = {
     if (!isWailsRuntime()) {
       return fromPromise(Promise.resolve(false), toApiError);
     }
+    if (!hasNativeWindow()) {
+      return fromPromise(Promise.resolve(sendBrowserNotification(req)), toApiError);
+    }
     return callResult<boolean>(() => DesktopService.NotifyOS(req), 'NotifyOS');
   },
 
@@ -108,6 +170,9 @@ export const notificationsApi = {
         toApiError,
       );
     }
+    if (!hasNativeWindow()) {
+      return fromPromise(Promise.resolve(browserNotificationStatus()), toApiError);
+    }
     return callResult<DesktopOSNotificationStatus>(
       () => DesktopService.GetOSNotificationStatus(),
       'GetOSNotificationStatus',
@@ -118,6 +183,22 @@ export const notificationsApi = {
     if (!isWailsRuntime()) {
       return this.getOSNotificationStatus();
     }
+    if (!hasNativeWindow()) {
+      return fromPromise(
+        (async () => {
+          const api = browserNotificationApi();
+          if (api?.requestPermission !== undefined && api.permission === 'default') {
+            try {
+              await api.requestPermission();
+            } catch {
+              // A denied or unavailable prompt leaves the current permission in place.
+            }
+          }
+          return browserNotificationStatus();
+        })(),
+        toApiError,
+      );
+    }
     return callResult<DesktopOSNotificationStatus>(
       () => DesktopService.RequestOSNotificationPermission(),
       'RequestOSNotificationPermission',
@@ -125,7 +206,7 @@ export const notificationsApi = {
   },
 
   openOSNotificationSettings(): ResultAsync<void, Error> {
-    if (!isWailsRuntime()) {
+    if (!isWailsRuntime() || !hasNativeWindow()) {
       return fromPromise(Promise.resolve(undefined), toApiError);
     }
     return callResult<void>(
@@ -135,7 +216,7 @@ export const notificationsApi = {
   },
 
   isWindowFocused(): ResultAsync<boolean, Error> {
-    if (!isWailsRuntime()) {
+    if (!hasNativeWindow()) {
       const focused =
         typeof document !== 'undefined'
           ? document.visibilityState === 'visible' && document.hasFocus()

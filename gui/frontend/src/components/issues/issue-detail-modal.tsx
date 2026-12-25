@@ -8,6 +8,7 @@ import {
 import { DEFAULT_SPLIT_WIDTHS, SPLIT_MIN_WIDTH, splitPaneKey } from '../../core/constants';
 import type { CanvasThought } from '../../types/canvas';
 import { EMPTY_ASSIGNEE } from '../../lib/api';
+import { isChatAvailable } from '../../lib/embed';
 import type { IssueDetail, UpdateIssueInput } from '../../types/issue';
 import { parseAssigneeType } from '../../types/issue';
 import { MarkdownText } from './detail-markdown';
@@ -292,7 +293,9 @@ export function IssueDetailPanel(props: IssueDetailModalProps): JSX.Element {
                       squads={phase3.pickerSquads()}
                       workloads={[...phase3.workloads()]}
                       onAssign={(next) => void phase3.assign(next)}
-                      onDiscussInChat={() => void phase3.discussInChat()}
+                      onDiscussInChat={
+                        isChatAvailable() ? () => void phase3.discussInChat() : undefined
+                      }
                       runs={[...phase3.runs()]}
                       runsLoading={phase3.runsLoading()}
                       busyJobId={phase3.busyJobId()}

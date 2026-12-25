@@ -1,5 +1,6 @@
 import { Show, createEffect, createMemo, onCleanup, onMount, type JSX } from 'solid-js';
 import { Spinner } from '../../components/ui/spinner';
+import { isChatAvailable } from '../../lib/embed';
 import { setIdeasMapActive, setIdeasWriting } from '../../stores/ideas-focus';
 import { aiStatusLabel } from './ai-label';
 import { IdeaAINotice } from './idea-ai-notice';
@@ -198,7 +199,7 @@ export function IdeasView(): JSX.Element {
                   void controller.openSheetForIdea(id, { text, question: '' })
                 }
                 onOpenSheet={handleOpenSheet}
-                onThinkFurther={controller.thinkFurther}
+                onThinkFurther={isChatAvailable() ? controller.thinkFurther : undefined}
                 onTurnIntoTask={(id) => controller.startPromote(id, 'task')}
                 onAddToCanvas={(id) => controller.startPromote(id, 'thought')}
                 onLink={controller.linkPair}
@@ -239,7 +240,7 @@ export function IdeasView(): JSX.Element {
         ideas={controller.reviewList()}
         onClose={controller.closeReview}
         onKeep={controller.keepReviewed}
-        onThinkFurther={handleReviewThinkFurther}
+        onThinkFurther={isChatAvailable() ? handleReviewThinkFurther : undefined}
         onLetGo={controller.deleteIdea}
       />
       <IdeaPromoteDialog

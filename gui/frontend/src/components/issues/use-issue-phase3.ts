@@ -13,6 +13,7 @@ import {
   type TeamSquadActivity,
 } from '../../lib/api';
 import type { TeamAgent, TeamSkill, TeamSquad } from '../../lib/api/team-api';
+import { routeChatOpen } from '../../lib/chat-open-route';
 import type { TriggerDeliveryState } from './issue-trigger-preview';
 import { useAppContext } from '../../context/app-context';
 
@@ -246,8 +247,13 @@ export function useIssuePhase3(opts: IssuePhase3Options) {
       toast.error(`Chat failed: ${res.error.message}`);
       return;
     }
-    actions.navigateCanvas({ sessionId: res.value.session_id, boardId: res.value.board_id });
-    actions.setScreen('chats');
+    routeChatOpen({
+      threadId: res.value.session_id,
+      navigate: () => {
+        actions.navigateCanvas({ sessionId: res.value.session_id, boardId: res.value.board_id });
+        actions.setScreen('chats');
+      },
+    });
   };
 
   const stopRun = async (jobId: string): Promise<void> => {

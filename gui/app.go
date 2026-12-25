@@ -74,6 +74,9 @@ type App struct {
 	openChats *openChatQueue
 	// backgroundMode keeps the app silent in the tray after a --background/--hidden launch until the window is shown.
 	backgroundMode atomic.Bool
+	// eventSink, when set, receives frontend events instead of the Wails event
+	// bus (the embed server routes them to its own gate hub).
+	eventSink events.Emitter
 	// pendingFocus remembers a show request that arrived before BindRuntime wired the window.
 	pendingFocus atomic.Bool
 	// windowHide and windowVisible are wired by BindRuntime for CLI window control.
@@ -280,7 +283,7 @@ func acquireGUIEngine(dir string) (release func(), conflict *remoteserver.LockIn
 
 // Services returns the domain RPC services registered with Wails v3.
 func (a *App) Services() []application.Service {
-	return []application.Service{
+	return append([]application.Service{
 		application.NewService(a.Workspace),
 		application.NewService(a.Issues),
 		application.NewService(a.Memory),
@@ -303,7 +306,7 @@ func (a *App) Services() []application.Service {
 		application.NewService(a.ProjectConfig),
 		application.NewService(a.Sync),
 		application.NewService(a.Team),
-	}
+	}, a.chatGateServices()...)
 }
 
 // BindRuntime wires Wails runtime hooks (event emitter, browser opener, window/notifications/dock badge) after application.New.
@@ -429,14 +432,25 @@ func (a *App) confirmAppUpdateStartup() {
 	}
 }
 
+// uiEventSink returns the emitter frontend events go to: the embed gate sink
+// when set, otherwise the Wails event bus.
+func (a *App) uiEventSink(wailsApp *application.App) events.Emitter {
+	if a != nil && a.eventSink != nil {
+		return a.eventSink
+	}
+	return events.Func(func(name string, data any) {
+		if wailsApp != nil {
+			wailsApp.Event.Emit(name, data)
+		}
+	})
+}
+
 // bindWailsServices wires dialogs, browser opener, and event emission when wailsApp exists.
 func (a *App) bindWailsServices(wailsApp *application.App, win *application.WebviewWindow) {
 	if wailsApp == nil {
 		return
 	}
-	a.ui.Set(events.Func(func(name string, data any) {
-		wailsApp.Event.Emit(name, data)
-	}))
+	a.ui.Set(a.uiEventSink(wailsApp))
 	a.Desktop.browserOpen = func(rawURL string) error {
 		return wailsApp.Browser.OpenURL(rawURL)
 	}

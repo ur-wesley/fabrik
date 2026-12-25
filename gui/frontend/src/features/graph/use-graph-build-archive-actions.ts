@@ -2,6 +2,8 @@ import type { Accessor, Setter } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AppActions } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { routeChatOpen } from '../../lib/chat-open-route';
+import { isChatAvailable } from '../../lib/embed';
 import { notifyIssuesChanged, notifyIssuesChangedIfAnyClosed } from '../../lib/issue-events';
 import { readPreferredBuildModel } from '../../lib/use-acp-model-selection';
 import {
@@ -139,8 +141,13 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
       emitGraphChanged();
       await opts.refreshBoard(board, true);
       emitGraphChanged();
-      opts.appActions.navigateCanvas({ boardId: board, sessionId: session.id });
-      opts.appActions.setScreen('chats');
+      routeChatOpen({
+        threadId: session.id,
+        navigate: () => {
+          opts.appActions.navigateCanvas({ boardId: board, sessionId: session.id });
+          opts.appActions.setScreen('chats');
+        },
+      });
     })();
   };
 
@@ -208,8 +215,13 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
       emitGraphChanged();
       await opts.refreshBoard(board, true);
       emitGraphChanged();
-      opts.appActions.navigateCanvas({ boardId: board, sessionId: session.id });
-      opts.appActions.setScreen('chats');
+      routeChatOpen({
+        threadId: session.id,
+        navigate: () => {
+          opts.appActions.navigateCanvas({ boardId: board, sessionId: session.id });
+          opts.appActions.setScreen('chats');
+        },
+      });
     })();
   };
 
@@ -430,6 +442,9 @@ export function useGraphBuildArchiveActions(opts: UseGraphBuildArchiveOptions) {
   };
 
   const debugFailedInChat = (thoughtId: string): void => {
+    if (!isChatAvailable()) {
+      return;
+    }
     const target = opts.thoughtsById().get(thoughtId);
     opts.openChatForThoughts([thoughtId], {
       agent: 'discuss',

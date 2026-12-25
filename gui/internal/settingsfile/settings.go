@@ -38,6 +38,14 @@ type UserSettings struct {
 	ChatEngine    ChatEngineSettings   `toml:"chat_engine" json:"chat_engine"`
 }
 
+// ChatGateSettings is the [chat_gate] section of settings.toml. It is read
+// directly (ChatGateWebDir) and preserved verbatim by Save so the frontend's
+// UserSettings model does not need to carry it.
+type ChatGateSettings struct {
+	// WebDir is the T3 fork web build folder (FABRIK_T3_WEB_DIR overrides it).
+	WebDir string `toml:"web_dir" json:"web_dir"`
+}
+
 // ChatEngineSettings configures the persistent t3code chat engine backend.
 type ChatEngineSettings struct {
 	BaseDir    string `toml:"base_dir" json:"base_dir"`       // optional override for T3CODE_HOME ("" = share ~/.t3)
@@ -493,7 +501,84 @@ func (s *Store) Save(in UserSettings) (UserSettings, error) {
 	return clean, nil
 }
 
+// ChatGateWebDir reads [chat_gate].web_dir without loading the whole user
+// settings document. A missing file or section returns "".
+func (s *Store) ChatGateWebDir() (string, error) {
+	p, err := s.pathFn()
+	if err != nil {
+		return "", err
+	}
+	raw, err := os.ReadFile(p) //nolint:gosec // internal store path
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	var doc struct {
+		ChatGate ChatGateSettings `toml:"chat_gate"`
+	}
+	if _, err := toml.Decode(string(raw), &doc); err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(doc.ChatGate.WebDir), nil
+}
+
+// SetChatGateWebDir stores [chat_gate].web_dir and keeps every other setting.
+func (s *Store) SetChatGateWebDir(dir string) error {
+	cfg, err := s.LoadOrInit()
+	if err != nil {
+		return err
+	}
+	var section bytes.Buffer
+	if err := toml.NewEncoder(&section).Encode(struct {
+		ChatGate ChatGateSettings `toml:"chat_gate"`
+	}{ChatGateSettings{WebDir: strings.TrimSpace(dir)}}); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p, err := s.pathFn()
+	if err != nil {
+		return err
+	}
+	return s.writeWithChatGateLocked(p, cfg, section.String())
+}
+
+// extractTOMLSection returns a top-level [name] section verbatim, including
+// key/values up to the next top-level table or EOF.
+func extractTOMLSection(raw []byte, name string) string {
+	lines := strings.Split(strings.ReplaceAll(string(raw), "\r\n", "\n"), "\n")
+	start := -1
+	header := "[" + name + "]"
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if start < 0 {
+			if trimmed == header {
+				start = i
+			}
+			continue
+		}
+		if strings.HasPrefix(trimmed, "[") && !strings.HasPrefix(trimmed, "[[") {
+			return strings.Join(lines[start:i], "\n") + "\n"
+		}
+	}
+	if start < 0 {
+		return ""
+	}
+	return strings.Join(lines[start:], "\n")
+}
+
 func (s *Store) writeLocked(p string, cfg UserSettings) error {
+	// The frontend does not carry chat_gate; keep any user-edited section.
+	preservedChatGate := ""
+	if existing, err := os.ReadFile(p); err == nil { //nolint:gosec // internal store path
+		preservedChatGate = extractTOMLSection(existing, "chat_gate")
+	}
+	return s.writeWithChatGateLocked(p, cfg, preservedChatGate)
+}
+
+func (s *Store) writeWithChatGateLocked(p string, cfg UserSettings, chatGate string) error {
 	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
 		return err
 	}
@@ -502,6 +587,13 @@ func (s *Store) writeLocked(p string, cfg UserSettings) error {
 	enc := toml.NewEncoder(&buf)
 	if err := enc.Encode(cfg); err != nil {
 		return err
+	}
+	if chatGate != "" {
+		buf.WriteString("\n")
+		buf.WriteString(chatGate)
+		if !strings.HasSuffix(buf.String(), "\n") {
+			buf.WriteString("\n")
+		}
 	}
 	data := buf.Bytes()
 	dir := filepath.Dir(p)

@@ -8,6 +8,7 @@ import {
   ContextMenuSubTrigger,
 } from '../../components/ui/context-menu';
 import { isFormableToFeature, isSplittableKind, isTaskKind } from './inspector-header-actions';
+import { isChatAvailable } from '../../lib/embed';
 import type { SwarmTarget } from './graph-swarm-links';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
@@ -116,7 +117,7 @@ export function getGraphNodeMenuItems(
   const folded = context.folded === true;
   const totalJobs = context.totalJobs ?? 0;
   const items: GraphNodeMenuItem[] = [];
-  if (callbacks.onOpenChat !== undefined) {
+  if (callbacks.onOpenChat !== undefined && isChatAvailable()) {
     items.push({
       key: 'chat',
       label: 'Open Chat',
@@ -198,7 +199,7 @@ export function getGraphNodeMenuItems(
       run: callbacks.onVerify,
     });
   }
-  if (callbacks.onDebugFailed !== undefined) {
+  if (callbacks.onDebugFailed !== undefined && isChatAvailable()) {
     items.push({
       key: 'debug',
       label: 'Debug',

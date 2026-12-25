@@ -1,6 +1,6 @@
 import { createSignal, getOwner, onCleanup, onMount } from 'solid-js';
 import { toast } from 'solid-sonner';
-import { isWailsRuntime } from '../../lib/api';
+import { hasNativeWindow } from '../../lib/api';
 import {
   createPointerDropBinder,
   extractCopyableSourcesFromDataTransfer,
@@ -181,7 +181,7 @@ export function createQuickReachDirDropTarget(opts: QuickReachDirDropOptions) {
     }
 
     const types = Array.from(dt.types ?? []);
-    if (isWailsRuntime() && types.includes('Files')) {
+    if (hasNativeWindow() && types.includes('Files')) {
       // Let native OS Files drop bubble to Wails WindowFilesDropped, which resolves
       // attributes from this element's data-drop-zone="quick-reach-dir" & data-item-id.
       event.preventDefault();

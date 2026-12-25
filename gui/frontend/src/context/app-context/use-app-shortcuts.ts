@@ -8,6 +8,9 @@ import type { NavHistoryState, NavSnapshot } from '../../lib/nav-history';
 import { withRouterSyncMuted } from '../../lib/router-sync-mute';
 import { findVisibleSearchInput, focusSearch, isEditable } from '../../lib/shortcuts';
 import { requestNewHomeChat } from '../../features/chats/home-chat-intent';
+import { routeNewChat } from '../../lib/chat-open-route';
+import { isT3ChatActive } from '../../lib/t3-chat/settings';
+import { isChatAvailable } from '../../lib/embed';
 import { createTabHotkeys, hasActiveTabScope } from '../../lib/tab-hotkeys';
 import { fabrikRouter } from '../../router';
 import { FABRIK_FOCUS_QUICK_REACH } from '../../stores/quick-reach-store';
@@ -208,10 +211,16 @@ export function useAppShortcuts(opts: UseAppShortcutsOptions): void {
   createAppHotkey('workspace.quickReach', () => {
     window.dispatchEvent(new CustomEvent(FABRIK_FOCUS_QUICK_REACH));
   });
-  createAppHotkey('workspace.openHome', () => {
-    opts.setScreen('chats');
-    requestNewHomeChat();
-  });
+  if (isChatAvailable()) {
+    createAppHotkey('workspace.openHome', () => {
+      if (isT3ChatActive()) {
+        routeNewChat({ navigate: () => opts.setScreen('chats') });
+        return;
+      }
+      opts.setScreen('chats');
+      requestNewHomeChat();
+    });
+  }
   createAppHotkey('workspace.commandPalette', () => {
     opts.toggleCommandPalette();
   });

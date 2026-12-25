@@ -81,6 +81,15 @@ export function setThemePref(pref: ThemePref): void {
   applyTheme();
 }
 
+/**
+ * Applies a concrete theme for this session only (embedded host sync). Never
+ * writes the user's saved theme preference.
+ */
+export function applySessionTheme(theme: ResolvedTheme): void {
+  setThemePrefSignal(theme);
+  applyTheme();
+}
+
 /** Re-reads the OS colour scheme into the reactive signal. */
 export function refreshSystemTheme(): void {
   setOsDarkSignal(queryOsDark());

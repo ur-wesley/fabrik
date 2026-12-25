@@ -1,4 +1,5 @@
 import { fromPromise, type ResultAsync } from '@ur-wesley/ts-prelude/result';
+import { isEmbedded } from '../embed';
 
 function asRecord(value: unknown): object | null {
   return typeof value === 'object' && value !== null ? value : null;
@@ -31,7 +32,7 @@ function hasNativeWebviewBridge(): boolean {
 
 export const WAILS_RUNTIME_CONFIG_READY_EVENT = 'wails:runtime-config-ready';
 
-export function isWailsRuntime(): boolean {
+function hasNativeWailsRuntime(): boolean {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') {
     return false;
   }
@@ -44,6 +45,29 @@ export function isWailsRuntime(): boolean {
     return true;
   }
   return /wails/i.test(navigator.userAgent);
+}
+
+/**
+ * True when a live Fabrik backend is reachable: the desktop app or an embedded host
+ * (T3 Code) that serves the UI over Wails server mode.
+ */
+export function isWailsRuntime(): boolean {
+  if (isEmbedded()) {
+    return true;
+  }
+  return hasNativeWailsRuntime();
+}
+
+/**
+ * True only for the real desktop app, where a native Wails window exists (window
+ * controls, native clipboard, OS notifications, native file drop). Embedded mode has
+ * a live backend but no native window, so those features use browser fallbacks.
+ */
+export function hasNativeWindow(): boolean {
+  if (isEmbedded()) {
+    return false;
+  }
+  return hasNativeWailsRuntime();
 }
 
 export function onWailsRuntimeReady(listener: () => void): () => void {

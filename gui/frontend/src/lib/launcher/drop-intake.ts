@@ -1,6 +1,6 @@
 import { Events } from '@wailsio/runtime';
 import { z } from 'zod';
-import { isWailsRuntime } from '../api';
+import { hasNativeWindow } from '../api';
 
 export const FABRIK_DROP_MIME = 'application/x-fabrik-drop' as const;
 export const FABRIK_FILE_REF_MIME = 'application/x-fabrik-file-ref' as const;
@@ -91,7 +91,7 @@ export function subscribeWailsFilesDropped(
   zone: string,
   handler: (payload: WailsFilesDroppedPayload) => void,
 ): () => void {
-  if (!isWailsRuntime()) {
+  if (!hasNativeWindow()) {
     return () => {};
   }
   return Events.On(WAILS_FILES_DROPPED_EVENT, (ev) => {

@@ -1,6 +1,9 @@
 import { createEffect, createSignal, onCleanup, type Accessor, type Setter } from 'solid-js';
 import { toast } from 'solid-sonner';
 import type { AppActions } from '../../context/app-context';
+import { routeChatOpen, routeNewChat } from '../../lib/chat-open-route';
+import { isT3ChatActive } from '../../lib/t3-chat/settings';
+import { isChatAvailable } from '../../lib/embed';
 import { useActiveView } from '../../stores/active-view';
 import type { CanvasACPSession, CanvasChatAgentId, CanvasThought } from '../../types/canvas';
 import {
@@ -59,6 +62,11 @@ export function useGraphChatTabs(opts: UseGraphChatTabsOptions) {
     }
     opts.setCollapsedRootIds(new Set(loadGraphCollapsedIds(board)));
     opts.setDismissedDone(loadDismissedDone(board));
+    if (!isChatAvailable()) {
+      setOpenChatTabs([]);
+      setActivePanelTab('node');
+      return;
+    }
     const persisted = loadPersistedChatTabs(board);
     setOpenChatTabs(persisted.tabs);
     if (persisted.activeTabId === 'swarm') {
@@ -82,6 +90,29 @@ export function useGraphChatTabs(opts: UseGraphChatTabsOptions) {
       readonly seedPrompt?: string;
     },
   ): void => {
+    if (!isChatAvailable()) {
+      const threadId = (chatOpts?.sessionId ?? '').trim();
+      if (threadId !== '') {
+        routeChatOpen({ threadId, navigate: () => {} });
+      }
+      return;
+    }
+    if (isT3ChatActive()) {
+      const explicit = (chatOpts?.sessionId ?? '').trim();
+      const single = thoughtIds.length === 1 ? thoughtIds[0] : undefined;
+      const found =
+        single !== undefined
+          ? opts.sessions().find((session) => session.scope_json.includes(single))?.id
+          : undefined;
+      const threadId = explicit !== '' ? explicit : (found ?? '');
+      if (threadId !== '') {
+        routeChatOpen({ threadId, navigate: () => {} });
+        return;
+      }
+      // A new graph chat only has scope/agent/seed prompt, which new-thread cannot carry.
+      routeNewChat({ navigate: () => {} });
+      return;
+    }
     const board = opts.activeBoard();
     if (board === '') {
       toast.error('No canvas board');
@@ -125,6 +156,13 @@ export function useGraphChatTabs(opts: UseGraphChatTabsOptions) {
   };
 
   const openBoardChat = (): void => {
+    if (!isChatAvailable()) {
+      return;
+    }
+    if (isT3ChatActive()) {
+      routeNewChat({ navigate: () => {} });
+      return;
+    }
     const board = opts.activeBoard();
     if (board === '') {
       toast.error('No canvas board');
@@ -206,8 +244,13 @@ export function useGraphChatTabs(opts: UseGraphChatTabsOptions) {
 
   const popOutChat = (sessionId: string): void => {
     const board = opts.activeBoard();
-    opts.appActions.navigateCanvas({ sub: 'chat', boardId: board || null, sessionId });
-    opts.appActions.setScreen('chats');
+    routeChatOpen({
+      threadId: sessionId,
+      navigate: () => {
+        opts.appActions.navigateCanvas({ sub: 'chat', boardId: board || null, sessionId });
+        opts.appActions.setScreen('chats');
+      },
+    });
   };
 
   const openGanttForThought = (thoughtId: string): void => {

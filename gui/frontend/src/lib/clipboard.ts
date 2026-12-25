@@ -1,5 +1,5 @@
 import { Clipboard } from '@wailsio/runtime';
-import { isWailsRuntime } from './api';
+import { hasNativeWindow } from './api';
 
 function browserClipboard(): Clipboard | undefined {
   if (typeof navigator === 'undefined') {
@@ -14,7 +14,7 @@ function browserClipboard(): Clipboard | undefined {
  * Web Clipboard API is used. Rejects when neither is available.
  */
 export async function writeClipboardText(text: string): Promise<void> {
-  if (isWailsRuntime()) {
+  if (hasNativeWindow()) {
     try {
       await Clipboard.SetText(text);
       return;
@@ -38,7 +38,7 @@ export async function writeClipboardText(text: string): Promise<void> {
  * is denied (clipboard reads need a user gesture / focus in browsers).
  */
 export async function readClipboardText(): Promise<string> {
-  if (isWailsRuntime()) {
+  if (hasNativeWindow()) {
     try {
       return await Clipboard.Text();
     } catch {

@@ -8,7 +8,7 @@
 
 import { createRoot, createSignal } from 'solid-js';
 import { Events } from '@wailsio/runtime';
-import { api, isWailsRuntime } from '../lib/api';
+import { api, hasNativeWindow } from '../lib/api';
 import { EVENT_WINDOW_FOCUS_CHANGED } from '../lib/alert-coordinator/alert-types';
 
 function readDocumentFocus(): boolean {
@@ -63,7 +63,7 @@ function createWindowFocusRuntime(): WindowFocusRuntime {
       return;
     }
     started = true;
-    if (isWailsRuntime()) {
+    if (hasNativeWindow()) {
       void api.isWindowFocused().then((res) => {
         if (res.isOk()) {
           apply(res.value);

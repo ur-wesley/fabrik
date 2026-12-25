@@ -1,6 +1,7 @@
 import { Events, Window } from '@wailsio/runtime';
 import { onCleanup, onMount, type JSX } from 'solid-js';
 import { useAppContext } from '../../context/app-context';
+import { hasNativeWindow } from '../../lib/api';
 import { getActiveEnv } from '../../lib/api/env-runtime';
 import { DesktopService, EnvironmentService } from '../../lib/api/services.gen';
 import { startOpenChatListener } from '../chats/open-chat-handler';
@@ -13,6 +14,9 @@ import { PairRequestModal } from './pair-request-modal';
 
 /** Closes the window. Outside Wails, or if the call throws or rejects, there is nothing to close. */
 export function closeWindowSafely(): void {
+  if (!hasNativeWindow()) {
+    return;
+  }
   try {
     Window.Close().catch(() => {
       // Not running under Wails (browser preview): nothing to close.

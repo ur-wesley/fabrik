@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
 import type { CanvasNavPatch } from '../../types/canvas';
+import { routeChatOpen } from '../../lib/chat-open-route';
 import { LOCAL_ENV_ID } from '../environments/env-status';
 
 /** The Go event that carries a request to open a chat while the app is running. */
@@ -148,11 +149,16 @@ function applyOpenChatPayload(payload: OpenChatPayload, deps: OpenChatListenerDe
   if (payload.repo_path.trim() !== '') {
     deps.setCurrentRepo(payload.repo_path);
   }
-  deps.navigateCanvas({
-    boardId: payload.board_id || null,
-    sessionId: payload.session_id || null,
+  routeChatOpen({
+    threadId: payload.session_id,
+    navigate: () => {
+      deps.navigateCanvas({
+        boardId: payload.board_id || null,
+        sessionId: payload.session_id || null,
+      });
+      deps.setScreen('chats');
+    },
   });
-  deps.setScreen('chats');
   const prompt = payload.draft_prompt ?? '';
   const provider = payload.draft_provider ?? '';
   const model = payload.draft_model ?? '';

@@ -442,6 +442,25 @@ export interface CanvasTurnChanges {
 }
 
 /**
+ * ChatGateStatus is the readiness snapshot of the T3 chat gate.
+ */
+export interface ChatGateStatus {
+    /**
+     * State is one of ready, no-web-build, t3-not-installed, t3-stopped,
+     * version-mismatch or error.
+     */
+    "state": string;
+    "message": string;
+    "t3Version": string;
+    "webVersion": string;
+
+    /**
+     * WebDir is the T3 web build folder in use (FABRIK_T3_WEB_DIR or the setting).
+     */
+    "webDir": string;
+}
+
+/**
  * Type aliases keep generated gui/models.ts stable for frontend imports.
  */
 export type Comment = issues$0.Comment;
@@ -951,6 +970,15 @@ export interface T3EngineStatusInfo {
      * whether Fabrik MCP is wired for the repo
      */
     "mcp_wired": boolean;
+}
+
+/**
+ * T3Project is a project in T3's shared project list.
+ */
+export interface T3Project {
+    "id": string;
+    "title": string;
+    "path": string;
 }
 
 /**

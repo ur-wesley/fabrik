@@ -29,7 +29,8 @@ export interface IdeaDetailsProps {
   /** Takes a direction over as an own paragraph after the idea. */
   readonly onUseDirection: (id: string, direction: string) => void;
   readonly onOpenSheet: (id: string) => void;
-  readonly onThinkFurther: (id: string) => void;
+  /** Hidden when the host provides its own chat (embedded mode). */
+  readonly onThinkFurther?: (id: string) => void;
   readonly onTurnIntoTask: (id: string) => void;
   readonly onAddToCanvas: (id: string) => void;
   readonly onLink: (aId: string, bId: string) => void;
@@ -67,7 +68,7 @@ export function IdeaDetails(props: IdeaDetailsProps): JSX.Element {
       setConfirmPrivateChat(true);
       return;
     }
-    props.onThinkFurther(props.idea.id);
+    props.onThinkFurther?.(props.idea.id);
   };
 
   return (
@@ -214,10 +215,12 @@ export function IdeaDetails(props: IdeaDetailsProps): JSX.Element {
           <span class="i-mdi-file-edit-outline size-3.5" aria-hidden="true" />
           Open sheet
         </Button>
-        <Button size="sm" variant="secondary" onClick={requestThinkFurther}>
-          <span class="i-mdi-comment-processing-outline size-3.5" aria-hidden="true" />
-          Think further
-        </Button>
+        <Show when={props.onThinkFurther !== undefined}>
+          <Button size="sm" variant="secondary" onClick={requestThinkFurther}>
+            <span class="i-mdi-comment-processing-outline size-3.5" aria-hidden="true" />
+            Think further
+          </Button>
+        </Show>
         <Button size="sm" variant="secondary" onClick={() => props.onTurnIntoTask(props.idea.id)}>
           <span class="i-mdi-checkbox-marked-circle-outline size-3.5" aria-hidden="true" />
           Turn into task
@@ -258,7 +261,7 @@ export function IdeaDetails(props: IdeaDetailsProps): JSX.Element {
               variant="primary"
               onClick={() => {
                 setConfirmPrivateChat(false);
-                props.onThinkFurther(props.idea.id);
+                props.onThinkFurther?.(props.idea.id);
               }}
             >
               Start chat

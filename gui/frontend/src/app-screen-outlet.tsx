@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- screen outlet hosts the T3 chat slot beside the classic chats screen. */
 import { useLocation, useParams } from '@tanstack/solid-router';
 import {
   For,
@@ -27,6 +28,7 @@ import { useAppContext } from './context/app-context';
 import { useMainLayoutProps } from './context/main-layout-props';
 import { ideasWriting, setIdeasMapActive, setIdeasWriting } from './stores/ideas-focus';
 import { pauseIdlePrefetch } from './lib/route-prefetch';
+import { isT3ChatActive } from './lib/t3-chat/settings';
 import { ROUTE_SCREEN_LIST } from './stores/route-lattice-presets';
 import { screenFromLocation } from './lib/canvas-route-search';
 import { useRouteLatticeStore } from './stores/route-lattice-store';
@@ -444,12 +446,17 @@ export function AppScreenOutlet(): JSX.Element {
         return <TeamView />;
       case 'chats':
         return (
-          <ChatsView
-            projectId={layout.activeProjectId() ?? undefined}
-            boardId={layout.activeBoardId() ?? undefined}
-            repoPath={repo() ?? undefined}
-            initialSessionId={canvas().sessionId}
-          />
+          <Show
+            when={!isT3ChatActive()}
+            fallback={<div class="h-full w-full" data-testid="t3-chat-screen-slot" />}
+          >
+            <ChatsView
+              projectId={layout.activeProjectId() ?? undefined}
+              boardId={layout.activeBoardId() ?? undefined}
+              repoPath={repo() ?? undefined}
+              initialSessionId={canvas().sessionId}
+            />
+          </Show>
         );
       case 'graph':
         return (

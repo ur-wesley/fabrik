@@ -169,6 +169,20 @@ func (b *Backend) EngineState() EngineState {
 	return b.cfg.Supervisor.Status().State
 }
 
+// Supervisor returns the configured supervisor, or nil when the backend has a
+// statically pinned endpoint.
+func (b *Backend) Supervisor() *Supervisor {
+	if b == nil {
+		return nil
+	}
+	return b.cfg.Supervisor
+}
+
+// ShellSnapshot fetches a fresh active shell snapshot over the RPC connection.
+func (b *Backend) ShellSnapshot(ctx context.Context) (*ShellSnapshot, error) {
+	return b.shellSnapshot(ctx)
+}
+
 // MetaStore returns the configured Fabrik metadata overlay store, or nil when
 // none is configured.
 func (b *Backend) MetaStore() *MetaStore {

@@ -23,7 +23,7 @@ export interface AlertPreviewActions {
   readonly onRetryAlert: (alert: NextAlert) => void;
   readonly onOpenAlertIssue: (issueId: string) => void;
   readonly onSnoozeAlert: (key: string, preset: string) => void;
-  readonly onOpenChats: () => void;
+  readonly onOpenChats?: () => void;
   readonly onDismiss: (selection: TriageSelection) => void;
 }
 
@@ -97,13 +97,15 @@ export function AlertPreview(props: {
               onClick={() => props.actions.onOpenAlertIssue(alert().issue_id)}
             />
           </Show>
-          <ActionBarButton
-            label="Open in Chat"
-            icon="i-mdi-forum-outline"
-            variant="outline"
-            collapseLabel="auto"
-            onClick={() => props.actions.onOpenChats()}
-          />
+          <Show when={props.actions.onOpenChats !== undefined}>
+            <ActionBarButton
+              label="Open in Chat"
+              icon="i-mdi-forum-outline"
+              variant="outline"
+              collapseLabel="auto"
+              onClick={() => props.actions.onOpenChats?.()}
+            />
+          </Show>
           <DropdownMenuRoot placement="bottom-end">
             <DropdownMenuTrigger
               type="button"

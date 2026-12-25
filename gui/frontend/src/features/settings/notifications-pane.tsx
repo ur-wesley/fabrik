@@ -8,6 +8,7 @@ import { SelectField, type SelectFieldOption } from '../../components/ui/select'
 import { Switch } from '../../components/ui/switch';
 import { api, type DesktopOSNotificationStatus } from '../../lib/api';
 import { CALM_SOUND_PRESETS, isCalmSoundId, playCalmSound } from '../../lib/calm-sounds';
+import { isChatAvailable } from '../../lib/embed';
 import { queryClient } from '../../lib/query-client';
 import {
   ALERT_EVENT_META,
@@ -115,7 +116,7 @@ export function NotificationsPane(): JSX.Element {
         subtitle: 'Sounds & Alerts',
         body: 'Desktop notifications will appear when Fabrik is in the background.',
         source: 'chat',
-        screen: 'chats',
+        screen: isChatAvailable() ? 'chats' : 'overview',
         silent: prefs().soundsEnabled,
       })
       .then(async (res) => {

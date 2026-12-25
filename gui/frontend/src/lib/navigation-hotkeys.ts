@@ -1,5 +1,6 @@
 import { createEffect, onCleanup } from 'solid-js';
 import { createShortcut, useKeyDownEvent } from '@solid-primitives/keyboard';
+import { isChatAvailable } from './embed';
 import { ideasMapActive } from '../stores/ideas-focus';
 import { useHotkeyPrefs } from '../stores/hotkey-prefs';
 import type { Screen } from '../types/workspace';
@@ -44,6 +45,10 @@ const ALL_SCREENS: readonly Screen[] = [
   'lookup',
   'settings',
 ];
+
+function availableScreens(): readonly Screen[] {
+  return isChatAvailable() ? ALL_SCREENS : ALL_SCREENS.filter((screen) => screen !== 'chats');
+}
 
 export function navigationHint(screen: Screen): string {
   return useHotkeyPrefs().format(NAV_ACTION_FOR_SCREEN[screen], { emptyAsBlank: true });
@@ -130,7 +135,7 @@ export function createNavigationHotkeys(
     }
 
     const sequencesByPrefix = new Map<string, Map<string, Screen>>();
-    for (const screen of ALL_SCREENS) {
+    for (const screen of availableScreens()) {
       const parsed = parseHotkey(hotkeyStore.bindingFor(NAV_ACTION_FOR_SCREEN[screen]));
       if (parsed === null || parsed.kind !== 'sequence') {
         continue;
@@ -167,7 +172,7 @@ export function createNavigationHotkeys(
     clear();
   });
 
-  for (const screen of ALL_SCREENS) {
+  for (const screen of availableScreens()) {
     createEffect(() => {
       const parsed = parseHotkey(hotkeyStore.bindingFor(NAV_ACTION_FOR_SCREEN[screen]));
       if (parsed === null || parsed.kind !== 'chord') {

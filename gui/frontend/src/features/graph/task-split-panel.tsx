@@ -6,6 +6,7 @@ import { IconButton } from '../../components/ui/icon-button';
 import { Input } from '../../components/ui/input';
 import { Textarea } from '../../components/ui/textarea';
 import { api } from '../../lib/api';
+import { isChatAvailable } from '../../lib/embed';
 import { splitDraftSchema } from '../../schemas/forms';
 import type { CanvasThought } from '../../types/canvas';
 import { Spinner } from '../../components/ui/spinner';
@@ -247,22 +248,24 @@ export function TaskSplitPanel(props: TaskSplitPanelProps): JSX.Element {
             <span>Add task</span>
           </Button>
         </FastTip>
-        <FastTip label="Discuss split">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() =>
-              local.onRefineInChat(
-                local.thought.id,
-                `Help me split "${local.thought.title || local.thought.id}" into buildable tasks and review dependencies.`,
-              )
-            }
-            class="gap-1 border-line bg-panel text-body text-muted hover:text-fg"
-          >
-            <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
-            <span>Discuss split</span>
-          </Button>
-        </FastTip>
+        <Show when={isChatAvailable()}>
+          <FastTip label="Discuss split">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() =>
+                local.onRefineInChat(
+                  local.thought.id,
+                  `Help me split "${local.thought.title || local.thought.id}" into buildable tasks and review dependencies.`,
+                )
+              }
+              class="gap-1 border-line bg-panel text-body text-muted hover:text-fg"
+            >
+              <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
+              <span>Discuss split</span>
+            </Button>
+          </FastTip>
+        </Show>
         <span class="flex-1" />
         <FastTip
           label={`Create ${validParts().length} tasks`}

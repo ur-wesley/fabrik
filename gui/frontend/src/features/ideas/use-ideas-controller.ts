@@ -4,7 +4,10 @@ import { api } from '../../lib/api';
 import { subscribeIdeasChanged } from '../../lib/api/ideas';
 import { ensureProjectBoardForRepo } from '../../lib/canvas-project';
 import { messageOf } from '../../lib/error-message';
+import { isChatAvailable } from '../../lib/embed';
+import { routeNewChat } from '../../lib/chat-open-route';
 import { requestNewHomeChat } from '../../lib/home-chat-intent';
+import { isT3ChatActive } from '../../lib/t3-chat/settings';
 import { useOptionalAppContext } from '../../context/app-context';
 import { ideasSettingsVersion } from '../../stores/ideas-settings-version';
 import type { CanvasProject } from '../../types/canvas';
@@ -271,11 +274,21 @@ export function useIdeasController() {
   };
 
   const thinkFurther = (id: string): void => {
+    if (!isChatAvailable()) {
+      return;
+    }
     const idea = data.snapshot().ideas.find((item) => item.id === id);
     if (idea === undefined) {
       return;
     }
     const neighbours = thinkFurtherNeighbours(id, data.snapshot());
+    if (isT3ChatActive()) {
+      // T3's new-thread message carries only the project path; the prompt is not carried over.
+      routeNewChat({
+        navigate: () => app?.[1].setScreen('chats'),
+      });
+      return;
+    }
     app?.[1].setScreen('chats');
     requestNewHomeChat(buildThinkFurtherPrompt(idea, neighbours));
   };

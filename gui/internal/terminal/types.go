@@ -15,8 +15,8 @@ const (
 	// procTableTTL matches the poll cadence: one manager-wide process-table
 	// snapshot serves every open terminal session per tick.
 	procTableTTL = pollInterval
-	defaultCols     = 80
-	defaultRows     = 24
+	defaultCols  = 80
+	defaultRows  = 24
 )
 
 // ShellProfile describes a shell executable available on the host.

@@ -5,7 +5,9 @@ import { createQuery } from '@tanstack/solid-query';
 import type { CanvasQueueJob } from '../../../bindings/github.com/ur-wesley/fabrik/gui/models';
 import { CANVAS_EVENT_QUEUE_UPDATED, type CanvasThought } from '../../types/canvas';
 import { useAppContext } from '../../context/app-context';
+import { isChatAvailable } from '../../lib/embed';
 import { api } from '../../lib/api';
+import { routeChatOpen } from '../../lib/chat-open-route';
 import {
   fabrikKeys,
   fetchCanvasThoughts,
@@ -354,7 +356,7 @@ export function useTasksController(opts?: TasksControllerOptions) {
     onOpenRoot: (id) => void issueOps.handleOpenRoot(id),
     onTransition: (id, status) => void issueOps.handleTransition(id, status).catch(() => {}),
     onClose: (id) => void issueOps.handleCloseIssue(id, 'Done'),
-    onDiscuss: (id) => void handleDiscussInChat(id),
+    onDiscuss: isChatAvailable() ? (id) => void handleDiscussInChat(id) : undefined,
   };
 
   const handleDiscussInChat = async (id: string): Promise<void> => {
@@ -366,8 +368,13 @@ export function useTasksController(opts?: TasksControllerOptions) {
       toast.error('Chat failed: '.concat(res.error.message));
       return;
     }
-    actions.navigateCanvas({ sessionId: res.value.session_id, boardId: res.value.board_id });
-    actions.setScreen('chats');
+    routeChatOpen({
+      threadId: res.value.session_id,
+      navigate: () => {
+        actions.navigateCanvas({ sessionId: res.value.session_id, boardId: res.value.board_id });
+        actions.setScreen('chats');
+      },
+    });
   };
 
   const detailLinkedJobs = createMemo(() => {

@@ -38,6 +38,7 @@ func (f *fakeSvc) Boom()          { panic("secret-panic-value") }
 func (f *fakeSvc) Nop()           {}
 func (f *fakeSvc) Nothing() []int { return nil }
 func (f *fakeSvc) Secret() string { return "s" }
+
 //lint:ignore U1000 unexported method intentionally kept to test reflection filtering
 func (f *fakeSvc) hidden() string { return "h" }
 func (f *fakeSvc) CtxLast(n int, ctx context.Context) int {
@@ -51,6 +52,7 @@ func (f *fakeSvc) Triple() (*fakeItem, bool, error) {
 func (f *fakeSvc) TripleFail() (*fakeItem, bool, error) {
 	return nil, false, errors.New("triple failed")
 }
+
 //lint:ignore ST1008 intentionally non-idiomatic return order to test dispatcher handling
 func (f *fakeSvc) ErrFirst() (error, int) { return nil, 1 }
 func (f *fakeSvc) Variadic(xs ...int) int { return len(xs) }
