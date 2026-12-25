@@ -96,8 +96,10 @@ func TestPooledIssueStoreStaleDetection(t *testing.T) {
 	pooled := &pooledIssueDB{path: path, info: info}
 	require.False(t, pooled.stale())
 
-	require.NoError(t, os.Remove(path))
-	require.NoError(t, os.WriteFile(path, []byte("second"), 0o600))
+	// Both files exist before the swap, so the file system cannot reuse the first inode.
+	replacement := path + ".new"
+	require.NoError(t, os.WriteFile(replacement, []byte("second"), 0o600))
+	require.NoError(t, os.Rename(replacement, path))
 	assert.True(t, pooled.stale(), "a replaced file must be detected")
 
 	require.NoError(t, os.Remove(path))
