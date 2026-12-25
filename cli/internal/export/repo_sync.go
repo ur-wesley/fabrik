@@ -155,7 +155,7 @@ func importRepoIssues(
 		return err
 	}
 	defer closeQuiet(st)
-	sourceKey := "repo:" + key + ":issues"
+	sourceKey := issuesSourceKey(key)
 	if !force {
 		have, herr := st.GetSyncHash(ctx, sourceKey)
 		if herr != nil {
@@ -328,7 +328,7 @@ func ExportRepoEnabledTo(ctx context.Context, repoRoot, dstRoot string) (RepoExp
 		if oerr != nil {
 			return res, oerr
 		}
-		n, eerr := IssuesTo(ctx, st, filepath.Join(dst, ".fabrik", "export", "issues.jsonl"))
+		n, eerr := exportIssuesTo(ctx, st, root, dst)
 		closeQuiet(st)
 		if eerr != nil {
 			return res, eerr
@@ -669,6 +669,19 @@ func normalizeRepoRoot(repoRoot string) (string, error) {
 func repoStorageKey(repoRoot string) string {
 	sum := sha256.Sum256([]byte(filepath.Clean(repoRoot)))
 	return hex.EncodeToString(sum[:])[:16]
+}
+
+// issuesSourceKey names the issues snapshot of one repo in the store's sync state.
+func issuesSourceKey(storageKey string) string {
+	return "repo:" + storageKey + ":issues"
+}
+
+// exportIssuesTo writes the repo's own snapshot, or a copy when dst is another tree.
+func exportIssuesTo(ctx context.Context, st *issuestore.Store, root, dst string) (int, error) {
+	if dst == root {
+		return Issues(ctx, st)
+	}
+	return IssuesTo(ctx, st, filepath.Join(dst, ".fabrik", "export", "issues.jsonl"))
 }
 
 func hashFileIfPresent(path string) (string, bool, error) {
