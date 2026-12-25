@@ -56,7 +56,7 @@
     "shiki": "^4.6.0",
     "sigma": "^4.0.6",
     "solid-js": "^1.9.20",
-    "solid-sonner": "^0.3.3",
+    "solid-sonner": "^1.0.0",
     "tailwind-merge": "^3.7.1",
     "unified": "^11.0.5",
     "unkernel": "^0.2.0-261128-df6d726",
