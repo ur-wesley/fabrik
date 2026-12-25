@@ -323,21 +323,24 @@ func isExistingDir(p string) bool {
 	return err == nil && fi.IsDir()
 }
 
-// suggestRootMatches returns the shared folders whose path starts with the typed prefix, which is the last
-// element of the typed path when its parent folder is outside the roots. Comparison ignores case on Windows
-// and resolves symlinks / Windows 8.3 short names on the parent folder so clean matches the resolved roots.
+// suggestRootMatches returns the shared folders below the typed path's parent folder whose next part starts with
+// prefix, ignoring case like the suggestions inside a shared folder. The parent is resolved first (symlinks,
+// Windows 8.3 short names) because the roots are resolved too.
 func suggestRootMatches(roots []string, clean, prefix string) []string {
 	if prefix == "" {
 		return nil
 	}
-	candidate := clean
-	if resolvedParent, err := filepath.EvalSymlinks(filepath.Dir(clean)); err == nil {
-		candidate = filepath.Join(resolvedParent, filepath.Base(clean))
+	const sep = string(filepath.Separator)
+	parent := filepath.Dir(clean)
+	if resolved, err := filepath.EvalSymlinks(parent); err == nil {
+		parent = resolved
 	}
-	want := repopath.NormalizeKey(candidate)
+	parentKey := strings.TrimSuffix(repopath.NormalizeKey(parent), sep) + sep
+	lowerPrefix := strings.ToLower(prefix)
 	var out []string
 	for _, root := range roots {
-		if strings.HasPrefix(repopath.NormalizeKey(root), want) {
+		rest, below := strings.CutPrefix(repopath.NormalizeKey(root), parentKey)
+		if below && strings.HasPrefix(strings.ToLower(rest), lowerPrefix) {
 			out = append(out, root)
 		}
 	}
