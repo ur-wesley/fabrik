@@ -26,8 +26,7 @@ function okResult<T>(value: T) {
 async function waitForSelector(
   root: ParentNode,
   selector: string,
-  // Lazy routes take seconds on a loaded CI runner; a found element returns at once.
-  timeoutMs = 10_000,
+  timeoutMs = 1500,
 ): Promise<Element | null> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
@@ -38,6 +37,18 @@ async function waitForSelector(
     await new Promise((r) => setTimeout(r, 15));
   }
   return root.querySelector(selector);
+}
+
+/** Clicks a section in the sidebar. A badge may follow the label, such as "About 1" when an update is available. */
+function clickNav(root: ParentNode, label: string): void {
+  const buttons = root.querySelectorAll<HTMLButtonElement>(
+    'nav[aria-label="Settings sections"] button',
+  );
+  const button = [...buttons].find((btn) => btn.textContent?.trim().startsWith(label));
+  if (button === undefined) {
+    throw new Error(`No settings section named ${label}`);
+  }
+  button.click();
 }
 
 function SettingsHarness(props: { onReady: (ctx: AppCtx) => void }) {
@@ -135,14 +146,8 @@ describe('Settings subroutes and UX cleanup', () => {
       expect(host.querySelector('[data-testid="settings-diagnostics"]')).toBeNull();
       expect(host.querySelector('[data-testid="settings-runtime"]')).toBeNull();
 
-      const initialNavButtons = [
-        ...host.querySelectorAll('nav[aria-label="Settings sections"] button'),
-      ];
       const workspacePane = host.querySelector('[data-testid="settings-workspace"]');
-      const projectNav = initialNavButtons.find((btn) => btn.textContent?.trim() === 'Project') as
-        | HTMLButtonElement
-        | undefined;
-      projectNav?.click();
+      clickNav(host, 'Project');
       expect(await waitForSelector(host, '[data-testid="settings-project"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/project');
 
@@ -156,36 +161,30 @@ describe('Settings subroutes and UX cleanup', () => {
       expect(fabrikRouter.state.location.pathname).toBe('/settings/provider');
 
       // Switching via sidebar buttons updates subroute URL and active pane.
-      const navButtons = [...host.querySelectorAll('nav[aria-label="Settings sections"] button')];
-      const findNav = (label: string) =>
-        navButtons.find((btn) => btn.textContent?.trim() === label) as
-          | HTMLButtonElement
-          | undefined;
-
-      findNav('CLI & MCP')?.click();
+      clickNav(host, 'CLI & MCP');
       expect(await waitForSelector(host, '[data-testid="settings-cli"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/cli');
       // A visited pane stays mounted (hidden), so returning to it never rebuilds its subtrees.
       expect(host.querySelector('[data-testid="settings-workspace"]')).toBe(workspacePane);
       expect(host.querySelector('[data-testid="settings-project"]')).not.toBeNull();
 
-      findNav('Build & Agents')?.click();
+      clickNav(host, 'Build & Agents');
       expect(await waitForSelector(host, '[data-testid="settings-orchestration"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/orchestration');
 
-      findNav('Decision Models')?.click();
+      clickNav(host, 'Decision Models');
       expect(await waitForSelector(host, '[data-testid="settings-decision"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/decision');
 
-      findNav('Sounds & Alerts')?.click();
+      clickNav(host, 'Sounds & Alerts');
       expect(await waitForSelector(host, '[data-testid="settings-notifications"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/notifications');
 
-      findNav('Shortcuts')?.click();
+      clickNav(host, 'Shortcuts');
       expect(await waitForSelector(host, '[data-testid="settings-shortcuts"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/shortcuts');
 
-      findNav('About')?.click();
+      clickNav(host, 'About');
       expect(await waitForSelector(host, '[data-testid="settings-about"]')).not.toBeNull();
       expect(fabrikRouter.state.location.pathname).toBe('/settings/about');
     } finally {
@@ -198,5 +197,5 @@ describe('Settings subroutes and UX cleanup', () => {
       sUsage.mockRestore();
       sCli.mockRestore();
     }
-  }, 15_000);
+  });
 });

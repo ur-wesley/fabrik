@@ -320,25 +320,25 @@ func TestScenarioChildQuestionAnswered(t *testing.T) {
 // long child run emits paced progress through RunSubagent's real OnEvent
 // forwarding (child Activity steps → child-event forwarder → emitSynthetic →
 // TouchTurn), so the parent turn survives its idle window instead of dying of
-// idle timeout. Each child silence gap stays under the 200ms idle window
+// idle timeout. Each child silence gap stays under the 2s idle window
 // while the total child run exceeds it; breaking the forwarder must fail this
 // test with an idle timeout.
 func TestScenarioLongSubagentNoIdleKill(t *testing.T) {
 	parentFake := canvasacp.NewFakeProvider(canvasacp.ProviderOpenCode)
-	parentFake.SetIdleTimeout(200 * time.Millisecond)
+	parentFake.SetIdleTimeout(2 * time.Second)
 	sess := scenarioSession(t, parentFake)
 	board, err := canvasstore.GetBoard(background(), sess.BoardID)
 	require.NoError(t, err)
 	installFakeProviders(t, map[string]*canvasacp.FakeProvider{"opencode": parentFake})
 	installChildFakes(t, []canvasacp.FakeStep{
 		{Activity: "child step 1"},
-		{Sleep: 60 * time.Millisecond},
+		{Sleep: 600 * time.Millisecond},
 		{Activity: "child step 2"},
-		{Sleep: 60 * time.Millisecond},
+		{Sleep: 600 * time.Millisecond},
 		{Activity: "child step 3"},
-		{Sleep: 60 * time.Millisecond},
+		{Sleep: 600 * time.Millisecond},
 		{Activity: "child step 4"},
-		{Sleep: 60 * time.Millisecond},
+		{Sleep: 600 * time.Millisecond},
 		{Text: "child done"},
 	})
 
