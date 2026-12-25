@@ -44,7 +44,11 @@ func setupHostDispatchBoard(t *testing.T, repoPath, accessMode string) (boardID,
 
 func startHostDispatchServer(t *testing.T, notified *string) (*hostipc.Server, *hostipc.Client) {
 	t.Helper()
-	deps := HostDispatchDeps{}
+	deps := HostDispatchDeps{
+		// Run the queue in the request: the default starts a goroutine that could
+		// still write to the test's temp dir while it is being removed.
+		Start: func(boardID string) error { return SchedulerProcessBoard(boardID, nil) },
+	}
 	if notified != nil {
 		deps.OnCanvasNotify = func(boardID string) { *notified = boardID }
 	}

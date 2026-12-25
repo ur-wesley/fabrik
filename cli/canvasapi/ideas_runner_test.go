@@ -279,7 +279,7 @@ func TestIdeasRunnerEndToEndEnrichesAfterQuiet(t *testing.T) {
 		assert.True(t, hasIdeaTag(idea, "fokus"), "idea %s tags = %v", idea.ID, idea.Tags)
 	}
 
-	status, err := GetIdeaAIStatus(rig.ctx)
+	status, err := getIdeaAIStatusAt(rig.ctx, rig.clock.Now())
 	require.NoError(t, err)
 	assert.Equal(t, 1, status.RunsToday)
 	assert.Equal(t, "", status.LastError)
@@ -459,7 +459,7 @@ func TestIdeasRunnerFailureBackoffAndFixedReason(t *testing.T) {
 	rig.waitCalls(1)
 	rig.waitArmed(3) // 1 minute backoff timer
 
-	status, err := GetIdeaAIStatus(rig.ctx)
+	status, err := getIdeaAIStatusAt(rig.ctx, rig.clock.Now())
 	require.NoError(t, err)
 	assert.Equal(t, ideaReasonProviderFailed, status.LastError)
 	assert.NotContains(t, status.LastError, "Ein Gedanke")
@@ -558,10 +558,10 @@ func TestIdeasRunnerStaleAnswerIsNoFailure(t *testing.T) {
 	close(release)
 
 	waitForIdeas(t, func() bool {
-		status, err := GetIdeaAIStatus(rig.ctx)
+		status, err := getIdeaAIStatusAt(rig.ctx, rig.clock.Now())
 		return err == nil && status.RunsToday == 1
 	}, "stale answer processed")
-	status, err := GetIdeaAIStatus(rig.ctx)
+	status, err := getIdeaAIStatusAt(rig.ctx, rig.clock.Now())
 	require.NoError(t, err)
 	assert.Equal(t, "", status.LastError)
 	snap, err := ListIdeas(rig.ctx)
@@ -650,7 +650,7 @@ func TestIdeasRunnerStopCancelsRunningCallAndWaits(t *testing.T) {
 	default:
 		t.Fatal("running call was not cancelled")
 	}
-	status, err := GetIdeaAIStatus(rig.ctx)
+	status, err := getIdeaAIStatusAt(rig.ctx, rig.clock.Now())
 	require.NoError(t, err)
 	assert.Equal(t, "", status.LastError)
 	assert.Equal(t, 0, status.RunsToday)

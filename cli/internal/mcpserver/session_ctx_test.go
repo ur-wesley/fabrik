@@ -409,6 +409,7 @@ func TestWrapToolInjectsEnvSessionConfig(t *testing.T) {
 	// test runs in: store.RepoRoot only resolves a project for a git top level
 	// that holds .fabrik/issues.db, which a CI checkout does not have.
 	repo := initSessionRepo(t, "wrapped env ready issue")
+	flushUsageOnCleanup(t)
 	t.Chdir(repo)
 
 	h := wrapTool("mem_current_project", handleMemCurrentProject)

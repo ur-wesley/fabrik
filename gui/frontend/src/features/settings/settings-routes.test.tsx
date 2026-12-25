@@ -26,7 +26,8 @@ function okResult<T>(value: T) {
 async function waitForSelector(
   root: ParentNode,
   selector: string,
-  timeoutMs = 1500,
+  // Lazy routes take seconds on a loaded CI runner; a found element returns at once.
+  timeoutMs = 10_000,
 ): Promise<Element | null> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
