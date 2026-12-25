@@ -234,7 +234,7 @@ RUN set -eux; \
 		&& sh "${tmp}" --tarball --channel "${REX_CHANNEL}"; then \
 		rm -f "${tmp}"; \
 		chmod 0755 /usr/local/bin/rex; \
-		/usr/local/bin/rex --version; \
+		/usr/local/bin/rex --help >/dev/null; \
 	elif [ "${ALLOW_PARTIAL_PROVIDERS}" = "1" ]; then \
 		rm -f "${tmp}"; \
 		echo "warning: rex install failed; ALLOW_PARTIAL_PROVIDERS=1 so the build continues" >&2; \
