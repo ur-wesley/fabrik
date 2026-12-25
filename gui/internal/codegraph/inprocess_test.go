@@ -122,6 +122,8 @@ func TestInProcessParityWithSubprocessClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("in-process Snapshot: %v", err)
 	}
+	// The time each call took is not part of the parity.
+	subSnap.ElapsedMs, ipSnap.ElapsedMs = 0, 0
 	if !reflect.DeepEqual(subSnap, ipSnap) {
 		t.Fatalf("Snapshot parity mismatch\nsubprocess: %+v\nin-process: %+v", subSnap, ipSnap)
 	}

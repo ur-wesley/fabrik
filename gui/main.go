@@ -42,7 +42,7 @@ func mainWindowOptions(hidden bool) application.WebviewWindowOptions {
 }
 
 func main() {
-	if err := run(); err != nil {
+	if err := runEntry(); err != nil {
 		log.Fatal(err)
 	}
 }

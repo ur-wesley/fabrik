@@ -5,6 +5,7 @@ import { Button } from '../../components/ui/button';
 import { Checkbox } from '../../components/ui/checkbox';
 import { StatusBadge } from '../../components/ui/status-badge';
 import { cn } from '../../lib/utils';
+import { isChatAvailable } from '../../lib/embed';
 import type { CanvasThought } from '../../types/canvas';
 import { recommendedPostBuildState } from './graph-tree-ops';
 
@@ -134,7 +135,7 @@ export function InspectorPostBuildCard(props: InspectorPostBuildCardProps): JSX.
               </Button>
             </FastTip>
           </Show>
-          <Show when={props.onDebugFailed !== undefined}>
+          <Show when={props.onDebugFailed !== undefined && isChatAvailable()}>
             <FastTip label="Debug in Chat">
               <Button
                 size="md"

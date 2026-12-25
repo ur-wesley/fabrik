@@ -8,6 +8,7 @@ import {
   resetMockAppUpdateForTest,
 } from '../../lib/api/mock/mock-app-update';
 import { useChatActivityStore } from '../../stores/chat-activity-store';
+import { resetActiveRunsForTest } from '../../stores/flow-store-active-runs';
 import {
   canInstallAppUpdate,
   resetAppUpdatesStoreForTest,
@@ -185,6 +186,9 @@ describe('AppUpdateBanner', () => {
 
 describe('AppUpdateInstallDialog', () => {
   beforeEach(() => {
+    // Other test files share these stores and may leave runs behind.
+    useChatActivityStore().resetForTests();
+    resetActiveRunsForTest();
     resetAppUpdatesStoreForTest();
     resetMockAppUpdateForTest();
     setAppUpdateStatusForTest(makeStatus());

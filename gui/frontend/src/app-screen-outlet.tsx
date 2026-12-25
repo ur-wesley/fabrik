@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- screen outlet hosts the T3 chat slot beside the classic chats screen. */
 import { useLocation, useParams } from '@tanstack/solid-router';
 import {
   For,
@@ -25,7 +26,9 @@ import { ScopedErrorBoundary } from './components/scoped-error-boundary';
 import { PaneSkeleton } from './components/ui/pane-skeleton';
 import { useAppContext } from './context/app-context';
 import { useMainLayoutProps } from './context/main-layout-props';
+import { ideasWriting, setIdeasMapActive, setIdeasWriting } from './stores/ideas-focus';
 import { pauseIdlePrefetch } from './lib/route-prefetch';
+import { isT3ChatActive } from './lib/t3-chat/settings';
 import { ROUTE_SCREEN_LIST } from './stores/route-lattice-presets';
 import { screenFromLocation } from './lib/canvas-route-search';
 import { useRouteLatticeStore } from './stores/route-lattice-store';
@@ -46,6 +49,7 @@ const SCREEN_TITLES: Readonly<Record<Screen, string>> = {
   graph: 'Graph',
   flows: 'Flows',
   improve: 'Improve',
+  ideas: 'Ideas',
   memory: 'Memory',
   lookup: 'Lookup',
   settings: 'Settings',
@@ -94,6 +98,10 @@ const improveEntry = createPreloadableView(
   () => import('./features/improve/improve-view'),
   (m) => m.ImproveView,
 );
+const ideasEntry = createPreloadableView(
+  () => import('./features/ideas/ideas-view'),
+  (m) => m.IdeasView,
+);
 const lookupEntry = createPreloadableView(
   () => import('./features/lookup/lookup-view'),
   (m) => m.LookupView,
@@ -135,6 +143,7 @@ const PRELOADER_BY_SCREEN: Readonly<Record<Screen, () => Promise<void>>> = {
   team: teamEntry.preload,
   next: nextEntry.preload,
   improve: improveEntry.preload,
+  ideas: ideasEntry.preload,
   memory: memoryEntry.preload,
   lookup: lookupEntry.preload,
   flows: flowsEntry.preload,
@@ -148,6 +157,7 @@ export function preloadScreenModule(screen: Screen): Promise<void> {
 const ChatsView = chatsEntry.View;
 const GraphView = graphEntry.View;
 const ImproveView = improveEntry.View;
+const IdeasView = ideasEntry.View;
 const LookupView = lookupEntry.View;
 const MemoryView = memoryEntry.View;
 const NextView = nextEntry.View;
@@ -162,17 +172,24 @@ interface ScreenPaneProps extends ParentProps {
   readonly active: boolean;
 }
 
+/** Writing on the Ideas sheet keeps the rest of the workspace out of sight and out of tab order. */
+export function screenPaneActive(pane: Screen, active: boolean, writing: boolean): boolean {
+  if (writing) {
+    return pane === 'ideas';
+  }
+  return active;
+}
+
 function ScreenPane(props: ScreenPaneProps): JSX.Element {
+  const active = (): boolean => screenPaneActive(props.screen, props.active, ideasWriting());
   return (
     <div
       data-screen-pane={props.screen}
       class={
-        props.active
-          ? 'flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
-          : 'hidden'
+        active() ? 'flex h-full w-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'hidden'
       }
-      aria-hidden={!props.active}
-      inert={!props.active ? true : undefined}
+      aria-hidden={!active()}
+      inert={!active() ? true : undefined}
     >
       <ScopedErrorBoundary
         scope={`screen:${props.screen}`}
@@ -360,6 +377,20 @@ export function AppScreenOutlet(): JSX.Element {
   // A screen change means a transition is settling: hold background warmup off it.
   createEffect(on(screen, () => pauseIdlePrefetch(400), { defer: true }));
 
+  // Leaving Ideas by any route ends writing mode so the shell chrome comes back.
+  createEffect(
+    on(
+      screen,
+      (current) => {
+        if (current !== 'ideas') {
+          setIdeasWriting(false);
+          setIdeasMapActive(false);
+        }
+      },
+      { defer: true },
+    ),
+  );
+
   createComputed(() => {
     const current = screen();
     const enabled = routeLattice.enabled();
@@ -415,12 +446,17 @@ export function AppScreenOutlet(): JSX.Element {
         return <TeamView />;
       case 'chats':
         return (
-          <ChatsView
-            projectId={layout.activeProjectId() ?? undefined}
-            boardId={layout.activeBoardId() ?? undefined}
-            repoPath={repo() ?? undefined}
-            initialSessionId={canvas().sessionId}
-          />
+          <Show
+            when={!isT3ChatActive()}
+            fallback={<div class="h-full w-full" data-testid="t3-chat-screen-slot" />}
+          >
+            <ChatsView
+              projectId={layout.activeProjectId() ?? undefined}
+              boardId={layout.activeBoardId() ?? undefined}
+              repoPath={repo() ?? undefined}
+              initialSessionId={canvas().sessionId}
+            />
+          </Show>
         );
       case 'graph':
         return (
@@ -439,6 +475,8 @@ export function AppScreenOutlet(): JSX.Element {
             repoPath={repo() ?? undefined}
           />
         );
+      case 'ideas':
+        return <IdeasView />;
       case 'memory':
         return (
           <MemoryView

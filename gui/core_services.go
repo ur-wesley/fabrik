@@ -232,6 +232,11 @@ func wireT3Engine(
 			hub.Emit(name, data)
 		}),
 	})
+	// One persistent shell subscription feeds t3-shell-changed; it attaches
+	// only while T3 is up and never starts T3 itself.
+	if ctx != nil {
+		t3engine.NewShellWatcher(supervisor, hub).Start(ctx)
+	}
 	backend := t3engine.NewBackend(t3engine.BackendConfig{
 		Supervisor: supervisor,
 		Meta:       metaStore,

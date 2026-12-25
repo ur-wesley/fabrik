@@ -12,6 +12,12 @@ describe('route lattice presets', () => {
     expect(ROUTE_SCREEN_LIST[0]?.label).toBe('Chat');
   });
 
+  test('registers the Ideas screen with the lightbulb icon', () => {
+    const ideas = ROUTE_SCREEN_LIST.find((item) => item.id === 'ideas');
+    expect(ideas?.label).toBe('Ideas');
+    expect(ideas?.icon).toBe('i-mdi-lightbulb-outline');
+  });
+
   test('registers the Chat Cockpit preset after the Execution Cockpit', () => {
     const ids = ROUTE_LATTICE_PRESETS.map((preset) => preset.id);
     expect(ids).toContain('cockpit-chat');

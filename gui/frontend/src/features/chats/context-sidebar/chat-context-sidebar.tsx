@@ -114,6 +114,10 @@ export interface ChatContextSidebarProps {
   readonly activePeerTabId?: string | null;
   readonly onSelectPeerTab?: (taskId: string | null) => void;
   readonly onClosePeerTab?: (taskId: string) => void;
+  /** T3 chat frame mode: keep only what works with a thread id. */
+  readonly t3Mode?: boolean;
+  /** Bumped by the T3 host shell when the selected thread changed externally. */
+  readonly refreshNonce?: number;
 }
 
 export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element {
@@ -145,6 +149,8 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     'activePeerTabId',
     'onSelectPeerTab',
     'onClosePeerTab',
+    't3Mode',
+    'refreshNonce',
   ]);
   const [, actions] = useAppContext();
   const [toolsRefreshNonce] = createSignal(0);
@@ -323,6 +329,30 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
     session,
     collapsed,
     active: () => local.active?.() ?? true,
+  });
+
+  // T3 host shell events name the threads that changed; a matching thread refetches here.
+  let lastHostRefresh: number | undefined;
+  createEffect(() => {
+    const nonce = local.refreshNonce ?? 0;
+    if (lastHostRefresh === undefined) {
+      lastHostRefresh = nonce;
+      return;
+    }
+    if (nonce === lastHostRefresh) {
+      return;
+    }
+    lastHostRefresh = nonce;
+    const bid = boardId();
+    if (bid !== null && bid !== '' && !collapsed()) {
+      fetchBoardData(bid, true);
+    }
+    const sid = sessionId();
+    if (sid !== null && sid !== '' && !collapsed()) {
+      const countKey = session()?.message_count ?? 0;
+      fetchMessages(sid, countKey, true);
+      fetchArtifacts(sid, countKey, true);
+    }
   });
 
   const buildFlow = useThreadBuildFlow({
@@ -759,6 +789,7 @@ export function ChatContextSidebar(props: ChatContextSidebarProps): JSX.Element 
                   outlineTurns={outlineTurns()}
                   activeOutlineAnchorId={local.activeOutlineAnchorId}
                   onJumpToOutline={local.onJumpToOutline}
+                  t3Mode={local.t3Mode}
                 />
               </Show>
             </Show>

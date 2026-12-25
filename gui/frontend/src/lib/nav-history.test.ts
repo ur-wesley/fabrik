@@ -82,6 +82,7 @@ describe('nav-history', () => {
     );
     expect(formatNavLabel('overview', { overviewSubroute: 'code' })).toBe('Overview');
     expect(formatNavLabel('overview', { overviewSubroute: 'wiki' })).toBe('Overview · Wiki');
+    expect(formatNavLabel('ideas')).toBe('Ideas');
 
     let ovState = initialNavHistory('/repo', 'overview', {
       overviewSubroute: 'code',

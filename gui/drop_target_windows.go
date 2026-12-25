@@ -29,26 +29,26 @@ import (
 // enter/over/leave/drop to window.__fabrikNativeDrag(phase, physX, physY, items).
 
 var (
-	modOle32               = syscall.NewLazyDLL("ole32.dll")
-	procOleInitialize      = modOle32.NewProc("OleInitialize")
-	procRegisterDragDrop   = modOle32.NewProc("RegisterDragDrop")
-	procRevokeDragDrop     = modOle32.NewProc("RevokeDragDrop")
-	procReleaseStgMedium   = modOle32.NewProc("ReleaseStgMedium")
-	iidDropTargetGUID      = w32.NewGUID("{00000122-0000-0000-C000-000000000046}")
-	dropVtblOnce           sync.Once
-	globalDropVtbl         *dropTargetVtbl
-	dropMu                 sync.Mutex
-	registeredDropHWND     = map[w32.HWND]bool{}
-	liveDropTargets        = map[w32.HWND]*fabrikDropTarget{}
-	liveDropTargetsByPtr   = map[uintptr]*fabrikDropTarget{}
+	modOle32             = syscall.NewLazyDLL("ole32.dll")
+	procOleInitialize    = modOle32.NewProc("OleInitialize")
+	procRegisterDragDrop = modOle32.NewProc("RegisterDragDrop")
+	procRevokeDragDrop   = modOle32.NewProc("RevokeDragDrop")
+	procReleaseStgMedium = modOle32.NewProc("ReleaseStgMedium")
+	iidDropTargetGUID    = w32.NewGUID("{00000122-0000-0000-C000-000000000046}")
+	dropVtblOnce         sync.Once
+	globalDropVtbl       *dropTargetVtbl
+	dropMu               sync.Mutex
+	registeredDropHWND   = map[w32.HWND]bool{}
+	liveDropTargets      = map[w32.HWND]*fabrikDropTarget{}
+	liveDropTargetsByPtr = map[uintptr]*fabrikDropTarget{}
 )
 
 const (
-	dropEffectNone    uint32 = 0
-	dropEffectCopy    uint32 = 1
-	dvaspectContent   uint32 = 1
-	hresultOK                = 0
-	hresultNoInterface       = 0x80004002
+	dropEffectNone     uint32 = 0
+	dropEffectCopy     uint32 = 1
+	dvaspectContent    uint32 = 1
+	hresultOK                 = 0
+	hresultNoInterface        = 0x80004002
 )
 
 type dropTargetVtbl struct {

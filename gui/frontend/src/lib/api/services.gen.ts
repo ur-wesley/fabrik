@@ -152,6 +152,8 @@ export const CanvasService: typeof Bindings.CanvasService = {
   ),
 };
 
+export const ChatGateService = Bindings.ChatGateService;
+
 export const ChatService: typeof Bindings.ChatService = {
   ACPDiscovery: routed('ChatService.ACPDiscovery', () => Bindings.ChatService.ACPDiscovery),
   ACPUsage: routed('ChatService.ACPUsage', () => Bindings.ChatService.ACPUsage),
@@ -482,6 +484,8 @@ export const HomeService: typeof Bindings.HomeService = {
   ListChangeSets: routed('HomeService.ListChangeSets', () => Bindings.HomeService.ListChangeSets),
   UndoChangeSet: routed('HomeService.UndoChangeSet', () => Bindings.HomeService.UndoChangeSet),
 };
+
+export const IdeasService = Bindings.IdeasService;
 
 export const IssueService: typeof Bindings.IssueService = {
   AddComment: routed('IssueService.AddComment', () => Bindings.IssueService.AddComment),

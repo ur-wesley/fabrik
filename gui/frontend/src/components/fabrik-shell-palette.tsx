@@ -1,7 +1,11 @@
-import { createMemo, type Accessor, type JSX } from 'solid-js';
+/* oxlint-disable eslint/max-lines -- palette routes chat and new-chat actions to the active surface. */
+import { createEffect, createMemo, type Accessor, type JSX } from 'solid-js';
 import { localOnly } from '../lib/local-only';
-import { toast, Toaster } from 'solid-sonner';
+import { isChatAvailable } from '../lib/embed';
+import { toast, Toaster, useSonner, type ToastT } from 'solid-sonner';
 import type { AppActions, AppState } from '../context/app-context';
+import { ideasWriting } from '../stores/ideas-focus';
+import { cn } from '../lib/utils';
 import { dispatchPaletteCommand } from '../lib/palette-events';
 import type { createGraphStore } from '../stores/graph-store';
 import type { useNotificationPrefs } from '../stores/notification-prefs';
@@ -12,7 +16,9 @@ import type { CanvasBoard, CanvasModel } from '../types/canvas';
 import type { Screen } from '../types/workspace';
 import type { useShellPaletteData } from '../app/use-shell-palette-data';
 import { CommandPalette } from './command-palette/command-palette';
+import { routeChatOpen, routeNewChat } from '../lib/chat-open-route';
 import { requestNewHomeChat } from '../lib/home-chat-intent';
+import { isT3ChatActive } from '../lib/t3-chat/settings';
 import { repoPathKey, toRecentRepo } from '../lib/repo';
 import { resolvedTheme } from '../lib/theme';
 import { ScopedErrorBoundary } from './scoped-error-boundary';
@@ -56,6 +62,79 @@ export interface FabrikShellOverlaysProps {
   readonly onSwitchProvider: (provider: string) => void;
 }
 
+/** Toasts are suppressed while writing; only errors that arrived meanwhile are replayed afterwards. */
+interface HeldErrorToast {
+  readonly title: ToastT['title'];
+  readonly description: ToastT['description'];
+}
+
+function IdeasToastGate(): null {
+  const { toasts } = useSonner();
+  const seen = new Map<ToastT['id'], ToastT['type']>();
+  let held: HeldErrorToast[] = [];
+  let wasWriting = false;
+
+  const holdOrDrop = (item: ToastT): void => {
+    if (seen.get(item.id) === item.type) {
+      return;
+    }
+    seen.set(item.id, item.type);
+    if (item.type === 'error') {
+      held.push({ title: item.title, description: item.description });
+    }
+    toast.dismiss(item.id);
+  };
+
+  createEffect(() => {
+    const writing = ideasWriting();
+    if (writing === wasWriting) {
+      return;
+    }
+    wasWriting = writing;
+    if (writing) {
+      seen.clear();
+      for (const item of toast.getToasts()) {
+        holdOrDrop(item);
+      }
+      return;
+    }
+    const pending = held;
+    held = [];
+    seen.clear();
+    for (const item of pending) {
+      if (item.title === undefined) {
+        continue;
+      }
+      toast.error(
+        item.title,
+        item.description === undefined ? undefined : { description: item.description },
+      );
+    }
+  });
+
+  createEffect(() => {
+    if (!ideasWriting()) {
+      return;
+    }
+    for (const item of toasts()) {
+      holdOrDrop(item);
+    }
+  });
+
+  return null;
+}
+
+function openNewT3ChatIfActive(actions: AppActions, projectPath: string | null): boolean {
+  if (!isT3ChatActive()) {
+    return false;
+  }
+  routeNewChat({
+    projectPath,
+    navigate: () => actions.setScreen('chats'),
+  });
+  return true;
+}
+
 export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Element {
   const workbenchStore = useWorkbenchStore();
   const appUpdatesStore = useAppUpdatesStore();
@@ -64,7 +143,9 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
   // terminal command, and its shell list stays empty instead of asking the engine.
   const canTerminal = (): boolean => perms.can(Capability.CapTerminal);
   const canAddProjects = (): boolean => perms.can(Capability.CapAddProjects);
-  const canChat = (): boolean => perms.can(Capability.CapChat);
+  // Embedded hosts (T3) bring their own chat, so chat palette actions are hidden there too.
+  const canChat = (): boolean => perms.can(Capability.CapChat) && isChatAvailable();
+  const canClassicChat = (): boolean => canChat() && !isT3ChatActive();
   const paletteProjects = createMemo(() => {
     const openKeys = new Set(props.state.openTabs.map(repoPathKey));
     return [
@@ -108,7 +189,7 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
               : undefined
           }
           onMoveChatToProject={
-            canChat()
+            canClassicChat()
               ? () => {
                   if (props.state.screen !== 'chats') {
                     requestMoveChatToProject();
@@ -121,7 +202,7 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
           }
           nodes={props.nodes}
           issues={props.issues}
-          threads={props.threads}
+          threads={isChatAvailable() ? props.threads : []}
           models={props.models}
           branches={props.branches}
           boards={props.boards.map((b) => ({ id: b.id, title: b.title || b.id }))}
@@ -137,10 +218,19 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
           }}
           onSelectNode={props.onSelectNode}
           onSelectIssue={props.onSelectIssue}
-          onSelectThread={(boardId, sessionId) => {
-            props.actions.navigateCanvas({ boardId, sessionId });
-            props.actions.setScreen('chats');
-          }}
+          onSelectThread={
+            isChatAvailable()
+              ? (boardId, sessionId) => {
+                  routeChatOpen({
+                    threadId: sessionId,
+                    navigate: () => {
+                      props.actions.navigateCanvas({ boardId, sessionId });
+                      props.actions.setScreen('chats');
+                    },
+                  });
+                }
+              : undefined
+          }
           onSelectFile={(filePath) => {
             void props.actions.openEntity({ kind: 'file', id: filePath });
           }}
@@ -153,15 +243,27 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
           onSelectMemory={(obsId) => {
             void props.actions.openEntity({ kind: 'observation', id: obsId });
           }}
-          onSelectModel={(modelId) => {
-            dispatchPaletteCommand({ type: 'chats-switch-model', model: modelId });
-          }}
-          onSelectAgent={(agent) => {
-            dispatchPaletteCommand({ type: 'chats-switch-agent', agent });
-          }}
-          onSelectThinking={(thinking) => {
-            dispatchPaletteCommand({ type: 'chats-switch-thinking', thinking });
-          }}
+          onSelectModel={
+            canClassicChat()
+              ? (modelId) => {
+                  dispatchPaletteCommand({ type: 'chats-switch-model', model: modelId });
+                }
+              : undefined
+          }
+          onSelectAgent={
+            canClassicChat()
+              ? (agent) => {
+                  dispatchPaletteCommand({ type: 'chats-switch-agent', agent });
+                }
+              : undefined
+          }
+          onSelectThinking={
+            canClassicChat()
+              ? (thinking) => {
+                  dispatchPaletteCommand({ type: 'chats-switch-thinking', thinking });
+                }
+              : undefined
+          }
           onSelectBranch={(branchId) => {
             if (props.state.screen !== 'graph') {
               props.actions.setScreen('graph');
@@ -174,34 +276,63 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
             void props.graphStore.actions.refresh(boardId);
             dispatchPaletteCommand({ type: 'graph-select-board', boardId });
           }}
-          onNewChatThread={() => {
-            if (props.state.screen !== 'chats') {
-              props.actions.setScreen('chats');
-            }
-            dispatchPaletteCommand({ type: 'chats-new-thread' });
-          }}
-          onNewHomeChat={() => {
-            props.actions.setScreen('chats');
-            requestNewHomeChat();
-          }}
-          onToggleChatThreads={() => {
-            dispatchPaletteCommand({ type: 'chats-toggle-threads' });
-          }}
-          onToggleChatContext={() => {
-            dispatchPaletteCommand({ type: 'chats-toggle-context' });
-          }}
+          onNewChatThread={
+            isChatAvailable()
+              ? () => {
+                  if (openNewT3ChatIfActive(props.actions, props.state.currentRepo)) {
+                    return;
+                  }
+                  if (props.state.screen !== 'chats') {
+                    props.actions.setScreen('chats');
+                  }
+                  dispatchPaletteCommand({ type: 'chats-new-thread' });
+                }
+              : undefined
+          }
+          onNewHomeChat={
+            isChatAvailable()
+              ? () => {
+                  if (openNewT3ChatIfActive(props.actions, props.state.currentRepo)) {
+                    return;
+                  }
+                  props.actions.setScreen('chats');
+                  requestNewHomeChat();
+                }
+              : undefined
+          }
+          onToggleChatThreads={
+            canClassicChat()
+              ? () => {
+                  dispatchPaletteCommand({ type: 'chats-toggle-threads' });
+                }
+              : undefined
+          }
+          onToggleChatContext={
+            canClassicChat()
+              ? () => {
+                  dispatchPaletteCommand({ type: 'chats-toggle-context' });
+                }
+              : undefined
+          }
           onNewCanvasNode={(kind) => {
             if (props.state.screen !== 'graph') {
               props.actions.setScreen('graph');
             }
             dispatchPaletteCommand({ type: 'graph-new-node', kind });
           }}
-          onOpenBoardChat={() => {
-            if (props.state.screen !== 'graph') {
-              props.actions.setScreen('graph');
-            }
-            dispatchPaletteCommand({ type: 'graph-open-board-chat' });
-          }}
+          onOpenBoardChat={
+            isChatAvailable()
+              ? () => {
+                  if (openNewT3ChatIfActive(props.actions, props.state.currentRepo)) {
+                    return;
+                  }
+                  if (props.state.screen !== 'graph') {
+                    props.actions.setScreen('graph');
+                  }
+                  dispatchPaletteCommand({ type: 'graph-open-board-chat' });
+                }
+              : undefined
+          }
           onFitCanvasView={() => {
             dispatchPaletteCommand({ type: 'graph-fit' });
           }}
@@ -378,7 +509,9 @@ export function FabrikShellOverlays(props: FabrikShellOverlaysProps): JSX.Elemen
       {/* egui toast.rs parity: bottom-right, max 3 stacked (MAX_TOASTS),
         auto-dismiss ~4s (INFO_TTL). egui keeps errors sticky until
         cleared; Wails auto-dismisses them too (no global tick loop). */}
+      <IdeasToastGate />
       <Toaster
+        class={cn(ideasWriting() && 'hidden')}
         theme={resolvedTheme()}
         position="bottom-right"
         richColors

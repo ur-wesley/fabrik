@@ -714,23 +714,10 @@ func (s *Server) Close() error {
 	}
 
 	var firstErr error
-	if httpSrv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		if err := httpSrv.Shutdown(ctx); err != nil {
+	for _, srv := range []*http.Server{httpSrv, controlSrv} {
+		if err := shutdownHTTP(srv); err != nil && firstErr == nil {
 			firstErr = err
-			_ = httpSrv.Close()
 		}
-		cancel()
-	}
-	if controlSrv != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		if err := controlSrv.Shutdown(ctx); err != nil {
-			_ = controlSrv.Close()
-			if firstErr == nil {
-				firstErr = err
-			}
-		}
-		cancel()
 	}
 	if controlLn != nil {
 		_ = controlLn.Close()
@@ -763,6 +750,25 @@ func (s *Server) Close() error {
 		firstErr = err
 	}
 	return firstErr
+}
+
+// shutdownHTTP lets running requests finish within shutdownTimeout and then cuts off what is left. Reaching the
+// limit is not an error: net/http also waits for connections that never sent a request. A nil srv is a no-op.
+func shutdownHTTP(srv *http.Server) error {
+	if srv == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	err := srv.Shutdown(ctx)
+	if err == nil {
+		return nil
+	}
+	closeErr := srv.Close()
+	if errors.Is(err, context.DeadlineExceeded) {
+		return closeErr
+	}
+	return err
 }
 
 // filterListener drops connections whose peer is refused by allow before they

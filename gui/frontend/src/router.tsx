@@ -17,6 +17,7 @@ import {
 import { readString } from './core/storage';
 import { normalizeSettingsSection } from './features/settings/settings-sections';
 import { parseRootSearch, parseScreenSearch } from './lib/canvas-route-search';
+import { isChatAvailable } from './lib/embed';
 import { isScreen, normalizeOverviewSubroute } from './types/workspace';
 
 const rootRoute = createRootRoute({
@@ -29,7 +30,10 @@ const indexRoute = createRoute({
   path: '/',
   beforeLoad: () => {
     const rawScreen = readString(STORAGE_ACTIVE_SCREEN_KEY, DEFAULT_SCREEN) ?? DEFAULT_SCREEN;
-    const targetScreen = isScreen(rawScreen) ? rawScreen : DEFAULT_SCREEN;
+    const stored = isScreen(rawScreen) ? rawScreen : DEFAULT_SCREEN;
+    // Embedded hosts bring their own chat: send the saved Chat preference to Overview
+    // without writing storage, so the desktop screen preference stays untouched.
+    const targetScreen = stored === 'chats' && !isChatAvailable() ? 'overview' : stored;
     if (targetScreen === 'settings') {
       const section = normalizeSettingsSection(
         readString(STORAGE_SETTINGS_SECTION_KEY, 'workspace') ?? 'workspace',
@@ -84,6 +88,9 @@ const screenRoute = createRoute({
     stringify: (params) => ({ screen: params.screen }),
   },
   beforeLoad: ({ params, search }) => {
+    if (params.screen === 'chats' && !isChatAvailable()) {
+      throw redirect({ to: '/overview', search, replace: true });
+    }
     if (params.screen === 'settings') {
       throw redirect({
         to: '/settings/$section',

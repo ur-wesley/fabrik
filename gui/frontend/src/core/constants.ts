@@ -104,6 +104,20 @@ export const STORAGE_APPEARANCE_PREFS_KEY = 'fabrik.appearance.v1' as const;
 
 export const STORAGE_HOME_DISMISSED_CHANGESETS_KEY = 'fabrik.home.dismissedChangeSets.v1' as const;
 
+/** T3 chat surface preferences (gui_state). */
+export const STORAGE_T3_CHAT_MODE_KEY = 'fabrik.t3chat.mode.v1' as const;
+
+export const STORAGE_T3_CHAT_LAST_THREAD_PROJECT_KEY =
+  'fabrik.t3chat.lastThreadProject.v1' as const;
+
+export const STORAGE_T3_CHAT_HINT_KEY = 'fabrik.t3chat.hintDismissed.v1' as const;
+
+export const STORAGE_T3_CHAT_LAST_THREAD_KEY = 'fabrik.t3chat.lastThread.v1' as const;
+
+export const STORAGE_T3_CHAT_LAST_PROJECT_KEY = 'fabrik.t3chat.lastProject.v1' as const;
+
+export const STORAGE_T3_CHAT_SIDEBAR_KEY = 'fabrik.t3chat.sidebar.v1' as const;
+
 export const DEFAULT_SCREEN: Screen = 'chats';
 
 export const DEFAULT_DROP_OPEN = false as const;

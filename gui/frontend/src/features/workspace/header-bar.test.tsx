@@ -139,6 +139,32 @@ describe('HeaderBar', () => {
     }
   });
 
+  test('shows the Chat nav item normally and hides it when embedded', () => {
+    const win = globalThis as unknown as { window: Record<string, unknown> };
+    const normal = mountHeaderBar();
+    try {
+      expect(normal.host.querySelector('button[aria-label="Chat"]')).not.toBeNull();
+    } finally {
+      normal.unmount();
+    }
+    Reflect.set(win.window, '__FABRIK_EMBED__', {
+      host: 't3',
+      v: 1,
+      parentOrigins: ['t3code://app'],
+    });
+    try {
+      const embedded = mountHeaderBar();
+      try {
+        expect(embedded.host.querySelector('button[aria-label="Chat"]')).toBeNull();
+        expect(embedded.host.querySelector('button[aria-label="Overview"]')).not.toBeNull();
+      } finally {
+        embedded.unmount();
+      }
+    } finally {
+      Reflect.deleteProperty(win.window, '__FABRIK_EMBED__');
+    }
+  });
+
   test('uses non-magnifier compass icon for Lookup and omits removed clutter controls', () => {
     const { host, unmount } = mountHeaderBar();
     try {
@@ -244,6 +270,7 @@ describe('HeaderBar', () => {
         'Flows',
         'Next',
         'Improve',
+        'Ideas',
       ]);
       const chatBtn = primary?.querySelector('button[aria-label="Chat"]');
       expect(chatBtn).not.toBeNull();
@@ -412,6 +439,7 @@ describe('HeaderBar', () => {
         'Flows',
         'Next',
         'Improve',
+        'Ideas',
       ]);
 
       const kids = Array.from(primary?.children ?? []);

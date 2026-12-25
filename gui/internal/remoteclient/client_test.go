@@ -503,11 +503,11 @@ func TestClientDetectedMismatchSetsServerVersion(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 
 	env := Environment{
-		ID:        uuid.NewString(),
-		Name:      "Test",
-		URL:       "ws://" + ln.Addr().String(),
-		DeviceID:  "dev-client-detect",
-		AddedAt:   time.Now(),
+		ID:       uuid.NewString(),
+		Name:     "Test",
+		URL:      "ws://" + ln.Addr().String(),
+		DeviceID: "dev-client-detect",
+		AddedAt:  time.Now(),
 	}
 	rec := newRecorder()
 	c := newClient(t, env, "fbt_testtoken", "2.1.0", rec)

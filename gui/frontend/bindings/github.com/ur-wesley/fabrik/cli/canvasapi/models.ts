@@ -39,6 +39,9 @@ import * as flowcatalog$0 from "../internal/flowcatalog/models.js";
 import * as flowtrigger$0 from "../internal/flowtrigger/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as ideas$0 from "../internal/ideas/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as rtk$0 from "../internal/rtk/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -436,6 +439,43 @@ export type HandoffCompileOut = canvashandoff$0.CompileOut;
 export type HandoffExecuteResult = canvashandoff$0.ExecuteResult;
 
 export type HandoffSyncStatus = canvashandoff$0.SyncStatusResult;
+
+/**
+ * IdeaAIStatus is what the settings page shows: choices plus the live state of the background runner.
+ */
+export interface IdeaAIStatus {
+    "resolved_provider": string;
+    "resolved_model": string;
+    "unavailable_reason": string;
+    "last_error": string;
+    "settings": IdeaSettings;
+    "runs_today": number;
+}
+
+/**
+ * IdeaNudges are questions and directions that help to continue one idea.
+ */
+export type IdeaNudges = ideas$0.Nudges;
+
+/**
+ * Ideas types re-exported for the desktop GUI.
+ */
+export type IdeaPosition = ideas$0.Position;
+
+/**
+ * Ideas types re-exported for the desktop GUI.
+ */
+export type IdeaSettings = ideas$0.Settings;
+
+/**
+ * Ideas types re-exported for the desktop GUI.
+ */
+export type IdeaSheet = ideas$0.Sheet;
+
+/**
+ * Ideas types re-exported for the desktop GUI.
+ */
+export type IdeaSnapshot = ideas$0.Snapshot;
 
 /**
  * Public Loop Factory type aliases: identical JSON shapes to the store structs.
@@ -861,6 +901,11 @@ export interface SaveCanvasConfigRequest {
     "clear_api_keys"?: { [_ in string]?: boolean } | null;
     "config": canvasstore$0.CanvasConfig;
 }
+
+/**
+ * Ideas types re-exported for the desktop GUI.
+ */
+export type SaveIdeaSheetData = ideas$0.SaveSheetInput;
 
 /**
  * Public scheduler type aliases: identical JSON shapes to the store structs.

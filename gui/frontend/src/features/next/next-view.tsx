@@ -6,6 +6,7 @@
 
 import { Show, splitProps, type JSX } from 'solid-js';
 import { ResizableSplitPane } from '../../components/layout/resizable-split-pane';
+import { isChatAvailable } from '../../lib/embed';
 import { FastTip, TruncateTooltip } from '../../components/ui/action-tooltip';
 import { IconButton } from '../../components/ui/icon-button';
 import { Badge } from '../../components/ui/badge';
@@ -167,7 +168,7 @@ export function NextView(props: NextViewProps): JSX.Element {
                   onOpenImprove: () => ctrl.handleOpenImprove(),
                   onDismiss: ctrl.handleDismiss,
                   onCopyLogs: (job) => ctrl.handleCopyLogs(job),
-                  onOpenChats: () => ctrl.handleOpenChats(),
+                  onOpenChats: isChatAvailable() ? () => ctrl.handleOpenChats() : undefined,
                   onRetryAlert: (alert) => void ctrl.retryAlertRun(alert),
                   onOpenAlertIssue: (id) => void ctrl.openIssueAsRoot(id),
                   onSnoozeAlert: (key, preset) => void ctrl.snoozeAlert(key, preset),

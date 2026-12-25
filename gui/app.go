@@ -43,18 +43,21 @@ type App struct {
 	// engineConflict is the engine holder when acquireEngine was refused.
 	engineConflict *remoteserver.LockInfo
 
-	Workspace     *WorkspaceService
-	Issues        *IssueService
-	Memory        *MemoryService
-	Graph         *GraphService
-	Git           *GitService
-	Terminal      *TerminalService
-	Desktop       *DesktopService
-	Canvas        *CanvasService
-	Chat          *ChatService
-	Scheduler     *SchedulerService
-	Workflows     *WorkflowService
-	QuickReach    *QuickReachService
+	Workspace  *WorkspaceService
+	Issues     *IssueService
+	Memory     *MemoryService
+	Graph      *GraphService
+	Git        *GitService
+	Terminal   *TerminalService
+	Desktop    *DesktopService
+	Canvas     *CanvasService
+	Chat       *ChatService
+	Scheduler  *SchedulerService
+	Workflows  *WorkflowService
+	QuickReach *QuickReachService
+	Ideas      *IdeasService
+	// ideasRunner owns the background Ideas AI loop while this GUI owns the engine.
+	ideasRunner   *canvasapi.IdeasRunner
 	Home          *HomeService
 	GuiState      *GuiStateService
 	Environments  *EnvironmentService
@@ -71,6 +74,9 @@ type App struct {
 	openChats *openChatQueue
 	// backgroundMode keeps the app silent in the tray after a --background/--hidden launch until the window is shown.
 	backgroundMode atomic.Bool
+	// eventSink, when set, receives frontend events instead of the Wails event
+	// bus (the embed server routes them to its own gate hub).
+	eventSink events.Emitter
 	// pendingFocus remembers a show request that arrived before BindRuntime wired the window.
 	pendingFocus atomic.Bool
 	// windowHide and windowVisible are wired by BindRuntime for CLI window control.
@@ -133,6 +139,7 @@ func NewApp(emitter events.Emitter) *App {
 		Scheduler:       core.Scheduler,
 		Workflows:       core.Workflows,
 		QuickReach:      &QuickReachService{ctx: ctx, store: qrStore, launcher: launchMgr, emit: hub},
+		Ideas:           &IdeasService{ctx: ctx, emit: ui},
 		Home:            core.Home,
 		Files:           core.Files,
 		ProjectConfig:   core.ProjectConfig,
@@ -216,6 +223,35 @@ func (a *App) startEngine() {
 		//nolint:errcheck // best-effort: flow trigger runtime failure must not block desktop startup.
 		_ = canvasapi.CanvasStartFlowTriggerManager(a.ctx, "gui", 0)
 	}
+	a.startIdeasRunner()
+}
+
+// startIdeasRunner starts the background ideas AI loop next to the other engine-owned work.
+func (a *App) startIdeasRunner() {
+	if skipBackgroundHostRuntime() || a.ideasRunner != nil {
+		return
+	}
+	r := canvasapi.NewIdeasRunner(canvasapi.IdeasRunnerDeps{OnChanged: a.emitIdeasChanged})
+	a.ideasRunner = r
+	canvasapi.SetIdeasRunner(r)
+	r.Start(a.ctx)
+}
+
+// stopIdeasRunner cancels a running ideas call and waits for the loop to end.
+func (a *App) stopIdeasRunner() {
+	r := a.ideasRunner
+	a.ideasRunner = nil
+	canvasapi.SetIdeasRunner(nil)
+	if r != nil {
+		r.Stop()
+	}
+}
+
+// emitIdeasChanged sends ideas:changed through the UI hub only, never the shared hub.
+func (a *App) emitIdeasChanged() {
+	if a.Ideas != nil {
+		a.Ideas.emitChanged()
+	}
 }
 
 // acquireEngine takes the engine lock for this GUI. It returns false when another
@@ -247,7 +283,7 @@ func acquireGUIEngine(dir string) (release func(), conflict *remoteserver.LockIn
 
 // Services returns the domain RPC services registered with Wails v3.
 func (a *App) Services() []application.Service {
-	return []application.Service{
+	return append([]application.Service{
 		application.NewService(a.Workspace),
 		application.NewService(a.Issues),
 		application.NewService(a.Memory),
@@ -260,6 +296,7 @@ func (a *App) Services() []application.Service {
 		application.NewService(a.Scheduler),
 		application.NewService(a.Workflows),
 		application.NewService(a.QuickReach),
+		application.NewService(a.Ideas),
 		application.NewService(a.Home),
 		application.NewService(a.GuiState),
 		application.NewService(a.Environments),
@@ -269,7 +306,7 @@ func (a *App) Services() []application.Service {
 		application.NewService(a.ProjectConfig),
 		application.NewService(a.Sync),
 		application.NewService(a.Team),
-	}
+	}, a.chatGateServices()...)
 }
 
 // BindRuntime wires Wails runtime hooks (event emitter, browser opener, window/notifications/dock badge) after application.New.
@@ -395,14 +432,25 @@ func (a *App) confirmAppUpdateStartup() {
 	}
 }
 
+// uiEventSink returns the emitter frontend events go to: the embed gate sink
+// when set, otherwise the Wails event bus.
+func (a *App) uiEventSink(wailsApp *application.App) events.Emitter {
+	if a != nil && a.eventSink != nil {
+		return a.eventSink
+	}
+	return events.Func(func(name string, data any) {
+		if wailsApp != nil {
+			wailsApp.Event.Emit(name, data)
+		}
+	})
+}
+
 // bindWailsServices wires dialogs, browser opener, and event emission when wailsApp exists.
 func (a *App) bindWailsServices(wailsApp *application.App, win *application.WebviewWindow) {
 	if wailsApp == nil {
 		return
 	}
-	a.ui.Set(events.Func(func(name string, data any) {
-		wailsApp.Event.Emit(name, data)
-	}))
+	a.ui.Set(a.uiEventSink(wailsApp))
 	a.Desktop.browserOpen = func(rawURL string) error {
 		return wailsApp.Browser.OpenURL(rawURL)
 	}
@@ -412,6 +460,9 @@ func (a *App) bindWailsServices(wailsApp *application.App, win *application.Webv
 	}
 	a.Workspace.pickDir = func(initialDir string) (string, error) {
 		return promptSinglePath(wailsApp, win, "Open Project Folder", true, initialDir)
+	}
+	a.Ideas.pickDir = func() (string, error) {
+		return promptSinglePath(wailsApp, win, "Export Ideas", true, "")
 	}
 	a.Workspace.pickCLIFile = func(initialDir string) (string, error) {
 		return promptSinglePath(wailsApp, win, "Locate Fabrik CLI Binary", false, initialDir)
@@ -505,6 +556,7 @@ func (a *App) Shutdown() {
 	if a.cancel != nil {
 		a.cancel()
 	}
+	a.stopIdeasRunner()
 	a.notifier.Shutdown()
 	if a.PortForward != nil {
 		a.PortForward.shutdown()

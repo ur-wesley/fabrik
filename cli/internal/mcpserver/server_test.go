@@ -6,6 +6,9 @@ import (
 	"os"
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/ur-wesley/fabrik/cli/internal/usage"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/stretchr/testify/assert"
@@ -19,6 +22,7 @@ import (
 func connectTestClient(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
 	t.Helper()
 	t.Cleanup(export.CancelPendingForTest)
+	flushUsageOnCleanup(t)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := srv.Connect(t.Context(), st, nil)
 	require.NoError(t, err)
@@ -28,6 +32,17 @@ func connectTestClient(t *testing.T, srv *mcp.Server) *mcp.ClientSession {
 	require.NoError(t, err)
 	t.Cleanup(func() { closeQuiet(cs) })
 	return cs
+}
+
+// flushUsageOnCleanup waits for the background usage writer before the test's
+// temp dirs are removed. Call it after creating them: cleanups run in reverse.
+func flushUsageOnCleanup(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		require.NoError(t, usage.FlushMCPUsage(ctx))
+	})
 }
 
 func listToolNames(t *testing.T, cs *mcp.ClientSession) []string {

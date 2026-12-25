@@ -1,3 +1,4 @@
+/* oxlint-disable eslint/max-lines -- navigation owns fabrik:// chat routing into the T3 frame. */
 import { batch, createEffect, createSignal, on, untrack, type Accessor } from 'solid-js';
 import {
   DEFAULT_DROP_OPEN,
@@ -23,6 +24,7 @@ import {
   settingsSectionFromPath,
 } from '../../lib/canvas-route-search';
 import type { AppEntityRef } from '../../lib/entity-links';
+import { isEmbedded, restrictScreenForHost } from '../../lib/embed';
 import {
   backNavSnapshot,
   canNavBack,
@@ -39,7 +41,11 @@ import {
   type NavHistoryState,
   type NavSnapshot,
 } from '../../lib/nav-history';
-import { planEntityNavigation, resolveThoughtBoard } from '../../lib/open-entity';
+import {
+  openChatEntityInT3,
+  planEntityNavigation,
+  resolveThoughtBoard,
+} from '../../lib/open-entity';
 import { withRouterSyncMuted } from '../../lib/router-sync-mute';
 import { fabrikRouter } from '../../router';
 import { emptyCanvasLink, type CanvasDeepLink, type CanvasNavPatch } from '../../types/canvas';
@@ -74,6 +80,11 @@ const persistString =
   (key: string) =>
   (value: string): void =>
     writeString(key, value);
+
+// Embedded mode skips the screen write so it never overwrites the saved desktop preference.
+function persistActiveScreen(value: Screen): void {
+  if (!isEmbedded()) writeString(STORAGE_ACTIVE_SCREEN_KEY, value);
+}
 // Read and written through the scoped key at call time: the Drop drawer state of a remote never
 // mixes with this machine's, and an in-place environment switch picks up the new key.
 const dropOpenStorageKey = (): string => scopedStorageKey(STORAGE_DROP_OPEN_KEY);
@@ -84,7 +95,7 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
     const pathname = fabrikRouter.state.location.pathname;
     const raw = readString(STORAGE_ACTIVE_SCREEN_KEY, DEFAULT_SCREEN) ?? DEFAULT_SCREEN;
     const fallback = isScreen(raw) ? raw : DEFAULT_SCREEN;
-    return screenFromLocation(pathname, undefined, fallback);
+    return restrictScreenForHost(screenFromLocation(pathname, undefined, fallback));
   })();
   const initialOverviewSubroute = overviewSubrouteFromPath(
     fabrikRouter.state.location.pathname,
@@ -160,8 +171,9 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
   };
 
   const setScreenState = (next: Screen): void => {
-    if (screen() !== next) {
-      setScreenSignal(next);
+    const target = restrictScreenForHost(next);
+    if (screen() !== target) {
+      setScreenSignal(target);
     }
   };
 
@@ -184,23 +196,24 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
   };
 
   const setScreen = (next: Screen): void => {
+    const target = restrictScreenForHost(next);
     const subroute = untrack(overviewSubroute);
     const section = untrack(settingsSection);
     batch(() => {
       clearNavTarget();
-      setScreenState(next);
+      setScreenState(target);
       recordNavSnapshot(
         buildCurrentSnapshot({
-          screen: next,
+          screen: target,
           overviewSubroute: subroute,
           settingsSection: section,
           target: EMPTY_NAV_TARGET,
         }),
       );
     });
-    void navigateFabrikRoute(next, {
-      section: next === 'settings' ? section : undefined,
-      overviewSubroute: next === 'overview' ? subroute : undefined,
+    void navigateFabrikRoute(target, {
+      section: target === 'settings' ? section : undefined,
+      overviewSubroute: target === 'overview' ? subroute : undefined,
     });
   };
 
@@ -412,6 +425,9 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
       // navigation instead of a second, duplicate `fabrikRouter.navigate` call afterwards.
       setDropDrawerOpenState(true);
     }
+    if (ref.kind === 'chat') {
+      openChatEntityInT3(ref.id);
+    }
     pushHistorySnapshot(snap);
   };
 
@@ -481,9 +497,9 @@ export function useAppNavigation(opts: UseAppNavigationOptions) {
     });
   };
 
-  // Persist active screen, subroutes & Drop drawer open state to SQLite gui_state.
-  // Deferred so the initial boot does not write hydrated values straight back.
-  createEffect(on(screen, persistString(STORAGE_ACTIVE_SCREEN_KEY), { defer: true }));
+  // Persist active screen, subroutes & Drop drawer open state to SQLite gui_state;
+  // deferred so the initial boot does not write hydrated values straight back.
+  createEffect(on(screen, persistActiveScreen, { defer: true }));
   createEffect(on(overviewSubroute, persistString(STORAGE_OVERVIEW_SUBROUTE_KEY), { defer: true }));
   createEffect(on(settingsSection, persistString(STORAGE_SETTINGS_SECTION_KEY), { defer: true }));
   createEffect(on(dropDrawerOpen, persistDropOpen, { defer: true }));

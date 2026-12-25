@@ -52,6 +52,8 @@ export interface ChatContextToolsProps {
     readonly activeMCP: number;
     readonly overrideCount: number;
   }) => void;
+  /** T3 chat frame mode: only subagents are relevant without the classic composer. */
+  readonly t3Mode?: boolean;
 }
 
 type ToolsFilter = 'all' | 'mcp' | 'skills' | 'subagents';
@@ -91,6 +93,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
     'onSessionUpdated',
     'onMcpServersChange',
     'onSummaryChange',
+    't3Mode',
   ]);
 
   const [open, setOpen] = createSignal(true);
@@ -329,7 +332,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
 
   return (
     <ChatContextSection
-      title="Tools & Subagents"
+      title={local.t3Mode === true ? 'Subagents' : 'Tools & Subagents'}
       ariaLabel="Session tools and subagents"
       summary={sectionSummary()}
       open={open()}
@@ -369,7 +372,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
           </div>
         </Show>
 
-        <Show when={totalItems() > 6}>
+        <Show when={local.t3Mode !== true && totalItems() > 6}>
           <div class="flex flex-col gap-1.5">
             <Input
               type="text"
@@ -399,7 +402,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
           </div>
         </Show>
 
-        <Show when={filter() === 'all' || filter() === 'mcp'}>
+        <Show when={local.t3Mode !== true && (filter() === 'all' || filter() === 'mcp')}>
           <div class="flex flex-col gap-1">
             <div class="flex items-center justify-between gap-1 text-dense text-muted">
               <h4 class="m-0 text-meta font-medium text-muted">MCP Servers</h4>
@@ -443,7 +446,7 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
           </div>
         </Show>
 
-        <Show when={filter() === 'all' || filter() === 'skills'}>
+        <Show when={local.t3Mode !== true && (filter() === 'all' || filter() === 'skills')}>
           <div
             class={cn(
               'flex flex-col gap-1',
@@ -506,12 +509,12 @@ export function ChatContextTools(props: ChatContextToolsProps): JSX.Element {
           </div>
         </Show>
 
-        <Show when={filter() === 'all' || filter() === 'subagents'}>
+        <Show when={local.t3Mode === true || filter() === 'all' || filter() === 'subagents'}>
           <ChatContextSubagentsSection
             subagentOverrides={subagentOverrides()}
             query={query()}
             saving={saving()}
-            showTopDivider={filter() === 'all'}
+            showTopDivider={local.t3Mode !== true && filter() === 'all'}
             onChangeModel={handleSubagentModelChange}
           />
         </Show>

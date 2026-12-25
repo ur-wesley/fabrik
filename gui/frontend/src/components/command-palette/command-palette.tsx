@@ -4,6 +4,7 @@ import { Button } from '../ui/button';
 import { Kbd } from '../ui/kbd';
 import { createEffect, createMemo, createSignal, For, Show, splitProps, type JSX } from 'solid-js';
 import { api } from '../../lib/api';
+import { isChatAvailable } from '../../lib/embed';
 import { createDebouncedSearchPreset } from '../../lib/decision-machine';
 import { launchQuickReachTarget } from '../../lib/launcher';
 import { cn } from '../../lib/utils';
@@ -319,7 +320,9 @@ export function CommandPalette(props: CommandPaletteProps): JSX.Element {
   const filteredProjects = createMemo(() =>
     filterPaletteProjects(local.projects ?? [], local.repoPath, filterOpts()),
   );
-  const filteredThreads = createMemo(() => filterPaletteThreads(local.threads ?? [], filterOpts()));
+  const filteredThreads = createMemo(() =>
+    isChatAvailable() ? filterPaletteThreads(local.threads ?? [], filterOpts()) : [],
+  );
   const filteredNodes = createMemo(() => filterPaletteNodes(local.nodes ?? [], filterOpts()));
   const filteredIssues = createMemo(() => filterPaletteIssues(local.issues ?? [], filterOpts()));
   const filteredFiles = createMemo(() => filterPaletteFiles(projectFiles(), filterOpts()));

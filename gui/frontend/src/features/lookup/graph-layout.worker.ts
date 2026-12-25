@@ -15,6 +15,8 @@ export interface LayoutNodeInput {
   readonly x: number;
   readonly y: number;
   readonly size: number;
+  /** When true, ForceAtlas2 leaves this node where it is (used by Ideas rearrange). */
+  readonly fixed?: boolean;
 }
 
 export interface LayoutEdgeInput {
@@ -38,6 +40,50 @@ export function clampTicks(nodeCount: number, asked?: number): number {
   }
   // 200 nodes -> ~400 ticks; small graphs stay at the 200 floor.
   return Math.min(500, Math.max(200, nodeCount * 2));
+}
+
+/** Pure layout pass; exported so the fixed-node contract has a direct test. */
+export function runLayoutRequest(request: LayoutRequest): LayoutResponse {
+  const { nodes, edges, ticks } = request;
+  const iterations = clampTicks(nodes.length, ticks);
+  try {
+    const graph = new GraphologyGraph({ multi: false });
+    for (const n of nodes) {
+      if (!graph.hasNode(n.id)) {
+        graph.addNode(n.id, {
+          x: n.x,
+          y: n.y,
+          size: n.size,
+          fixed: n.fixed === true,
+        });
+      }
+    }
+    for (const e of edges) {
+      if (graph.hasNode(e.src) && graph.hasNode(e.dst) && !graph.hasEdge(e.src, e.dst)) {
+        graph.addUndirectedEdge(e.src, e.dst, { weight: 1 });
+      }
+    }
+    if (graph.order > 1) {
+      const settings = { ...forceAtlas2.inferSettings(graph), barnesHutOptimize: true };
+      forceAtlas2.assign(graph, { iterations, settings });
+    }
+    const positions: Record<string, { x: number; y: number }> = {};
+    graph.forEachNode((id: string, attrs: unknown) => {
+      const rec = isPlainRecord(attrs) ? attrs : null;
+      const rawX = rec?.['x'];
+      const rawY = rec?.['y'];
+      const x = typeof rawX === 'number' ? rawX : 0;
+      const y = typeof rawY === 'number' ? rawY : 0;
+      positions[id] = { x, y };
+    });
+    return { positions };
+  } catch {
+    const fallback: Record<string, { x: number; y: number }> = {};
+    for (const n of nodes) {
+      fallback[n.id] = { x: n.x, y: n.y };
+    }
+    return { positions: fallback };
+  }
 }
 
 interface WorkerScopeLike {
@@ -68,39 +114,5 @@ scope?.addEventListener('message', (ev) => {
   if (!isLayoutRequest(ev.data)) {
     return;
   }
-  const { nodes, edges, ticks } = ev.data;
-  const iterations = clampTicks(nodes.length, ticks);
-  try {
-    const graph = new GraphologyGraph({ multi: false });
-    for (const n of nodes) {
-      if (!graph.hasNode(n.id)) {
-        graph.addNode(n.id, { x: n.x, y: n.y, size: n.size });
-      }
-    }
-    for (const e of edges) {
-      if (graph.hasNode(e.src) && graph.hasNode(e.dst) && !graph.hasEdge(e.src, e.dst)) {
-        graph.addUndirectedEdge(e.src, e.dst, { weight: 1 });
-      }
-    }
-    if (graph.order > 1) {
-      const settings = { ...forceAtlas2.inferSettings(graph), barnesHutOptimize: true };
-      forceAtlas2.assign(graph, { iterations, settings });
-    }
-    const positions: Record<string, { x: number; y: number }> = {};
-    graph.forEachNode((id: string, attrs: unknown) => {
-      const rec = isPlainRecord(attrs) ? attrs : null;
-      const rawX = rec?.['x'];
-      const rawY = rec?.['y'];
-      const x = typeof rawX === 'number' ? rawX : 0;
-      const y = typeof rawY === 'number' ? rawY : 0;
-      positions[id] = { x, y };
-    });
-    scope.postMessage({ positions }, { transfer: [] });
-  } catch {
-    const fallback: Record<string, { x: number; y: number }> = {};
-    for (const n of nodes) {
-      fallback[n.id] = { x: n.x, y: n.y };
-    }
-    scope.postMessage({ positions: fallback }, { transfer: [] });
-  }
+  scope.postMessage(runLayoutRequest(ev.data), { transfer: [] });
 });

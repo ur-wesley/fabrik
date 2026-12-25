@@ -266,4 +266,3 @@ func (w *changesWatcher) flush(ctx context.Context) bool {
 	w.mu.Unlock()
 	return w.advanced(ctx)
 }
-

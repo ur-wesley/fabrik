@@ -48,7 +48,7 @@ import { createServerProject } from './server-info';
 import {
   callBackend,
   callResult,
-  isWailsRuntime,
+  hasNativeWindow,
   requireNonNull,
   toApiError,
   voidMock,
@@ -600,7 +600,7 @@ export const workspaceApi = {
   openExternalURL(rawURL: string): ResultAsync<boolean, Error> {
     return fromPromise(
       (async () => {
-        if (isWailsRuntime()) {
+        if (hasNativeWindow()) {
           try {
             await Browser.OpenURL(rawURL);
             return true;
@@ -616,7 +616,7 @@ export const workspaceApi = {
             () => true,
           );
         }
-        window.open(rawURL, '_blank', 'noopener,noreferrer');
+        window.open(rawURL, '_blank', 'noopener');
         return true;
       })(),
       toApiError,

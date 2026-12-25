@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -244,5 +245,30 @@ func TestControlMethodAndMalformedRequests(t *testing.T) {
 	_, err = DecideViaControl(context.Background(), ts.dir, "", true, "work")
 	if err == nil || !strings.Contains(err.Error(), "404") {
 		t.Fatalf("empty decide err = %v, want 404", err)
+	}
+}
+
+// TestCloseWithSilentConnection: a client may open a connection and never send a request, which net/http counts as
+// busy for as long as the graceful shutdown may take. Close cuts it off, and that is a clean close.
+func TestCloseWithSilentConnection(t *testing.T) {
+	deps := approvalDeps(newFakeApprover(), nil)
+	deps.EnableControlIPC = true
+	ts := startTestServerWith(t, nil, deps)
+	control, err := readControlFile(ts.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	silent, err := net.Dial("tcp", control.Addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer silent.Close()
+	// A served request proves the server has accepted the silent connection before it.
+	if _, err := ListPendingViaControl(context.Background(), ts.dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ts.srv.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 }

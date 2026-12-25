@@ -1,4 +1,11 @@
 import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { EMBED_CONFIG_KEY } from '../../lib/embed';
+import { clearChatSurfacePrefForTest, setChatSurfacePref } from '../../lib/t3-chat/settings';
+import {
+  pendingT3Request,
+  registerT3ChatNavigation,
+  resetT3ChatStoreForTest,
+} from '../../lib/t3-chat/store';
 import {
   getActiveEnv,
   resetEnvRuntimeForTest,
@@ -70,6 +77,7 @@ describe('open chat handler', () => {
     resetEnvRuntimeForTest();
     consumeCliDraft();
     window.sessionStorage.removeItem(PENDING_OPEN_CHAT_KEY);
+    Reflect.deleteProperty(window, EMBED_CONFIG_KEY);
   });
 
   it('drains queued payloads on startup, then applies live desktop:open-chat events', async () => {
@@ -119,6 +127,32 @@ describe('open chat handler', () => {
     expect(calls.repos).toEqual([]);
     expect(calls.canvas).toEqual([{ boardId: null, sessionId: null }]);
     expect(calls.screens).toEqual(['chats']);
+  });
+
+  it('embedded: opens the T3 thread and stays on the current screen', async () => {
+    Reflect.set(window, EMBED_CONFIG_KEY, {
+      host: 't3',
+      v: 1,
+      parentOrigins: ['t3code://app'],
+    });
+    const post = spyOn(window, 'postMessage').mockImplementation(() => undefined);
+    try {
+      const { deps, calls, listeners } = fakeDeps();
+      startOpenChatListener(deps);
+      await flush();
+
+      listeners.get(DESKTOP_OPEN_CHAT_EVENT)?.(PAYLOAD);
+
+      expect(calls.repos).toEqual(['C:\\Arbeit\\fabrik']);
+      expect(calls.canvas).toEqual([]);
+      expect(calls.screens).toEqual([]);
+      expect(post).toHaveBeenCalledWith(
+        { source: 'fabrik', v: 1, type: 'open-thread', threadId: 'sess-1' },
+        't3code://app',
+      );
+    } finally {
+      post.mockRestore();
+    }
   });
 
   it('leaves the draft empty when no draft fields are given', async () => {
@@ -243,5 +277,35 @@ describe('open chat handler', () => {
     expect(window.sessionStorage.getItem(PENDING_OPEN_CHAT_KEY)).toBeNull();
     expect(second.calls.switches).toBe(0);
     stopSecond();
+  });
+});
+
+describe('open chat handler with T3 chat active', () => {
+  it('opens the session id in the T3 frame through routeChatOpen', async () => {
+    Reflect.set(window as unknown as Record<string, unknown>, '_wails', { environment: {} });
+    setActiveEnvForTest('local');
+    setChatSurfacePref('t3');
+    resetT3ChatStoreForTest();
+    const navigated: string[] = [];
+    registerT3ChatNavigation(() => navigated.push('chats'));
+    const { deps, listeners } = fakeDeps();
+    try {
+      startOpenChatListener(deps);
+      await flush();
+      listeners.get(DESKTOP_OPEN_CHAT_EVENT)?.({
+        repo_path: 'C:/Arbeit/fabrik',
+        board_id: 'b',
+        session_id: 'thread-9',
+      });
+      await flush();
+      expect(pendingT3Request()).toEqual({ type: 'open-thread', threadId: 'thread-9' });
+      expect(navigated).toEqual(['chats']);
+    } finally {
+      registerT3ChatNavigation(null);
+      resetT3ChatStoreForTest();
+      clearChatSurfacePrefForTest();
+      resetEnvRuntimeForTest();
+      Reflect.deleteProperty(window as unknown as Record<string, unknown>, '_wails');
+    }
   });
 });

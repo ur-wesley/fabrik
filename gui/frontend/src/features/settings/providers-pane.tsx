@@ -14,6 +14,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { useOptionalAppContext } from '../../context/app-context';
 import { api } from '../../lib/api';
+import { isLocalEnv } from '../../lib/api/env-runtime';
 import { createConfirmGatePreset } from '../../lib/decision-machine';
 import { useProviderUsageStore } from '../../stores/provider-usage-store';
 import {
@@ -34,6 +35,7 @@ import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, PaneTitle, sectionById } from './settings-ui';
 import { Spinner } from '../../components/ui/spinner';
 import { T3EngineCard } from './t3-engine-card';
+import { IdeasSettingsCard } from './ideas-settings-card';
 import { useT3EngineStatus } from './use-t3-engine-status';
 
 // The auth dialog pulls `ghostty-web`; only fetch it once a login or logout is actually requested.
@@ -426,6 +428,9 @@ export function ProvidersPane(): JSX.Element {
           />
         </div>
       </div>
+      <Show when={isLocalEnv()}>
+        <IdeasSettingsCard />
+      </Show>
       <Show when={authDialog() !== null}>
         <Suspense fallback={null}>
           <LazyProviderAuthDialog

@@ -1,3 +1,4 @@
+import { isChatAvailable } from '../../lib/embed';
 import { NAV_ACTION_FOR_SCREEN } from '../../lib/hotkey-format';
 import { repoPathKey } from '../../lib/repo';
 import { useHotkeyPrefs } from '../../stores/hotkey-prefs';
@@ -24,6 +25,7 @@ export const PALETTE_SCREENS: readonly PaletteScreenEntry[] = [
   { screen: 'team', label: 'Team', icon: 'i-mdi-account-group-outline', shortcut: 'g e' },
   { screen: 'next', label: 'Next', icon: 'i-mdi-star-four-points', shortcut: 'g n' },
   { screen: 'improve', label: 'Improve', icon: 'i-mdi-auto-fix', shortcut: 'g i' },
+  { screen: 'ideas', label: 'Ideas', icon: 'i-mdi-lightbulb-outline', shortcut: 'g d' },
   { screen: 'memory', label: 'Memory', icon: 'i-mdi-database-outline', shortcut: 'g m' },
   { screen: 'lookup', label: 'Lookup', icon: 'i-mdi-compass-outline', shortcut: 'g l' },
   { screen: 'settings', label: 'Settings', icon: 'i-mdi-cog-outline', shortcut: 'g s' },
@@ -73,7 +75,10 @@ export function filterPaletteScreens(
     return [];
   }
   const hotkeys = useHotkeyPrefs();
-  const dynamicScreens = PALETTE_SCREENS.map((entry) => ({
+  const available = isChatAvailable()
+    ? PALETTE_SCREENS
+    : PALETTE_SCREENS.filter((entry) => entry.screen !== 'chats');
+  const dynamicScreens = available.map((entry) => ({
     ...entry,
     shortcut: hotkeys.format(NAV_ACTION_FOR_SCREEN[entry.screen], {
       compact: true,
@@ -141,6 +146,9 @@ export function filterPaletteThreads(
     readonly recents: readonly string[];
   },
 ): readonly CommandPaletteThread[] {
+  if (!isChatAvailable()) {
+    return [];
+  }
   if (opts.capture !== null || (opts.mode !== 'all' && opts.mode !== 'threads')) {
     return [];
   }

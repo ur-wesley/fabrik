@@ -6,6 +6,7 @@ import { cn } from '../../lib/utils';
 import { HighlightText, searchRowClass, useSettingsSearch } from './settings-highlight';
 import { matchesSearchQuery } from './settings-search';
 import { GroupLabel, SettingCard, SettingRow } from './settings-ui';
+import { T3ChatSettingsRows } from './t3-chat-settings-rows';
 import { T3EngineConfigRows } from './t3-engine-config-rows';
 import { T3SetupChecklist } from './t3-setup-checklist';
 import {
@@ -494,6 +495,7 @@ export function T3EngineCard(props: T3EngineCardProps): JSX.Element {
             </p>
           </Show>
         </Show>
+        <T3ChatSettingsRows />
       </SettingCard>
     </div>
   );

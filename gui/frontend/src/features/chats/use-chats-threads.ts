@@ -10,7 +10,12 @@ import { fabrikRouter } from '../../router';
 import { subscribeChatListRefresh } from './chat-list-events';
 import { resolveChatBoardDetailed } from './chat-board-bootstrap';
 import { chatBoardDeps } from './chat-board-deps';
-import { consumeNewHomeChatRequest, startNewHomeChat } from './home-chat-intent';
+import {
+  consumeNewHomeChatRequest,
+  startNewHomeChat,
+  takeHomeChatPrompt,
+} from './home-chat-intent';
+import { prefillNewThread } from './open-chat-handler';
 import { interruptOrRecoverIdleSession } from './chat-stream-helpers';
 import type { ChatViewFilter } from './chats-types';
 import { isBuildThread } from './chats-types';
@@ -303,6 +308,7 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
   };
 
   const createHomeChat = async (): Promise<void> => {
+    const prompt = takeHomeChatPrompt();
     const outcome = await resolveChatBoardDetailed(null, chatBoardDeps);
     if (!outcome.ok) {
       toast.error(
@@ -314,6 +320,9 @@ export function useChatsThreads(opts: UseChatsThreadsOptions) {
     }
     home.addHomeBoardId(outcome.target.boardId);
     openBlankThreadOnBoard(outcome.target.boardId);
+    if (prompt !== '') {
+      prefillNewThread(outcome.target.boardId, prompt);
+    }
     markDirtyOrRefresh();
   };
   const handleNewHomeThread = (): Promise<void> => startNewHomeChat(createHomeChat);

@@ -27,6 +27,11 @@ export interface ArtifactViewerTarget {
 
 export type { NavEntityTarget };
 
+export interface SetCurrentRepoOptions {
+  /** False for host/T3-driven switches so they never call EnsureT3Project. */
+  readonly ensureT3?: boolean;
+}
+
 // Mirrors gui/src/workspace.rs PersistedState: recents capped at 12,
 // open tabs capped at 8, plus the selected tab and shared UI prefs.
 export const MAX_RECENTS = 12;
@@ -37,6 +42,10 @@ export interface AppState {
   readonly currentRepo: string | null;
   readonly recentRepos: readonly RecentRepo[];
   readonly openTabs: readonly string[];
+  /** True once the first backend recent-repo merge has completed. */
+  readonly reposHydrated?: boolean;
+  /** Increments on user-initiated repo picks (tab, picker, hotkey). */
+  readonly repoPickSeq?: number;
   readonly canReopenTab?: boolean;
   readonly pickerOpen: boolean;
   readonly pickerQuery: string;
@@ -76,7 +85,7 @@ export interface AppActions {
   readonly navigateCanvas: (patch: CanvasNavPatch) => void;
   readonly setCanvasState: (patch: CanvasNavPatch) => void;
   readonly resetCanvas: () => void;
-  readonly setCurrentRepo: (repo: string) => void;
+  readonly setCurrentRepo: (repo: string, options?: SetCurrentRepoOptions) => void;
   readonly closeTab: (path: string) => void;
   readonly closeOtherTabs?: (path: string) => void;
   readonly closeTabsToRight?: (path: string) => void;
@@ -94,6 +103,8 @@ export interface AppActions {
   readonly toggleMemFilterProject: () => void;
   readonly removeRecentRepo: (path: string) => void;
   readonly clearRecentRepos: () => void;
+  /** Adds known projects (e.g. T3 projects) to recents without opening tabs. */
+  readonly mergeKnownProjects?: (paths: readonly string[]) => void;
   readonly refreshRepos: () => Promise<void>;
   readonly initProject: () => Promise<void>;
   readonly toggleDropDrawer: () => void;

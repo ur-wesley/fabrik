@@ -21,6 +21,7 @@ export type HotkeyActionId =
   | 'workspace.toggleChatThreads'
   | 'workspace.toggleChatContext'
   | 'workspace.switchModel'
+  | 'ideas.togglePrivate'
   | 'search.focus'
   | 'search.quickFocus'
   | 'nav.overview'
@@ -31,6 +32,7 @@ export type HotkeyActionId =
   | 'nav.team'
   | 'nav.next'
   | 'nav.improve'
+  | 'nav.ideas'
   | 'nav.memory'
   | 'nav.lookup'
   | 'nav.settings';
@@ -158,6 +160,13 @@ export const HOTKEY_DEFINITION_MAP: Readonly<Record<HotkeyActionId, HotkeyDefini
     defaultBinding: 'Mod+M',
     scope: 'chats',
   },
+  'ideas.togglePrivate': {
+    id: 'ideas.togglePrivate',
+    group: 'Workspace',
+    label: 'Toggle private idea',
+    defaultBinding: 'Mod+Shift+L',
+    scope: 'global',
+  },
   'search.focus': {
     id: 'search.focus',
     group: 'Search',
@@ -228,6 +237,13 @@ export const HOTKEY_DEFINITION_MAP: Readonly<Record<HotkeyActionId, HotkeyDefini
     defaultBinding: 'g i',
     scope: 'global',
   },
+  'nav.ideas': {
+    id: 'nav.ideas',
+    group: 'Navigation',
+    label: 'Go to Ideas',
+    defaultBinding: 'g d',
+    scope: 'global',
+  },
   'nav.memory': {
     id: 'nav.memory',
     group: 'Navigation',
@@ -253,39 +269,24 @@ export const HOTKEY_DEFINITION_MAP: Readonly<Record<HotkeyActionId, HotkeyDefini
 
 export const HOTKEY_DEFINITIONS: readonly HotkeyDefinition[] = Object.values(HOTKEY_DEFINITION_MAP);
 
-export const DEFAULT_HOTKEYS: Readonly<Record<HotkeyActionId, string>> = {
-  'workspace.projectPicker': HOTKEY_DEFINITION_MAP['workspace.projectPicker'].defaultBinding,
-  'workspace.commandPalette': HOTKEY_DEFINITION_MAP['workspace.commandPalette'].defaultBinding,
-  'workspace.dropDrawer': HOTKEY_DEFINITION_MAP['workspace.dropDrawer'].defaultBinding,
-  'workspace.quickReach': HOTKEY_DEFINITION_MAP['workspace.quickReach'].defaultBinding,
-  'workspace.openHome': HOTKEY_DEFINITION_MAP['workspace.openHome'].defaultBinding,
-  'workspace.newRoot': HOTKEY_DEFINITION_MAP['workspace.newRoot'].defaultBinding,
-  'workspace.toggleWorkbench': HOTKEY_DEFINITION_MAP['workspace.toggleWorkbench'].defaultBinding,
-  'workspace.toggleTerminal': HOTKEY_DEFINITION_MAP['workspace.toggleTerminal'].defaultBinding,
-  'workspace.newTerminalTab': HOTKEY_DEFINITION_MAP['workspace.newTerminalTab'].defaultBinding,
-  'workspace.navBack': HOTKEY_DEFINITION_MAP['workspace.navBack'].defaultBinding,
-  'workspace.navForward': HOTKEY_DEFINITION_MAP['workspace.navForward'].defaultBinding,
-  'workspace.notifications': HOTKEY_DEFINITION_MAP['workspace.notifications'].defaultBinding,
-  'workspace.openUsage': HOTKEY_DEFINITION_MAP['workspace.openUsage'].defaultBinding,
-  'workspace.toggleChatThreads':
-    HOTKEY_DEFINITION_MAP['workspace.toggleChatThreads'].defaultBinding,
-  'workspace.toggleChatContext':
-    HOTKEY_DEFINITION_MAP['workspace.toggleChatContext'].defaultBinding,
-  'workspace.switchModel': HOTKEY_DEFINITION_MAP['workspace.switchModel'].defaultBinding,
-  'search.focus': HOTKEY_DEFINITION_MAP['search.focus'].defaultBinding,
-  'search.quickFocus': HOTKEY_DEFINITION_MAP['search.quickFocus'].defaultBinding,
-  'nav.overview': HOTKEY_DEFINITION_MAP['nav.overview'].defaultBinding,
-  'nav.graph': HOTKEY_DEFINITION_MAP['nav.graph'].defaultBinding,
-  'nav.flows': HOTKEY_DEFINITION_MAP['nav.flows'].defaultBinding,
-  'nav.chats': HOTKEY_DEFINITION_MAP['nav.chats'].defaultBinding,
-  'nav.tasks': HOTKEY_DEFINITION_MAP['nav.tasks'].defaultBinding,
-  'nav.team': HOTKEY_DEFINITION_MAP['nav.team'].defaultBinding,
-  'nav.next': HOTKEY_DEFINITION_MAP['nav.next'].defaultBinding,
-  'nav.improve': HOTKEY_DEFINITION_MAP['nav.improve'].defaultBinding,
-  'nav.memory': HOTKEY_DEFINITION_MAP['nav.memory'].defaultBinding,
-  'nav.lookup': HOTKEY_DEFINITION_MAP['nav.lookup'].defaultBinding,
-  'nav.settings': HOTKEY_DEFINITION_MAP['nav.settings'].defaultBinding,
-};
+const defaultHotkeyEntries: Readonly<Record<string, string>> = Object.fromEntries(
+  HOTKEY_DEFINITIONS.map((definition): readonly [string, string] => [
+    definition.id,
+    definition.defaultBinding,
+  ]),
+);
+
+function isDefaultHotkeyRecord(
+  value: Readonly<Record<string, string>>,
+): value is Readonly<Record<HotkeyActionId, string>> {
+  return HOTKEY_DEFINITIONS.every((definition) => typeof value[definition.id] === 'string');
+}
+
+if (!isDefaultHotkeyRecord(defaultHotkeyEntries)) {
+  throw new Error('Hotkey catalog default bindings are incomplete');
+}
+
+export const DEFAULT_HOTKEYS: Readonly<Record<HotkeyActionId, string>> = defaultHotkeyEntries;
 
 export const NAV_ACTION_FOR_SCREEN: Readonly<Record<Screen, HotkeyActionId>> = {
   overview: 'nav.overview',
@@ -296,6 +297,7 @@ export const NAV_ACTION_FOR_SCREEN: Readonly<Record<Screen, HotkeyActionId>> = {
   team: 'nav.team',
   next: 'nav.next',
   improve: 'nav.improve',
+  ideas: 'nav.ideas',
   memory: 'nav.memory',
   lookup: 'nav.lookup',
   settings: 'nav.settings',
@@ -310,6 +312,7 @@ export const SCREEN_FOR_NAV_ACTION: Partial<Readonly<Record<HotkeyActionId, Scre
   'nav.team': 'team',
   'nav.next': 'next',
   'nav.improve': 'improve',
+  'nav.ideas': 'ideas',
   'nav.memory': 'memory',
   'nav.lookup': 'lookup',
   'nav.settings': 'settings',

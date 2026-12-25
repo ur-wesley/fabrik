@@ -10,6 +10,9 @@ import {
   type JSX,
 } from 'solid-js';
 import { cn } from '../../lib/utils';
+import { isChatAvailable } from '../../lib/embed';
+import { routeChatOpen } from '../../lib/chat-open-route';
+import { isT3ChatActive } from '../../lib/t3-chat/settings';
 import { GraphCanvasStage } from './graph-canvas-stage';
 import { GraphSideOverlays } from './graph-side-overlays';
 import { GraphToolbar } from './graph-toolbar';
@@ -56,6 +59,10 @@ export function GraphView(props: GraphViewProps): JSX.Element {
     ctrl.viewport.centerOnThought(ctrl.derivations.nodePosFor(thoughtId));
   };
   const openSwarmThread = (sessionId: string, thoughtId?: string): void => {
+    if (!isChatAvailable() || isT3ChatActive()) {
+      routeChatOpen({ threadId: sessionId, navigate: () => {} });
+      return;
+    }
     ctrl.chatTabs.openChatForThoughts(
       thoughtId !== undefined && thoughtId !== '' ? [thoughtId] : [],
       { sessionId },
@@ -207,11 +214,16 @@ export function GraphView(props: GraphViewProps): JSX.Element {
               onDebugFailed={ctrl.buildArchive.debugFailedInChat}
               onOpenJob={(jobId) => void ctrl.appActions.openEntity({ kind: 'queue', id: jobId })}
               onOpenThreadSession={(sessionId) => {
-                ctrl.appActions.navigateCanvas({
-                  boardId: ctrl.state.activeBoard() || null,
-                  sessionId,
+                routeChatOpen({
+                  threadId: sessionId,
+                  navigate: () => {
+                    ctrl.appActions.navigateCanvas({
+                      boardId: ctrl.state.activeBoard() || null,
+                      sessionId,
+                    });
+                    ctrl.appActions.setScreen('chats');
+                  },
                 });
-                ctrl.appActions.setScreen('chats');
               }}
               onOpenIssue={(issueId) =>
                 void ctrl.appActions.openEntity({ kind: 'issue', id: issueId })
@@ -286,11 +298,16 @@ export function GraphView(props: GraphViewProps): JSX.Element {
             onArchive={ctrl.buildArchive.archiveThought}
             onOpenJob={(jobId) => void ctrl.appActions.openEntity({ kind: 'queue', id: jobId })}
             onOpenThreadSession={(sessionId) => {
-              ctrl.appActions.navigateCanvas({
-                boardId: ctrl.state.activeBoard() || null,
-                sessionId,
+              routeChatOpen({
+                threadId: sessionId,
+                navigate: () => {
+                  ctrl.appActions.navigateCanvas({
+                    boardId: ctrl.state.activeBoard() || null,
+                    sessionId,
+                  });
+                  ctrl.appActions.setScreen('chats');
+                },
               });
-              ctrl.appActions.setScreen('chats');
             }}
             onOpenIssue={(issueId) =>
               void ctrl.appActions.openEntity({ kind: 'issue', id: issueId })

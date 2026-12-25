@@ -122,6 +122,115 @@ cd gui/frontend && bun run build && cd ..
 go build -o bin/fabrik-gui.exe .
 ```
 
+## Embedded Server (T3 Code iframe)
+
+`build:embed` builds `bin/fabrik-embed` (`fabrik-embed.exe` on Windows) from the
+Wails `server,production` build tags. It serves the same UI on `127.0.0.1` for
+T3 Code's iframe, with no window, tray, dock or deep links.
+
+```bash
+cd gui
+task build:embed          # or: go build -tags "server,production" -o bin/fabrik-embed.exe .
+./bin/fabrik-embed start  # default command; requires the engine lock
+./bin/fabrik-embed url    # prints the login URL (contains the secret)
+```
+
+- The public gate listens on `127.0.0.1` on a persisted port in the server dir
+  (`embed.port`). A per-install 32-byte secret lives in `embed.secret` (mode
+  `0600`). If the saved port is taken at start, the server fails instead of
+  moving.
+- Everything except `GET /embed/login?token=<secret>&next=<path>` requires a
+  session cookie (`HttpOnly; Secure; SameSite=None; Partitioned`). Login answers
+  `303` to `next` (a local path starting with a single `/`). Only wrong tokens
+  are rate limited (429 per client IP); a correct token always succeeds and
+  clears the failure window. Sessions have a sliding 12 h TTL: every valid
+  request and every open `/wails/events` WebSocket extends it, and expired
+  sessions are pruned on login and validation.
+- POST and WebSocket requests also require `Origin` to equal the gate origin;
+  `Host` must be `127.0.0.1` or `localhost` with the gate port. Responses send
+  `Content-Security-Policy: frame-ancestors 'self' t3code:`,
+  `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`.
+- The gate injects `<script src="/embed/config.js"></script>` as the first
+  element in `<head>` of `index.html`, serves its own `/wails/custom.js` and
+  `/wails/events` (events stay on the gate, never the inner Wails bus), and
+  proxies other traffic to an inner Wails listener on a random loopback port
+  that only accepts requests carrying a per-process random inner header.
+- Event fan-out is lossless per page: a subscriber whose 4096-event buffer
+  overflows is disconnected instead of silently dropping events.
+  `/wails/custom.js` reconnects with backoff and, on every reconnect (not the
+  first connect), dispatches the frontend's existing `env:resync` event
+  (`{ id: "local" }`) so mounted screens re-read their state.
+- On quit the embed server leaves the shared `fabrik mcp serve` daemon running,
+  exactly like the desktop app: other agent sessions use it and it is never
+  stopped or killed by PID from its shared discovery file.
+- If the engine lock is busy (for example the desktop app is running), start
+  exits non-zero and prints the holder's pid, kind and since timestamp. Never
+  run it against the real home for tests: point `FABRIK_MEMORY_DIR`,
+  `FABRIK_CANVAS_DIR`, `APPDATA`, `LOCALAPPDATA`, `USERPROFILE`, `HOME`, `TEMP`
+  and `TMP` at a scratch directory.
+- The existing `build:server` task (tag `headless`) still builds the separate
+  `fabrik-server` RPC binary; it is unrelated.
+
+## Chat Gate (T3 Chat inside Fabrik)
+
+Desktop builds (`!server && !headless`) include `internal/chatgate`, a second
+loopback gate that serves the T3 fork's web build and proxies the T3 routes the
+web app needs to the running T3 server. The `server` build hides chat and
+`headless` omits it.
+
+- **Settings:** `[chat_gate] web_dir = "C:/path/to/apps/web/dist"` in
+  `settings.toml`, or the `FABRIK_T3_WEB_DIR` env var (wins).
+- **Own state:** the gate binds `127.0.0.1` on a persisted port in
+  `<serverDir>/chatgate` (`chatgate.port`, `chatgate.secret`, mode 0600). Its
+  session cookie is `fabrik_chat_session`, distinct from
+  `fabrik_embed_session` because cookies are not separated by port on
+  `127.0.0.1`.
+- **Static build:** serves the configured folder with symlink-safe path checks,
+  SPA fallback, MIME types, `immutable` caching for `/assets`, `no-cache` for
+  HTML, and injects `<script src="/fabrik/config.js"></script>` first in
+  `<head>`. `/fabrik/config.js` sets
+  `window.__T3_FABRIK_MODE__ = { v: 1, parentOrigins: [...] }`. Missing folder
+  or `index.html` is reported by `ChatGateService.Status()` (`no-web-build`) and
+  as a clear 503 page, never a crash.
+- **Web build version:** read from the entry JS chunk named by `index.html`
+  (`APP_VERSION:\`x.y.z\`` / `serviceVersion` Vite literals stamped from
+  `apps/web/src/branding.ts`); a difference from the T3 server version reports
+  the warning state `version-mismatch` while the frame still loads.
+- **Allowlist (only these proxy to T3):** `GET /.well-known/t3/environment`,
+  `GET /api/auth/session` (the only `/api/auth` route), `GET /api/projects`,
+  `POST /api/projects/mutate`, `GET /api/orchestration/shell`,
+  `GET /api/orchestration/threads/*`, `POST /api/observability/v1/traces`,
+  `POST /api/pull-requests/diff`, `POST /api/preview/open`,
+  `GET /api/preview/tunnel`, `/api/preview-stream/*`, `/api/assets/*`
+  (GET/HEAD), `POST /api/attachments/upload/*`, `/api/voice/*` (GET/POST),
+  `GET /ws` and `GET /ws/voice` (WebSocket upgrades). `/mcp`, `/oauth/*`,
+  pairing/client/connect-device auth routes and everything else answer 404.
+- **T3 credentials stay in Go:** client `Authorization`, `Cookie`, DPoP headers
+  and `wsTicket`/`dpop` query values are stripped; Go adds `Authorization:
+  Bearer <token>` and drops upstream `Set-Cookie`. The gate issues a separate
+  narrow session via `t3 auth session issue` (label `fabrik-chat`) with
+  `orchestration:read/operate`, `filesystem:read/write`, `settings:write`,
+  `providers:manage`, `preview:operate`, `terminal:read/operate`,
+  `source-control:write`, `diagnostics:read`, `access:read`, `relay:read` —
+  never `access:write`, `relay:write`, `relay:configure` or
+  `environment:maintain`. The token is refreshed before expiry and after a 401
+  without user action; T3 restarts on another port are followed per request
+  through the supervisor's current endpoint.
+- **Framing and WebSockets:** `frame-ancestors` and `parentOrigins` list only
+  Wails window origins (`http://wails.localhost` on Windows, `wails://localhost`
+  on macOS/Linux; dev builds add the port-qualified origins and
+  `FRONTEND_DEVSERVER_URL`). WebSocket upgrades require a valid gate session and
+  the gate's own `Origin`.
+- **Service:** local Wails service `ChatGateService` (`Status`, `FrameURL`,
+  `T3Projects`, `EnsureT3Project`); `FrameURL()` starts T3 and the gate when
+  needed and contains the secret, so never log it. `T3Projects` /
+  `EnsureT3Project` use the shared T3 project list and never delete projects.
+- **Live shell:** one persistent `orchestration.subscribeShell` subscription in
+  `internal/t3engine` (attaches only while T3 is up, reconnects with backoff)
+  emits coalesced `t3-shell-changed` events
+  `{ projects: [{ id, title, path }], threadIds: [...] }` at most about 4/s and
+  full state after a reconnect.
+
 ## Verification Gates (Windows)
 
 All commands below work on Windows with `bun` + `go` on PATH:

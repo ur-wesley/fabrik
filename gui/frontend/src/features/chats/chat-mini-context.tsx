@@ -44,6 +44,10 @@ export interface ChatMiniContextProps {
   readonly activePeerTabId?: string | null;
   readonly onSelectPeerTab?: (taskId: string | null) => void;
   readonly onClosePeerTab?: (taskId: string) => void;
+  /** T3 chat frame mode: hide classic-composer-only sections (scope, tools). */
+  readonly t3Mode?: boolean;
+  /** Bumped when a host shell event reports the selected thread changed. */
+  readonly refreshNonce?: number;
 }
 
 /**

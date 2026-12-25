@@ -62,6 +62,10 @@ export const T3_ENGINE_SEARCH_TERMS: readonly string[] = [
   'install',
   'update',
   'refresh',
+  'chat surface',
+  't3 chat',
+  'classic chat',
+  'web build folder',
 ];
 
 export function formatT3Version(value: string): string {

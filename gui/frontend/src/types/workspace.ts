@@ -9,6 +9,7 @@ export type Screen =
   | 'graph'
   | 'flows'
   | 'improve'
+  | 'ideas'
   | 'memory'
   | 'lookup'
   | 'settings';
@@ -40,6 +41,7 @@ export const LOOP_SCREENS: readonly Screen[] = [
   'team',
   'next',
   'improve',
+  'ideas',
 ] as const;
 
 export const LEGACY_SCREENS: readonly Screen[] = ['memory', 'lookup', 'settings'] as const;
@@ -54,6 +56,7 @@ export function isScreen(value: string): value is Screen {
     value === 'graph' ||
     value === 'flows' ||
     value === 'improve' ||
+    value === 'ideas' ||
     value === 'memory' ||
     value === 'lookup' ||
     value === 'settings'

@@ -75,12 +75,12 @@ type fakeT3 struct {
 	token  string
 	server *httptest.Server
 
-	mu             sync.Mutex
-	requests       []capturedRequest
-	commands       []map[string]any
-	providers      []ServerProvider
-	projects       []ProjectShell
-	threads        map[string]*fakeThread
+	mu              sync.Mutex
+	requests        []capturedRequest
+	commands        []map[string]any
+	providers       []ServerProvider
+	projects        []ProjectShell
+	threads         map[string]*fakeThread
 	archivedExtras  map[string]ThreadShell
 	subs            map[string]map[int]chan any
 	subSeq          int

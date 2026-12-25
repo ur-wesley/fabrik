@@ -18,6 +18,7 @@ import { isWindowFocused } from '../../stores/window-focus';
 import { api } from '../api';
 import { playCalmSound } from '../calm-sounds';
 import { normalizeProjectRepoPath } from '../canvas-project';
+import { routeChatOpen } from '../chat-open-route';
 import {
   classifyChatDoneAlert,
   classifyChatErrorAlert,
@@ -382,7 +383,12 @@ export function mountAlertCoordinator(options: {
           options.onOpenNotificationTarget(payload.data);
           return;
         }
-        if (payload.data.screen === 'chats' || payload.data.screen === 'flows') {
+        if (payload.data.screen === 'chats') {
+          routeChatOpen({
+            threadId: payload.data.session_id,
+            navigate: () => options.onNavigateScreen('chats'),
+          });
+        } else if (payload.data.screen === 'flows') {
           options.onNavigateScreen(payload.data.screen);
         }
       }),

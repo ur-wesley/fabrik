@@ -489,3 +489,61 @@ func TestChatEngineRoundTripsInTOML(t *testing.T) {
 		t.Fatalf("expected existing settings preserved across round-trip: %+v", reloaded)
 	}
 }
+
+func TestChatGateWebDirReadsSectionAndSurvivesSave(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.toml")
+	st := NewStore(func() (string, error) { return path, nil })
+	body := "[chat_gate]\nweb_dir = \"  C:/t3/apps/web/dist  \"\n\n[appearance]\ntheme = \"dark\"\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ChatGateWebDir()
+	if err != nil || got != "C:/t3/apps/web/dist" {
+		t.Fatalf("ChatGateWebDir = %q, %v", got, err)
+	}
+	cfg, err := st.LoadOrInit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Appearance.Theme = "light"
+	if _, err := st.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := st.ChatGateWebDir()
+	if err != nil || got2 != "C:/t3/apps/web/dist" {
+		t.Fatalf("ChatGateWebDir after Save = %q, %v", got2, err)
+	}
+	raw, _ := os.ReadFile(path)
+	if !strings.Contains(string(raw), "[chat_gate]") {
+		t.Fatalf("Save dropped [chat_gate]:\n%s", raw)
+	}
+}
+
+func TestSetChatGateWebDirKeepsOtherSettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.toml")
+	st := NewStore(func() (string, error) { return path, nil })
+	cfg, err := st.LoadOrInit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Appearance.Theme = "light"
+	if _, err := st.Save(cfg); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{`C:\t3 fork\web`, `D:\web`} {
+		if err := st.SetChatGateWebDir("  " + dir + " "); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := st.ChatGateWebDir(); err != nil || got != dir {
+			t.Fatalf("ChatGateWebDir = %q, %v; want %q", got, err, dir)
+		}
+	}
+	raw, _ := os.ReadFile(path)
+	if n := strings.Count(string(raw), "[chat_gate]"); n != 1 {
+		t.Fatalf("[chat_gate] appears %d times:\n%s", n, raw)
+	}
+	if again, err := st.LoadOrInit(); err != nil || again.Appearance.Theme != "light" {
+		t.Fatalf("other settings lost: %+v, %v", again.Appearance, err)
+	}
+}

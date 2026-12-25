@@ -2,7 +2,7 @@ import type { JSX } from 'solid-js';
 import { createSignal, onCleanup, onMount, Show } from 'solid-js';
 import { Window } from '@wailsio/runtime';
 import { IconButton } from '../../components/ui/icon-button';
-import { isWailsRuntime, onWailsRuntimeReady } from '../../lib/api';
+import { hasNativeWindow, onWailsRuntimeReady } from '../../lib/api';
 
 function refreshMaximised(setMaximised: (value: boolean) => void): void {
   void Window.IsMaximised().then(setMaximised);
@@ -13,11 +13,11 @@ function refreshMaximised(setMaximised: (value: boolean) => void): void {
  * Windows snap layouts and caption hit-testing depend on them.
  */
 export function WindowChrome(): JSX.Element | null {
-  const [wailsActive, setWailsActive] = createSignal(isWailsRuntime());
+  const [wailsActive, setWailsActive] = createSignal(hasNativeWindow());
   const [maximised, setMaximised] = createSignal(false);
 
   const syncRuntime = (): void => {
-    const active = isWailsRuntime();
+    const active = hasNativeWindow();
     setWailsActive(active);
     if (active) {
       refreshMaximised(setMaximised);

@@ -1,4 +1,5 @@
 import { normalizeProjectRepoPath } from './canvas-project';
+import { routeChatOpen } from './chat-open-route';
 import { isScreen, type Screen } from '../types/workspace';
 import type { NotificationSource } from '../stores/notification-center-store';
 
@@ -85,16 +86,21 @@ export function navigateToNotificationTarget(
   if (source === 'chat') {
     const boardId = (target.boardId ?? '').trim();
     const sessionId = (target.sessionId ?? '').trim();
-    deps.navigateCanvas({
-      boardId: boardId !== '' ? boardId : null,
-      sessionId: sessionId !== '' ? sessionId : null,
+    routeChatOpen({
+      threadId: sessionId,
+      navigate: () => {
+        deps.navigateCanvas({
+          boardId: boardId !== '' ? boardId : null,
+          sessionId: sessionId !== '' ? sessionId : null,
+        });
+        deps.setScreen('chats');
+      },
     });
-    deps.setScreen('chats');
     return;
   }
 
   if (source === 'queue') {
-    deps.setScreen('chats');
+    routeChatOpen({ navigate: () => deps.setScreen('chats') });
     return;
   }
 
@@ -109,6 +115,13 @@ export function navigateToNotificationTarget(
 
   const screen = (target.screen ?? '').trim();
   if (isScreen(screen)) {
-    deps.setScreen(screen);
+    if (screen === 'chats') {
+      routeChatOpen({
+        threadId: target.sessionId,
+        navigate: () => deps.setScreen('chats'),
+      });
+    } else {
+      deps.setScreen(screen);
+    }
   }
 }

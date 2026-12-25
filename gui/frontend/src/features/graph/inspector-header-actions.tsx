@@ -6,6 +6,7 @@ import { Button } from '../../components/ui/button';
 import { IconButton } from '../../components/ui/icon-button';
 import { SelectField } from '../../components/ui/select';
 import { cn } from '../../lib/utils';
+import { isChatAvailable } from '../../lib/embed';
 import type { CanvasChatAgentId, CanvasThought } from '../../types/canvas';
 import type { SwarmTarget } from './graph-swarm-links';
 import { SwarmRunMenu } from './swarm-run-menu';
@@ -102,7 +103,7 @@ export function InspectorHeaderActions(props: InspectorHeaderActionsProps): JSX.
 
   const nodeActionItems = createMemo<readonly ActionBarItem[]>(() => {
     const items: ActionBarItem[] = [];
-    if (local.onOpenChat !== undefined) {
+    if (local.onOpenChat !== undefined && isChatAvailable()) {
       items.push({
         id: 'chat',
         label: local.linkedSessionCount > 0 ? 'Open Chat' : 'Start Chat',

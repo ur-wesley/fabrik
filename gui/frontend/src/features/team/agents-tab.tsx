@@ -32,7 +32,8 @@ import { AgentEditorDrawer } from './agent-editor-drawer';
 
 export interface AgentsTabProps {
   readonly revision: number;
-  readonly onChat: (prompt: string) => void;
+  /** Hidden when the host provides its own chat (embedded mode). */
+  readonly onChat?: (prompt: string) => void;
 }
 
 export function AgentsTab(props: AgentsTabProps): JSX.Element {
@@ -197,15 +198,17 @@ export function AgentsTab(props: AgentsTabProps): JSX.Element {
                           <p class="line-clamp-2 text-meta text-muted">{agent.description}</p>
                         </Show>
                         <div class="flex flex-wrap items-center gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={() => local.onChat(`@${agent.slug} `)}
-                          >
-                            <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
-                            <span>Chat</span>
-                          </Button>
+                          <Show when={local.onChat !== undefined}>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => local.onChat?.(`@${agent.slug} `)}
+                            >
+                              <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
+                              <span>Chat</span>
+                            </Button>
+                          </Show>
                           <Button
                             type="button"
                             variant="ghost"

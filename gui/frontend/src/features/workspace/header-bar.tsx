@@ -8,6 +8,7 @@ import { StatusDot } from '../../components/ui/status-dot';
 import { useAppContext } from '../../context/app-context';
 import { useOptionalMainLayoutProps } from '../../context/main-layout-props';
 import { preloadScreenModule } from '../../app-screen-outlet';
+import { isChatAvailable } from '../../lib/embed';
 import { pauseIdlePrefetch, prefetchScreen } from '../../lib/route-prefetch';
 import { createStoreStatus } from '../../lib/store-status';
 import { cn } from '../../lib/utils';
@@ -38,6 +39,7 @@ export interface HeaderBarBadges {
   readonly graph?: number;
   readonly flows?: number;
   readonly improve?: number;
+  readonly ideas?: number;
   readonly drop?: number;
   readonly memory?: number;
   readonly lookup?: number;
@@ -206,6 +208,7 @@ const primaryNav: readonly PrimaryNavItem[] = [
   { id: 'flows', label: 'Flows', icon: 'i-mdi-sitemap-outline' },
   { id: 'next', label: 'Next', icon: 'i-mdi-star-four-points' },
   { id: 'improve', label: 'Improve', icon: 'i-mdi-auto-fix' },
+  { id: 'ideas', label: 'Ideas', icon: 'i-mdi-lightbulb-outline' },
 ];
 
 /** Chat stays in slot #1; the lenses after the divider mirror the Visualization & Control order. */
@@ -306,21 +309,23 @@ export function HeaderBar(props: HeaderBarProps): JSX.Element {
             onClick={() => actions.goForward()}
           />
           <span class={headerDividerClass} aria-hidden="true" />
-          <NavButton
-            item={chatNavItem}
-            labelBreakpoint="primary"
-            active={state.screen === chatNavItem.id}
-            badge={badgeFor(chatNavItem.id, local.badges, tasksLive())}
-            attention={
-              state.screen === chatNavItem.id
-                ? undefined
-                : notificationCenter.screenAttentionForRepo(chatNavItem.id, state.currentRepo)
-            }
-            onSelect={() => navigateTo(chatNavItem.id)}
-            onWarm={() => warmScreenModule(chatNavItem.id)}
-            onPrefetch={() => prefetchNavTarget(chatNavItem.id)}
-          />
-          <span class={headerDividerClass} aria-hidden="true" />
+          <Show when={isChatAvailable()}>
+            <NavButton
+              item={chatNavItem}
+              labelBreakpoint="primary"
+              active={state.screen === chatNavItem.id}
+              badge={badgeFor(chatNavItem.id, local.badges, tasksLive())}
+              attention={
+                state.screen === chatNavItem.id
+                  ? undefined
+                  : notificationCenter.screenAttentionForRepo(chatNavItem.id, state.currentRepo)
+              }
+              onSelect={() => navigateTo(chatNavItem.id)}
+              onWarm={() => warmScreenModule(chatNavItem.id)}
+              onPrefetch={() => prefetchNavTarget(chatNavItem.id)}
+            />
+            <span class={headerDividerClass} aria-hidden="true" />
+          </Show>
           <For each={lensNavItems}>
             {(item) => (
               <NavButton

@@ -1,4 +1,4 @@
-import { splitProps, type JSX } from 'solid-js';
+import { Show, splitProps, type JSX } from 'solid-js';
 import type {
   CanvasACPSession,
   CanvasChatMessage,
@@ -63,6 +63,8 @@ export interface ChatContextInfoProps {
   readonly outlineTurns: readonly ChatOutlineTurn[];
   readonly activeOutlineAnchorId?: string | null;
   readonly onJumpToOutline?: (anchorId: string) => void;
+  /** T3 chat frame mode: hide the scope picker and tools that need the classic composer. */
+  readonly t3Mode?: boolean;
 }
 
 /**
@@ -112,6 +114,7 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
     'outlineTurns',
     'activeOutlineAnchorId',
     'onJumpToOutline',
+    't3Mode',
   ]);
   return (
     <div class="flex flex-col gap-4" data-testid="chat-context-info">
@@ -163,14 +166,16 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
         class="flex flex-col gap-3 border-t border-line-subtle pt-3"
         data-testid="chat-context-config-group"
       >
-        <ChatContextScope
-          scopedThoughts={local.scopedThoughts}
-          allThoughts={local.allThoughts}
-          constraints={local.constraints}
-          canEditScope={local.canEditScope}
-          onUpdateScope={local.onUpdateScope}
-          onOpenThought={local.onOpenThought}
-        />
+        <Show when={local.t3Mode !== true}>
+          <ChatContextScope
+            scopedThoughts={local.scopedThoughts}
+            allThoughts={local.allThoughts}
+            constraints={local.constraints}
+            canEditScope={local.canEditScope}
+            onUpdateScope={local.onUpdateScope}
+            onOpenThought={local.onOpenThought}
+          />
+        </Show>
         <ChatContextLinks
           scopedThoughts={local.scopedThoughts}
           seedQuery={local.seedQuery}
@@ -186,6 +191,7 @@ export function ChatContextInfo(props: ChatContextInfoProps): JSX.Element {
           onSessionUpdated={local.onSessionUpdated}
           onMcpServersChange={local.onMcpServersChange}
           onSummaryChange={local.onSummaryChange}
+          t3Mode={local.t3Mode}
         />
       </div>
     </div>

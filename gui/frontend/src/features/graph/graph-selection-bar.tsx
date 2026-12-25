@@ -15,6 +15,7 @@ import {
 import { IconButton } from '../../components/ui/icon-button';
 import type { GraphNodeMenuMove } from './graph-node-context-menu';
 import type { SelectionCapabilities } from './graph-selection';
+import { isChatAvailable } from '../../lib/embed';
 import { STAGE_KINDS } from './inspector-header-actions';
 import { useRemotePermissions } from '../environments/use-remote-permissions';
 import { Capability } from '../../../bindings/github.com/ur-wesley/fabrik/gui/internal/remoteserver/models';
@@ -128,15 +129,17 @@ export function GraphSelectionBar(props: GraphSelectionBarProps): JSX.Element {
     >
       <span class="tnum px-1 font-medium text-fg">{String(count())} selected</span>
       <span class="h-4 w-px bg-line" aria-hidden="true" />
-      <Button
-        variant="primary"
-        size="sm"
-        onClick={() => local.onOpenChat(ids())}
-        class="h-7 gap-1 px-2.5"
-      >
-        <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
-        Chat
-      </Button>
+      <Show when={isChatAvailable()}>
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => local.onOpenChat(ids())}
+          class="h-7 gap-1 px-2.5"
+        >
+          <span class="i-mdi-forum-outline size-3.5" aria-hidden="true" />
+          Chat
+        </Button>
+      </Show>
       <DropdownMenuRoot>
         <div class="flex items-center">
           <FastTip label="Start a combined Build chat for the selection">

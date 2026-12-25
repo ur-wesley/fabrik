@@ -1,5 +1,6 @@
 import { createSignal } from 'solid-js';
 import type { CanvasNavPatch } from '../../types/canvas';
+import { routeChatOpen } from '../../lib/chat-open-route';
 import { LOCAL_ENV_ID } from '../environments/env-status';
 
 /** The Go event that carries a request to open a chat while the app is running. */
@@ -45,6 +46,11 @@ const [pendingCliDraft, setPendingCliDraft] = createSignal<CliDraftPrefill | nul
 
 /** The CLI draft waiting for the matching chat pane to show it. Null when there is none. */
 export { pendingCliDraft };
+
+/** Prefills the composer of a new thread on this board. */
+export function prefillNewThread(boardId: string, prompt: string): void {
+  setPendingCliDraft({ boardId, sessionId: null, prompt, provider: '', model: '', agent: '' });
+}
 
 /** Takes the pending CLI draft and clears it, so the pane applies a prefill once. */
 export function consumeCliDraft(): CliDraftPrefill | null {
@@ -143,11 +149,16 @@ function applyOpenChatPayload(payload: OpenChatPayload, deps: OpenChatListenerDe
   if (payload.repo_path.trim() !== '') {
     deps.setCurrentRepo(payload.repo_path);
   }
-  deps.navigateCanvas({
-    boardId: payload.board_id || null,
-    sessionId: payload.session_id || null,
+  routeChatOpen({
+    threadId: payload.session_id,
+    navigate: () => {
+      deps.navigateCanvas({
+        boardId: payload.board_id || null,
+        sessionId: payload.session_id || null,
+      });
+      deps.setScreen('chats');
+    },
   });
-  deps.setScreen('chats');
   const prompt = payload.draft_prompt ?? '';
   const provider = payload.draft_provider ?? '';
   const model = payload.draft_model ?? '';

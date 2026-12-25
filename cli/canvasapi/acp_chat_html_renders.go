@@ -50,17 +50,6 @@ func claimEmittedHTMLRender(sessionID, renderID string) bool {
 	return true
 }
 
-// forgetEmittedHTMLRenders clears the tracker of a deleted session.
-func forgetEmittedHTMLRenders(sessionID string) {
-	sessionID = strings.TrimSpace(sessionID)
-	if sessionID == "" {
-		return
-	}
-	emittedHTMLRenders.mu.Lock()
-	delete(emittedHTMLRenders.bySession, sessionID)
-	emittedHTMLRenders.mu.Unlock()
-}
-
 // resetEmittedHTMLRenders clears every session's tracker for tests.
 func resetEmittedHTMLRenders() {
 	emittedHTMLRenders.mu.Lock()
